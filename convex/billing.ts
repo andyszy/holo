@@ -265,8 +265,18 @@ async function portalConfiguration(): Promise<string | null> {
   return typeof ours?.id === "string" ? ours.id : null;
 }
 
-/** The card that pays this customer's dues: the dues subscription's own, else the customer's default for invoices. */
-async function duesCard(customerId: string): Promise<Card | null> {
+/**
+ * Whether Billing offers Stripe's page for changing the card or cancelling
+ * dues: only when there is a card to change or running dues to cancel. Opening
+ * a payment page makes a Stripe customer before anything is paid, so having a
+ * customer is no sign of either.
+ */
+export function offersPortal(a: { configured: boolean; card: Card | null; runningDues: boolean }): boolean {
+  return a.configured && (a.card !== null || a.runningDues);
+}
+
+/** The card that pays this customer's dues (the dues subscription's own, else the customer's default for invoices), and whether dues are running. */
+async function duesCard(customerId: string): Promise<{ card: Card | null; runningDues: boolean }> {
   const subs = await stripeRequest<{ data: Json[] }>("GET", "/v1/subscriptions", {
     customer: customerId,
     status: "all",
@@ -275,11 +285,12 @@ async function duesCard(customerId: string): Promise<Card | null> {
   });
   const dues = subs.data.filter((s) => objOf(s.metadata).holo_kind === "dues");
   const running = dues.find((s) => LIVE_SUBSCRIPTION.includes(String(s.status)));
+  const runningDues = running !== undefined;
   const fromSubscription = cardOf(running?.default_payment_method);
-  if (fromSubscription) return fromSubscription;
+  if (fromSubscription) return { card: fromSubscription, runningDues };
   const customer = await stripeRequest<Json>("GET", `/v1/customers/${encodeURIComponent(customerId)}`, { expand: ["invoice_settings.default_payment_method"] });
-  if (customer.deleted === true) return null;
-  return cardOf(objOf(customer.invoice_settings).default_payment_method);
+  if (customer.deleted === true) return { card: null, runningDues };
+  return { card: cardOf(objOf(customer.invoice_settings).default_payment_method), runningDues };
 }
 
 async function readStripe<T>(work: () => Promise<T>): Promise<T> {
@@ -306,8 +317,8 @@ export const paymentMethod = citizenAction({
     const customerId = await ctx.runQuery(internal.payments.customerFor, { citizen: ctx.citizen._id, mode: account.mode });
     if (customerId === null) return { open: true, card: null, canChange: false };
     return await readStripe(async () => {
-      const [card, configuration] = await Promise.all([duesCard(customerId), portalConfiguration()]);
-      return { open: true, card, canChange: configuration !== null };
+      const [{ card, runningDues }, configuration] = await Promise.all([duesCard(customerId), portalConfiguration()]);
+      return { open: true, card, canChange: offersPortal({ configured: configuration !== null, card, runningDues }) };
     });
   },
 });

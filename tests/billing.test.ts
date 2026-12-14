@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
-import { cardOf, mergeRows, type TransactionRow } from "../convex/billing";
+import { cardOf, mergeRows, offersPortal, type TransactionRow } from "../convex/billing";
 import { signWebhook } from "../convex/stripe";
 import { DRAW_KINDS } from "../convex/tokens";
 import { signInAgainLine } from "../src/app/ui/drawer/pages/ProfilePage";
@@ -234,6 +234,15 @@ test("the card: brand, last four and expiry, and nothing else Stripe sends", () 
   expect(cardLine(card!)).toBe("Visa ending 4242, expires 8/2028");
   expect(cardOf(null)).toBeNull();
   expect(cardOf({ type: "us_bank_account", us_bank_account: { last4: "6789" } })).toBeNull();
+});
+
+test("Stripe's page is offered only with a card to change or running dues to cancel", () => {
+  const visa = { brand: "visa", last4: "4242", expMonth: 8, expYear: 2028 };
+  // Opening a payment page and leaving makes a Stripe customer with neither.
+  expect(offersPortal({ configured: true, card: null, runningDues: false })).toBe(false);
+  expect(offersPortal({ configured: true, card: visa, runningDues: false })).toBe(true);
+  expect(offersPortal({ configured: true, card: null, runningDues: true })).toBe(true);
+  expect(offersPortal({ configured: false, card: visa, runningDues: true })).toBe(false);
 });
 
 test("signing out says how to sign in again", () => {
