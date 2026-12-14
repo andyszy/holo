@@ -6,7 +6,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-import { vMode, vReserveKind, vStripeRef, vTreasuryKind } from "./ledgerKinds";
+import { vInviteGift, vMode, vReserveKind, vStripeRef, vTokenEntryKind, vTreasuryKind } from "./ledgerKinds";
 import { vAuthor, vObjectMesh, vPoint, vReality, vVisibility } from "./model";
 
 export default defineSchema({
@@ -117,9 +117,80 @@ export default defineSchema({
     /** A row from before shared codes: when its one use was spent, and the citizen it made. New rows never set these. */
     usedAt: v.optional(v.number()),
     usedBy: v.optional(v.id("citizens")),
+    /**
+     * The gift every place carries (LAWS/civil/citizenship.md), fixed when the
+     * code is made. Absent on a code made before gifts: it carries none.
+     */
+    gift: v.optional(vInviteGift),
   })
     .index("by_hash", ["hash"])
     .index("by_maker", ["maker"]),
+
+  /**
+   * Invitations a citizen paid for at Stripe because their balance was short
+   * (LAWS/civil/citizenship.md). A view of `invite.funded`, written only by the
+   * applies in kinds.ts. The code is made only after the payment is recorded,
+   * when its maker asks to see it (`invites.reveal`): its `invite.made` event
+   * is `madeBy`, and the code's row names this payment in `gift.payment`.
+   */
+  invitePayments: defineTable({
+    maker: v.id("citizens"),
+    mode: vMode,
+    uses: v.number(),
+    /** Building balance each place carries, micro-dollars. */
+    giftMicros: v.number(),
+    /** What the payment still holds for places; it moves to the code when the code is made. */
+    heldMicros: v.number(),
+    payment: v.id("stripePayments"),
+    event: v.id("events"),
+    /** The `invite.made` event of the code made from this payment, once its maker asked to see it. */
+    madeBy: v.optional(v.id("events")),
+    /** Stripe took the payment back before the code was made. */
+    closedBy: v.optional(v.id("events")),
+  })
+    .index("by_maker", ["maker"])
+    .index("by_payment", ["payment"]),
+
+  /**
+   * A short hold while a citizen is on Stripe's page paying for an invitation,
+   * so two tabs cannot start two payments. Bookkeeping, not the record.
+   */
+  inviteHolds: defineTable({
+    citizen: v.id("citizens"),
+    mode: vMode,
+    uses: v.number(),
+    until: v.number(),
+  }).index("by_citizen_mode", ["citizen", "mode"]),
+
+  /**
+   * Plans whose check the citizen's balance could not pay for
+   * (LAWS/civil/agents.md, "When the balance is short"). The plan and, once it
+   * has run, the check's answer are kept as files. Bookkeeping, not the record:
+   * the charge for a check that ran is a `check.charged` event. Owner only.
+   */
+  waitingChecks: defineTable({
+    citizen: v.id("citizens"),
+    key: v.id("agentKeys"),
+    keyName: v.string(),
+    planHash: v.string(),
+    /** The plan's JSON. */
+    plan: v.id("_storage"),
+    /** What the plan builds, in a few words, for Billing. */
+    name: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    state: v.union(v.literal("waiting"), v.literal("running"), v.literal("done")),
+    startedAt: v.optional(v.number()),
+    ranAt: v.optional(v.number()),
+    /** The check's answer as JSON, kept while its draft is. */
+    result: v.optional(v.id("_storage")),
+    /** When the answer stops being given back: its draft's end. */
+    resultUntil: v.optional(v.number()),
+  })
+    .index("by_citizen", ["citizen", "createdAt"])
+    .index("by_key_plan", ["key", "planHash"])
+    .index("by_state", ["state", "createdAt"])
+    .index("by_expires", ["expiresAt"]),
 
   /**
    * Each citizen's phone number (LAWS/civil/citizenship.md, "Signing in"), as
@@ -174,8 +245,8 @@ export default defineSchema({
   }).index("by_citizen_mode", ["citizen", "mode"]),
 
   /**
-   * Each citizen's building balance, in micro-dollars of model cost
-   * (1,000,000 = one dollar of what the model provider charges). A view of the
+   * Each citizen's building balance, in micro-dollars (1,000,000 = one
+   * dollar; a dollar paid is a dollar of balance). A view of the
    * log, written only by convex/tokens.ts from inside an event's `apply`.
    * It is the citizen's own prepaid building money, never treasury money.
    */
@@ -190,8 +261,8 @@ export default defineSchema({
   tokenEntries: defineTable({
     citizen: v.id("citizens"),
     mode: vMode,
-    kind: v.union(v.literal("purchase"), v.literal("grant"), v.literal("draw"), v.literal("reversal")),
-    /** Positive for purchases and grants, negative for draws. */
+    kind: vTokenEntryKind,
+    /** Positive for what raises the balance, negative for what lowers it. */
     micros: v.number(),
     balanceAfterMicros: v.number(),
     at: v.number(),
@@ -208,7 +279,7 @@ export default defineSchema({
   stripePayments: defineTable({
     mode: vMode,
     citizen: v.id("citizens"),
-    for: v.union(v.literal("tokens"), v.literal("dues")),
+    for: v.union(v.literal("tokens"), v.literal("dues"), v.literal("gifts")),
     paymentIntentId: v.optional(v.string()),
     chargeId: v.optional(v.string()),
     paidCents: v.number(),

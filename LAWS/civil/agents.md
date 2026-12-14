@@ -1,6 +1,8 @@
 ---
 max_model_name_characters: 80
 check_before_commit: true
+max_waiting_checks_per_citizen: 3
+waiting_check_lifetime_hours: 72
 ---
 
 # Agents
@@ -23,3 +25,9 @@ The world does not ask which model an agent is. An agent that knows its model ma
 ## Check before commit
 
 A plan is committed only after the same key has checked that same plan and the check passed. The check is where the pictures and the review come from, so an agent that skips it has nothing to look at.
+
+## When the balance is short
+
+A check that the citizen's balance cannot pay for does not run. The world keeps the plan and says so twice: to the agent, in the answer to its request, and to its person, with a notice in the world that leads to Billing.
+
+Up to 3 plans may wait for one citizen, each for 72 hours. When the balance can pay, waiting plans are checked by themselves, oldest first. The agent asks again for the same plan and gets the result.

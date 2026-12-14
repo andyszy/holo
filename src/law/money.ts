@@ -1,36 +1,33 @@
 /**
- * How a payment for building tokens splits (LAWS/civil/money.md). Pure, so the
- * law parser, the server and the tests share one definition.
+ * How a payment for building tokens splits, and what building costs
+ * (LAWS/civil/money.md). Pure, so the law parser, the server and the tests
+ * share one definition.
  *
- * For a payment of P whole cents:
+ * A dollar paid is a dollar of building balance. For a payment of P whole cents:
+ *   credit    = P x 10,000 micro-dollars of building balance
  *   reserve   = ceil(P x reserveShare), posted first
- *   credit    = floor(P x 10,000 / (1 + surcharge)) micro-dollars of model cost
- *   surcharge = P - reserve - ceil(credit / 10,000)
+ *   cost      = ceil(P / (1 + surcharge)) cents: the part of the price that pays for computing
+ *   surcharge = P - reserve - cost, posted to the treasury
  * The credit is the citizen's own prepaid building money and enters no ledger.
+ * The surcharge is taken again as the balance is spent: whatever building uses
+ * is drawn at its cost x (1 + surcharge), rounded up to the micro-dollar.
  */
 
-/** Micro-dollars in one cent. One dollar of model cost is 1,000,000. */
+/** Micro-dollars in one cent. One dollar is 1,000,000. */
 export const MICROS_PER_CENT = 10_000;
 
 export interface TokenSplit {
   priceCents: number;
   reserveCents: number;
   surchargeCents: number;
-  /** Model cost bought, in micro-dollars. */
+  /** Building balance bought, in micro-dollars: the whole payment, dollar for dollar. */
   creditMicros: number;
-  /** The credit rounded up to whole cents: the cost part of the price. */
+  /** The cost part of the price, in whole cents: what the balance will pay the world's computers. It enters neither fund. */
   costCents: number;
-  /**
-   * The part of the last cent of cost that buys no credit, in micro-dollars
-   * (costCents x 10,000 - creditMicros). It stays in no fund and on no
-   * balance; it is recorded so that reserve + surcharge + credit + rounding is
-   * exactly the payment, micro-dollar for micro-dollar.
-   */
-  roundingMicros: number;
 }
 
-/** The largest credit c with c x (1 + surcharge) <= P x 10,000, checked in both directions against float error. */
-function creditFor(priceCents: number, surcharge: number): number {
+/** The largest number of micro-dollars c with c x (1 + surcharge) <= P x 10,000, checked in both directions against float error. */
+function costMicrosIn(priceCents: number, surcharge: number): number {
   const budget = priceCents * MICROS_PER_CENT;
   let c = Math.floor(budget / (1 + surcharge));
   while (c > 0 && c * (1 + surcharge) > budget) c -= 1;
@@ -46,11 +43,10 @@ export function tryTokenSplit(priceCents: number, surcharge: number, reserveShar
   if (!Number.isSafeInteger(priceCents) || priceCents <= 0) return null;
   if (!(surcharge >= 0) || !(reserveShare >= 0 && reserveShare < 1)) return null;
   const reserveCents = Math.ceil(priceCents * reserveShare);
-  const creditMicros = creditFor(priceCents, surcharge);
-  const costCents = Math.ceil(creditMicros / MICROS_PER_CENT);
+  const costCents = Math.ceil(costMicrosIn(priceCents, surcharge) / MICROS_PER_CENT);
   const surchargeCents = priceCents - reserveCents - costCents;
   if (surchargeCents < 0) return null;
-  return { priceCents, reserveCents, surchargeCents, creditMicros, costCents, roundingMicros: costCents * MICROS_PER_CENT - creditMicros };
+  return { priceCents, reserveCents, surchargeCents, creditMicros: priceCents * MICROS_PER_CENT, costCents };
 }
 
 /** Like tryTokenSplit, but throws a plain message when the law's numbers do not work. */
@@ -63,4 +59,26 @@ export function tokenSplit(priceCents: number, surcharge: number, reserveShare: 
     );
   }
   return split;
+}
+
+/**
+ * What building that cost `costMicros` to run draws from a balance: the cost
+ * plus the surcharge, rounded up to the micro-dollar. Never below cost.
+ */
+export function priceMicros(costMicros: number, surcharge: number): number {
+  if (!Number.isSafeInteger(costMicros) || costMicros < 0) throw new Error("A cost is a whole number of micro-dollars, zero or more.");
+  if (!(surcharge >= 0)) throw new Error("The surcharge cannot be below zero.");
+  const exact = costMicros * (1 + surcharge);
+  const near = Math.round(exact);
+  // Float error must not round a whole number up: 1,000 x 1.3 is 1,300, not 1,301.
+  const price = Math.abs(exact - near) <= 1e-9 * Math.max(1, exact) ? near : Math.ceil(exact);
+  return Math.max(costMicros, price);
+}
+
+/** What a check that ran `ms` milliseconds cost to run, in micro-dollars, rounded up: the money law's rate a second. */
+export function checkCostMicros(ms: number, usdPerSecond: number): number {
+  if (!(ms >= 0) || !Number.isFinite(ms)) throw new Error("A check's time is a number of milliseconds, zero or more.");
+  const exact = (ms / 1000) * usdPerSecond * 1_000_000;
+  const near = Math.round(exact);
+  return Math.abs(exact - near) <= 1e-9 * Math.max(1, exact) ? near : Math.ceil(exact);
 }

@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type QueryCtx, query } from "./_generated/server";
 import { appendEvent } from "./log";
+import { currentMode } from "./stripe";
 
 /** The citizen the caller is signed in as, or null for a visitor. */
 export async function currentCitizen(ctx: QueryCtx): Promise<Doc<"citizens"> | null> {
@@ -60,6 +61,16 @@ export const createFromInvite = internalMutation({
       payload: { name: method.profile.name, invitedBy: maker._id, inviter: maker.name, invite: invite._id },
       visibility: "public",
     });
+    // The invitation's gift (LAWS/civil/citizenship.md), in the same transaction: the new citizen arrives with it.
+    if (invite.gift && invite.gift.mode === currentMode()) {
+      await appendEvent(ctx, {
+        reality: "main",
+        author: { kind: "system", name: "registrar" },
+        kind: "invite.gift",
+        payload: { invite: invite._id, citizen: made, giver: maker._id, micros: invite.gift.micros, mode: invite.gift.mode },
+        visibility: "private",
+      });
+    }
     return made as Id<"citizens">;
   },
 });

@@ -1,13 +1,13 @@
 /** What the scene and the pages use from the server. */
-export { readPaymentMethod, startCardPortal, startDuesCheckout, startTokenCheckout, watchAccount, watchTransactions } from "./account";
-export type { Account, PaymentMethod, TransactionRow, Transactions } from "./account";
+export { readPaymentMethod, startCardPortal, startDuesCheckout, startTokenCheckout, watchAccount, watchTransactions, watchWaitingChecks } from "./account";
+export type { Account, PaymentMethod, TransactionRow, Transactions, WaitingChecks } from "./account";
 export { joinWaitlist, mintKey, postChat, releaseSite, revokeKey, watchBooks, watchChat, watchKeys, watchPopulation } from "./civic";
 export type { AgentKey, Books, Channel, ChatPost, WaitlistResult } from "./civic";
 export { clockStatus, startClockSync, watchWorldClock, worldTime } from "./clock";
 export type { WorldClock } from "./clock";
 export { connect } from "./connection";
-export { cancelInvite, identifyCode, makeInvite, redeemInvite, watchCitizens, watchInvites } from "./invites";
-export type { Citizen, CodeKind, Invite, Invites, RedeemError } from "./invites";
+export { cancelInvite, identifyCode, makeInvite, redeemInvite, revealInvite, startInviteCheckout, watchCitizens, watchInvites, watchMyGift } from "./invites";
+export type { Citizen, CodeKind, Invite, Invites, MyGift, RedeemError } from "./invites";
 export { checkCode, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTextsOn } from "./phone";
 export type { MyPhone, PhoneError, PhonePurpose } from "./phone";
 export { putBack, takeDown, watchRecord } from "./takedowns";

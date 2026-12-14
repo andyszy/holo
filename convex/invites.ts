@@ -9,39 +9,109 @@
 import { v } from "convex/values";
 
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, type MutationCtx, query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { internalMutation, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { inviteHash, newCode } from "./claim";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
-import { inviteJoins, inviteState, inviteUses, inviteUsesLeft, invitesLeft } from "./kinds";
+import { giftToReturn, refuseOverAllowance, inviteGiftMicros, inviteJoins, inviteState, inviteUses, inviteUsesLeft, invitesLeft, unmadePaidInvites } from "./kinds";
 import { LAW } from "./law";
+import type { MoneyMode } from "./ledgerKinds";
 import { appendEvent } from "./log";
+import { currentMode } from "./stripe";
+import { available } from "./tokens";
+
+/** Whether the citizen has a payment for an invitation open at Stripe right now. */
+async function paying(ctx: QueryCtx, citizen: Id<"citizens">): Promise<boolean> {
+  const mode = currentMode();
+  if (mode === null) return false;
+  const hold = await ctx.db
+    .query("inviteHolds")
+    .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", mode))
+    .first();
+  return hold !== null && hold.until > Date.now();
+}
+
+/**
+ * How an invitation made now by `maker` for `uses` people carries its gift
+ * (LAWS/civil/citizenship.md): the sovereign's free, a citizen's from their
+ * balance when it holds all of it, otherwise paid for at Stripe first. Null
+ * when no gift is carried (payments not open, or the law's gift is zero).
+ */
+export async function giftPlan(
+  ctx: QueryCtx,
+  maker: Doc<"citizens">,
+  uses: number,
+): Promise<null | { micros: number; mode: MoneyMode; totalMicros: number; funding: "sovereign" | "balance" | "payment"; balanceMicros: number }> {
+  const mode = currentMode();
+  const micros = inviteGiftMicros();
+  if (mode === null || micros === 0) return null;
+  const totalMicros = micros * uses;
+  const balanceMicros = await available(ctx, maker._id, mode);
+  const funding = maker.role === "sovereign" ? "sovereign" : balanceMicros >= totalMicros ? "balance" : "payment";
+  return { micros, mode, totalMicros, funding, balanceMicros };
+}
 
 async function makeInvite(
   ctx: MutationCtx,
   maker: Doc<"citizens">,
   uses: number,
+  paid?: Doc<"invitePayments">,
 ): Promise<{ id: Id<"invites">; code: string; expiresAt: number }> {
   const code = newCode();
   const hash = await inviteHash(code);
   if (hash === null) throw new Error("Set HOLO_CLAIM_SECRET (16+ characters) on the deployment first.");
   const expiresAt = Date.now() + LAW.civil.citizenship.inviteLifetimeDays * 86_400_000;
-  // The event's check enforces the law (paid dues, the number of uses) before anything is written.
+  const plan = paid ? null : await giftPlan(ctx, maker, uses);
+  if (plan?.funding === "payment") {
+    // The law's own refusals come first: a code no payment could make is refused for what it is.
+    const max = LAW.civil.citizenship.inviteCodeMaxUses;
+    if (!Number.isInteger(uses) || uses < 1 || uses > max) refuse("BAD_USES", `A code is good for 1 to ${max} people.`);
+    await refuseOverAllowance(ctx, maker, uses);
+    refuse(
+      "NEEDS_PAYMENT",
+      `This invitation carries $${(plan.totalMicros / 1_000_000).toFixed(2)} of gifts and your balance holds $${(plan.balanceMicros / 1_000_000).toFixed(2)}. Pay for the gifts to make the code.`,
+    );
+  }
+  const gift = paid
+    ? { micros: paid.giftMicros, funding: "payment" as const, payment: paid._id }
+    : plan
+      ? { micros: plan.micros, funding: plan.funding }
+      : undefined;
+  const setAsideMicros = plan?.funding === "balance" ? plan.totalMicros : undefined;
+  // The event's check enforces the law (paid dues, the number of uses, the gift) before anything is written.
   const { id: made, at } = await appendEvent(ctx, {
     reality: "main",
     author: { kind: "citizen", id: maker._id },
     kind: "invite.made",
-    payload: { expiresAt, uses },
+    payload: { expiresAt, uses, ...(gift ? { gift } : {}), ...(setAsideMicros !== undefined ? { setAsideMicros } : {}) },
     visibility: "private",
   });
-  const id = await ctx.db.insert("invites", { maker: maker._id, hash, madeAt: at, expiresAt, made, uses, joined: [] });
+  const mode = paid?.mode ?? plan?.mode;
+  const giftRow =
+    gift && mode
+      ? {
+          micros: gift.micros,
+          mode,
+          funding: gift.funding,
+          heldMicros: gift.funding === "sovereign" ? 0 : gift.micros * uses,
+          ...(paid ? { payment: paid._id } : {}),
+          given: [],
+        }
+      : undefined;
+  const id = await ctx.db.insert("invites", { maker: maker._id, hash, madeAt: at, expiresAt, made, uses, joined: [], ...(giftRow ? { gift: giftRow } : {}) });
+  // Gifts set aside for places no one took go back by themselves when the code runs out.
+  if (giftRow && giftRow.funding !== "sovereign") await ctx.scheduler.runAt(expiresAt + 1000, internal.invites.returnWhenRunOut, { id });
   return { id, code, expiresAt };
 }
 
 /**
  * Make an invite code good for `uses` people (1 if left out). The code comes
- * back once, here, and is never shown again.
+ * back once, here, and is never shown again. A citizen's invitation sets its
+ * gifts aside from their balance; if the balance is short this refuses with
+ * NEEDS_PAYMENT, and the gifts are paid for at Stripe instead
+ * (`payments.startInviteCheckout`, then `reveal`).
  */
 export const make = citizenMutation({
   args: { uses: v.optional(v.number()) },
@@ -49,16 +119,55 @@ export const make = citizenMutation({
   handler: async (ctx, { uses }) => await makeInvite(ctx, ctx.citizen, uses ?? 1),
 });
 
-/** Cancel one of your open invites. The uses it has left come back to you; whoever joined on it stays. */
+/**
+ * Makes the code for an invitation whose gifts were paid for at Stripe, once
+ * the payment is recorded. The code exists only from here, and comes back
+ * once. Asking again for the same payment refuses: a payment makes one code.
+ */
+export const reveal = citizenMutation({
+  args: { payment: v.id("invitePayments") },
+  returns: v.object({ id: v.id("invites"), code: v.string(), expiresAt: v.number() }),
+  handler: async (ctx, { payment }) => {
+    const paid = await ctx.db.get("invitePayments", payment);
+    if (!paid || paid.maker !== ctx.citizen._id) refuse("NO_SUCH_PAYMENT", "There is no paid invitation of yours waiting for its code.");
+    if (paid.madeBy !== undefined) refuse("ALREADY_MADE", "That invitation's code was already made and shown once.");
+    if (paid.closedBy !== undefined || paid.uses === 0) refuse("CLOSED", "Stripe took that payment back, so the invitation was closed.");
+    return await makeInvite(ctx, ctx.citizen, paid.uses, paid);
+  },
+});
+
+/** Cancel one of your open invites. The uses it has left come back to you, and so do the gifts set aside for them; whoever joined on it stays. */
 export const cancel = citizenMutation({
   args: { id: v.id("invites") },
   returns: v.null(),
   handler: async (ctx, { id }) => {
+    const invite = await ctx.db.get("invites", id);
+    const back = invite ? giftToReturn(invite) : undefined;
     await appendEvent(ctx, {
       reality: "main",
       author: { kind: "citizen", id: ctx.citizen._id },
       kind: "invite.cancelled",
-      payload: { invite: id },
+      payload: { invite: id, ...(back !== undefined && invite?.gift ? { giftBackMicros: back, citizen: invite.maker, mode: invite.gift.mode } : {}) },
+      visibility: "private",
+    });
+    return null;
+  },
+});
+
+/** Scheduled for when a code runs out: gifts still set aside for places no one took go back to its maker. */
+export const returnWhenRunOut = internalMutation({
+  args: { id: v.id("invites") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    const invite = await ctx.db.get("invites", id);
+    if (!invite?.gift || inviteState(invite, Date.now()) !== "expired") return null;
+    const back = giftToReturn(invite);
+    if (back === undefined || invite.gift.mode !== currentMode()) return null;
+    await appendEvent(ctx, {
+      reality: "main",
+      author: { kind: "system", name: "registrar" },
+      kind: "invite.expired",
+      payload: { invite: id, giftBackMicros: back, citizen: invite.maker, mode: invite.gift.mode },
       visibility: "private",
     });
     return null;
@@ -82,6 +191,11 @@ const vInviteRow = v.object({
   usesLeft: v.number(),
   /** Everyone who joined on it, oldest first. */
   people: v.array(v.object({ name: v.string(), at: v.number() })),
+  /** The gift each place carries, in micro-dollars, and how it was funded; null for a code made before gifts. */
+  gift: v.union(
+    v.null(),
+    v.object({ micros: v.number(), funding: v.union(v.literal("sovereign"), v.literal("balance"), v.literal("payment")), heldMicros: v.number(), returned: v.boolean() }),
+  ),
 });
 
 /**
@@ -101,6 +215,14 @@ export const mine = query({
       limit: v.union(v.number(), v.null()),
       left: v.union(v.number(), v.null()),
       invites: v.array(vInviteRow),
+      /** What each place on a new invitation carries, micro-dollars; 0 when payments are not open. */
+      giftMicros: v.number(),
+      /** The caller's building balance now, micro-dollars. */
+      balanceMicros: v.number(),
+      /** Invitations paid for whose code is waiting to be shown. */
+      paidWaiting: v.array(v.object({ id: v.id("invitePayments"), uses: v.number(), giftMicros: v.number() })),
+      /** True while a payment for an invitation is open at Stripe. */
+      paying: v.boolean(),
     }),
   ),
   handler: async (ctx) => {
@@ -128,6 +250,7 @@ export const mine = query({
           joinedCount: joins.length,
           usesLeft: inviteUsesLeft(r),
           people,
+          gift: r.gift ? { micros: r.gift.micros, funding: r.gift.funding, heldMicros: r.gift.heldMicros, returned: r.gift.returnedBy !== undefined } : null,
         };
       }),
     );
@@ -138,6 +261,10 @@ export const mine = query({
       limit: sovereign ? null : LAW.civil.citizenship.invitesPerPaidCitizen,
       left: left === "unpaid" ? 0 : left,
       invites,
+      giftMicros: currentMode() === null ? 0 : inviteGiftMicros(),
+      balanceMicros: await available(ctx, me._id),
+      paidWaiting: (await unmadePaidInvites(ctx, me._id)).map((p) => ({ id: p._id, uses: p.uses, giftMicros: p.giftMicros })),
+      paying: await paying(ctx, me._id),
     };
   },
 });
@@ -158,5 +285,27 @@ export const makeForSovereign = internalMutation({
     if (!sovereign || sovereign.role !== "sovereign") refuse("NO_SOVEREIGN", "The sovereign has not claimed his name yet.");
     const { code, expiresAt } = await makeInvite(ctx, sovereign, uses ?? 1);
     return { code, expiresAt };
+  },
+});
+
+/**
+ * The gift the signed-in citizen arrived with, if their invitation carried
+ * one: who gave it and how much, for the one notice that says so. Their own
+ * only; null for a visitor and for anyone who came without a gift.
+ */
+export const myGift = query({
+  args: {},
+  returns: v.union(v.null(), v.object({ id: v.id("events"), from: v.string(), micros: v.number() })),
+  handler: async (ctx) => {
+    const me = await currentCitizen(ctx);
+    if (me === null) return null;
+    const event = await ctx.db
+      .query("events")
+      .withIndex("by_kind_citizen", (q) => q.eq("reality", "main").eq("kind", "invite.gift").eq("payload.citizen", me._id))
+      .first();
+    if (!event) return null;
+    const p = event.payload as { giver: Id<"citizens">; micros: number };
+    const giver = await ctx.db.get("citizens", p.giver);
+    return giver ? { id: event._id, from: giver.name, micros: p.micros } : null;
   },
 });

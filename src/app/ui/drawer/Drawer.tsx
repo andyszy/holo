@@ -309,7 +309,7 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
     case "profile":
       return <ProfilePage me={props.me} onSignedOut={() => props.onNavigate(null)} />;
     case "billing":
-      return <BillingPage me={props.me} />;
+      return <BillingPage me={props.me} onNavigate={props.onNavigate} />;
     case "citizens":
       return <CitizensPage />;
     case "record":

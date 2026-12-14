@@ -244,7 +244,6 @@ export default function BuildDialog({
             Anyone can build in sand, and the sea takes it back after {LAW.civil.sand.lifetimeHours} hours. Citizens build to last.
           </p>
         )}
-        <p style={{ ...quiet, margin: "10px 0 0", fontSize: 13.5 }}>The built-in agent, paid with building tokens, opens later.</p>
         {!citizen && (
           <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.18)", fontSize: 13.5 }}>
             {waitlist ? (

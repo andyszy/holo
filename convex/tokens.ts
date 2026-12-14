@@ -1,41 +1,56 @@
 /**
- * Building balances. A citizen's balance is micro-dollars of MODEL COST
- * (1,000,000 = one dollar of what the model provider charges): their own
- * prepaid building money, never treasury money, and it enters no ledger.
+ * Building balances (LAWS/civil/money.md). A citizen's balance is micro-dollars
+ * (1,000,000 = one dollar): a dollar paid is a dollar of balance. It is their
+ * own prepaid building money, never treasury money, and it enters no ledger.
+ * Building draws it down at cost plus the surcharge in force.
  *
  * The balance is a view of the log. It changes only inside the `apply` of an
- * event (kinds.ts): `tokens.purchased` and `tokens.granted` raise it, and a
- * build's cost event lowers it through `drawDown`. Nothing here pays anyone,
- * and a balance is never turned back into cash.
+ * event (kinds.ts), and each event changes at most one balance once. Nothing
+ * here pays anyone, and a balance is never turned back into cash.
  */
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 
+import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
+import { LAW } from "./law";
 import { booksMode } from "./ledger";
-import type { MoneyMode } from "./ledgerKinds";
+import type { MoneyMode, TokenEntryKind } from "./ledgerKinds";
 import { appendEvent } from "./log";
 import { currentMode } from "./stripe";
+import { MICROS_PER_CENT, priceMicros } from "../src/law/money";
 
 /**
- * The event kinds whose `apply` may lower a balance. Each carries the cost in
- * its payload as `modelCostMicros`, so every balance can be rebuilt from the
- * log alone.
+ * The event kinds whose `apply` may lower a balance, and the payload field
+ * that records how much, so every balance can be rebuilt from the log alone.
+ * - `tokens.drawn`: a build's cost recorded by hand (tests and the CLI), at cost plus the surcharge.
+ * - `check.charged`: a check made with a citizen's agent key (LAWS/civil/money.md, "Checks").
+ * - `invite.made`: an invitation's gifts set aside from its maker's balance.
  */
-// Whether bring-your-own-agent builds draw on this balance is undecided (Andy's back burner): add no build kind here yet.
-export const DRAW_KINDS: readonly string[] = ["tokens.drawn"];
+export const DRAW_KINDS: Readonly<Record<string, { field: string; entry: "draw" | "setAside" }>> = {
+  "tokens.drawn": { field: "chargedMicros", entry: "draw" },
+  "check.charged": { field: "drawnMicros", entry: "draw" },
+  "invite.made": { field: "setAsideMicros", entry: "setAside" },
+};
 
 /** The event kinds whose `apply` may raise a balance, and how each is recorded. */
-export const CREDIT_KINDS = { "tokens.purchased": "purchase", "tokens.granted": "grant" } as const;
+export const CREDIT_KINDS = {
+  "tokens.purchased": "purchase",
+  "tokens.granted": "grant",
+  "tokens.restated": "grant",
+  "invite.gift": "giftIn",
+  "invite.cancelled": "giftBack",
+  "invite.expired": "giftBack",
+} as const;
 
 function dollars(micros: number): string {
   return `$${(micros / 1_000_000).toFixed(micros % 10_000 === 0 ? 2 : 4)}`;
 }
 
 /**
- * What the citizen can spend on building now, in micro-dollars of model cost,
- * in this deployment's books (live or sandbox). Zero when payments are not open.
+ * What the citizen can spend on building now, in micro-dollars, in this
+ * deployment's books (live or sandbox). Zero when payments are not open.
  */
 export async function available(ctx: QueryCtx, citizenId: Id<"citizens">, mode: MoneyMode | null = currentMode()): Promise<number> {
   if (mode === null) return 0;
@@ -46,14 +61,7 @@ export async function available(ctx: QueryCtx, citizenId: Id<"citizens">, mode: 
   return row?.micros ?? 0;
 }
 
-async function write(
-  ctx: MutationCtx,
-  citizen: Id<"citizens">,
-  mode: MoneyMode,
-  event: Id<"events">,
-  kind: "purchase" | "grant" | "draw" | "reversal",
-  delta: number,
-): Promise<number> {
+async function write(ctx: MutationCtx, citizen: Id<"citizens">, mode: MoneyMode, event: Id<"events">, kind: TokenEntryKind, delta: number): Promise<number> {
   const logged = await ctx.db.get("events", event);
   if (!logged) refuse("NO_SUCH_EVENT", "A balance changes only with an event in the log.");
   const already = await ctx.db
@@ -74,19 +82,29 @@ async function write(
 }
 
 /**
- * Raise a balance. Called only from the apply of a `tokens.purchased` or
- * `tokens.granted` event, with that event's id.
+ * Raise a balance. Called only from the apply of an event in CREDIT_KINDS,
+ * with that event's id. Balance arriving wakes the citizen's waiting checks
+ * (LAWS/civil/agents.md): they run by themselves, oldest first.
  */
 export async function creditTokens(
   ctx: MutationCtx,
-  args: { citizen: Id<"citizens">; mode: MoneyMode; micros: number; event: Id<"events">; kind: "purchase" | "grant" },
+  args: { citizen: Id<"citizens">; mode: MoneyMode; micros: number; event: Id<"events">; kind: "purchase" | "grant" | "giftIn" | "giftBack" },
 ): Promise<number> {
   if (!Number.isSafeInteger(args.micros) || args.micros <= 0) refuse("BAD_AMOUNT", "A credit is a positive whole number of micro-dollars.");
-  return await write(ctx, args.citizen, args.mode, args.event, args.kind, args.micros);
+  const logged = await ctx.db.get("events", args.event);
+  if (!logged || CREDIT_KINDS[logged.kind as keyof typeof CREDIT_KINDS] !== args.kind) refuse("NOT_A_CREDIT", "Only a credit's own event raises a balance.");
+  const after = await write(ctx, args.citizen, args.mode, args.event, args.kind, args.micros);
+  const waiting = await ctx.db
+    .query("waitingChecks")
+    .withIndex("by_citizen", (q) => q.eq("citizen", args.citizen))
+    .filter((q) => q.eq(q.field("state"), "waiting"))
+    .first();
+  if (waiting) await ctx.scheduler.runAfter(0, internal.buildNode.runWaiting, { citizen: args.citizen });
+  return after;
 }
 
 /**
- * Take back up to `micros` of credit after Stripe reversed the payment that
+ * Take back up to `micros` of balance after Stripe reversed the payment that
  * bought it, never below zero. Called only from `payment.reversed`'s apply.
  * Returns how much was taken.
  */
@@ -102,39 +120,32 @@ export async function clawBack(
 }
 
 /**
- * Lower a citizen's balance by what a build cost. Call it from the `apply` of
- * the event that records the build's cost, in the same mutation that appends
- * it, so the event and the draw land together or not at all. Refuses, and so
- * undoes the whole mutation, if the balance is short. Returns the balance after.
+ * Lower a citizen's balance by what their event records. Call it from the
+ * `apply` of an event in DRAW_KINDS, in the same mutation that appends it, so
+ * the event and the draw land together or not at all. Refuses, and so undoes
+ * the whole mutation, if the balance is short. Returns the balance after.
  */
-export async function drawDown(
-  ctx: MutationCtx,
-  { citizen, modelCostMicros, event }: { citizen: Id<"citizens">; modelCostMicros: number; event: Id<"events"> },
-): Promise<number> {
-  if (!Number.isSafeInteger(modelCostMicros) || modelCostMicros < 0) {
-    refuse("BAD_AMOUNT", "A build's cost is a whole number of micro-dollars, zero or more.");
-  }
+export async function drawDown(ctx: MutationCtx, { citizen, micros, event }: { citizen: Id<"citizens">; micros: number; event: Id<"events"> }): Promise<number> {
+  if (!Number.isSafeInteger(micros) || micros < 0) refuse("BAD_AMOUNT", "A draw is a whole number of micro-dollars, zero or more.");
   const logged = await ctx.db.get("events", event);
-  if (!logged || !DRAW_KINDS.includes(logged.kind)) refuse("NOT_A_DRAW", "Only a build's cost event can draw on a balance.");
+  const rule = logged ? DRAW_KINDS[logged.kind] : undefined;
+  if (!logged || !rule) refuse("NOT_A_DRAW", "Only a draw's own event can lower a balance.");
   if (logged.author.kind !== "citizen" || logged.author.id !== citizen) {
-    refuse("NOT_YOURS", "A build draws only on the balance of the citizen who asked for it.");
+    refuse("NOT_YOURS", "A draw takes only from the balance of the citizen who asked for it.");
   }
-  const recorded = (logged.payload as { modelCostMicros?: unknown } | null)?.modelCostMicros;
-  if (recorded !== modelCostMicros) refuse("BAD_PAYLOAD", "The event must record the cost it draws, as modelCostMicros.");
+  const recorded = (logged.payload as Record<string, unknown> | null)?.[rule.field];
+  if (recorded !== micros) refuse("BAD_PAYLOAD", `The event must record what it draws, as ${rule.field}.`);
   const mode = booksMode();
   const have = await available(ctx, citizen, mode);
-  if (have < modelCostMicros) {
-    refuse(
-      "INSUFFICIENT_BALANCE",
-      `This build costs ${dollars(modelCostMicros)} of model time and your building balance holds ${dollars(have)}. Buy building tokens to go on.`,
-    );
+  if (have < micros) {
+    refuse("INSUFFICIENT_BALANCE", `This costs ${dollars(micros)} and your building balance holds ${dollars(have)}. Add to your balance on the Billing page to go on.`);
   }
-  if (modelCostMicros === 0) return have;
-  return await write(ctx, citizen, mode, event, "draw", -modelCostMicros);
+  if (micros === 0) return have;
+  return await write(ctx, citizen, mode, event, rule.entry, -micros);
 }
 
 /**
- * The sovereign gives a named citizen building credit, with a memo: how
+ * The sovereign gives a named citizen building balance, with a memo: how
  * friends and family build for free. Internal, so it needs deploy access
  * (`npx convex run tokens:grant '{"name":"andy","usd":5,"memo":"..."}'`).
  * No money came in, so no ledger entry.
@@ -159,9 +170,9 @@ export const grant = internalMutation({
 });
 
 /**
- * Records a build's model cost by hand and draws it from the citizen's
- * balance. Internal (deploy access only): for tests and the end-to-end check
- * until builds record their own cost.
+ * Records a build's cost by hand and draws it from the citizen's balance at
+ * cost plus the surcharge in force. Internal (deploy access only): for tests
+ * and the end-to-end check until builds record their own cost.
  */
 export const draw = internalMutation({
   args: { name: v.string(), modelCostMicros: v.number(), memo: v.string() },
@@ -175,9 +186,95 @@ export const draw = internalMutation({
       reality: "main",
       author: { kind: "citizen", id: citizen._id },
       kind: "tokens.drawn",
-      payload: { modelCostMicros, memo },
+      payload: { modelCostMicros, chargedMicros: priceMicros(modelCostMicros, LAW.civil.money.tokenSurcharge), memo },
       visibility: "private",
     });
     return { balanceMicros: await available(ctx, citizen._id) };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// The restatement: balances bought before a dollar was a dollar of balance
+
+/** The memo on every restatement, as the citizen reads it on Billing. */
+export const RESTATED_MEMO = "Your balance was restated dollar for dollar under the money law.";
+
+/**
+ * What a citizen's balance would hold had a dollar always been a dollar of
+ * balance, from their entries in one mode's books, oldest first: purchases at
+ * the amount paid, gifts at their stated amount, draws recorded at cost
+ * (before the change) at cost plus the surcharge in force, and Stripe's
+ * reversals at the face value of what they took back, as far as the balance
+ * held it. Everything else as recorded. Never below zero at any step.
+ */
+export async function restatedBalance(ctx: QueryCtx, citizen: Id<"citizens">, mode: MoneyMode): Promise<number> {
+  const surcharge = LAW.civil.money.tokenSurcharge;
+  const entries = await ctx.db
+    .query("tokenEntries")
+    .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", mode))
+    .collect();
+  const events = new Map<string, Doc<"events">>();
+  for (const e of entries) {
+    const event = await ctx.db.get("events", e.event);
+    if (event) events.set(e.event, event);
+  }
+  entries.sort((a, b) => (events.get(a.event)?.seq ?? 0) - (events.get(b.event)?.seq ?? 0));
+  let balance = 0;
+  for (const entry of entries) {
+    const event = events.get(entry.event);
+    const p = (event?.payload ?? {}) as Record<string, unknown>;
+    let delta = entry.micros;
+    if (event?.kind === "tokens.purchased" && typeof p.priceCents === "number") delta = p.priceCents * MICROS_PER_CENT;
+    else if (event?.kind === "tokens.drawn" && typeof p.chargedMicros !== "number" && typeof p.modelCostMicros === "number") delta = -priceMicros(p.modelCostMicros, surcharge);
+    else if (event?.kind === "payment.reversed" && entry.kind === "reversal" && p.for === "tokens" && typeof p.reversedCents === "number") delta = -p.reversedCents * MICROS_PER_CENT;
+    balance = Math.max(0, balance + delta);
+  }
+  return balance;
+}
+
+/**
+ * Restates every balance once, in the citizen's favour (LAWS/civil/money.md:
+ * a dollar paid is a dollar of balance). Where `restatedBalance` is above the
+ * balance now, the difference is recorded as a `tokens.restated` gift with
+ * RESTATED_MEMO. A balance is never lowered, and a citizen already restated in
+ * these books is left alone, so running it twice changes nothing.
+ *
+ * Command line only: `npx convex run tokens:restate` (add `'{"dryRun":true}'`
+ * to count without writing). Prints counts, never names or amounts.
+ */
+export const restate = internalMutation({
+  args: { dryRun: v.optional(v.boolean()) },
+  returns: v.object({ mode: v.string(), citizens: v.number(), restated: v.number(), unchanged: v.number(), alreadyRestated: v.number(), dryRun: v.boolean() }),
+  handler: async (ctx, { dryRun }) => {
+    const mode = booksMode();
+    const counts = { citizens: 0, restated: 0, unchanged: 0, alreadyRestated: 0 };
+    for (const citizen of await ctx.db.query("citizens").take(10_000)) {
+      counts.citizens += 1;
+      const done = await ctx.db
+        .query("events")
+        .withIndex("by_kind_citizen", (q) => q.eq("reality", "main").eq("kind", "tokens.restated").eq("payload.citizen", citizen._id))
+        .filter((q) => q.eq(q.field("payload.mode"), mode))
+        .first();
+      if (done) {
+        counts.alreadyRestated += 1;
+        continue;
+      }
+      const owed = (await restatedBalance(ctx, citizen._id, mode)) - (await available(ctx, citizen._id, mode));
+      if (owed <= 0) {
+        counts.unchanged += 1;
+        continue;
+      }
+      counts.restated += 1;
+      if (dryRun) continue;
+      await appendEvent(ctx, {
+        reality: "main",
+        author: { kind: "system", name: "steward" },
+        kind: "tokens.restated",
+        payload: { citizen: citizen._id, micros: owed, mode, memo: RESTATED_MEMO },
+        visibility: "private",
+      });
+    }
+    console.log(`restate (${mode}${dryRun ? ", dry run" : ""}): ${JSON.stringify(counts)}`);
+    return { mode, ...counts, dryRun: dryRun ?? false };
   },
 });

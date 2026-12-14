@@ -63,6 +63,8 @@ export interface CitizenshipLaw {
   inviteLifetimeDays: number;
   /** The most people one invite code may be made good for. */
   inviteCodeMaxUses: number;
+  /** Building balance, in whole US dollars, that every invitation made from now on carries for each person it admits. */
+  inviteGiftUsd: number;
   /** How many sign-in codes one phone number may be texted in an hour. */
   signInCodesPerNumberPerHour: number;
   /** Names kept back that no citizen may take. */
@@ -77,6 +79,8 @@ export interface MoneyLaw {
   reserveShare: number;
   /** The building-token packs on sale, in whole US dollars. */
   tokenPacksUsd: number[];
+  /** What a second of a check costs to run, in US dollars, before the surcharge. */
+  checkUsdPerSecond: number;
 }
 
 export interface BuildingLaw {
@@ -180,4 +184,8 @@ export interface AgentsLaw {
   maxModelNameCharacters: number;
   /** A commit needs a passing check of the same plan by the same key. */
   checkBeforeCommit: boolean;
+  /** How many plans may wait for one citizen whose balance is short. */
+  maxWaitingChecksPerCitizen: number;
+  /** How long a waiting plan is kept, hours. */
+  waitingCheckLifetimeHours: number;
 }

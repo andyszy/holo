@@ -8,12 +8,15 @@ import type { FunctionReturnType } from "convex/server";
 
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { go } from "./account";
 import { connect } from "./connection";
 
 /** Null for a visitor. */
 export type Invites = FunctionReturnType<typeof api.invites.mine>;
 export type Invite = NonNullable<Invites>["invites"][number];
 export type Citizen = FunctionReturnType<typeof api.citizens.list>[number];
+/** The gift the signed-in citizen arrived with, or null. */
+export type MyGift = FunctionReturnType<typeof api.invites.myGift>;
 /** What a typed code is: the sovereign's claim code, an open invite, or why it opens nothing. */
 export type CodeKind = FunctionReturnType<typeof api.claim.identify> | "NO_SERVER";
 type RedeemResult = FunctionReturnType<typeof api.claim.redeemInvite>;
@@ -36,6 +39,34 @@ export async function makeInvite(uses = 1): Promise<{ id: string; code: string; 
   if (!conn) throw new Error(NO_SERVER);
   await conn.ready;
   return await conn.client.mutation(api.invites.make, { uses });
+}
+
+/**
+ * Sends the browser to Stripe to pay for the gifts an invitation for `uses`
+ * people will carry. The code is made after Stripe confirms the payment.
+ */
+export async function startInviteCheckout(uses: number): Promise<void> {
+  const conn = connect();
+  if (!conn) throw new Error(NO_SERVER);
+  await conn.ready;
+  await go((origin) => conn.client.action(api.payments.startInviteCheckout, { uses, origin }));
+}
+
+/** Makes and shows, once, the code for an invitation whose gifts were paid for. */
+export async function revealInvite(payment: string): Promise<{ id: string; code: string; expiresAt: number }> {
+  const conn = connect();
+  if (!conn) throw new Error(NO_SERVER);
+  await conn.ready;
+  return await conn.client.mutation(api.invites.reveal, { payment: payment as Id<"invitePayments"> });
+}
+
+export function watchMyGift(callback: (gift: MyGift) => void): () => void {
+  const conn = connect();
+  if (!conn) {
+    callback(null);
+    return () => {};
+  }
+  return conn.client.onUpdate(api.invites.myGift, {}, callback);
 }
 
 export async function cancelInvite(id: string): Promise<void> {

@@ -37,17 +37,17 @@ import {
   stripeRequest,
   verifyWebhook,
 } from "./stripe";
-import { type ReversalPayload, reversalTerms } from "./kinds";
-import { vMode } from "./ledgerKinds";
+import { type ReversalPayload, inviteGiftMicros, refuseOverAllowance, reversalTerms, unmadePaidInvites } from "./kinds";
+import { vMode, vTokenEntryKind } from "./ledgerKinds";
 import { available } from "./tokens";
-import { tokenSplit, tryTokenSplit } from "../src/law/money";
+import { MICROS_PER_CENT, tokenSplit, tryTokenSplit } from "../src/law/money";
 
 
 // ---------------------------------------------------------------------------
 // What a citizen sees
 
 const vEntry = v.object({
-  kind: v.union(v.literal("purchase"), v.literal("grant"), v.literal("draw"), v.literal("reversal")),
+  kind: vTokenEntryKind,
   micros: v.number(),
   balanceAfterMicros: v.number(),
   at: v.number(),
@@ -63,7 +63,7 @@ const vAccount = v.object({
     paidThrough: v.union(v.number(), v.null()),
     lapsedAt: v.union(v.number(), v.null()),
   }),
-  /** Building balance, micro-dollars of model cost. */
+  /** Building balance, micro-dollars: a dollar paid is a dollar here. */
   balanceMicros: v.number(),
   packsUsd: v.array(v.number()),
   tokenSurcharge: v.number(),
@@ -345,6 +345,102 @@ export const startTokenCheckout = citizenAction({
   },
 });
 
+/** How long a payment for an invitation's gifts may stay open at Stripe: Stripe's shortest expiry. */
+const INVITE_CHECKOUT_MINUTES = 30;
+
+/**
+ * Takes the one hold a citizen may have on paying for an invitation, so two
+ * tabs cannot start two payments. Refuses while another is open, or while a
+ * paid invitation is waiting for its code.
+ */
+export const holdInviteCheckout = internalMutation({
+  args: { citizen: v.id("citizens"), mode: vMode, uses: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { citizen, mode, uses }) => {
+    const now = Date.now();
+    const holds = await ctx.db
+      .query("inviteHolds")
+      .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", mode))
+      .take(10);
+    if (holds.some((h) => h.until > now)) refuse("ALREADY_PAYING", "You already have a payment for an invitation open. Finish it, or wait half an hour for it to close.");
+    if ((await unmadePaidInvites(ctx, citizen)).length > 0) refuse("CODE_WAITING", "You have a paid invitation waiting. Show its code first.");
+    await refuseOverAllowance(ctx, (await ctx.db.get("citizens", citizen)) as Doc<"citizens">, uses);
+    for (const h of holds) await ctx.db.delete("inviteHolds", h._id);
+    await ctx.db.insert("inviteHolds", { citizen, mode, uses, until: now + INVITE_CHECKOUT_MINUTES * 60_000 });
+    return null;
+  },
+});
+
+/** Lets go of the hold when Stripe could not open the page. */
+export const releaseInviteCheckout = internalMutation({
+  args: { citizen: v.id("citizens"), mode: vMode },
+  returns: v.null(),
+  handler: async (ctx, { citizen, mode }) => {
+    for (const h of await ctx.db.query("inviteHolds").withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", mode)).take(10)) {
+      await ctx.db.delete("inviteHolds", h._id);
+    }
+    return null;
+  },
+});
+
+/**
+ * A Stripe-hosted page where the signed-in citizen pays for the gifts an
+ * invitation for `uses` people will carry, because their balance cannot hold
+ * them: exactly `uses` x the law's gift. Their balance is left alone. The code
+ * is made only after the webhook records the payment (`invites.reveal`).
+ */
+export const startInviteCheckout = citizenAction({
+  args: { uses: v.number(), origin: v.string() },
+  handler: async (ctx, { uses, origin }): Promise<{ url: string }> => {
+    const { mode } = open();
+    const back = returnOrigin(origin);
+    const c = ctx.citizen;
+    const max = LAW.civil.citizenship.inviteCodeMaxUses;
+    if (!Number.isInteger(uses) || uses < 1 || uses > max) refuse("BAD_USES", `A code is good for 1 to ${max} people.`);
+    if (c.role === "sovereign") refuse("NOT_NEEDED", "Your invitations carry your gift with no payment.");
+    const giftMicros = inviteGiftMicros();
+    if (giftMicros === 0) refuse("NO_GIFT", "Invitations carry no gift under the law in force.");
+    const priceCents = (uses * giftMicros) / MICROS_PER_CENT;
+    tokenSplit(priceCents, LAW.civil.money.tokenSurcharge, LAW.civil.money.reserveShare);
+    await ctx.runMutation(internal.payments.holdInviteCheckout, { citizen: c._id, mode, uses });
+    const meta = { citizen: c._id, holo_kind: "invite_gift", uses: String(uses), price_cents: String(priceCents) };
+    try {
+      return await stripeOrRefuse(async () => {
+        const customerId = await customer(ctx, c, mode);
+        const session = await stripeRequest<{ url: string }>(
+          "POST",
+          "/v1/checkout/sessions",
+          {
+            mode: "payment",
+            customer: customerId,
+            client_reference_id: c._id,
+            line_items: [
+              {
+                price_data: {
+                  currency: "usd",
+                  product: TOKENS_PRODUCT_ID,
+                  unit_amount: giftMicros / MICROS_PER_CENT,
+                },
+                quantity: uses,
+              },
+            ],
+            metadata: meta,
+            payment_intent_data: { metadata: meta, description: `Gifts for an invitation for ${uses} ${uses === 1 ? "person" : "people"}` },
+            expires_at: Math.floor(Date.now() / 1000) + INVITE_CHECKOUT_MINUTES * 60 + 60,
+            success_url: `${back}/account?paid=invite`,
+            cancel_url: `${back}/account`,
+          },
+          `holo-invite-${c._id}-${crypto.randomUUID()}`,
+        );
+        return { url: session.url };
+      });
+    } catch (e) {
+      await ctx.runMutation(internal.payments.releaseInviteCheckout, { citizen: c._id, mode });
+      throw e;
+    }
+  },
+});
+
 // ---------------------------------------------------------------------------
 // The webhook: the only place money is recorded
 
@@ -358,7 +454,7 @@ const vRecord = v.object({
   citizen: v.union(v.string(), v.null()),
   customerId: v.union(v.string(), v.null()),
   /** What to append, or null to record the event as seen and do nothing. */
-  kind: v.union(v.literal("dues.paid"), v.literal("dues.lapsed"), v.literal("tokens.purchased"), v.literal("payment.reversed"), v.null()),
+  kind: v.union(v.literal("dues.paid"), v.literal("dues.lapsed"), v.literal("tokens.purchased"), v.literal("invite.funded"), v.literal("payment.reversed"), v.null()),
   payload: v.any(),
   note: v.string(),
   /** Money arrived but cannot be recorded: why. The event is kept in sight as set aside. */
@@ -439,6 +535,12 @@ export const applyStripeEvent = internalMutation({
     });
     if (a.objectKey !== null) {
       await ctx.db.insert("stripeEvents", { eventId: a.objectKey, type: a.type, mode: a.mode, at: Date.now(), outcome: `object of ${a.eventId}` });
+    }
+    if (a.kind === "invite.funded") {
+      // Paid: the hold that kept a second tab from paying again is done.
+      for (const hold of await ctx.db.query("inviteHolds").withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", a.mode)).take(10)) {
+        await ctx.db.delete("inviteHolds", hold._id);
+      }
     }
     return await markEvent(ctx, a, `recorded ${a.kind}`);
   },
@@ -564,6 +666,7 @@ async function plan(event: Json, mode: StripeMode): Promise<Plan> {
   if (type === "checkout.session.completed" || type === "checkout.session.async_payment_succeeded") {
     const meta = objOf(object.metadata);
     if (object.mode !== "payment") return ignore("a subscription checkout; its invoice records the dues");
+    if (meta.holo_kind === "invite_gift") return await planInviteGift(object, meta, eventId, mode);
     if (meta.holo_kind !== "tokens") return ignore("not a Holo token checkout");
     if (object.payment_status !== "paid") return ignore(`payment status ${String(object.payment_status)}`);
     const citizen = str(object.client_reference_id);
@@ -591,7 +694,6 @@ async function plan(event: Json, mode: StripeMode): Promise<Plan> {
         reserveCents: split.reserveCents,
         surchargeCents: split.surchargeCents,
         creditMicros: split.creditMicros,
-        roundingMicros: split.roundingMicros,
         mode,
         stripe: { eventId, sessionId, customerId: idOf(object.customer), paymentIntentId, ...(await chargeIds(paymentIntentId)) },
       },
@@ -682,6 +784,40 @@ async function plan(event: Json, mode: StripeMode): Promise<Plan> {
   }
 
   return ignore(`not a kind Holo records (${type})`);
+}
+
+/** A paid checkout for an invitation's gifts: exactly the law's gift for each place, split on the books like a token purchase. */
+async function planInviteGift(object: Json, meta: Json, eventId: string, mode: StripeMode): Promise<Plan> {
+  if (object.payment_status !== "paid") return ignore(`payment status ${String(object.payment_status)}`);
+  const citizen = str(object.client_reference_id);
+  const priceCents = typeof object.amount_total === "number" ? object.amount_total : null;
+  const base = { ...ignore(""), citizen, customerId: idOf(object.customer), amountCents: priceCents };
+  if (object.currency !== "usd") return { ...base, aside: "not paid in US dollars" };
+  if (citizen === null || citizen !== str(meta.citizen)) return { ...base, aside: "the session names no citizen" };
+  const uses = Number(meta.uses);
+  const giftMicros = inviteGiftMicros();
+  if (!Number.isInteger(uses) || uses < 1 || giftMicros === 0 || priceCents === null || priceCents * MICROS_PER_CENT !== uses * giftMicros) {
+    return { ...base, aside: "the amount charged is not the law's gift for the places on the session" };
+  }
+  const money = LAW.civil.money;
+  const split = tryTokenSplit(priceCents, money.tokenSurcharge, money.reserveShare);
+  if (split === null) return { ...base, aside: "the law in force cannot split this payment" };
+  const paymentIntentId = idOf(object.payment_intent);
+  const sessionId = str(object.id) as string;
+  return {
+    ...base,
+    objectKey: sessionId,
+    kind: "invite.funded",
+    payload: {
+      uses,
+      giftMicros,
+      priceCents,
+      reserveCents: split.reserveCents,
+      surchargeCents: split.surchargeCents,
+      mode,
+      stripe: { eventId, sessionId, customerId: idOf(object.customer), paymentIntentId, ...(await chargeIds(paymentIntentId)) },
+    },
+  };
 }
 
 const answer = (status: number, message: string) =>

@@ -41,25 +41,48 @@ const vRow = v.object({
   at: v.number(),
   /** The event's place in the log, to order rows that share a time. */
   seq: v.number(),
-  kind: v.union(v.literal("pack"), v.literal("gift"), v.literal("draw"), v.literal("dues"), v.literal("refund"), v.literal("dispute")),
+  kind: v.union(
+    v.literal("pack"),
+    v.literal("gift"),
+    v.literal("draw"),
+    v.literal("check"),
+    v.literal("dues"),
+    v.literal("refund"),
+    v.literal("dispute"),
+    /** An invitation's gifts, set aside from the balance when its code was made. */
+    v.literal("setAside"),
+    /** An invitation's gifts, paid for at Stripe. Money paid; the balance is untouched. */
+    v.literal("giftsPaid"),
+    /** A gift that arrived with an invitation. */
+    v.literal("giftIn"),
+    /** One of your invitation's gifts, received by the person who joined. Nothing moves here: it was set aside or paid for already. */
+    v.literal("giftGiven"),
+    /** Gifts set aside for places no one took, back in the balance. */
+    v.literal("giftBack"),
+  ),
   /**
    * What moved, in micro-dollars, signed from the citizen's side: a pack or a
    * gift adds to the building balance and a draw takes from it; dues are money
    * paid (zero for a month with nothing to pay). A refund or dispute undoes
-   * its payment's row: building credit taken back for a token pack, money
-   * returned for dues.
+   * its payment's row: building balance taken back for a token pack, money
+   * returned for dues and for an invitation's gifts. A gift given moves
+   * nothing here and carries the gift's amount.
    */
   micros: v.number(),
   /** A pack's price in dollars. */
   packUsd: v.optional(v.number()),
   /** For a draw: the event kind, which names what the draw paid for. */
   drawKind: v.optional(v.string()),
-  /** A gift's memo, or the build or memo a draw carries. */
+  /** A gift's memo, or the build or memo a draw carries, or a check's plan. */
   note: v.optional(v.string()),
+  /** A gift that arrived: who gave it. A gift given: who received it. */
+  who: v.optional(v.string()),
+  /** An invitation's gifts: how many people it was for. */
+  people: v.optional(v.number()),
   /** Dues: the start of the month paid for. */
   periodStart: v.optional(v.number()),
   /** A refund or dispute: what it took back of, and how much money Stripe took back, in cents. */
-  for: v.optional(v.union(v.literal("tokens"), v.literal("dues"))),
+  for: v.optional(v.union(v.literal("tokens"), v.literal("dues"), v.literal("gifts"))),
   takenBackCents: v.optional(v.number()),
 });
 export type TransactionRow = Infer<typeof vRow>;
@@ -92,7 +115,7 @@ function drawNote(payload: unknown): string | undefined {
 }
 
 /** A balance entry as a row. Reversal entries are left out: the reversal's own event is the row. */
-function entryRow(entry: Doc<"tokenEntries">, event: Doc<"events">): TransactionRow | null {
+async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"events">): Promise<TransactionRow | null> {
   const base = { id: event._id, at: entry.at, seq: event.seq, micros: entry.micros };
   const p = (event.payload ?? {}) as Record<string, unknown>;
   switch (entry.kind) {
@@ -101,12 +124,48 @@ function entryRow(entry: Doc<"tokenEntries">, event: Doc<"events">): Transaction
     case "grant":
       return { ...base, kind: "gift", ...(str(p.memo) ? { note: str(p.memo) } : {}) };
     case "draw": {
+      if (event.kind === "check.charged") return { ...base, kind: "check", note: str(p.name) ?? "A plan" };
       const note = drawNote(event.payload);
       return { ...base, kind: "draw", drawKind: event.kind, ...(note ? { note } : {}) };
     }
+    case "setAside":
+      return { ...base, kind: "setAside", ...(typeof p.uses === "number" ? { people: p.uses } : {}) };
+    case "giftIn": {
+      const giver = typeof p.giver === "string" ? ctx.db.normalizeId("citizens", p.giver) : null;
+      const name = giver ? (await ctx.db.get("citizens", giver))?.name : undefined;
+      return { ...base, kind: "giftIn", ...(name ? { who: name } : {}) };
+    }
+    case "giftBack":
+      return { ...base, kind: "giftBack" };
     case "reversal":
       return null;
   }
+}
+
+/** Gifts the citizen's invitations gave, each as it was received, newest first. Bounded by the invitations read. */
+async function giftsGiven(ctx: QueryCtx, maker: Doc<"citizens">, mode: StripeMode, take: number): Promise<TransactionRow[]> {
+  const invites = await ctx.db
+    .query("invites")
+    .withIndex("by_maker", (q) => q.eq("maker", maker._id))
+    .order("desc")
+    .take(200);
+  const rows: TransactionRow[] = [];
+  for (const invite of invites) {
+    if (!invite.gift || invite.gift.mode !== mode) continue;
+    for (const g of invite.gift.given) {
+      const event = await ctx.db.get("events", g.event);
+      if (!event) continue;
+      const name = (await ctx.db.get("citizens", g.citizen))?.name;
+      rows.push({ id: event._id, at: g.at, seq: event.seq, kind: "giftGiven", micros: invite.gift.micros, ...(name ? { who: name } : {}) });
+    }
+  }
+  rows.sort(newestFirst);
+  return rows.slice(0, take);
+}
+
+function giftsPaidRow(event: Doc<"events">): TransactionRow {
+  const p = event.payload as { priceCents: number; uses: number };
+  return { id: event._id, at: event.at, seq: event.seq, kind: "giftsPaid", micros: -p.priceCents * MICROS_PER_CENT, people: p.uses };
 }
 
 function duesRow(event: Doc<"events">): TransactionRow {
@@ -115,7 +174,7 @@ function duesRow(event: Doc<"events">): TransactionRow {
 }
 
 function reversalRow(event: Doc<"events">): TransactionRow {
-  const p = event.payload as { reason: "refund" | "dispute"; for: "tokens" | "dues"; reversedCents: number; clawbackMicros?: number };
+  const p = event.payload as { reason: "refund" | "dispute"; for: "tokens" | "dues" | "gifts"; reversedCents: number; clawbackMicros?: number };
   const micros = p.for === "tokens" ? -(p.clawbackMicros ?? 0) : p.reversedCents * MICROS_PER_CENT;
   return { id: event._id, at: event.at, seq: event.seq, kind: p.reason, micros, for: p.for, takenBackCents: p.reversedCents };
 }
@@ -156,12 +215,14 @@ export const transactions = query({
     const balanceRows: TransactionRow[] = [];
     for (const entry of entries) {
       const event = await ctx.db.get("events", entry.event);
-      const row = event ? entryRow(entry, event) : null;
+      const row = event ? await entryRow(ctx, entry, event) : null;
       if (row) balanceRows.push(row);
     }
     const dues = (await citizenEvents(ctx, "dues.paid", me._id, mode, take)).map(duesRow);
     const reversals = (await citizenEvents(ctx, "payment.reversed", me._id, mode, take)).map(reversalRow);
-    return { mode, ...mergeRows([balanceRows, dues, reversals], limit) };
+    const giftsPaid = (await citizenEvents(ctx, "invite.funded", me._id, mode, take)).map(giftsPaidRow);
+    const given = await giftsGiven(ctx, me, mode, take);
+    return { mode, ...mergeRows([balanceRows, dues, reversals, giftsPaid, given], limit) };
   },
 });
 
