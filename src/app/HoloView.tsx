@@ -19,6 +19,7 @@ import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, u
 import SiteLabels from "./ui/chrome/SiteLabels";
 import { asFractions, FULL, type Levels, loadLevels, MUTE_KEY, saveLevels } from "./ui/chrome/sound";
 import { EDGE, GAP, safe, typing, Z_CHROME } from "./ui/chrome/style";
+import { useInspector } from "./ui/chrome/useInspector";
 import { useNotices } from "./ui/chrome/useNotices";
 import type { DrawerPage } from "./ui/drawer/Drawer";
 import { aboutMinutes, type DrawerTheme, LIGHT, themeFor, unfocus, usdFromMicros } from "./ui/kit";
@@ -235,6 +236,13 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   const closeDrawer = useCallback(() => setDrawer((d) => ({ ...d, open: false, page: null })), []);
   const navigate = useCallback((page: DrawerPage | null) => setDrawer((d) => ({ ...d, page })), []);
 
+  // The inspector: a click or tap on a thing in the world opens its card (onWorldClick below).
+  const inspector = useInspector({ view, onOpenRecord: (event) => openDrawer({ kind: "record", event }), closed: drawer.open });
+  const inspectorNow = useRef(inspector);
+  useEffect(() => {
+    inspectorNow.current = inspector;
+  }, [inspector]);
+
   const openBuild = useCallback((waitlist: boolean) => {
     setPanel(null);
     sound.current?.play("tick");
@@ -284,8 +292,8 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
     return () => world.removeEventListener("pointerup", onUp, true);
   }, []);
 
-  // A mouse click on the world (a press that did not drag). Today it only shows how to get about; this is where a
-  // click will come to mean something, such as looking at a built thing.
+  // A click or tap on the world (a press that did not drag): on a thing, its card; on nothing, the open card goes,
+  // or, with no card open, a tip on how to get about.
   const [tip, setTip] = useState<TipAt | null>(null);
   const tipId = useRef(0);
   const menusOpen = useRef(false);
@@ -300,6 +308,17 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       setBuild(null);
       return;
     }
+    const inspect = inspectorNow.current;
+    const wasOpen = inspect.open;
+    if (inspect.inspectAt(x, y)) {
+      setTip(null);
+      return;
+    }
+    if (wasOpen) {
+      inspect.dismiss();
+      setTip(null);
+      return;
+    }
     setTip({ id: ++tipId.current, x, y });
   }, []);
   const tipDone = useCallback(() => setTip(null), []);
@@ -308,7 +327,8 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       view?.onWorldGesture((g) => {
         if (g.kind === "click") onWorldClick(g.x, g.y);
         else {
-          // Dragging to look around puts the menus and the tip away.
+          // Dragging to look around puts the menus, the card and the tip away.
+          inspectorNow.current.dismiss();
           setTip(null);
           setPanel(null);
           setBuild(null);
@@ -396,6 +416,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       <Veil on={veil} />
       {tip && <WorldTip key={tip.id} at={tip} onDone={tipDone} />}
       {ready && view && <SiteLabels sites={liveSites} view={view} />}
+      {ready && inspector.card}
       {ready && drawer.loaded && (
         <Drawer
           open={drawer.open}

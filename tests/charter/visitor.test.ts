@@ -89,6 +89,7 @@ test("static: a client can reach only the expected public functions", async () =
       "presence.leave",
       "presence.move",
       "world.objects",
+      "world.record",
     ].sort(),
   );
 });

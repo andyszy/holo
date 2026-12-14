@@ -12,6 +12,7 @@
  * - Every internal function is reached either from a listed place in the code
  *   or from nowhere but the command line. The sovereign's powers (minting
  *   codes, gifts, takedowns, money in) are in the second group.
+ * - The public functions are a closed list, each with who may call it.
  * - The HTTP routes are a closed list.
  * - No public function lets the caller name the citizen it acts as.
  * - Nothing deletes a row of the permanent record; only short-lived tables
@@ -213,6 +214,90 @@ describe("internal functions", () => {
       const code = readFileSync(f, "utf8");
       expect(code, f).not.toMatch(/\binternal\.\w+\.\w+|makeFunctionReference|CONVEX_DEPLOY_KEY|setAdminAuth/);
     }
+  });
+});
+
+describe("the public functions", () => {
+  test("are exactly these, each with who may use it", async () => {
+    // Who may call a function follows from the wrapper that defines it (convex/functions.ts, convex/claim.ts, convex/auth.ts).
+    const WHO: Record<string, string> = {
+      query: "anyone reads, and sees only what the session may see",
+      action: "anyone",
+      mutation: "anyone",
+      citizenMutation: "a signed-in citizen, as themselves",
+      citizenAction: "a signed-in citizen, as themselves",
+      authMutation: "anyone, to sign in with a claim code",
+      inviteMutation: "anyone, to join with an invite code",
+      phoneMutation: "anyone, to sign in with a proven number",
+      auth: "the sign-in library, for the session's own holder",
+    };
+    const wrapper = new Map<string, string>();
+    for (const { file, code } of serverSources()) {
+      for (const m of code.matchAll(/^export const (\w+) = (\w+)\(/gm)) wrapper.set(`${file.replace(/\.ts$/, "")}.${m[1]}`, m[2]!);
+      for (const m of code.matchAll(/^export const \{([^}]*)\} = auth;/gm)) for (const n of m[1]!.split(",")) wrapper.set(`${file.replace(/\.ts$/, "")}.${n.trim()}`, "auth");
+    }
+    const table = Object.fromEntries(
+      [...(await registered())]
+        .filter(([, f]) => f.isPublic)
+        .map(([name]) => [name, WHO[wrapper.get(name) ?? "?"] ?? `unknown wrapper ${wrapper.get(name)}`])
+        .sort(([a], [b]) => (a! < b! ? -1 : 1)),
+    );
+    const anyone = WHO.query!;
+    const citizen = WHO.citizenMutation!;
+    expect(table).toEqual({
+      "agents.list": anyone,
+      "agents.mint": citizen,
+      "agents.revoke": citizen,
+      "auth.isAuthenticated": WHO.auth,
+      "auth.refreshSession": WHO.auth,
+      "auth.signOut": WHO.auth,
+      // A citizen's own transactions, the card that pays their dues, and Stripe's page to change it (convex/billing.ts).
+      "billing.paymentMethod": citizen,
+      "billing.startCardPortal": citizen,
+      "billing.transactions": anyone,
+      "builds.draft": anyone,
+      "chat.list": anyone,
+      "chat.post": citizen,
+      "citizens.list": anyone,
+      "citizens.population": anyone,
+      "citizens.whoAmI": anyone,
+      "claim.claim": WHO.authMutation,
+      "claim.identify": WHO.mutation,
+      "claim.redeemInvite": WHO.inviteMutation,
+      "claim.signInWithPhone": WHO.phoneMutation,
+      "clock.now": WHO.action,
+      "clock.state": anyone,
+      "invites.cancel": citizen,
+      "invites.make": citizen,
+      "invites.mine": anyone,
+      "log.page": anyone,
+      "payments.account": anyone,
+      "payments.books": anyone,
+      "payments.startDuesCheckout": citizen,
+      "payments.startTokenCheckout": citizen,
+      // The docket: anyone reads it; a citizen files, and withdraws their own (LAWS/civil/petitions.md).
+      "petitions.docket": anyone,
+      "petitions.file": citizen,
+      "petitions.one": anyone,
+      "petitions.withdraw": citizen,
+      "phone.available": anyone,
+      "phone.finish": WHO.action,
+      "phone.mine": anyone,
+      "phone.setPhone": citizen,
+      "phone.start": WHO.action,
+      "presence.here": anyone,
+      "presence.leave": citizen,
+      "presence.move": citizen,
+      "sites.live": anyone,
+      "sites.releaseMine": citizen,
+      "takedowns.builds": anyone,
+      // A citizen's session, and then only the sovereign's (sovereignOnly in convex/takedowns.ts; tests/charter/takedown.test.ts).
+      "takedowns.putBack": citizen,
+      "takedowns.takeDown": citizen,
+      "world.objects": anyone,
+      // One thing's record for the inspector's card: only what the world view already lets the caller see.
+      "world.record": anyone,
+    });
   });
 });
 

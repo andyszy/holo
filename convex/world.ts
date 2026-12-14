@@ -1,9 +1,12 @@
 import { v } from "convex/values";
 
+import type { Doc, Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { currentCitizen } from "./citizens";
+import type { BuildPayload } from "./kinds";
 import { LAW } from "./law";
-import { vAuthor, vPoint, vReality, vVisibility } from "./model";
+import { type Author, type Visibility, vAuthor, vPoint, vReality, vVisibility } from "./model";
+import { noticeFor } from "./takedowns";
 
 const vVec3 = v.array(v.number());
 
@@ -136,5 +139,92 @@ export const objects = query({
       })),
     );
     return [...built, ...sand];
+  },
+});
+
+/** What the world view lets this viewer see: public to all, `citizens` to citizens, private to its maker. */
+function mayView(visibility: Visibility, maker: Author, me: Doc<"citizens"> | null): boolean {
+  if (visibility === "public") return true;
+  if (visibility === "citizens") return me !== null;
+  return me !== null && maker.kind === "citizen" && maker.id === me._id;
+}
+
+const vTakenDown = v.object({ reason: v.string(), at: v.number(), by: v.string(), takedown: v.id("events") });
+
+/**
+ * The record behind one thing in the world, for the inspector: who made it,
+ * when, with which agent key, and the model its agent named. `id` is what the
+ * world's objects carry (an object or a sand build), or a build's event.
+ *
+ * Only what the caller may already see. An object the world view would not
+ * show them (taken down, removed, or above their visibility) gets null, as
+ * does anything missing. A build named by its event keeps its place in the
+ * record when taken down, as in `takedowns.builds`: who, when and the notice,
+ * and nothing it said. Sand keeps no record of who built it.
+ */
+export const record = query({
+  args: { id: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      kind: v.literal("built"),
+      event: v.id("events"),
+      seq: v.number(),
+      at: v.number(),
+      /** The maker's citizen name, or the system actor's name. */
+      by: v.string(),
+      /** The name of the agent key the build came through, or null (built by the server, or not a build). */
+      key: v.union(v.string(), v.null()),
+      /** The model the agent named (LAWS/civil/agents.md), or null. */
+      model: v.union(v.string(), v.null()),
+      /** The names of what the build placed. */
+      names: v.array(v.string()),
+      visibility: vVisibility,
+      takenDown: v.union(v.null(), vTakenDown),
+    }),
+    v.object({
+      kind: v.literal("sand"),
+      name: v.string(),
+      at: v.number(),
+      expiresAt: v.number(),
+      model: v.union(v.string(), v.null()),
+    }),
+  ),
+  handler: async (ctx, { id }) => {
+    const sandId = ctx.db.normalizeId("sandBuilds", id);
+    if (sandId) {
+      const s = await ctx.db.get("sandBuilds", sandId);
+      return s ? { kind: "sand" as const, name: s.name, at: s.createdAt, expiresAt: s.expiresAt, model: s.model ?? null } : null;
+    }
+    const me = await currentCitizen(ctx);
+    const objectId = ctx.db.normalizeId("objects", id);
+    let eventId: Id<"events"> | null;
+    if (objectId) {
+      const o = await ctx.db.get("objects", objectId);
+      if (!o || o.hiddenBy || o.removedBy || !mayView(o.visibility, o.owner, me)) return null;
+      eventId = o.createdBy;
+    } else {
+      eventId = ctx.db.normalizeId("events", id);
+    }
+    const e = eventId ? await ctx.db.get("events", eventId) : null;
+    if (!e || !mayView(e.visibility, e.author, me)) return null;
+    // Named by its event, only a build's record is shown here.
+    if (!objectId && e.kind !== "build.committed") return null;
+    const takenDown = await noticeFor(ctx, e._id);
+    if (objectId && takenDown) return null;
+    const by = e.author.kind === "citizen" ? ((await ctx.db.get("citizens", e.author.id))?.name ?? "") : e.author.name;
+    const build = e.kind === "build.committed" && !takenDown ? (e.payload as BuildPayload) : null;
+    return {
+      kind: "built" as const,
+      event: e._id,
+      seq: e.seq,
+      at: e.at,
+      by,
+      key: build?.via?.kind === "agent" ? build.via.key : null,
+      model: build?.agent?.model ?? null,
+      names: build ? build.objects.map((o) => o.name) : [],
+      visibility: e.visibility,
+      takenDown,
+    };
   },
 });

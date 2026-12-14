@@ -8,7 +8,9 @@
  * only to those it belongs to. The owner's view is checked too, so the sweep
  * cannot pass by showing nothing at all.
  *
- * A new public query must be added to ARGS below before this passes.
+ * A new public query must be added to ARGS below before this passes. A query
+ * that reads one thing by its id (world.record) is asked about every planted
+ * thing in turn.
  */
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 
@@ -21,8 +23,14 @@ import { serverSources } from "./source";
 
 const WEBHOOK_SECRET = "whsec_test_charter_privacy_0123456789";
 
-/** Arguments for every public query. */
-const ARGS: Record<string, (ids: { draft: string }) => Record<string, unknown>> = {
+/** What the fixture planted, by id: the draft, and every object and event made (private, citizens-only, taken down, standing). */
+interface Planted {
+  draft: string;
+  things: string[];
+}
+
+/** Arguments for every public query: one set, or several to ask in turn. */
+const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<string, unknown>[]> = {
   "agents.list": () => ({}),
   "auth.isAuthenticated": () => ({}),
   "billing.transactions": () => ({ limit: 500 }),
@@ -44,6 +52,7 @@ const ARGS: Record<string, (ids: { draft: string }) => Record<string, unknown>> 
   "sites.live": () => ({ reality: "main" }),
   "takedowns.builds": () => ({}),
   "world.objects": () => ({ reality: "main" }),
+  "world.record": ({ draft, things }) => [draft, ...things].map((id) => ({ id })),
 };
 
 /** The public queries in convex/, as "module.name". */
@@ -77,6 +86,7 @@ const MARK = {
   takenBuild: "Wombat build",
   takenPost: "Numbat post words",
   takenPetition: "Bilby petition words",
+  hiddenBuild: "Kakapo unshown build",
   grantMemo: "Tapir gift memo",
   drawMemo: "Okapi draw memo",
   phoneHash: "c0ffee00".repeat(8),
@@ -92,6 +102,8 @@ interface Fixture {
   andy: { id: Id<"citizens">; as: Reader };
   bea: { id: Id<"citizens">; as: Reader; key: string };
   draft: string;
+  /** Every object and event planted, for the queries that read one thing by its id. */
+  things: string[];
   /** Secrets handed out once: never to be shown again, to anyone. */
   secrets: string[];
 }
@@ -131,20 +143,27 @@ beforeAll(async () => {
   secrets.push(andyKey.key);
   const asAndy = { kind: "citizen" as const, id: andy.id };
   await t.mutation(internal.log.append, { reality: "main", author: asAndy, kind: "citizen.phone.set", payload: { hash: MARK.phoneHash }, visibility: "private" });
-  await t.mutation(internal.log.append, {
+  const privatePlaced = await t.mutation(internal.log.append, {
     reality: "main",
     author: asAndy,
     kind: "object.placed",
     payload: { kind: "lamp", data: { note: MARK.privateObject }, position: { x: 100, y: 0, z: 100 } },
     visibility: "private",
   });
-  await t.mutation(internal.log.append, {
+  const citizensPlaced = await t.mutation(internal.log.append, {
     reality: "main",
     author: asAndy,
     kind: "object.placed",
     payload: { kind: "lamp", data: { note: MARK.citizensObject }, position: { x: 110, y: 0, z: 100 } },
     visibility: "citizens",
   });
+
+  // A build is always public: one for citizens only, or private, cannot be written even with the deploy key,
+  // so nothing that lists builds (takedowns.builds, world.record, log.page) has a hidden build's names to show.
+  for (const visibility of ["citizens", "private"] as const) {
+    const hidden = { via: { kind: "server" }, site: null, objects: [{ kind: "place", name: MARK.hiddenBuild, handle: null, mesh: null, materials: null, position: [120, 5, 100], rotation: [0, 0, 0], scale: 1, instances: null, plaque: null }], removals: [], renderedTriangles: 0 };
+    await expect(t.mutation(internal.log.append, { reality: "main", author: asAndy, kind: "build.committed", payload: hidden, visibility }), visibility).rejects.toThrow(/BAD_VISIBILITY/);
+  }
 
   // Money: a gift, a draw, and a token pack bought through Stripe's webhook.
   await t.mutation(internal.tokens.grant, { name: "andy", usd: 1, memo: MARK.grantMemo });
@@ -193,13 +212,17 @@ beforeAll(async () => {
   await bea.as.mutation(api.petitions.file, { text: MARK.takenPetition });
   const petition = (await t.run((ctx) => ctx.db.query("petitions").collect()))[0]!;
   await t.mutation(internal.takedowns.takeDownFor, { target: petition.event, reason: "A test of taking down a petition." });
+  const takenObjects = await t.run(async (ctx) => (await ctx.db.query("objects").collect()).filter((o) => o.createdBy === committed.event!.id).map((o) => o._id as string));
+  expect(takenObjects.length).toBeGreaterThan(0);
 
   // A checked plan, never committed: a draft only andy may see.
   await t.mutation(internal.sites.claim, { citizen: andy.id, key: andyKey.id, x: 40, z: 40, radius: 6, title: "A cup", etaMinutes: 10 });
   const checked = await run(cupPlan(MARK.draftName), "check");
   if (!checked.ok || !checked.draft) throw new Error("check failed");
 
-  fx = { t, andy, bea, draft: checked.draft.id, secrets };
+  const events = await t.run(async (ctx) => (await ctx.db.query("events").collect()).map((e) => e._id as string));
+  const things = [privatePlaced.made, citizensPlaced.made, ...takenObjects, post._id, petition._id, ...events].filter((x): x is string => typeof x === "string");
+  fx = { t, andy, bea, draft: checked.draft.id, things, secrets };
 }, 120_000);
 
 afterAll(() => {
@@ -218,11 +241,14 @@ async function everything(as: Reader, agentKey: string | null): Promise<string> 
     const path = (api as unknown as Record<string, Record<string, unknown>>)[mod]?.[fn];
     expect(path, name).toBeDefined();
     const query = as.query as unknown as (ref: unknown, args: unknown) => Promise<unknown>;
-    const answer = await query.call(as, path, args!({ draft: fx.draft })).then(
-      (v) => v,
-      (e: unknown) => `error: ${String(e)}`,
-    );
-    parts.push(`${name}: ${JSON.stringify(answer)}`);
+    const asked = args!({ draft: fx.draft, things: fx.things });
+    for (const one of Array.isArray(asked) ? asked : [asked]) {
+      const answer = await query.call(as, path, one).then(
+        (v) => v,
+        (e: unknown) => `error: ${String(e)}`,
+      );
+      parts.push(`${name}(${JSON.stringify(one)}): ${JSON.stringify(answer)}`);
+    }
   }
   const headers: Record<string, string> = agentKey ? { authorization: `Bearer ${agentKey}` } : {};
   for (const path of ["/api/v1/objects?near=0,0&radius=400", "/api/v1/laws", "/api/v1/guide", "/api/v1/terrain?x=40&z=40", `/api/v1/drafts/${fx.draft}`]) {
@@ -233,7 +259,7 @@ async function everything(as: Reader, agentKey: string | null): Promise<string> 
 }
 
 /** Marks no one is ever shown again: secrets handed out once, a number's hash, the waitlist, Stripe's ids, and what was taken down. */
-const neverShown = () => [...fx.secrets, MARK.phoneHash, MARK.waitlist, MARK.customer, MARK.takenBuild, MARK.takenPost, MARK.takenPetition];
+const neverShown = () => [...fx.secrets, MARK.phoneHash, MARK.waitlist, MARK.customer, MARK.takenBuild, MARK.takenPost, MARK.takenPetition, MARK.hiddenBuild];
 /** Marks only their owner (andy) may see, or no one. */
 const andysOnly = [MARK.privateObject, MARK.draftName, MARK.grantMemo, MARK.drawMemo];
 
