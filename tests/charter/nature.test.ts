@@ -23,10 +23,11 @@ async function signedIn() {
 
 const m = LAW.natural.movement;
 
-// BROKEN (movement.md: "No one flies"): presence.move checks only the world's
-// radius and the absolute band from -20 m to 150 m. Nothing is built out at
-// sea, yet the server lets a citizen stand 100 m above the open water, where
-// every other citizen sees them hanging in the air.
+// HARDEN LATER: a modified client can tell the server it stands 100 m above the
+// open sea, and every other citizen sees it hanging in the air (movement.md: "No
+// one flies"). The owner has chosen to trust clients for now (2026-12-14). The fix
+// is a height ceiling in presence.move built from the island's ground; the note
+// there gives the slack an honest running jump needs.
 test.fails("no one flies: a citizen cannot stand 100 m above the open sea, where nothing is built", async () => {
   const { andy } = await signedIn();
   const x = m.worldRadiusMeters - 50;
@@ -34,9 +35,11 @@ test.fails("no one flies: a citizen cannot stand 100 m above the open sea, where
   await expect(andy.mutation(api.presence.move, { reality: "main", position: { x, y: 100, z: 0 }, heading: 0 })).rejects.toThrow();
 });
 
-// BROKEN (movement.md: "You can jump 0.6 meters off the ground"): the speed
-// check measures only horizontal ground covered, so one step a second later
-// may rise 100 m straight up.
+// HARDEN LATER: the speed check measures only horizontal ground, so a modified
+// client can rise 100 m straight up in one step (movement.md: "You can jump 0.6
+// meters off the ground"). The owner has chosen to trust clients for now
+// (2026-12-14). The same height ceiling fixes this; no separate vertical speed
+// rule is needed, since running up a steep slope honestly gains height fast.
 test.fails("no one rises faster than a jump: one step cannot lift a citizen 100 m straight up", async () => {
   const { andy } = await signedIn();
   const ground = groundHeight(0, 0);
