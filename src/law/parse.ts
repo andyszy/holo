@@ -6,7 +6,7 @@
 import yaml from "js-yaml";
 
 import { tryTokenSplit } from "./money";
-import type { AgentsLaw, BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, ProtectedThing, SandLaw, SpeechLaw, TierName } from "./types";
+import type { AgentsLaw, BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, PetitionsLaw, ProtectedThing, SandLaw, SpeechLaw, TierName } from "./types";
 
 const TIER_NAMES: readonly TierName[] = ["high", "medium", "low"];
 
@@ -254,6 +254,16 @@ export function lawFrom(files: LawFiles): Law {
     checkBeforeCommit: bool(ag, "check_before_commit", af),
   };
 
+  const pef = "civil/petitions.md";
+  const pe = fileData(files, pef);
+  const petitions: PetitionsLaw = {
+    maxPetitionCharacters: num(pe, "max_petition_characters", pef, true),
+    petitionsPerCitizenPerDay: num(pe, "petitions_per_citizen_per_day", pef, true),
+  };
+  if (!Number.isInteger(petitions.maxPetitionCharacters) || !Number.isInteger(petitions.petitionsPerCitizenPerDay)) {
+    throw new Error(`LAWS/${pef}: "max_petition_characters" and "petitions_per_citizen_per_day" must be whole numbers`);
+  }
+
   return {
     natural: { ...naturalLawFrom(files), presence, building },
     civil: {
@@ -263,6 +273,7 @@ export function lawFrom(files: LawFiles): Law {
       sand,
       speech,
       agents,
+      petitions,
     },
   };
 }
