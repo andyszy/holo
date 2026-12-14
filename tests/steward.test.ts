@@ -244,6 +244,20 @@ describe("a ruling", () => {
     });
   });
 
+  it("names four grounds for declining, the fourth a petition that needs no act, and keeps refusing rarely for the rest", async () => {
+    const api = mockApi(RULING);
+    await rule(petition("Plant a few more trees near the beach."), context(), opts(api.fetch));
+    const preamble = (api.calls[0]!.body.system as { text: string }[])[0]!.text;
+    expect(preamble).toContain(
+      "Decline only when the change would break an article of the charter, when it asks for something that is reserved to the sovereign, when it asks for no change you can name, or when it needs no act because its author may already do what it asks under the laws as they stand",
+    );
+    expect(preamble).toContain("tell its author how to do it themselves");
+    // Everything lawful but unwise is still accepted, with the case against it in the reasons.
+    expect(preamble).toContain("When a citizen asks for something lawful that you think unwise, accept it and make your case against it in the reasons.");
+    // The charter's own clause stays the standing instruction.
+    expect((api.calls[0]!.body.system as { text: string }[])[1]!.text).toContain("**It refuses rarely.**");
+  });
+
   it("system prompt is byte-identical between petitions, so the cache holds", async () => {
     const api = mockApi(RULING);
     await rule(petition("One."), context(), opts(api.fetch));
