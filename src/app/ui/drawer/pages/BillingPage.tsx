@@ -143,8 +143,9 @@ function Card() {
               });
             }}
           >
-            {busy ? "Opening Stripe…" : "Change card"}
+            {busy ? "Opening Stripe…" : "Change card or cancel dues"}
           </Button>
+          <p style={{ ...small, marginTop: 10 }}>Both happen on Stripe&apos;s page. Cancelled dues run to the end of the month you have paid for.</p>
         </div>
       ) : null}
       {error ? <ErrorLine>{error}</ErrorLine> : null}
