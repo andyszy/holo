@@ -15,6 +15,7 @@ import {
   color,
   float,
   mix,
+  mx_cell_noise_float,
   mx_fractal_noise_float,
   mx_noise_float,
   normalViewGeometry,
@@ -23,6 +24,8 @@ import {
   positionViewDirection,
   positionWorld,
   smoothstep,
+  step,
+  vec2,
   vec3,
 } from "three/tsl";
 import { MeshStandardNodeMaterial, type Node, PhysicalLightingModel } from "three/webgpu";
@@ -43,6 +46,19 @@ const ISLAND_RADIUS = 125;
 const PEAK_HEIGHT = 46;
 const SCALE = 0.47;
 const LIFT = 0.41;
+
+/**
+ * The world's centre: the site of the great monkeypod tree (built later through
+ * the building hooks). A near-level grassy terrace 4.6 m above the sea on the
+ * south flank, about 20 m back from the swash, with the sea in view to the south.
+ * Everyone arrives under its canopy.
+ */
+export const MONKEYPOD_SITE = { x: 8, z: 37, groundY: 4.7, canopyRadius: 17.5 } as const;
+/** Height the terrace is levelled toward; the ground keeps a little roll, so the trunk stands at groundY. */
+const TERRACE_LEVEL = 4.6;
+/** Radius of the level part of the terrace, and of its feathered edge. */
+const TERRACE_FLAT = 19;
+const TERRACE_EDGE = 30;
 
 const sstep = (a: number, b: number, x: number) => {
   const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
@@ -103,6 +119,16 @@ export class IslandShape {
     // Keep the shallow shelf and zero crossing, but steepen the upper beach.
     const easing = 0.7 - 0.34 * sstep(0, 1.6, h);
     h -= easing * h * Math.exp(-(h * h) / 6);
+
+    // Level the monkeypod terrace, keeping a little of the ground's own roll,
+    // and leave the beach below it alone (a grassy bank drops to the sand).
+    const site = MONKEYPOD_SITE;
+    const ds = Math.hypot(xm - site.x, zm - site.z);
+    if (ds < TERRACE_EDGE) {
+      const w = sstep(TERRACE_EDGE, TERRACE_FLAT, ds) * Math.max(sstep(TERRACE_FLAT + 4, TERRACE_FLAT - 6, ds), sstep(0.9, 2.6, h));
+      const level = TERRACE_LEVEL + (h - TERRACE_LEVEL) * 0.1 + fine * 0.12;
+      h += (level - h) * w;
+    }
     return Math.max(h, SEA_FLOOR);
   }
 }
@@ -216,55 +242,112 @@ function buildMaterial(): MeshStandardNodeMaterial {
   const resolve = (size: number) => smoothstep(size * 0.16, size * 0.46, pixel).oneMinus();
   const patch = mx_fractal_noise_float(p.mul(0.042), 3, 2, 0.5, 1);
   const mottling = mx_noise_float(p.mul(0.32)).mul(resolve(3));
-  const clumps = mx_noise_float(p.mul(1.9)).mul(resolve(0.52));
-  const tufts = mx_noise_float(p.mul(vec3(9, 3, 6))).mul(resolve(0.11));
-  const grit = mx_noise_float(p.xz.mul(56)).mul(resolve(0.018));
+  // Share the same ground-space octaves between albedo, relief and coverage.
+  // Use 2D noise for the fine scales on this single-valued heightfield.
+  const along = p.xz.dot(vec2(-0.924, 0.383));
+  const across = p.xz.dot(vec2(0.383, 0.924));
+  const clumps = mx_noise_float(p.xz.mul(1.9)).mul(resolve(0.52));
+  const tufts = mx_noise_float(vec2(along.mul(2.7), across.mul(8))).mul(resolve(0.125));
+  const clods = mx_noise_float(p.xz.mul(21)).mul(resolve(0.048));
+  const grit = mx_noise_float(p.xz.mul(69)).mul(resolve(0.0145));
+  const grain = mx_noise_float(p.xz.mul(218)).mul(resolve(0.0046));
+  const fines = grit.mul(0.31).add(grain.mul(0.55));
 
-  // A ragged high-water boundary, with exposed ribs and fractured summit rock.
-  const breakup = mottling.mul(0.65).add(clumps.mul(0.43)).add(tufts.mul(0.18));
-  const line = patch.mul(0.72).add(breakup).add(1.48).max(0.88);
-  const fringe = pixel.mul(0.42).clamp(0.055, 0.32);
-  const vegetation = smoothstep(line.sub(fringe), line.add(fringe), h);
-  const exposure = normalWorldGeometry.y.oneMinus().add(crest.mul(0.115))
-    .add(patch.mul(0.085)).add(breakup.mul(0.36));
-  const cliffs = smoothstep(0.17, 0.33, exposure);
-  const summit = smoothstep(10.5, 12.5, h.add(patch.mul(2.2)).add(breakup.mul(1.8)));
-  const rockMask = cliffs.max(summit).mul(smoothstep(0.65, 1.55, h));
+  // One displaced ellipse per selected 16 cm cell. Keep its entire feather
+  // inside the cell so a single hash suffices, even at cell boundaries.
+  const cell = vec2(along, across).mul(6.25);
+  const id = mx_cell_noise_float(cell);
+  const offset = id.mul(vec2(47, 113)).fract().mul(0.54).add(0.23);
+  const local = cell.fract().sub(offset);
+  const radius = id.mul(23).fract().mul(0.09).add(0.055);
+  const distance = vec2(local.x, local.y.mul(id.mul(37).fract().add(1))).length()
+    .add(grit.mul(0.023));
+  const feather = pixel.mul(5).clamp(0.014, 0.055);
+  const fleck = smoothstep(radius.sub(feather), radius.add(feather), distance)
+    .oneMinus().mul(resolve(0.022));
+  const stone = fleck.mul(step(id, 0.15));
+  const shell = fleck.mul(step(0.88, id));
 
-  // Trade winds from the east. Drainage channels stay green even in dry grass.
+  // The upper swash line follows local hollows. Damp colour lingers above
+  // the smooth film, and both fade back to pale sand under the water.
+  const shore = h.add(mottling.mul(0.17)).add(clumps.mul(0.062)).add(tufts.mul(0.026));
+  const wet = smoothstep(-0.39, -0.24, h).mul(smoothstep(0.1, 0.26, shore).oneMinus());
+  const damp = wet.max(smoothstep(0.2, 0.55, shore).oneMinus().mul(0.22).mul(smoothstep(-0.4, 0, h)));
+  const drySand = wet.mul(0.88).oneMinus();
+
+  // A shallow windward ramp and steep lee face. Filter the second harmonic
+  // separately so the fundamental survives at intermediate viewing angles.
+  const dune = along.mul(4.6).add(mottling.mul(4)).add(clumps.mul(0.8)).sin().mul(resolve(1.25));
+  const phase = along.mul(55).add(mottling.mul(9)).add(clumps.mul(2.4)).add(tufts.mul(0.36));
+  const phaseWidth = phase.fwidth();
+  const ripple = phase.sin().mul(smoothstep(0.9, 2.7, phaseWidth).oneMinus())
+    .sub(phase.mul(2).sin().mul(0.29).mul(smoothstep(0.45, 1.35, phaseWidth).oneMinus()))
+    .mul(clumps.mul(0.56).add(0.78).saturate()).mul(drySand);
+  const sand = mix(color(0xdac5a3), color(0xf7e9cd), patch.add(0.5).saturate());
+  const beach = mix(sand, color(0x8f8170), damp);
+  const sandTone = mottling.mul(0.11).add(dune.mul(0.058)).add(ripple.mul(0.082))
+    .add(tufts.mul(0.08)).add(clods.mul(0.15)).add(fines).add(1).max(0.32);
+  const base = mix(color(0xd5c9ac), beach, smoothstep(-0.75, -0.25, h)).mul(sandTone);
+  const shellColor = mix(color(0xfffaf0), color(0xe49e8e), smoothstep(0.954, 0.975, id));
+  const ground = mix(mix(base, color(0x484547), stone), shellColor, shell);
+  const sandHeight = dune.mul(0.013).add(ripple.mul(0.0021))
+    .add(clods.mul(0.0009).add(grit.mul(0.00048)).add(grain.mul(0.00013)).mul(drySand))
+    .add(stone.add(shell).mul(0.0018));
+
+  // Dark root mat in sheltered gullies, drier earth on the western ribs.
   const west = smoothstep(-32, 26, p.x).oneMinus();
   const dry = west.mul(0.54).add(crest.mul(0.43)).add(smoothstep(1.5, 11, h).mul(0.36))
-    .sub(gully.mul(0.64)).add(patch.mul(0.52)).add(breakup.mul(0.42));
-  const green = mix(color(0x245039), color(0x777b46), smoothstep(0.04, 0.73, dry));
-  const grass = mix(green, color(0xb39260), smoothstep(0.68, 1.22, dry));
-  const tips = clumps.mul(0.46).add(tufts.mul(0.48)).add(grit.mul(0.24));
-  const veg = grass.mul(tips.add(1).max(0.32));
+    .sub(gully.mul(0.64)).add(patch.mul(0.52)).add(mottling.mul(0.3));
+  const roots = tufts.mul(0.65).add(clods.mul(0.48)).add(grit.mul(0.22));
+  const soil = mix(color(0x392b22), color(0x82603e), dry.add(clumps.mul(0.42)).saturate());
+  const moss = mix(color(0x25412a), color(0x777339), dry.saturate());
+  const mat = mix(soil, moss, smoothstep(-0.7, 0.2, roots.add(clumps).sub(dry.mul(0.25))));
+  const litter = fleck.mul(step(0.78, id));
+  const leaves = mix(color(0x6f5d3f), color(0xa38c5e), id.mul(17).fract());
+  const nearVeg = mix(mix(mat, leaves, litter), color(0x81776c), stone)
+    .mul(roots.add(fines).add(1).max(0.23));
+  // Beyond the grass blades' reach the ground itself is the sward's colour:
+  // green in the gullies, olive and straw on the dry windward ribs.
+  const swardGreen = mix(color(0x2c5532), color(0x77793f), smoothstep(0.04, 0.73, dry));
+  const sward = mix(swardGreen, color(0xab9560), smoothstep(0.7, 1.25, dry))
+    .mul(clumps.mul(0.3).add(mottling.mul(0.2)).add(1));
+  const veg = mix(nearVeg, sward, smoothstep(10, 30, positionView.length()));
+  const soilHeight = clumps.mul(0.035).add(tufts.mul(0.009)).add(clods.mul(0.005))
+    .add(grit.mul(0.001)).add(stone.mul(0.005)).add(litter.mul(0.001));
 
-  // Warped wind ripples on coral sand, subdued in the wet swash zone.
-  const wet = smoothstep(-0.3, -0.04, h).mul(smoothstep(0.06, 0.7, h.add(mottling.mul(0.1))).oneMinus());
-  const phase = p.x.mul(15).add(p.z.mul(8)).add(mottling.mul(5)).add(clumps.mul(1.6));
-  const ripple = phase.sin().mul(resolve(0.36)).mul(wet.mul(0.65).oneMinus());
-  const sand = mix(color(0xd8c4a4), color(0xf1e4cd), patch.add(0.5).saturate());
-  const beach = mix(sand, color(0x927d65), wet);
-  const ground = mix(color(0xd5c9ac), beach, smoothstep(-0.75, -0.25, h))
-    .mul(mottling.mul(0.1).add(ripple.mul(0.065)).add(grit.mul(0.36)).add(1));
-
-  // Tilted lava beds cut by narrow joints along warped noise contours.
-  const beds = h.mul(8).add(p.x.mul(0.54)).add(mottling.mul(3)).add(clumps).sin().mul(resolve(0.75));
+  // Two intersecting sets of weathered joints cut tilted volcanic beds.
+  const beds = h.mul(13).add(p.x.mul(0.87)).add(mottling.mul(3)).add(clumps).sin().mul(resolve(0.46));
   const joint = mx_noise_float(p.mul(vec3(0.84, 0.39, 0.84))).add(clumps.mul(0.17));
-  const crack = smoothstep(0.008, 0.06, joint.abs()).oneMinus().mul(resolve(0.095));
+  const seams = joint.abs().min(clumps.add(tufts.mul(0.12)).abs().mul(1.6));
+  const crack = smoothstep(0.006, 0.062, seams).oneMinus().mul(resolve(0.045));
+  const lichen = smoothstep(0.38, 0.61, roots.add(mottling.mul(0.63))).mul(resolve(0.13));
   const basalt = mix(color(0x303136), color(0x69584b), patch.add(mottling).add(0.42).saturate());
-  const rocks = basalt.mul(beds.mul(0.16).add(tufts.mul(0.42)).sub(crack.mul(0.18)).add(1).max(0.2));
+  const rocks = mix(basalt, color(0x979356), lichen)
+    .mul(beds.mul(0.21).add(roots.mul(0.68)).add(fines).sub(crack.mul(0.56)).add(1).max(0.15));
+  const rockHeight = beds.mul(0.012).add(clumps.mul(0.045)).add(tufts.mul(0.011))
+    .add(clods.mul(0.003)).add(grit.mul(0.001)).sub(crack.mul(0.009));
 
-  const sandHeight = ripple.mul(0.004).add(grit.mul(0.0014));
-  const grassHeight = clumps.mul(0.065).add(tufts.mul(0.016)).add(grit.mul(0.002));
-  const rockHeight = beds.mul(0.022).add(clumps.mul(0.055)).add(tufts.mul(0.014)).sub(crack.mul(0.018));
-  material.normalNode = bumpNormal(mix(mix(sandHeight, grassHeight, vegetation), rockHeight, rockMask));
+  // Compete by local relief within the transition. Wind-stretched tufts
+  // break the sand line into fingers, with a wider blend in distant pixels.
+  const slope = normalWorldGeometry.y.oneMinus();
+  const line = patch.mul(0.72).add(mottling.mul(0.58)).add(1.48).sub(slope.mul(0.85)).max(0.95);
+  const fringe = pixel.mul(1.6).clamp(0.11, 0.42);
+  const edge = h.sub(line).add(soilHeight.sub(sandHeight).mul(11))
+    .add(tufts.mul(0.45)).add(roots.mul(0.22));
+  const vegetation = smoothstep(fringe.negate(), fringe, edge).mul(smoothstep(0.62, 1, h));
+  const looseHeight = mix(sandHeight, soilHeight, vegetation);
+  const outcrop = rockHeight.sub(looseHeight).mul(3.5).add(roots.mul(0.075));
+  const exposure = slope.add(crest.mul(0.115)).add(patch.mul(0.085))
+    .add(mottling.mul(0.19)).add(outcrop);
+  const cliffs = smoothstep(0.16, 0.35, exposure);
+  const summit = smoothstep(10.5, 12.5, h.add(patch.mul(2.2)).add(outcrop.mul(6)));
+  const rockMask = cliffs.max(summit).mul(smoothstep(0.65, 1.55, h));
 
+  material.normalNode = bumpNormal(mix(looseHeight, rockHeight, rockMask));
   const albedo = mix(mix(ground, veg, vegetation), rocks, rockMask);
   material.colorNode = albedo.mul(gully.mul(0.23).oneMinus());
   material.aoNode = mix(float(0.32), float(1), ao.mul(ao)).mul(gully.mul(0.16).oneMinus());
-  material.roughnessNode = mix(mix(float(0.94), float(0.39), wet), float(0.81), rockMask);
+  material.roughnessNode = mix(mix(float(0.94), float(0.21), wet), float(0.81), rockMask);
   material.metalnessNode = float(0);
   return material;
 }

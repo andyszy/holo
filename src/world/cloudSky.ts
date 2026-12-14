@@ -234,6 +234,16 @@ export class CloudSky {
     this.settings = settings;
   }
 
+  /**
+   * Let the weather swell or thin the formation. Quantized: each change clears
+   * Cloud Lab's temporal history, so it may only step a few times an hour.
+   */
+  setWeather(build: number): void {
+    const q = (v: number) => Math.round(v * 10) / 10;
+    this.state.density = q(0.45 + 0.35 * build);
+    this.state.lift = q(0.35 + 0.4 * build);
+  }
+
   /** Size the Cloud Lab canvas for a main drawing buffer of w by h pixels. */
   resize(w: number, h: number): void {
     const cw = Math.max(16, Math.round(w * this.settings.scale));

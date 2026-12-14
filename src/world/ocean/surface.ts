@@ -2,7 +2,7 @@ import { PlaneGeometry } from "three";
 import type { Node } from "three/webgpu";
 import {
   cameraPosition, cos, dot, float, length, modelPosition, positionGeometry, sin,
-  smoothstep, texture, uniform, varying, vec2, vec3, vec4,
+  smoothstep, texture, uniform, varying, vec2, vec3,
 } from "three/tsl";
 import { mulberry32 } from "../prng";
 import { cascade } from "./fft";
@@ -39,17 +39,9 @@ export function fftSurface(seed: number, tier: Tier) {
   const near = texture(short.derivatives, uv(short.patch));
   const detail = varying(fade(175));
   const slope = far.xy.mul(varying(fade(1350))).add(near.xy.mul(detail));
-  // Require a compressed swell crest first. Short chop can intensify
-  // a breaker, but never seed isolated flecks in the troughs.
-  const compression = (sample: Node<"vec4">) => smoothstep(0.56, 0.75, sample.z).oneMinus()
-    .mul(smoothstep(0, 0.22, sample.w));
-  // Sample upwind to extend a faint tail downwind of the breaking crest.
-  const upwind = texture(long.derivatives, uv(long.patch).add(vec2(1.1, -0.46).div(long.patch)));
-  const jacobian = far.z.mul(near.z.sub(1).mul(detail).add(1));
-  const breaker = compression(far).mul(smoothstep(0.48, 0.68, jacobian).oneMinus());
-  const foam = breaker.add(compression(upwind).mul(0.24)).mul(varying(fade(400)));
   return {
-    displacement, slope, foam,
+    displacement, slope,
+    heightAt: long.heightAt,
     passes: [...long.passes, ...short.passes],
     seek(t: number) { long.seek(t); short.seek(t); },
     dispose() { long.dispose(); short.dispose(); },
@@ -64,7 +56,7 @@ export function gerstnerSurface(seed: number) {
     [10, 0.055], [6.5, 0.043], [4, 0.026], [2.6, 0.019], [1.4, 0.012],
   ] as const;
   let displacement: Node<"vec3"> = vec3(0);
-  let derivatives: Node<"vec4"> = vec4(0);
+  let derivatives: Node<"vec2"> = vec2(0);
   const phases = waves.map(([wavelength, amplitude], i) => {
     const angle = Math.PI - 0.39 + (rand() - 0.5) * (i === 0 ? 0.35 : 1.85);
     const dir = vec2(Math.cos(angle), Math.sin(angle));
@@ -76,12 +68,16 @@ export function gerstnerSurface(seed: number) {
     const h = cos(theta).mul(amp);
     const lateral = dir.mul(sin(theta)).mul(amp).negate();
     displacement = displacement.add(vec3(lateral.x.mul(1.45), h, lateral.y.mul(1.45)));
-    derivatives = derivatives.add(vec4(lateral.mul(k), h.mul(k * 1.45), float(0)));
-    return { start, phase, omega: Math.sqrt(9.81 * k) };
+    derivatives = derivatives.add(lateral.mul(k));
+    return { start, phase, amplitude, kx: k * Math.cos(angle), kz: k * Math.sin(angle), omega: Math.sqrt(9.81 * k) };
   });
-  const d = varying(derivatives);
   return {
-    displacement, slope: d.xy, foam: smoothstep(0.26, 0.39, d.z),
+    displacement, slope: varying(derivatives),
+    heightAt(x: number, z: number) {
+      let y = 0;
+      for (const w of phases) y += w.amplitude * Math.cos(w.kx * x + w.kz * z + w.phase.value);
+      return y;
+    },
     passes: [],
     seek(t: number) {
       for (const { start, phase, omega } of phases) phase.value = start - (t * omega) % tau;

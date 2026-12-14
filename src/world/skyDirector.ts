@@ -13,6 +13,7 @@ import { CloudSky } from "./cloudSky";
 import { LabSky, installFilmToneMapping, nightVision } from "./labSky";
 import type { QualitySettings } from "./quality";
 import { Sky } from "./sky";
+import { WeatherClock, newWeather } from "./weather";
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
@@ -20,7 +21,13 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 /** How much wider than the camera Cloud Lab draws, as a ratio of tan(fov/2). */
-const FOV_MARGIN = 1.1;
+const FOV_MARGIN = 1.22;
+/** Cloud Lab redraws at least this often in world seconds (20 Hz)... */
+const REDRAW_SECONDS = 0.05;
+/** ...or when the view has turned this far since its last picture (radians, inside the margin). */
+const REDRAW_TURN = (4 * Math.PI) / 180;
+/** Cloud deck resolution as a fraction of the drawing buffer, per axis. */
+const DECK_SCALE = 0.2;
 
 export type CloudMode = "auto" | "lab" | "mesh";
 
@@ -47,6 +54,16 @@ export class SkyDirector {
   skyLum = 0.5;
   private readonly size = new Vector2();
   private cloudSettings: QualitySettings["clouds"];
+  private readonly weatherClock: WeatherClock;
+  readonly weather = newWeather();
+  private drawn = false;
+  private drewThisFrame = false;
+  private drawnTime = 0;
+  private drawnYaw = 0;
+  private drawnPitch = 0;
+  private drawnFov = 0;
+  private drawnAspect = 0;
+  private drawnWidth = 0;
 
   constructor(
     private readonly renderer: WebGPURenderer,
@@ -55,6 +72,7 @@ export class SkyDirector {
     seed: number,
   ) {
     const webgpu = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true;
+    this.weatherClock = new WeatherClock(seed);
     this.cloudSettings = quality.clouds ?? (mode === "lab" ? { scale: 0.2, quality: 0 } : null);
     const useLab = mode === "lab" || (mode === "auto" && webgpu && quality.clouds !== null);
     if (useLab) {
@@ -77,7 +95,7 @@ export class SkyDirector {
 
   /** Sky radiance for a world direction, in scene units, for reflections and fog. */
   skyColor = (dir: Node<"vec3">): Node<"vec3"> => {
-    if (this.lab) return this.lab.radiance(dir);
+    if (this.lab) return this.lab.reflectedRadiance(dir);
     // SkyMesh path: a simple gradient that follows the day.
     const day = this.sky.daylightUniform;
     const horizon = mix(vec3(0.004, 0.006, 0.012), vec3(0.75, 0.85, 0.95), day);
@@ -164,14 +182,44 @@ export class SkyDirector {
     // Cloud Lab draws a slightly wider view than the camera's, so the frame's
     // edges sit inside its picture and its own edge fade is never on screen.
     const fov = (2 * Math.atan(Math.tan((camera.fov * Math.PI) / 360) * FOV_MARGIN) * 180) / Math.PI;
+    const w = this.weatherClock.at(t, this.weather);
+    lab.setWeather(w.cover, w.cirrus, w.build, w.driftX, w.driftZ);
+    lab.renderDeck(this.renderer, camera, size.x, size.y, DECK_SCALE);
+
+    // Cloud Lab is the costliest thing in the frame. Its picture carries the
+    // camera it was drawn with, and the sky shader maps every direction back
+    // into it, so an older picture stays correct while the view has turned
+    // less than the picture's margin. Redraw at 20 Hz of world time, or at once
+    // when the view turns further, the lens changes or time jumps.
+    const turned = Math.abs(Math.atan2(Math.sin(yaw - this.drawnYaw), Math.cos(yaw - this.drawnYaw)));
+    const dt = t - this.drawnTime;
+    const stale =
+      !this.drawn ||
+      dt < 0 ||
+      dt >= REDRAW_SECONDS ||
+      turned > REDRAW_TURN ||
+      Math.abs(pitch - this.drawnPitch) > REDRAW_TURN * 0.7 ||
+      fov !== this.drawnFov ||
+      camera.aspect !== this.drawnAspect ||
+      clouds.canvas.width !== this.drawnWidth;
+    this.drewThisFrame = stale;
+    if (!stale) return true;
     lab.update(clouds.light, this.lightDir, yaw, pitch, fov, camera.aspect, this.phase);
+    clouds.setWeather(w.build);
     clouds.draw(t, yaw, pitch, fov);
     lab.pictureUpdated();
+    this.drawn = true;
+    this.drawnTime = t;
+    this.drawnYaw = yaw;
+    this.drawnPitch = pitch;
+    this.drawnFov = fov;
+    this.drawnAspect = camera.aspect;
+    this.drawnWidth = clouds.canvas.width;
     return true;
   }
 
   finishClouds(): void {
-    this.clouds?.finish();
+    if (this.drewThisFrame) this.clouds?.finish();
   }
 
   dispose(): void {

@@ -27,7 +27,8 @@ export function cascade(seed: number, n: number, patch: number, fine: boolean) {
   const displacement = output(n);
   const derivatives = output(n);
   const clock = uniform(0);
-  const initial = storage(new StorageBufferAttribute(spectrum(seed, n, patch, fine), 4), "vec4", n * n).toReadOnly();
+  const bins = spectrum(seed, n, patch, fine);
+  const initial = storage(new StorageBufferAttribute(bins, 4), "vec4", n * n).toReadOnly();
   const rows = storage(new StorageBufferAttribute(n * n * 2, 4), "vec4", n * n * 2);
   const half = n / 2;
 
@@ -115,6 +116,23 @@ export function cascade(seed: number, n: number, patch: number, fine: boolean) {
   const passes = [transform(false), transform(true)];
   return {
     patch, n, displacement, derivatives, passes,
+    // Single-point inverse transform for the swim camera. Only the long
+    // cascade is queried. Conjugate partners double the real component.
+    heightAt(x: number, z: number) {
+      const k = 2 * Math.PI / patch;
+      const limit = Math.min(half - 1, Math.ceil(patch / 5));
+      let height = 0;
+      for (let j = -limit; j <= limit; j++) {
+        const row = ((j + n) % n) * n;
+        for (let i = -limit; i <= limit; i++) {
+          const idx = 4 * (row + ((i + n) % n));
+          if (!bins[idx + 3]) continue;
+          const angle = k * (i * x + j * z) - bins[idx + 2]! * clock.value;
+          height += bins[idx]! * Math.cos(angle) - bins[idx + 1]! * Math.sin(angle);
+        }
+      }
+      return 2 * height;
+    },
     seek(t: number) {
       clock.value = (t % PERIOD) * (2 * Math.PI / PERIOD);
     },

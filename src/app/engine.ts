@@ -17,7 +17,7 @@ import type { NaturalLaw } from "@/law/types";
 import { startClockSync, worldTime as serverWorldTime } from "@/net";
 import { Walker } from "@/world/walker";
 import { QualityController, TIERS, assertTiersMatchLaw, isTierName } from "@/world/quality";
-import { World } from "@/world/World";
+import { WORLD_SEED, World } from "@/world/World";
 
 export interface HoloHandle {
   stop: () => void;
@@ -46,6 +46,10 @@ export interface HoloStats {
 }
 
 export interface HoloBench {
+  /** Bench only: hide named parts of the world (comma-separated) to time them. */
+  hide(names: string): void;
+  /** Stand where every visitor arrives, under the monkeypod. */
+  arrive(): void;
   ready: Promise<{ backend: string; tier: string }>;
   seek(t: number): void;
   camera(px: number, py: number, pz: number, tx: number, ty: number, tz: number): void;
@@ -116,7 +120,9 @@ export async function startHolo(
   }
 
   const walker = new Walker(camera, law.movement, (x, z) => world.groundHeight(x, z));
-  walker.standOnBeach(START_BEARING);
+  // Everyone arrives under the monkeypod; ?start=beach keeps the old beach start.
+  if (params.get("start") === "beach") walker.standOnBeach(START_BEARING);
+  else walker.standAtArrival(WORLD_SEED);
 
   const resize = () => {
     const w = container.clientWidth;
@@ -263,6 +269,11 @@ function installBench(
       camera.updateMatrixWorld();
     },
     ground: (x, z) => world.groundHeight(x, z),
+    hide: (names) => world.hideForBench(names),
+    arrive: () => {
+      walker.standAtArrival(WORLD_SEED);
+      camera.updateMatrixWorld();
+    },
     frame,
     frameUncapped,
     stats: () => {
