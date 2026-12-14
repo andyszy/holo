@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import ClaimForm from "../../claim/ClaimForm";
 import { TAGLINE, codeFromFragment, invitationHeadline } from "../invitation";
@@ -15,12 +15,17 @@ export default function InviteView({ inviter, gift }: { inviter: string | null; 
   // undefined until the fragment has been read on this visit.
   const [code, setCode] = useState<string | null | undefined>(undefined);
 
+  // Held here so a second run of the effect (React's strict mode) still finds what the first took out of the address bar.
+  const taken = useRef<string | null | undefined>(undefined);
+
   useEffect(() => {
-    const found = codeFromFragment(window.location.hash);
-    if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    if (taken.current === undefined) {
+      taken.current = codeFromFragment(window.location.hash);
+      if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    }
     // Reading the address bar is a one-time sync from outside React.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setCode(found);
+    setCode(taken.current);
   }, []);
 
   if (code === undefined) return null;
@@ -63,8 +68,8 @@ const CSS = `
 @media (max-width: 640px) {
   .invite-scene {
     background:
-      linear-gradient(to top, rgba(6, 12, 30, 0.92) 0%, rgba(6, 12, 30, 0.82) 52%, rgba(6, 12, 30, 0.28) 78%, rgba(6, 12, 30, 0.1) 100%),
-      url(/og/island-wide.jpg) 74% 30% / cover no-repeat #0b1424;
+      linear-gradient(to bottom, rgba(6, 12, 30, 0) 0, rgba(6, 12, 30, 0) 24vh, rgba(6, 12, 30, 0.7) 36vh, #060c1e 44vh),
+      url(/og/island-wide.jpg) 74% top / auto 46vh no-repeat #060c1e;
   }
   .invite-column { padding: 34vh 0 40px; }
   .invite-column main { margin-top: 0 !important; }
