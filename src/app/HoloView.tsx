@@ -16,6 +16,7 @@ import SiteLabels from "./ui/chrome/SiteLabels";
 import { asFractions, FULL, type Levels, loadLevels, MUTE_KEY, saveLevels } from "./ui/chrome/sound";
 import { EDGE, GAP, safe, typing, Z_CHROME } from "./ui/chrome/style";
 import Toasts, { type Toast } from "./ui/chrome/Toasts";
+import { useInspector } from "./ui/chrome/useInspector";
 import type { DrawerPage } from "./ui/drawer/Drawer";
 import { aboutMinutes, type DrawerTheme, LIGHT, themeFor, unfocus, usdFromMicros } from "./ui/kit";
 
@@ -224,6 +225,14 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   );
 
   const closeDrawer = useCallback(() => setDrawer((d) => ({ ...d, open: false, page: null })), []);
+
+  // The inspector: a click or tap on a thing in the world opens its card.
+  const inspector = useInspector({ view, onOpenRecord: (event) => openDrawer({ kind: "record", event }), closed: drawer.open });
+  const inspectAt = useRef(inspector.inspectAt);
+  useEffect(() => {
+    inspectAt.current = inspector.inspectAt;
+    if (process.env.NODE_ENV !== "production" && view) (window as unknown as { __holoInspect?: unknown }).__holoInspect = view.inspect;
+  }, [inspector.inspectAt, view]);
   const navigate = useCallback((page: DrawerPage | null) => setDrawer((d) => ({ ...d, page })), []);
 
   const openBuild = useCallback((waitlist: boolean) => {
@@ -271,16 +280,25 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   useEffect(() => {
     const world = ref.current;
     if (!world) return;
+    let press: { x: number; y: number } | null = null;
+    const onPress = (e: PointerEvent) => (press = { x: e.clientX, y: e.clientY });
     const onClick = (e: MouseEvent) => {
-      if (!closingPress.current) return;
-      closingPress.current = false;
-      e.stopPropagation();
+      if (closingPress.current) {
+        closingPress.current = false;
+        e.stopPropagation();
+        return;
+      }
+      // A click or tap that was not a drag inspects what is under it; a hit keeps the walker from taking the mouse.
+      const still = press !== null && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 8;
+      if (still && !document.pointerLockElement && inspectAt.current(e.clientX, e.clientY)) e.stopPropagation();
     };
+    world.addEventListener("pointerdown", onPress, true);
     // A press that turned into a drag ends with no click: forget it once the click, if any, has gone by.
     const onUp = () => window.setTimeout(() => (closingPress.current = false), 0);
     world.addEventListener("click", onClick, true);
     world.addEventListener("pointerup", onUp, true);
     return () => {
+      world.removeEventListener("pointerdown", onPress, true);
       world.removeEventListener("click", onClick, true);
       world.removeEventListener("pointerup", onUp, true);
     };
@@ -363,6 +381,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
     <>
       <div ref={ref} className="holo-root" />
       {ready && view && <SiteLabels sites={liveSites} view={view} />}
+      {ready && inspector.card}
       {ready && drawer.loaded && (
         <Drawer
           open={drawer.open}
