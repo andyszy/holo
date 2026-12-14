@@ -48,6 +48,8 @@ export class World {
   private readonly sun = new Vector3();
   private readonly moon = new Vector3();
   private time = 0;
+  /** How far the eye was under the sea in the last frame drawn, 0 (above) to 1 (under). The sound follows it. */
+  underwaterAmount = 0;
   /** Objects layer hook (src/world/objects): called before each scene render with the camera. */
   readonly beforeRender: ((camera: PerspectiveCamera) => void)[] = [];
 
@@ -212,6 +214,7 @@ export class World {
     this.grass.update(camera);
     for (const hook of this.beforeRender) hook(camera); // objects layer (src/world/objects)
     const { underwater } = this.immersion.update(camera, this.water);
+    this.underwaterAmount = underwater;
     this.water.update(this.renderer, camera);
     // Below the surface the water above takes most of the light before it
     // reaches the sand, or the sunlit seabed glows through the veil.

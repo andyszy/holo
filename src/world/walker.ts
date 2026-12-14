@@ -1,7 +1,9 @@
 /**
  * First-person walker: everyone walks, runs, jumps and swims. Nobody flies.
  *
- * Pointer-lock mouse look; WASD to walk, Shift to run, Space to jump. Feet
+ * Pointer-lock mouse look; WASD to walk, Shift to run, Space to jump. The
+ * arrow keys walk too: up and down go forward and back, left and right turn,
+ * so the island can be crossed with the keyboard alone. Feet
  * follow the island's ground under gravity. Where the water is deeper than the
  * law's swim depth, the walker swims: eyes just above the surface, bobbing
  * gently, at swimming speed. Every number comes from LAWS/natural/movement.md.
@@ -15,9 +17,23 @@ import type { MovementLaw } from "@/law/types";
 import { MONKEYPOD_SITE } from "./island";
 import { mulberry32 } from "./prng";
 
-const KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "Space", "ShiftLeft", "ShiftRight"] as const;
+const KEYS = [
+  "KeyW",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Space",
+  "ShiftLeft",
+  "ShiftRight",
+] as const;
 type Key = (typeof KEYS)[number];
 
+/** How fast the left and right arrow keys turn you, in radians per second. */
+const TURN = 1.9;
 /** Physics sub-step, in seconds. */
 const STEP = 1 / 120;
 /** Eyes sit this far above the water when swimming, in metres. */
@@ -33,6 +49,10 @@ export class Walker {
   swimming = false;
   private vy = 0;
   private onGround = true;
+  /** Feet on the ground: false in the air and while swimming. */
+  get grounded(): boolean {
+    return this.onGround && !this.swimming;
+  }
   private clock = 0;
   private carry = 0;
   private readonly held = new Set<Key>();
@@ -125,9 +145,13 @@ export class Walker {
     };
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
       if (!(KEYS as readonly string[]).includes(e.code)) return;
+      // Typing in a field, or a shortcut such as Cmd+Left, is not walking.
+      const t = e.target as HTMLElement | null;
+      if (down && (e.metaKey || e.ctrlKey || e.altKey || t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName ?? ""))) return;
       if (down) this.held.add(e.code as Key);
       else this.held.delete(e.code as Key);
-      if (e.code === "Space") e.preventDefault();
+      // Space and the arrows would otherwise scroll the page or move focus.
+      if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
     };
     const onDown = onKey(true);
     const onUp = onKey(false);
@@ -170,12 +194,14 @@ export class Walker {
     const law = this.law;
     const h = this.held;
     this.clock += dt;
+    if (h.has("ArrowLeft")) this.yaw += TURN * dt;
+    if (h.has("ArrowRight")) this.yaw -= TURN * dt;
     const sx = -Math.sin(this.yaw);
     const sz = -Math.cos(this.yaw);
     let f = 0;
     let s = 0;
-    if (h.has("KeyW")) f += 1;
-    if (h.has("KeyS")) f -= 1;
+    if (h.has("KeyW") || h.has("ArrowUp")) f += 1;
+    if (h.has("KeyS") || h.has("ArrowDown")) f -= 1;
     if (h.has("KeyD")) s += 1;
     if (h.has("KeyA")) s -= 1;
     // Forward is (sx, sz); right is (-sz, sx).

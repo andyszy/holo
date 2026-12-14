@@ -12,21 +12,35 @@
  *                midnight, so with a 1800 s day 900 is noon (0.42 is midnight).
  *   ?t=NAME      the same, by name: night, morning, noon, sunset
  *   ?bench=1     no render loop; expose window.__holo for scripted frames
+ *
+ * Sound starts with the first click or key press, because browsers allow none
+ * before that. The bench and build previews stay silent.
  */
 import { PerspectiveCamera, Vector2, Vector3 } from "three";
 import { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
 import { startClockSync, worldTime as serverWorldTime } from "@/net";
+import { dayPhase } from "@/world/clock";
+import { IslandSound, type SoundFrame } from "@/world/sound";
 import { Walker } from "@/world/walker";
 import { QualityController, TIERS, assertTiersMatchLaw, isTierName } from "@/world/quality";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
 
+/** The page's hold on the world's sound. */
+export interface HoloSound {
+  setMuted(muted: boolean): void;
+  /** Calls back now, and again whenever sound starts or stops playing. Returns the way to stop listening. */
+  onRunning(callback: (running: boolean) => void): () => void;
+}
+
 export interface HoloHandle {
   stop: () => void;
   backend: string;
   bench: boolean;
+  /** Null on the bench and in build previews, which make no sound. */
+  sound: HoloSound | null;
 }
 
 export interface HoloStats {
@@ -162,8 +176,10 @@ export async function startHolo(
 
   let stopped = false;
   let benchApi: HoloBench | undefined;
+  let stopSound = () => {};
   const cleanup = () => {
     stopped = true;
+    stopSound();
     stopClockSync();
     objects.dispose(); // objects layer
     window.removeEventListener("resize", resize);
@@ -177,10 +193,39 @@ export async function startHolo(
 
   if (bench) {
     benchApi = installBench(renderer, world, camera, walker, backendName, controller.tier);
-    return { stop: cleanup, backend: backendName, bench };
+    return { stop: cleanup, backend: backendName, bench, sound: null };
   }
 
   if (!objects.preview) walker.attach(renderer.domElement); // objects: preview owns the camera
+
+  // Sound: built now, started by the first click or key press.
+  const sound = objects.preview ? null : new IslandSound({ groundHeight: (x, z) => world.groundHeight(x, z), seed: WORLD_SEED });
+  const soundFrame: SoundFrame = { time: 0, dayPhase: 0, x: 0, y: 0, z: 0, yaw: 0, ground: 0, swimming: false, grounded: true, underwater: 0 };
+  const soundListeners = new Set<(running: boolean) => void>();
+  let soundRunning = false;
+  const startSound = () => sound?.start();
+  const awaySound = () => sound?.setAway(document.hidden);
+  if (sound) {
+    window.addEventListener("pointerdown", startSound);
+    window.addEventListener("keydown", startSound);
+    document.addEventListener("visibilitychange", awaySound);
+    stopSound = () => {
+      window.removeEventListener("pointerdown", startSound);
+      window.removeEventListener("keydown", startSound);
+      document.removeEventListener("visibilitychange", awaySound);
+      soundListeners.clear();
+      sound.dispose();
+    };
+  }
+  const soundHandle: HoloSound | null = sound && {
+    setMuted: (muted) => sound.setMuted(muted),
+    onRunning: (callback) => {
+      soundListeners.add(callback);
+      callback(soundRunning);
+      return () => soundListeners.delete(callback);
+    },
+  };
+
   let last: number | null = null;
   await renderer.setAnimationLoop((now: number) => {
     if (stopped) return;
@@ -189,11 +234,30 @@ export async function startHolo(
     const changed = controller.sample(dt * 1000, dt);
     if (changed) world.setQuality(TIERS[changed], window.devicePixelRatio);
     if (!objects.preview) walker.update(dt); // objects: preview owns the camera
-    world.seek(worldTime());
+    const t = worldTime();
+    world.seek(t);
     world.render(camera);
+    if (sound) {
+      const f = soundFrame;
+      f.time = t;
+      f.dayPhase = dayPhase(t, law.time.dayLengthSeconds);
+      f.x = camera.position.x;
+      f.y = camera.position.y;
+      f.z = camera.position.z;
+      f.yaw = walker.yaw;
+      f.ground = world.groundHeight(f.x, f.z);
+      f.swimming = walker.swimming;
+      f.grounded = walker.grounded;
+      f.underwater = world.underwaterAmount;
+      sound.update(f, dt);
+      if (sound.running !== soundRunning) {
+        soundRunning = sound.running;
+        for (const listener of soundListeners) listener(soundRunning);
+      }
+    }
   });
 
-  return { stop: cleanup, backend: backendName, bench };
+  return { stop: cleanup, backend: backendName, bench, sound: soundHandle };
 }
 
 function installBench(
