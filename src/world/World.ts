@@ -8,14 +8,19 @@ import type { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
 import { dayPhase, moonDirection, sunDirection } from "./clock";
+import { Grass } from "./grass";
+import { Ground, Scatter } from "./scatter";
 import { Island } from "./island";
 import type { QualitySettings } from "./quality";
 import { setShaderTime } from "./shaderTime";
 import type { Sky } from "./sky";
 import { SkyDirector, type CloudMode } from "./skyDirector";
+import { Underwater } from "./underwater";
 import { Water } from "./water";
 
 export const WORLD_SEED = 0x401011;
+/** Layer for small ground cover, drawn by the eye but not by the sea's reflection. */
+const DETAIL_LAYER = 1;
 
 export interface WorldOptions {
   renderer: WebGPURenderer;
@@ -29,7 +34,11 @@ export interface WorldOptions {
 export class World {
   readonly scene = new Scene();
   readonly island: Island;
+  readonly grass: Grass;
+  readonly scatter: Scatter;
+  private readonly ground: Ground;
   readonly water: Water;
+  private readonly immersion = new Underwater();
   readonly director: SkyDirector;
   readonly sky: Sky;
 
@@ -39,6 +48,8 @@ export class World {
   private readonly sun = new Vector3();
   private readonly moon = new Vector3();
   private time = 0;
+  /** Objects layer hook (src/world/objects): called before each scene render with the camera. */
+  readonly beforeRender: ((camera: PerspectiveCamera) => void)[] = [];
 
   constructor(options: WorldOptions) {
     const { renderer, law, quality } = options;
@@ -53,6 +64,13 @@ export class World {
     renderer.shadowMap.type = PCFShadowMap;
 
     this.island = new Island(seed, quality.islandSegments);
+    this.ground = new Ground(this.island.mesh.geometry);
+    this.grass = new Grass(seed, this.island.shape, this.ground, quality.name);
+    this.scatter = new Scatter(seed, this.island.shape, this.ground, quality.name);
+    this.scene.add(this.grass.group, this.scatter.group);
+    // Ground cover is too small to see in the sea's mirror: keep it on layer 1,
+    // which the reflection camera does not draw.
+    for (const g of [this.grass.group, this.scatter.group]) g.traverse((o) => o.layers.set(DETAIL_LAYER));
     this.water = new Water({
       seed: seed + 1,
       tier: quality.name,
@@ -75,6 +93,7 @@ export class World {
     shadow.normalBias = 0.06;
     shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
 
+    this.scene.fogNode = this.immersion.fogNode;
     this.scene.add(this.director.mesh, this.island.mesh, this.water.mesh);
     this.scene.add(sunLight, sunLight.target, sky.moonLight, sky.moonLight.target, sky.ambient);
   }
@@ -104,7 +123,9 @@ export class World {
       this.sky.moonLight.position.copy(this.moon).multiplyScalar(400);
     }
 
-    // The island is the only shadow caster and never moves, so the shadow map
+    this.grass.seek(this.sky);
+
+    // The island and boulders are static, so the shadow map
     // is redrawn only when the key light has turned by more than a tenth of a
     // degree: an invisible lag that saves a full shadow pass on most frames.
     const key = this.sky.sunLight;
@@ -129,11 +150,24 @@ export class World {
     this.water.seek(t);
   }
 
+  /** Bench only: hide named parts ("grass", "scatter", "island", "water", "sky") to time what they cost. */
+  hideForBench(names: string): void {
+    const parts: Record<string, { visible: boolean }> = {
+      grass: this.grass.group,
+      scatter: this.scatter.group,
+      island: this.island.mesh,
+      water: this.water.mesh,
+      sky: this.director.mesh,
+    };
+    for (const n of names.split(",")) if (parts[n]) parts[n].visible = false;
+  }
+
   get currentTime(): number {
     return this.time;
   }
 
   setQuality(quality: QualitySettings, devicePixelRatio: number): void {
+    const changed = this.quality.name !== quality.name || this.quality.islandSegments !== quality.islandSegments;
     this.quality = quality;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, quality.maxPixelRatio));
     this.sky.sunLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
@@ -141,6 +175,11 @@ export class World {
     this.director.setQuality(quality);
     this.water.resolutionScale = quality.waterResolutionScale;
     this.island.setSegments(quality.islandSegments);
+    if (changed) {
+      this.ground.setGeometry(this.island.mesh.geometry);
+      this.grass.setTier(quality.name);
+      this.scatter.setTier(quality.name);
+    }
     this.shadowFresh = false;
   }
 
@@ -169,8 +208,22 @@ export class World {
 
   /** Draw the scene (water simulation, then everything) for this camera. */
   renderScene(camera: PerspectiveCamera): void {
+    camera.layers.enable(DETAIL_LAYER);
+    this.grass.update(camera);
+    for (const hook of this.beforeRender) hook(camera); // objects layer (src/world/objects)
+    const { underwater } = this.immersion.update(camera, this.water);
     this.water.update(this.renderer, camera);
+    // Below the surface the water above takes most of the light before it
+    // reaches the sand, or the sunlit seabed glows through the veil.
+    const key = this.sky.sunLight;
+    const fill = this.sky.ambient;
+    const keyI = key.intensity;
+    const fillI = fill.intensity;
+    key.intensity = keyI * (1 - 0.7 * underwater);
+    fill.intensity = fillI * (1 - 0.55 * underwater);
     this.renderer.render(this.scene, camera);
+    key.intensity = keyI;
+    fill.intensity = fillI;
   }
 
   render(camera: PerspectiveCamera): void {
@@ -179,6 +232,8 @@ export class World {
   }
 
   dispose(): void {
+    this.grass.dispose();
+    this.scatter.dispose();
     this.island.dispose();
     this.water.dispose();
     this.director.dispose();

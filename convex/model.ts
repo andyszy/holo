@@ -45,3 +45,16 @@ export type Author = Infer<typeof vAuthor>;
 /** A point in the world, in meters. +X east, +Y up, -Z north. */
 export const vPoint = v.object({ x: v.number(), y: v.number(), z: v.number() });
 export type Point = Infer<typeof vPoint>;
+
+/** A checked mesh as stored: GLB and recipe source in file storage, and what the server measured. */
+export const vObjectMesh = v.object({
+  glb: v.id("_storage"),
+  source: v.id("_storage"),
+  language: v.union(v.literal("sculta"), v.literal("js")),
+  triangles: v.number(),
+  bytes: v.number(),
+  min: v.array(v.number()),
+  max: v.array(v.number()),
+  slots: v.array(v.string()),
+});
+export type ObjectMesh = Infer<typeof vObjectMesh>;

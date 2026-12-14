@@ -7,7 +7,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { vReserveKind, vStripeRef, vTreasuryKind } from "./ledgerKinds";
-import { vAuthor, vPoint, vReality, vVisibility } from "./model";
+import { vAuthor, vObjectMesh, vPoint, vReality, vVisibility } from "./model";
 
 export default defineSchema({
   /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
@@ -131,9 +131,100 @@ export default defineSchema({
     updatedBy: v.id("events"),
     /** Set by a takedown; the record of what it was stays in the log. */
     hiddenBy: v.optional(v.id("events")),
+    /** Set when its maker removed it (object.remove); the record stays in the log. */
+    removedBy: v.optional(v.id("events")),
+    // Built through the hooks (LAWS/natural/building.md). All data; no code reaches a client.
+    name: v.optional(v.string()),
+    /** A protected thing's handle (LAWS/civil/protected.md). */
+    handle: v.optional(v.string()),
+    /** The checked mesh: GLB and recipe source in file storage, and what was measured. */
+    mesh: v.optional(vObjectMesh),
+    /** Slot -> validated material graph. */
+    materials: v.optional(v.any()),
+    rotation: v.optional(v.array(v.number())),
+    scale: v.optional(v.number()),
+    instances: v.optional(v.any()),
+    plaque: v.optional(v.any()),
   })
     .index("by_reality", ["reality"])
-    .index("by_created_by", ["createdBy"]),
+    .index("by_created_by", ["createdBy"])
+    .index("by_handle", ["handle"]),
+
+  /** Agent keys. Only a keyed hash of the key is kept; the key is shown once. Not part of the log. */
+  agentKeys: defineTable({
+    citizen: v.id("citizens"),
+    name: v.string(),
+    hash: v.string(),
+    createdAt: v.number(),
+    revokedAt: v.optional(v.number()),
+  })
+    .index("by_hash", ["hash"])
+    .index("by_citizen", ["citizen"]),
+
+  /** Construction sites: ephemeral, like presence. Not part of the permanent record. */
+  sites: defineTable({
+    reality: vReality,
+    /** The citizen building, or absent for a visitor (who has no identity here). */
+    citizen: v.optional(v.id("citizens")),
+    key: v.optional(v.id("agentKeys")),
+    visitorKey: v.optional(v.id("visitorKeys")),
+    x: v.number(),
+    z: v.number(),
+    radius: v.number(),
+    title: v.string(),
+    etaMinutes: v.number(),
+    startedAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_reality", ["reality"])
+    .index("by_key", ["key"])
+    .index("by_visitor_key", ["visitorKey"])
+    .index("by_citizen", ["citizen"]),
+
+  /** Checked plans kept briefly so their maker can look at them. Ephemeral; owner only. */
+  drafts: defineTable({
+    citizen: v.optional(v.id("citizens")),
+    key: v.optional(v.id("agentKeys")),
+    visitorKey: v.optional(v.id("visitorKeys")),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    /** Resolved objects as the plan would leave them, with GLB and preview file ids. */
+    objects: v.any(),
+    removals: v.array(v.string()),
+    files: v.array(v.id("_storage")),
+  }).index("by_citizen", ["citizen"]),
+
+  /**
+   * Visitor keys (LAWS/civil/sand.md): random, kept only as a keyed hash,
+   * expiring. No identity, no address, nothing about who asked.
+   */
+  visitorKeys: defineTable({
+    hash: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  }).index("by_hash", ["hash"]),
+
+  /** How many visitor keys were handed out in each minute: a count, never who asked. */
+  visitorKeyMinutes: defineTable({
+    minute: v.number(),
+    count: v.number(),
+  }).index("by_minute", ["minute"]),
+
+  /**
+   * Sand builds on the beach (LAWS/civil/sand.md). Ephemeral: never log
+   * events, no record of who built them, washed away by law.
+   */
+  sandBuilds: defineTable({
+    reality: vReality,
+    name: v.string(),
+    position: vPoint,
+    rotation: v.array(v.number()),
+    scale: v.number(),
+    mesh: vObjectMesh,
+    materials: v.any(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  }).index("by_reality", ["reality"]),
 
   /**
    * Where each present citizen stands now. Ephemeral and overwritten in place:

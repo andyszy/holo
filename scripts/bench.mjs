@@ -48,6 +48,12 @@ const EYE_SHOTS = [
   ["eye-wading", 0.62, { kind: "wading" }],
   ["eye-sunset", 0.738, { kind: "sunset" }],
   ["eye-night", 0.06, { kind: "night" }],
+  ["eye-moonlit", 0.2, { kind: "sunset" }],
+  ["low-grass", 0.4, { kind: "lowgrass" }],
+  ["eye-edge", 0.45, { kind: "edge" }],
+  ["eye-swash", 0.47, { kind: "swash" }],
+  ["underwater", 0.52, { kind: "underwater" }],
+  ["arrival", 0.4, { kind: "arrival" }],
 ];
 // BENCH_TIERS=1 also times the medium and low tiers on WebGPU (no screenshots).
 const TIER_RUNS = process.env.BENCH_TIERS === "1";
@@ -81,9 +87,10 @@ async function runBackend(name, query, withShots = true) {
     page.on("console", (msg) => consoleLines.push({ type: msg.type(), text: msg.text() }));
     page.on("pageerror", (err) => consoleLines.push({ type: "pageerror", text: String(err) }));
 
-    await page.goto(`${config.url}?bench=1${query}`, { waitUntil: "load" });
+    await page.goto(`${config.url}?bench=1${query}${process.env.BENCH_QUERY ?? ""}`, { waitUntil: "load" });
     await page.waitForFunction(() => window.__holo !== undefined, null, { timeout: 60_000 });
     const info = await page.evaluate(() => window.__holo.ready);
+    if (process.env.BENCH_HIDE) await page.evaluate((h) => window.__holo.hide(h), process.env.BENCH_HIDE);
 
     // a) screenshots
     const shots = [];
@@ -122,12 +129,28 @@ async function runBackend(name, query, withShots = true) {
             } else if (cam.kind === "wading") {
               const [x, z] = along(120 * deg, -1.0);
               c = [x, -1.0 + EYE, z, 0, 5, 0];
+            } else if (cam.kind === "lowgrass") {
+              const [x, z] = along(100 * deg, 3.2);
+              const a = 160 * deg;
+              const tx = x + Math.cos(a) * 12, tz = z + Math.sin(a) * 12;
+              c = [x, g(x, z) + 0.4, z, tx, g(tx, tz) + 0.35, tz];
+            } else if (cam.kind === "edge") {
+              const [x, z] = along(140 * deg, 0.9);
+              c = [x, g(x, z) + EYE, z, x * 0.2 - 18, g(x * 0.2, z * 0.2) * 0.45, z * 0.2];
+            } else if (cam.kind === "swash") {
+              const [x, z] = along(100 * deg, 0.55);
+              const [tx, tz] = along(100 * deg, -0.25);
+              c = [x, g(x, z) + EYE, z, tx + 2, -0.6, tz + 3];
+            } else if (cam.kind === "underwater") {
+              const [x, z] = along(120 * deg, -1.9);
+              c = [x, -0.75, z, x * 0.4, 0.6, z * 0.4];
             } else if (cam.kind === "sunset") {
               const [x, z] = along(185 * deg, 0.35);
               c = [x, g(x, z) + EYE, z, x - 1000, 12, z - 60];
             }
           }
-          h.camera(...c);
+          if (cam.kind === "arrival") h.arrive();
+          else h.camera(...c);
           window.__holo.seek(t);
           // Frames so per-frame passes (stars, reflections, cloud history) settle.
           for (let i = 0; i < 12; i++) await window.__holo.frame();
@@ -139,15 +162,27 @@ async function runBackend(name, query, withShots = true) {
       shots.push(path.relative(root, file));
     }
 
-    // b) frames along a fixed path: one low orbit of the island at mid-morning.
+    // b) frames along a fixed path at mid-morning: the first half one low orbit
+    // of the island, the second half a walk at eye height across the grassy
+    // terrace where everyone arrives and down toward the beach, looking around
+    // (the most grass and ground detail on screen).
     const samples = await page.evaluate(
-      async ({ frames, warmup, t0 }) => {
+      async ({ frames, warmup, t0, freeze }) => {
         const h = window.__holo;
+        const half = Math.floor(frames / 2);
         const at = (i) => {
-          const a = (i / frames) * Math.PI * 2;
-          const r = 105 + 25 * Math.sin(a * 3);
-          h.camera(Math.cos(a) * r, 12 + 6 * Math.sin(a * 2), Math.sin(a) * r, 0, 4, 0);
-          h.seek(t0 + i / 30);
+          if (i % frames < half) {
+            const a = ((i % frames) / half) * Math.PI * 2;
+            const r = 105 + 25 * Math.sin(a * 3);
+            h.camera(Math.cos(a) * r, 12 + 6 * Math.sin(a * 2), Math.sin(a) * r, 0, 4, 0);
+          } else {
+            const u = ((i % frames) - half) / (frames - half);
+            const x = 8 + 22 * Math.cos(u * Math.PI * 1.5), z = 37 + 14 * Math.sin(u * Math.PI * 1.5);
+            const look = u * Math.PI * 2;
+            const y = h.ground(x, z) + 1.65;
+            h.camera(x, y, z, x + Math.cos(look) * 20, y - 1.2, z + Math.sin(look) * 20);
+          }
+          h.seek(t0 + (freeze ? 0 : i / 30));
         };
         for (let i = 0; i < warmup; i++) {
           at(i);
@@ -162,9 +197,12 @@ async function runBackend(name, query, withShots = true) {
         }
         return { out, last: h.stats() };
       },
-      { frames: config.frames, warmup: config.warmupFrames, t0: 0.375 * dayLength },
+      { frames: config.frames, warmup: config.warmupFrames, t0: 0.375 * dayLength, freeze: process.env.BENCH_FREEZE === "1" },
     );
 
+    if (process.env.BENCH_SAMPLES === "1") {
+      writeFileSync(path.join(outDir, `${name}-samples.json`), JSON.stringify(samples.out));
+    }
     const useGpu = samples.out.every((s) => typeof s.gpuMs === "number" && s.gpuMs > 0);
     const times = samples.out.map((s) => (useGpu ? s.gpuMs : s.wallMs)).sort((a, b) => a - b);
     const result = {
@@ -219,11 +257,13 @@ async function runBackend(name, query, withShots = true) {
 
 await checkServer();
 const results = [];
-for (const [name, query] of [
+// BENCH_QUICK=1: WebGPU high only, no screenshots. BENCH_HIDE=grass,water: hide parts to time them.
+const QUICK = process.env.BENCH_QUICK === "1";
+for (const [name, query] of QUICK ? [["webgpu", ""]] : [
   ["webgpu", ""],
   ["webgl", "&webgl=1"],
 ]) {
-  results.push(await runBackend(name, query));
+  results.push(await runBackend(name, query, !QUICK));
 }
 if (TIER_RUNS) {
   for (const tier of ["medium", "low"]) {

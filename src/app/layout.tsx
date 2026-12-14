@@ -1,5 +1,10 @@
 import type { Metadata, Viewport } from "next";
+import { Hanken_Grotesk } from "next/font/google";
 import "./globals.css";
+
+// Self-hosted by next/font at build time; the CSS variable carries the real
+// family name to canvas text (src/world/objects/text.ts) and the interface.
+const hanken = Hanken_Grotesk({ subsets: ["latin"], variable: "--font-hanken", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Holo",
@@ -12,7 +17,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={hanken.variable}>
       <body>{children}</body>
     </html>
   );

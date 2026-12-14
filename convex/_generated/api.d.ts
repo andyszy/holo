@@ -8,12 +8,16 @@
  * @module
  */
 
+import type * as agents from "../agents.js";
 import type * as auth from "../auth.js";
+import type * as buildNode from "../buildNode.js";
+import type * as builds from "../builds.js";
 import type * as citizens from "../citizens.js";
 import type * as claim from "../claim.js";
 import type * as clock from "../clock.js";
 import type * as errors from "../errors.js";
 import type * as functions from "../functions.js";
+import type * as guide from "../guide.js";
 import type * as http from "../http.js";
 import type * as kinds from "../kinds.js";
 import type * as law from "../law.js";
@@ -23,6 +27,9 @@ import type * as log from "../log.js";
 import type * as model from "../model.js";
 import type * as payments from "../payments.js";
 import type * as presence from "../presence.js";
+import type * as sand from "../sand.js";
+import type * as secrets from "../secrets.js";
+import type * as sites from "../sites.js";
 import type * as stripe from "../stripe.js";
 import type * as tokens from "../tokens.js";
 import type * as world from "../world.js";
@@ -34,12 +41,16 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  agents: typeof agents;
   auth: typeof auth;
+  buildNode: typeof buildNode;
+  builds: typeof builds;
   citizens: typeof citizens;
   claim: typeof claim;
   clock: typeof clock;
   errors: typeof errors;
   functions: typeof functions;
+  guide: typeof guide;
   http: typeof http;
   kinds: typeof kinds;
   law: typeof law;
@@ -49,6 +60,9 @@ declare const fullApi: ApiFromModules<{
   model: typeof model;
   payments: typeof payments;
   presence: typeof presence;
+  sand: typeof sand;
+  secrets: typeof secrets;
+  sites: typeof sites;
   stripe: typeof stripe;
   tokens: typeof tokens;
   world: typeof world;

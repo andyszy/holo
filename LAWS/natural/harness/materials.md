@@ -1,0 +1,25 @@
+---
+title: Materials as node graphs
+---
+
+# Materials
+
+A material is data: a graph of nodes from the catalogue below, never shader code. Every browser compiles the same graph to the same shader, so a material looks alike for everyone.
+
+```json
+{
+  "nodes": {
+    "p":     { "op": "position" },
+    "grain": { "op": "fbm", "in": { "p": "p" }, "scale": 6, "seed": 2, "octaves": 4 },
+    "col":   { "op": "colorRamp", "in": { "t": "grain" }, "stops": [ { "at": 0, "color": [0.2, 0.12, 0.06] }, { "at": 1, "color": [0.55, 0.38, 0.22] } ] }
+  },
+  "out": { "baseColor": "col", "roughness": 0.7, "bump": "grain" }
+}
+```
+
+- A node is `{"op": "<name>", "in": {"<socket>": <ref>}, ...params}`. A ref is another node's id, a number, or an array of 2 or 3 numbers.
+- Types are float, vec2 and vec3. A float can go anywhere; a vec2 or vec3 only where that size is wanted (use `split` for one component, `combine` to build a vec3).
+- No cycles. At most the law's number of nodes.
+- `out` names what the graph drives. Anything left out takes its default.
+- To move vertices (wind sway, breathing), set `out.displacement` to a vec3 in metres and `out.displacementLimit` to the most it may move; the law caps that at a fraction of the object's size, and the shader clamps to it.
+- For leaf cards and lace, drive `out.opacity` with a procedural mask (for example the distance of `uv` from a centre line, through `smoothstep`), set `out.alphaCutoff`, and set `out.doubleSided` to true.

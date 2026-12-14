@@ -14,6 +14,8 @@ export interface QualitySettings {
   waterResolutionScale: number;
   /** Island heightfield cells per side. Changing it rebuilds the island mesh. */
   islandSegments: number;
+  grassDensity: number;
+  grassRadius: number;
   /**
    * Cloud Lab sky: canvas size as a fraction of the drawing buffer per axis, and
    * its quality (0 favours motion). Null keeps three's SkyMesh.
@@ -22,9 +24,9 @@ export interface QualitySettings {
 }
 
 export const TIERS: Record<TierName, QualitySettings> = {
-  high: { name: "high", maxPixelRatio: 2, shadowMapSize: 2048, waterResolutionScale: 0.5, islandSegments: 224, clouds: { scale: 0.25, quality: 0 } },
-  medium: { name: "medium", maxPixelRatio: 1.5, shadowMapSize: 1024, waterResolutionScale: 0.35, islandSegments: 192, clouds: { scale: 0.18, quality: 0 } },
-  low: { name: "low", maxPixelRatio: 1, shadowMapSize: 512, waterResolutionScale: 0.25, islandSegments: 128, clouds: null },
+  high: { name: "high", maxPixelRatio: 1.75, shadowMapSize: 2048, waterResolutionScale: 0.4, islandSegments: 192, grassDensity: 1, grassRadius: 30, clouds: { scale: 0.18, quality: 0 } },
+  medium: { name: "medium", maxPixelRatio: 1.5, shadowMapSize: 1024, waterResolutionScale: 0.35, islandSegments: 160, grassDensity: 0.5, grassRadius: 30, clouds: { scale: 0.15, quality: 0 } },
+  low: { name: "low", maxPixelRatio: 1, shadowMapSize: 512, waterResolutionScale: 0.25, islandSegments: 128, grassDensity: 0.12, grassRadius: 18, clouds: null },
 };
 
 export const TIER_ORDER: readonly TierName[] = ["high", "medium", "low"];

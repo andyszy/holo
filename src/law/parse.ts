@@ -6,7 +6,7 @@
 import yaml from "js-yaml";
 
 import { tryTokenSplit } from "./money";
-import type { Law, LawFiles, MoneyLaw, NaturalLaw, TierName } from "./types";
+import type { BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, ProtectedThing, SandLaw, TierName } from "./types";
 
 const TIER_NAMES: readonly TierName[] = ["high", "medium", "low"];
 
@@ -90,19 +90,15 @@ export function naturalLawFrom(files: LawFiles): NaturalLaw {
     bodyHeightMeters: num(m, "body_height_meters", mv, true),
     swimDepthMeters: num(m, "swim_depth_meters", mv, true),
     flying: bool(m, "flying", mv),
-    ghostSpeedMetersPerSecond: num(m, "ghost_speed_meters_per_second", "natural/movement.md", true),
-    worldRadiusMeters: num(m, "world_radius_meters", "natural/movement.md", true),
-    lowestHeightMeters: num(m, "lowest_height_meters", "natural/movement.md"),
-    highestHeightMeters: num(m, "highest_height_meters", "natural/movement.md"),
+    worldRadiusMeters: num(m, "world_radius_meters", mv, true),
+    deepestDiveMeters: num(m, "deepest_dive_meters", mv, true),
+    highestReachMeters: num(m, "highest_reach_meters", mv, true),
   };
   if (movement.runSpeedMetersPerSecond < movement.walkSpeedMetersPerSecond) {
     throw new Error("LAWS/natural/movement.md: running must be at least as fast as walking");
   }
   if (movement.eyeHeightMeters > movement.bodyHeightMeters) {
     throw new Error("LAWS/natural/movement.md: eyes must sit below the top of the head");
-  }
-  if (movement.highestHeightMeters <= movement.lowestHeightMeters) {
-    throw new Error("LAWS/natural/movement.md: highest height must be above lowest height");
   }
 
   return {
@@ -137,11 +133,79 @@ export function lawFrom(files: LawFiles): Law {
     throw new Error("LAWS/civil/citizenship.md: the founding citizen's name must match the name pattern");
   }
 
+  const b = fileData(files, "natural/building.md");
+  const bf = "natural/building.md";
+  const building: BuildingLaw = {
+    maxTrianglesPerObject: num(b, "max_triangles_per_object", bf, true),
+    maxMeshBytes: num(b, "max_mesh_bytes", bf, true),
+    maxInstancesPerObject: num(b, "max_instances_per_object", bf, true),
+    maxRenderedTrianglesPerBuild: num(b, "max_rendered_triangles_per_build", bf, true),
+    maxObjectSizeMeters: num(b, "max_object_size_meters", bf, true),
+    maxMaterialsPerObject: num(b, "max_materials_per_object", bf, true),
+    maxRecipeSourceBytes: num(b, "max_recipe_source_bytes", bf, true),
+    maxMaterialNodes: num(b, "max_material_nodes", bf, true),
+    maxMaterialGraphBytes: num(b, "max_material_graph_bytes", bf, true),
+    maxDisplacementFraction: fraction(b, "max_displacement_fraction", bf),
+    sandboxTimeMs: num(b, "sandbox_time_ms", bf, true),
+    sandboxMemoryMb: num(b, "sandbox_memory_mb", bf, true),
+    maxObjectsPerPlan: num(b, "max_objects_per_plan", bf, true),
+    maxCallsPerPlan: num(b, "max_calls_per_plan", bf, true),
+    lowestBaseMeters: num(b, "lowest_base_meters", bf),
+    highestTopMeters: num(b, "highest_top_meters", bf, true),
+    draftLifetimeMinutes: num(b, "draft_lifetime_minutes", bf, true),
+    maxSiteRadiusMeters: num(b, "max_site_radius_meters", bf, true),
+    maxSiteMinutes: num(b, "max_site_minutes", bf, true),
+    maxSiteTitleCharacters: num(b, "max_site_title_characters", bf, true),
+    maxPlaqueCharacters: num(b, "max_plaque_characters", bf, true),
+    plaqueCharacters: str(b, "plaque_characters", bf),
+    maxAgentKeysPerCitizen: num(b, "max_agent_keys_per_citizen", bf, true),
+  };
+  new RegExp(building.plaqueCharacters);
+
+  const pf = "civil/protected.md";
+  const rawProtected = fileData(files, pf).protected;
+  if (!Array.isArray(rawProtected)) throw new Error(`LAWS/${pf}: "protected" must be a list`);
+  const protectedThings: ProtectedThing[] = rawProtected.map((entry: unknown) => {
+    const e = (entry ?? {}) as Record<string, unknown>;
+    const center = e.center;
+    if (!Array.isArray(center) || center.length !== 2 || !center.every((n) => typeof n === "number" && Number.isFinite(n))) {
+      throw new Error(`LAWS/${pf}: "center" must be [x, z]`);
+    }
+    return {
+      id: str(e, "id", pf),
+      title: str(e, "title", pf),
+      center: center as [number, number],
+      keepClearMeters: num(e, "keep_clear_meters", pf, true),
+      keeper: str(e, "keeper", pf),
+      plaque: str(e, "plaque", pf),
+    };
+  });
+
+  const sf = "civil/sand.md";
+  const sd = fileData(files, sf);
+  if (!Array.isArray(sd.materials) || !sd.materials.every((m) => typeof m === "string")) throw new Error(`LAWS/${sf}: "materials" must be a list of names`);
+  const sand: SandLaw = {
+    materials: sd.materials as string[],
+    maxAcrossMeters: num(sd, "max_across_meters", sf, true),
+    maxHeightMeters: num(sd, "max_height_meters", sf, true),
+    maxTriangles: num(sd, "max_triangles", sf, true),
+    maxObjectsPerBuild: num(sd, "max_objects_per_build", sf, true),
+    waterlineMeters: num(sd, "waterline_meters", sf),
+    beachHighestMeters: num(sd, "beach_highest_meters", sf, true),
+    lifetimeHours: num(sd, "lifetime_hours", sf, true),
+    maxSandBuilds: num(sd, "max_sand_builds", sf, true),
+    visitorKeyMinutes: num(sd, "visitor_key_minutes", sf, true),
+    visitorKeysPerMinute: num(sd, "visitor_keys_per_minute", sf, true),
+    needsCitizenship: str(sd, "needs_citizenship", sf),
+  };
+
   return {
-    natural: { ...naturalLawFrom(files), presence },
+    natural: { ...naturalLawFrom(files), presence, building },
     civil: {
       citizenship,
       money: moneyLawFrom(mo),
+      protected: protectedThings,
+      sand,
     },
   };
 }

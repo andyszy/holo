@@ -12,7 +12,7 @@
  * reflections of the high sky, mostly) fall back to Cloud Lab's own analytic sky
  * gradient for the same rig, blended at the edges.
  */
-import { BackSide, CanvasTexture, CustomToneMapping, LinearFilter, Mesh, SphereGeometry, Vector3 } from "three";
+import { BackSide, CanvasTexture, CustomToneMapping, HalfFloatType, LinearFilter, Matrix4, Mesh, SphereGeometry, Vector2, Vector3, type PerspectiveCamera } from "three";
 import {
   Fn,
   abs,
@@ -26,10 +26,15 @@ import {
   fract,
   length,
   max,
+  mx_fractal_noise_float,
+  mx_noise_float,
+  mx_worley_noise_float,
   min,
   mix,
   normalize,
   positionWorld,
+  screenUV,
+  uv,
   pow,
   sin,
   smoothstep,
@@ -41,7 +46,7 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
-import { MeshBasicNodeMaterial, type Node, type WebGPURenderer } from "three/webgpu";
+import { MeshBasicNodeMaterial, NoBlending, QuadMesh, RenderTarget, type Node, type WebGPURenderer } from "three/webgpu";
 
 import type { SkyLight } from "./cloudSky";
 
@@ -117,8 +122,21 @@ export class LabSky {
   readonly night = uniform(0);
   private readonly starSpin = uniform(0);
 
+  private readonly deckTarget = new RenderTarget(16, 16, { type: HalfFloatType, depthBuffer: false });
+  private readonly deckQuad: QuadMesh;
+  private readonly deckInvProj = uniform(new Matrix4());
+  private readonly deckCamWorld = uniform(new Matrix4());
+
+  /** Weather (weather.ts): low deck cover, cirrus, cumulus build, and drift in metres. */
+  readonly cover = uniform(0.3);
+  readonly cirrus = uniform(0.3);
+  readonly build = uniform(0);
+  readonly drift = uniform(new Vector2());
+
   /** Sky radiance for a world direction, in scene units (before tone mapping). */
   readonly radiance: (dir: V3) => V3;
+  /** The same sky, cheaper (one-octave cloud deck, no Milky Way), for the sea's reflections. */
+  readonly reflectedRadiance: (dir: V3) => V3;
   /** Analytic sky only (no clouds), in scene units. */
   readonly clearRadiance: (dir: V3) => V3;
 
@@ -143,7 +161,7 @@ export class LabSky {
     };
     this.clearRadiance = clear;
 
-    const sample = Fn(([dirIn]: [V3]) => {
+    const build = (cheap: boolean) => Fn(([dirIn]: [V3]) => {
       const d = vec3(dirIn.x, dirIn.y, dirIn.z.negate());
       const cy = this.camYaw;
       const cp = this.camPitch;
@@ -169,11 +187,14 @@ export class LabSky {
       const analytic = clear(dirIn);
       const col = mix(analytic, lab, inside).toVar();
       const dir = dirIn;
-      // Stars where the night sky is clear of cloud.
+      // Where Cloud Lab's own formation is not: open sky for the deck and stars.
       const clearSky = analytic;
       const lum = (v: V3) => dot(v, vec3(0.2126, 0.7152, 0.0722));
       const rel = abs(lum(col).sub(lum(clearSky))).div(lum(clearSky).add(0.004));
-      const open = float(1).sub(smoothstep(0.3, 1.2, rel));
+      const open = float(1).sub(smoothstep(0.3, 1.2, rel)).toVar();
+      const deck = cheap ? this.deck(dir, clearSky, true) : texture(this.deckTarget.texture, screenUV);
+      col.assign(mix(col, deck.xyz, deck.w.mul(open)));
+      open.mulAssign(float(1).sub(deck.w));
       const ang = this.starSpin;
       const sd = vec3(
         dir.x.mul(cos(ang)).sub(dir.y.mul(sin(ang))),
@@ -184,15 +205,30 @@ export class LabSky {
       const h = hash3(cell);
       const jitter = vec3(hash3(cell.add(17.0)), hash3(cell.add(43.0)), hash3(cell.add(71.0))).mul(0.6).add(0.2);
       const dd = length(fract(sd).sub(jitter));
-      const bright = smoothstep(0.984, 1.0, h);
+      const bright = smoothstep(0.972, 1.0, h).mul(h.sub(0.972).mul(36).add(0.15));
       const twinkle = hash3(cell.add(5.0)).mul(0.7).add(0.3);
-      const star = smoothstep(0.16, 0.0, dd).mul(bright).mul(twinkle).mul(0.7);
+      const star = smoothstep(0.16, 0.0, dd).mul(bright).mul(twinkle).mul(1.3);
       const tint = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.9, 0.75), hash3(cell.add(9.0)));
       const above = smoothstep(0.0, 0.1, dir.y);
       col.addAssign(tint.mul(star).mul(this.night).mul(above).mul(open));
+      if (!cheap) {
+        // A faint Milky Way: a band of mottled glow across the star field.
+        const band = exp(abs(dot(sd.div(240.0), vec3(0.32, 0.55, -0.77))).mul(-9.0));
+        const mottle = mx_fractal_noise_float(sd.mul(1 / 22), 3, 2.0, 0.55, 1).mul(0.5).add(0.5);
+        col.addAssign(vec3(0.55, 0.6, 0.8).mul(band.mul(mottle.mul(mottle)).mul(0.018))
+          .mul(this.night).mul(above).mul(open));
+      }
+      // The moon's disc and its glow, when it is the light.
+      const moonMu = dot(dir, this.lightDir);
+      const disc = smoothstep(0.99993, 0.99996, moonMu);
+      const glow = exp(float(1).sub(moonMu).mul(-900)).mul(0.25);
+      col.addAssign(vec3(1.0, 0.97, 0.9).mul(disc.mul(6).add(glow)).mul(this.night).mul(above.mul(0.8).add(0.2)));
       return col;
     });
+    const sample = build(false);
+    const cheapSample = build(true);
     this.radiance = (dir: V3) => sample(dir) as V3;
+    this.reflectedRadiance = (dir: V3) => cheapSample(dir) as V3;
 
     const material = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false, fog: false });
     material.name = "CloudLabSky";
@@ -202,10 +238,106 @@ export class LabSky {
       return vec4(col, 1.0);
     })();
 
+    // Transparent with no blending: the quad writes its coverage into alpha as is.
+    const deckMaterial = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false, transparent: true, blending: NoBlending });
+    deckMaterial.name = "CloudDeck";
+    deckMaterial.colorNode = Fn(() => {
+      const ndc = uv().mul(2).sub(1);
+      const v = this.deckInvProj.mul(vec4(ndc.x, ndc.y.negate(), 1, 1));
+      const dir = normalize(this.deckCamWorld.mul(vec4(normalize(v.xyz), 0)).xyz);
+      return this.deck(dir, clear(dir));
+    })();
+    this.deckQuad = new QuadMesh(deckMaterial);
+
     this.mesh = new Mesh(new SphereGeometry(20000, 32, 16), material);
     this.mesh.name = "CloudLabSky";
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -1;
+  }
+
+  /**
+   * The rest of the sky's clouds, cheap and 2D: a deck of fair-weather cumulus
+   * at 1.6 km, thick or sparse with the weather, foreshortening toward the
+   * horizon so near clouds stand overhead and far ones crowd the haze line, and
+   * thin cirrus at 9 km. Lit by the rig's direct beam (warm at dawn and dusk)
+   * and its skylight; drifts with the trade wind. Returns colour and coverage.
+   */
+  private deck(d: V3, clearSky: V3, cheap = false): Node<"vec4"> {
+    const y = max(d.y, 0.004);
+    const above = smoothstep(0.0, 0.04, d.y);
+    const lowH = float(1600);
+    const p = d.xz.div(y).mul(lowH).sub(this.drift);
+    const dist = lowH.div(y);
+    const near = smoothstep(30000, 5000, dist);
+    // Where clouds gather (km scale), then round cauliflower puffs inside that.
+    const mask = mx_fractal_noise_float(vec3(p.mul(1 / 2600), 0.0), cheap ? 2 : 3, 2.0, 0.5, 1).mul(0.5).add(0.5);
+    let fill: Node<"float"> = mask;
+    if (!cheap) {
+      const puffs = mx_worley_noise_float(p.mul(1 / 480)).oneMinus();
+      const small = mx_worley_noise_float(p.mul(1 / 150)).oneMinus().mul(near);
+      fill = mask.mul(0.8).add(puffs.mul(0.32)).add(small.mul(0.1)).sub(0.2);
+    }
+    const thr = float(0.64).sub(this.cover.mul(0.4));
+    const soft = float(0.16).add(float(0.2).mul(smoothstep(5000, 40000, dist)));
+    const density = smoothstep(thr, thr.add(soft), fill);
+    const thick = smoothstep(thr.add(0.08), thr.add(0.42), fill);
+    // Seen from beneath, a cumulus is a grey base with bright, thin edges that
+    // the sun shines through; toward the horizon we see their sunlit sides.
+    const sky = this.zenith.mul(0.5).add(this.horizon.mul(0.6));
+    const mu = clamp(dot(d, this.lightDir), -1, 1);
+    const silver = exp(float(1).sub(mu).mul(-5)).mul(2.2).add(1);
+    const side = smoothstep(2500, 16000, dist);
+    const baseCol = sky.mul(0.95).add(this.direct.mul(0.07));
+    const rim = this.direct.mul(silver.mul(0.34)).add(sky.mul(1.05));
+    const sideLit = this.direct.mul(silver.mul(0.3).add(0.1)).add(sky.mul(0.9));
+    const under = mix(rim, baseCol, thick.mul(this.build.mul(0.25).add(0.6)));
+    // At night the deck reads as dark shapes against the moonlit sky, lit
+    // only where it passes near the moon.
+    const dim = mix(float(1), float(0.38).add(silver.sub(1).mul(0.25)), this.night);
+    let lowCol = mix(under, sideLit, side.mul(0.8)).mul(dim);
+    // Aerial perspective: far clouds sink into the horizon haze.
+    const haze = float(1).sub(exp(dist.mul(-1 / 26000)));
+    lowCol = mix(lowCol, clearSky, haze.mul(0.8));
+    const lowA = density.mul(above).mul(float(1).sub(haze.mul(0.5)));
+    if (cheap) return vec4(lowCol, lowA);
+
+    // Cirrus: long fibres stretched along the wind.
+    const hiH = float(9000);
+    const q = d.xz.div(max(d.y, 0.02)).mul(hiH).sub(this.drift.mul(2.2));
+    const along = vec2(q.x.mul(-0.924).add(q.y.mul(0.383)), q.x.mul(0.383).add(q.y.mul(0.924)));
+    const fib = mx_fractal_noise_float(vec3(along.x.mul(1 / 9000), along.y.mul(1 / 900), 3.0), 3, 2.0, 0.55, 1);
+    const patchy = mx_noise_float(q.mul(1 / 30000)).mul(0.5).add(0.5);
+    const hiA = smoothstep(0.05, 0.5, fib.mul(patchy.mul(1.4))).mul(this.cirrus).mul(0.32)
+      .mul(smoothstep(0.02, 0.12, d.y));
+    const hiCol = this.direct.mul(silver.mul(0.16)).add(sky.mul(1.1)).mul(dim);
+    const a = lowA.add(hiA.mul(float(1).sub(lowA)));
+    const c = mix(hiCol, lowCol, lowA.div(max(a, 0.0001)));
+    return vec4(c, a);
+  }
+
+  /**
+   * Draw the cloud deck for this camera into a reduced-resolution target; the
+   * sky sphere reads it back per screen pixel. The deck is soft, so a third of
+   * the resolution costs a ninth of the work and looks the same.
+   */
+  renderDeck(renderer: WebGPURenderer, camera: PerspectiveCamera, width: number, height: number, scale: number): void {
+    const w = Math.max(16, Math.round(width * scale));
+    const h = Math.max(16, Math.round(height * scale));
+    if (this.deckTarget.width !== w || this.deckTarget.height !== h) this.deckTarget.setSize(w, h);
+    this.deckInvProj.value.copy(camera.projectionMatrixInverse);
+    this.deckCamWorld.value.copy(camera.matrixWorld);
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.deckTarget);
+    this.deckQuad.render(renderer);
+    renderer.setRenderTarget(prev);
+  }
+
+  /** Copy the weather into the uniforms. */
+  setWeather(cover: number, cirrus: number, build: number, driftX: number, driftZ: number): void {
+    this.cover.value = cover;
+    this.cirrus.value = cirrus;
+    this.build.value = build;
+    this.drift.value.set(driftX, driftZ);
   }
 
   /** Copy the blended rig and the camera into the uniforms. */
@@ -235,5 +367,7 @@ export class LabSky {
     this.mesh.geometry.dispose();
     (this.mesh.material as MeshBasicNodeMaterial).dispose();
     this.texture.dispose();
+    this.deckTarget.dispose();
+    (this.deckQuad.material as MeshBasicNodeMaterial).dispose();
   }
 }

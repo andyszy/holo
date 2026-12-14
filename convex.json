@@ -1,0 +1,5 @@
+{
+  "node": {
+    "externalPackages": ["sculta-3d", "quickjs-emscripten"]
+  }
+}

@@ -12,6 +12,8 @@
 import { Euler, Vector3, type PerspectiveCamera } from "three";
 
 import type { MovementLaw } from "@/law/types";
+import { MONKEYPOD_SITE } from "./island";
+import { mulberry32 } from "./prng";
 
 const KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "Space", "ShiftLeft", "ShiftRight"] as const;
 type Key = (typeof KEYS)[number];
@@ -48,6 +50,42 @@ export class Walker {
    * Stand on the beach facing the island with the sea behind: walk in from the
    * sea along `bearing` (radians, from +X toward +Z) to the first dry sand.
    */
+  /**
+   * Stand under the monkeypod's canopy: a seeded spot 6 to 10 m from the trunk
+   * on its seaward side, facing the sea.
+   */
+  standAtArrival(seed: number): void {
+    const rand = mulberry32(seed ^ 0xa771fe);
+    const site = MONKEYPOD_SITE;
+    // Seaward is +Z (south) from the terrace; stay within 50 degrees of it.
+    const angle = Math.PI / 2 + (rand() - 0.5) * (100 * Math.PI) / 180;
+    const r = 6 + rand() * 4;
+    const x = site.x + Math.cos(angle) * r;
+    const z = site.z + Math.sin(angle) * r;
+    this.feet.set(x, this.groundHeight(x, z), z);
+    this.vy = 0;
+    this.onGround = true;
+    this.swimming = false;
+    // Face out to sea, a little across the slope so the shore runs into view.
+    const look = Math.PI / 2 + (rand() - 0.5) * 0.6;
+    this.yaw = Math.atan2(-Math.cos(look), -Math.sin(look));
+    this.pitch = -0.04;
+    this.place();
+  }
+
+  /** Stand on the ground at (x, z), facing the point (faceX, faceZ). Used by links to a place ("go to the site"). */
+  standAt(x: number, z: number, faceX: number, faceZ: number): void {
+    this.feet.set(x, Math.max(this.groundHeight(x, z), 0), z);
+    this.vy = 0;
+    this.onGround = true;
+    this.swimming = false;
+    const dx = faceX - x;
+    const dz = faceZ - z;
+    if (Math.hypot(dx, dz) > 1e-3) this.yaw = Math.atan2(-dx, -dz);
+    this.pitch = -0.04;
+    this.place();
+  }
+
   standOnBeach(bearing: number): void {
     const cx = Math.cos(bearing);
     const cz = Math.sin(bearing);

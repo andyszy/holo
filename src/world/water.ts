@@ -1,6 +1,7 @@
 import {
   Color,
   DataTexture,
+  DoubleSide,
   LinearMipmapLinearFilter,
   LinearFilter,
   Mesh,
@@ -18,6 +19,7 @@ import {
   dot,
   exp,
   float,
+  frontFacing,
   length,
   max,
   mix,
@@ -28,19 +30,23 @@ import {
   reflect,
   reflector,
   refract,
+  sin,
   smoothstep,
   texture,
+  time,
   uniform,
   varying,
   vec2,
   vec3,
+  vec4,
 } from "three/tsl";
 import { NodeMaterial, type Node, type WebGPURenderer } from "three/webgpu";
 
 import { SEA_FLOOR, TERRAIN_HALF_SIZE } from "./island";
-import { shoreField } from "./ocean/shoreField";
+import { TIERS } from "./quality";
+import { shoreField, wetBeach } from "./ocean/shoreField";
 import { fftSurface, gerstnerSurface, oceanGrid, rest, restUV, type Tier } from "./ocean/surface";
-import { Noise2D } from "./prng";
+import { mulberry32, Noise2D } from "./prng";
 
 /** A tiling normal map of small waves, built from seeded noise. */
 function makeWaveNormals(seed: number, size = 256): DataTexture {
@@ -55,6 +61,27 @@ function makeWaveNormals(seed: number, size = 256): DataTexture {
     }
   }
   const data = new Uint8Array(size * size * 4);
+  // Bake warped periodic Voronoi edges in spare alpha. Mips integrate the
+  // filaments into soft coverage when viewed obliquely or from the air.
+  const rand = mulberry32(seed ^ 0xa16c);
+  const cells = 10;
+  const points = Array.from({ length: cells * cells }, () => ({
+    x: 0.12 + rand() * 0.76, y: 0.12 + rand() * 0.76,
+  }));
+  function edge(x: number, y: number) {
+    let first = Infinity;
+    let second = Infinity;
+    for (let j = Math.floor(y) - 1; j <= Math.floor(y) + 1; j++) {
+      for (let i = Math.floor(x) - 1; i <= Math.floor(x) + 1; i++) {
+        const p = points[((j + cells) % cells) * cells + ((i + cells) % cells)]!;
+        const d = (i + p.x - x) ** 2 + (j + p.y - y) ** 2;
+        second = Math.min(second, Math.max(first, d));
+        first = Math.min(first, d);
+      }
+    }
+    const t = Math.min(1, (Math.sqrt(second) - Math.sqrt(first)) * 5);
+    return 1 - t * t * (3 - 2 * t);
+  }
   const strength = 2.2;
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
@@ -70,7 +97,13 @@ function makeWaveNormals(seed: number, size = 256): DataTexture {
       data[k] = Math.round((nx / len) * 127.5 + 127.5);
       data[k + 1] = Math.round((ny / len) * 127.5 + 127.5);
       data[k + 2] = Math.round((height[j * size + i]! + 1) * 127.5);
-      data[k + 3] = 255;
+      const x = i * cells / size + height[j * size + i]! * 0.45;
+      const y = j * cells / size + height[i * size + j]! * 0.45;
+      // Fine bubbles gather in clumps between larger, torn openings.
+      // Bake both scales so the sheet needs just one filtered lookup.
+      const bubbles = edge(y * 3 + 1.7, x * 3 + 0.6);
+      const froth = Math.min(1, Math.max(0, 0.45 + 2.4 * height[i * size + j]!));
+      data[k + 3] = Math.round(255 * Math.max(edge(x, y) * (0.55 + 0.45 * froth), bubbles * froth));
     }
   }
   const tex = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
@@ -81,6 +114,15 @@ function makeWaveNormals(seed: number, size = 256): DataTexture {
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
   return tex;
+}
+
+// Coastwise variation without an angular seam. Eight seconds divides the
+// world shader clock wrap. Keep the CPU swim query in phase with this wave.
+function swash(p: Node<"vec2">) {
+  const amplitude = smoothstep(-40, 50, p.x).mul(0.045).add(0.068);
+  const phase = time.mod(8).mul(Math.PI / 4).add(p.x.mul(0.093)).sub(p.y.mul(0.061))
+    .add(p.y.mul(0.23).sin().mul(0.48));
+  return { amplitude, phase, level: cos(phase).mul(amplitude).add(0.025) };
 }
 
 interface WaterOptions {
@@ -101,7 +143,7 @@ export class Water {
   private readonly drift = uniform(new Vector2());
   private readonly crossDrift = uniform(new Vector2());
   private readonly washDrift = uniform(new Vector2());
-  private readonly surf = uniform(0);
+  private film!: Mesh<ReturnType<typeof wetBeach>, NodeMaterial>;
   private readonly normals: DataTexture;
   private readonly shore: DataTexture;
   private mirror?: ReturnType<typeof reflector>;
@@ -114,7 +156,7 @@ export class Water {
   constructor(options: WaterOptions) {
     this.options = { ...options };
     this.normals = makeWaveNormals(options.seed);
-    this.shore = shoreField(options.heightAt, TERRAIN_HALF_SIZE, 384);
+    this.shore = shoreField(options.heightAt, TERRAIN_HALF_SIZE, 384, options.seed);
     const grid = oceanGrid(options.tier);
     this.step = grid.step;
     this.surface = this.makeSurface();
@@ -132,14 +174,18 @@ export class Water {
   private shade() {
     const material = this.mesh.material as NodeMaterial;
     material.name = "Water";
-    const { displacement, slope, foam } = this.surface;
+    material.side = DoubleSide;
+    const { displacement, slope } = this.surface;
     const coastAt = (p: Node<"vec2">) => {
       const outside = max(p.x.abs(), p.y.abs()).greaterThan(TERRAIN_HALF_SIZE);
       const uv = p.div(TERRAIN_HALF_SIZE * 2).add(0.5);
-      return outside.select(vec2(-SEA_FLOOR, 500), texture(this.shore, uv).level(float(0)).rg);
+      return outside.select(vec4(-SEA_FLOOR, 500, 25, 0), texture(this.shore, uv).level(float(0)));
     };
-    const damping = smoothstep(0, 4, coastAt(rest).x).mul(0.9).add(0.1);
-    material.positionNode = positionGeometry.add(displacement.mul(damping));
+    const bottom = coastAt(rest).x;
+    const damping = smoothstep(0, 4, bottom).mul(0.96).add(0.04);
+    const wave = swash(rest);
+    const runup = wave.level.mul(smoothstep(0.08, 0.85, bottom).oneMinus());
+    material.positionNode = positionGeometry.add(displacement.mul(damping)).add(vec3(0, runup, 0));
     // Sample the coast per pixel as well. Interpolating across the sparse
     // outer grid would move the surf line when the camera snaps.
     const coast = coastAt(restUV);
@@ -166,7 +212,11 @@ export class Water {
     const gradient = ripples.add(capillary).sub(slope.mul(waveStrength));
     const normal = normalize(vec3(gradient.x, 1, gradient.y));
     const ray = reflect(view.negate(), normal);
-    const sky = this.options.skyColor(normalize(vec3(ray.x, max(ray.y, 0.015), ray.z)));
+    // Water to air. Outside the critical cone the refracted vector is
+    // zero, so keep the sky lookup finite even under total reflection.
+    const exit = refract(view.negate(), normal.negate(), float(1.333));
+    const skyRay = frontFacing.select(ray, exit);
+    const sky = this.options.skyColor(normalize(vec3(skyRay.x, max(skyRay.y, 0.015), skyRay.z)));
     let reflection = sky;
     if (this.options.tier === "high") {
       const mirror = reflector({ resolutionScale: this.options.resolutionScale });
@@ -192,56 +242,99 @@ export class Water {
     const path = column.div(max(0.5, transmitted.y.negate()));
     const bed = positionWorld.xz.add(transmitted.xz.mul(path));
     const sandNoise = texture(this.normals, bed.div(9.3)).z.sub(0.5);
-    const fold = texture(this.normals, bed.div(3.7).add(this.drift)).z
-      .add(texture(this.normals, bed.yx.div(2.3).add(this.crossDrift)).z).sub(1);
-    const caustic = smoothstep(0, 0.065, fold.abs()).oneMinus()
-      .mul(smoothstep(0, 0.45, column)).mul(smoothstep(12, 65, distance).oneMinus());
+    const fold = texture(this.normals, bed.div(9.7).add(this.washDrift)).a
+      .min(texture(this.normals, bed.yx.div(6.2).sub(this.washDrift.mul(2))).a);
+    const caustic = fold.mul(smoothstep(0.04, 0.4, column))
+      .mul(smoothstep(1, 5, column).oneMinus()).mul(smoothstep(20, 90, distance).oneMinus());
     const sun = this.sunColor.rgb.mul(max(0, this.sunDirection.y)).mul(1 / Math.PI);
-    const sand = color(0xd9caa0).mul(sandNoise.mul(0.32).add(1))
-      .mul(sun.mul(caustic.mul(0.24).add(1)).add(this.fogColor.rgb.mul(0.18)));
-    const absorption = exp(vec3(-0.45, -0.09, -0.06).mul(path));
-    const reef = smoothstep(5, 14, depth).oneMinus();
-    const volume = this.waterColor.rgb.mul(mix(vec3(0.16, 0.4, 0.98), vec3(0.48, 2.35, 2.45), reef));
-    const visibility = smoothstep(0, 5.5, path).oneMinus();
-    const body = mix(volume, sand.mul(absorption), visibility);
+    const sand = mix(color(0x927d65), color(0xd9caa0), smoothstep(0, 0.46, column))
+      .mul(sandNoise.mul(0.32).add(1))
+      .mul(sun.mul(caustic.mul(1.45).add(1)).add(this.fogColor.rgb.mul(0.18)));
+    // The eased shelf is only ~10–50 cm deep. Account for both incident
+    // and outgoing paths, losing warm sand tones first, then reef light.
+    const optical = path.add(column);
+    const absorption = exp(vec3(-3.8, -1.15, -0.85).mul(optical));
+    const reef = exp(column.mul(-0.34));
+    const volume = this.waterColor.rgb.mul(mix(vec3(0.16, 0.4, 0.98), vec3(0.52, 3.6, 3.15), reef));
+    const body = mix(volume, sand, absorption);
     const backlight = pow(max(0, dot(view.negate(), this.sunDirection)), 4);
     const crest = smoothstep(0.04, 0.54, positionWorld.y);
     const scatter = this.sunColor.rgb.mul(vec3(0.035, 0.41, 0.32)).mul(backlight).mul(crest);
     const glint = dot(ray, this.sunDirection).clamp(0, 1);
-    const glitter = pow(glint, 1800).mul(32).add(pow(glint, 120).mul(0.65))
+    const moon = smoothstep(0.025, 0.075, this.waterColor.g).oneMinus();
+    const glitter = pow(glint, moon.mul(2900).add(1800)).mul(moon.mul(58).add(32))
+      .add(pow(glint, 120).mul(moon.mul(-0.49).add(0.65)))
       .mul(this.sunColor).mul(fresnel.mul(5).add(0.6));
     const water = mix(body.add(scatter), reflection, fresnel).add(glitter);
 
-    // Stretch and advect the foam texture along the WSW trade wind.
-    const windUV = vec2(dot(restUV, vec2(-0.924, 0.383)), dot(restUV, vec2(0.383, 0.924)));
-    const streak = texture(this.normals, windUV.div(vec2(17, 2.4)).sub(this.drift)).z;
-    const caps = foam.mul(smoothstep(0.3, 0.67, streak)).mul(waveStrength).mul(0.64);
-
-    // A single run-up zone, wider on the east coast. Vary arrival time
-    // along shore and carry the broken wash inland as the phase advances.
-    const windward = smoothstep(-40, 50, restUV.x);
-    // Human scale: a run-up a few metres wide that a person can wade through.
-    const width = windward.mul(2.6).add(2.2);
-    const offshore = distanceToLand.div(width);
-    const patch = texture(this.normals, restUV.div(17).add(this.washDrift)).z.sub(0.5);
-    // Foam texture at the scale of real bubbles and lace, seen from 1.65 m.
-    const bubbles = texture(this.normals, restUV.div(1.15).add(this.washDrift)).z
-      .add(texture(this.normals, restUV.yx.div(0.47).sub(this.washDrift)).z).sub(1);
-    const pulse = cos(this.surf.add(offshore.mul(3.2)).add(patch.mul(6)));
-    const reach = offshore.sub(patch.mul(1.65)).sub(bubbles.mul(0.55))
-      .sub(positionWorld.y.mul(2.5));
-    const wash = smoothstep(0.05, 1.2, reach).oneMinus();
-    const churn = pulse.mul(0.26).add(patch).add(bubbles.mul(0.78)).add(0.36);
-    const breaker = smoothstep(0.08, 0.8, churn).mul(wash);
-    const lace = smoothstep(0.015, 0.095, bubbles.abs()).oneMinus();
-    const residue = smoothstep(0, 1.55, reach).oneMinus().mul(lace).mul(0.24);
-    const coverage = caps.add(breaker.mul(0.78)).add(residue).clamp(0, 1);
-    const white = this.sunColor.mul(0.85).add(this.fogColor.mul(0.65));
+    // Convert the displaced water column to metres behind the front.
+    // Keep the breaker in shore coordinates so it rolls in before run-up.
+    const behind = column.mul(coast.z).max(distanceToLand.sub(4));
+    const ebb = varying(sin(wave.phase));
+    const surge = varying(cos(wave.phase));
+    const patch = coast.w.add(a.z.sub(0.5));
+    const ragged = b.z.sub(0.5);
+    const front = smoothstep(0.12, 1.06, behind.sub(patch.mul(0.85)).sub(ragged.mul(1.5))).oneMinus();
+    const roll = distanceToLand.sub(4).sub(ebb.mul(2.8)).add(patch.mul(1.6)).add(ragged);
+    const breaker = smoothstep(0.04, 0.98, roll.abs()).oneMinus()
+      .mul(smoothstep(-0.05, 0.85, surge.negate()));
+    // Compress offshore texture coordinates on the ebb, stretching the
+    // drifting filaments down the beach. Warp with the larger ripple layer.
+    const offshore = varying(rest.div(length(rest).max(1)));
+    const pull = positionWorld.y.mul(9).sub(distanceToLand.clamp(-3, 5).mul(ebb.mul(0.21).add(0.25)));
+    const flow = restUV.add(offshore.mul(pull)).mul(0.29).add(this.washDrift).add(a.xy.mul(0.063));
+    const sheet = texture(this.normals, flow);
+    const detail = smoothstep(6, 32, distance).oneMinus();
+    const lace = sheet.a.mul(detail);
+    const islands = smoothstep(-0.23, 0.16, patch.add(ragged));
+    const trail = smoothstep(0.07, 0.27, sheet.z.sub(0.5).add(ragged.mul(0.6)))
+      .mul(smoothstep(0.6, 3.8, behind).oneMinus()).mul(lace);
+    const ridge = front.mul(ebb.mul(-0.26).add(0.72)).add(breaker.mul(0.55));
+    const coverage = ridge.mul(lace.mul(0.7).add(0.67)).add(trail.mul(0.77))
+      .mul(islands).mul(smoothstep(0, 0.12, behind)).saturate();
+    const white = this.sunColor.rgb.mul(0.52).add(this.fogColor.rgb.mul(0.48))
+      .mul(vec3(0.87, 0.96, 1));
     const haze = smoothstep(140, 4750, distance);
     // Fade to the sky's own colour at the horizon in this direction, so the sea
     // meets the sky without a seam.
     const horizon = this.options.skyColor(normalize(vec3(view.x.negate(), 0.004, view.z.negate())));
-    material.colorNode = mix(mix(water, white, coverage), horizon, haze);
+    const above = mix(mix(water, white, coverage), horizon, haze);
+    const cosIn = dot(view.negate(), normal).saturate();
+    const critical = Math.sqrt(1 - 1 / 1.333 ** 2);
+    const window = smoothstep(critical, critical + 0.032, cosIn);
+    // Above the critical angle the underside reflects the submerged shelf.
+    // Estimate one bottom intersection, then attenuate its return through water.
+    const bouncePath = column.div(ray.y.negate().max(0.08)).min(30);
+    const bounce = positionWorld.xz.add(ray.xz.mul(bouncePath));
+    const floorDepth = coastAt(bounce).x.max(0);
+    const floorLight = texture(this.normals, bounce.div(9.3)).z.mul(0.32).add(0.84);
+    const reflectedSand = color(0xd9caa0).mul(floorLight).mul(sun.add(this.fogColor.rgb.mul(0.18)));
+    const internal = mix(this.waterColor.rgb.mul(vec3(0.32, 1.38, 1.24)), reflectedSand,
+      exp(vec3(-1.3, -0.42, -0.33).mul(floorDepth.add(bouncePath))));
+    const below = mix(internal, sky.mul(vec3(0.7, 1.06, 1.15)).add(internal.mul(0.25)), window);
+    material.colorNode = frontFacing.select(above, below);
+
+    const film = new NodeMaterial();
+    film.transparent = true;
+    film.depthWrite = false;
+    film.polygonOffset = true;
+    film.polygonOffsetFactor = -1;
+    film.polygonOffsetUnits = -1;
+    const beach = swash(positionWorld.xz);
+    const dry = positionWorld.y.sub(beach.level);
+    const shoreDistance = coastAt(positionWorld.xz).y;
+    const reached = smoothstep(1.5, 2.85, shoreDistance.negate()).oneMinus()
+      .mul(smoothstep(0, 0.025, positionWorld.y.sub(beach.amplitude)).oneMinus());
+    const draining = sin(beach.phase).mul(0.35).add(0.65);
+    const sheen = reached.mul(smoothstep(0, 0.115, dry).oneMinus()).mul(draining);
+    const reflected = vec3(view.x.negate(), view.y.abs(), view.z.negate());
+    // Leave the island's wet albedo visible through a grazing sky reflection.
+    const shine = dot(reflected, this.sunDirection).saturate().pow(420);
+    film.colorNode = this.options.skyColor(reflected).add(this.sunColor.rgb.mul(shine));
+    film.opacityNode = sheen.mul(view.y.abs().oneMinus().pow(4).mul(0.58).add(0.045));
+    const segments = TIERS[this.options.tier].islandSegments;
+    this.film = new Mesh(wetBeach(this.options.heightAt, TERRAIN_HALF_SIZE, segments), film);
+    this.mesh.add(this.film);
   }
 
   set resolutionScale(v: number) {
@@ -268,17 +361,33 @@ export class Water {
     this.drift.value.set((t / 11) % 1, (-t / 28) % 1);
     this.crossDrift.value.set((-t / 13) % 1, (t / 7) % 1);
     this.washDrift.value.set((t / 84) % 1, (-t / 197) % 1);
-    this.surf.value = (t % 6) * (Math.PI / 3);
+  }
+
+  /** Approximate surface at the eye, omitting horizontal chop and short FFT waves. */
+  surfaceHeight(x: number, z: number) {
+    const depth = -this.options.heightAt(x, z);
+    const smooth = (v: number) => {
+      const f = Math.max(0, Math.min(1, v));
+      return f * f * (3 - 2 * f);
+    };
+    const amp = 0.068 + 0.045 * smooth((x + 40) / 90);
+    const phase = (this.seconds % 8) * Math.PI / 4 + x * 0.093 - z * 0.061 + 0.48 * Math.sin(z * 0.23);
+    const runup = (0.025 + amp * Math.cos(phase)) * (1 - smooth((depth - 0.08) / 0.77));
+    return runup + (0.04 + 0.96 * smooth(depth / 4)) * this.surface.heightAt(x, z);
   }
 
   update(renderer: WebGPURenderer, camera: Camera): void {
     camera.getWorldPosition(this.mesh.position);
     this.mesh.position.y = 0;
     this.mesh.position.divideScalar(this.step).round().multiplyScalar(this.step);
+    this.film.position.copy(this.mesh.position).negate();
     if (this.surface.passes.length) renderer.compute(this.surface.passes);
   }
 
   private releaseSurface() {
+    this.mesh.remove(this.film);
+    this.film.geometry.dispose();
+    this.film.material.dispose();
     this.mesh.geometry.dispose();
     (this.mesh.material as NodeMaterial).dispose();
     this.surface.dispose();
