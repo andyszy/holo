@@ -282,18 +282,24 @@ export class LabSky {
     const ev = this.evolve;
     const thr = float(0.5).sub(this.cover.mul(0.38));
     // Coverage of the sky (km scale) and the cauliflower puffs inside it.
-    const field = (q: Node<"vec2">, detail: boolean): Node<"float"> => {
-      const mask = mx_fractal_noise_float(vec3(q.mul(1 / 4200), ev), 2, 2.0, 0.5, 1).mul(0.5).add(0.5);
-      const puffs = mx_worley_noise_float(q.mul(1 / 1150).add(vec2(ev.mul(0.31), ev.mul(-0.17)))).oneMinus();
-      let f: Node<"float"> = mask.mul(0.62).add(puffs.mul(0.55)).sub(0.24);
+    // Coverage of the sky (km scale) and the cauliflower puffs inside it.
+    const maskAt = (q: Node<"vec2">) =>
+      mx_fractal_noise_float(vec3(q.mul(1 / 4200), ev), 2, 2.0, 0.5, 1).mul(0.5).add(0.5);
+    const puffsAt = (q: Node<"vec2">) =>
+      mx_worley_noise_float(q.mul(1 / 1150).add(vec2(ev.mul(0.31), ev.mul(-0.17)))).oneMinus();
+    // The coverage barely changes over a few hundred metres, so offset samples
+    // (lighting, line-of-sight slope) reuse this point's and look up only the puffs.
+    const field = (q: Node<"vec2">, detail: boolean, mask: Node<"float"> = maskAt(q)): Node<"float"> => {
+      let f: Node<"float"> = mask.mul(0.62).add(puffsAt(q).mul(0.55)).sub(0.24);
       if (detail) {
-        const small = mx_worley_noise_float(q.mul(1 / 390).add(vec2(ev.mul(-0.5), ev.mul(0.43)))).oneMinus();
-        f = f.add(small.sub(0.5).mul(0.16).mul(mid));
+        const small = mx_noise_float(vec3(q.mul(1 / 330), ev.mul(1.3)));
+        f = f.add(small.mul(0.13).mul(mid));
       }
       return f;
     };
     if (cheap) {
-      const f = field(p, false);
+      // Reflections: coverage only, no puffs (this runs for every sea pixel).
+      const f = mx_fractal_noise_float(vec3(p.mul(1 / 4200), ev), 2, 2.0, 0.5, 1).mul(0.5).add(0.5).mul(1.15).sub(0.1);
       const a = smoothstep(thr, thr.add(0.22), f).mul(smoothstep(0.0, 0.06, d.y)).mul(0.85);
       const sky = this.zenith.mul(0.5).add(this.horizon.mul(0.6));
       const c = mix(sky.mul(0.85).add(this.direct.mul(0.12)), clearSky, float(1).sub(exp(dist.mul(-1 / 22000))).mul(0.85));
@@ -305,8 +311,9 @@ export class LabSky {
     // field's slope along the line of sight separates flat grey bases from
     // sunlit domes; a sample toward the sun gives each puff a lit and a shaded side.
     const hdir = d.xz.div(max(d.xz.length(), 0.0001));
-    const f = field(p, true).toVar();
-    const wisp = mx_fractal_noise_float(vec3(p.mul(1 / 110), ev.mul(2.0)), 2, 2.1, 0.5, 1);
+    const mask0 = maskAt(p).toVar();
+    const f = field(p, true, mask0).toVar();
+    const wisp = mx_noise_float(vec3(p.mul(1 / 110), ev.mul(2.0)));
     const edgeZone = smoothstep(thr.sub(0.12), thr.add(0.1), f).mul(smoothstep(thr.add(0.3), thr.add(0.05), f));
     f.addAssign(wisp.mul(0.12).mul(edgeZone).mul(near));
     const soft = float(0.16).add(float(0.2).mul(smoothstep(6000, 40000, dist)));
@@ -315,14 +322,14 @@ export class LabSky {
     const sunXZ = this.lightDir.xz.div(max(this.lightDir.xz.length(), 0.001));
     const lowSun = smoothstep(0.45, 0.05, this.lightDir.y);
     const reach = mix(float(200), float(560), lowSun);
-    const fSun = field(p.add(sunXZ.mul(reach)), false);
+    const fSun = field(p.add(sunXZ.mul(reach)), false, mask0);
     const lit = exp(max(fSun.sub(thr), 0).mul(-4.0)).mul(0.72).add(0.28);
     // Line-of-sight slope: more cloud beyond this point means we see its base.
     const span = clamp(dist.mul(0.05), 120, 900);
-    const fFar = field(p.add(hdir.mul(span)), false);
-    const fNear = field(p.sub(hdir.mul(span)), false);
+    const fFar = field(p.add(hdir.mul(span)), false, mask0);
+    const fNear = f;
     const side = smoothstep(2500, 14000, dist);
-    const baseness = mix(thick, smoothstep(-0.06, 0.12, fFar.sub(fNear)).mul(0.8).add(thick.mul(0.35)), side);
+    const baseness = mix(thick, smoothstep(-0.04, 0.08, fFar.sub(fNear)).mul(0.8).add(thick.mul(0.35)), side);
 
     const sky = this.zenith.mul(0.45).add(this.horizon.mul(0.6));
     const mu = clamp(dot(d, this.lightDir), -1, 1);
@@ -336,20 +343,20 @@ export class LabSky {
     const lowCol = mix(top, base, clamp(baseness.mul(this.build.mul(0.15).add(0.85)), 0, 1)).toVar();
     // At night the clouds are dark shapes on the moonlit sky, edged with
     // moonlight only where they pass near the moon.
-    const nightCol = clearSky.mul(float(0.66).add(moonEdge.mul(float(1).sub(thick)).mul(0.5)))
+    const nightCol = clearSky.mul(float(0.76).add(moonEdge.mul(float(1).sub(thick)).mul(0.5)))
       .add(this.direct.mul(moonEdge.mul(0.08)));
     lowCol.assign(mix(lowCol, nightCol, this.night));
     // Aerial perspective: far clouds sink into the horizon haze, no hard line.
     const haze = float(1).sub(exp(dist.mul(-1 / 21000)));
     lowCol.assign(mix(lowCol, clearSky, haze.mul(0.72)));
     const fade = smoothstep(0.0, 0.07, d.y);
-    const lowA = density.mul(fade).mul(float(1).sub(haze.mul(0.35)));
+    const lowA = density.mul(fade).mul(float(1).sub(haze.mul(0.35))).mul(float(1).sub(this.night.mul(0.2)));
 
     // Cirrus: long fibres stretched along the wind, combed by a second layer.
     const hiH = float(9000);
     const q = d.xz.div(max(d.y, 0.02)).mul(hiH).sub(this.drift.mul(2.2));
     const along = vec2(q.x.mul(-0.924).add(q.y.mul(0.383)), q.x.mul(0.383).add(q.y.mul(0.924)));
-    const fib = mx_fractal_noise_float(vec3(along.x.mul(1 / 11000), along.y.mul(1 / 700), ev.mul(0.5).add(3.0)), 3, 2.0, 0.55, 1);
+    const fib = mx_fractal_noise_float(vec3(along.x.mul(1 / 11000), along.y.mul(1 / 700), ev.mul(0.5).add(3.0)), 2, 2.0, 0.55, 1);
     const comb = mx_noise_float(vec3(along.x.mul(1 / 2600), along.y.mul(1 / 240), 7.0)).mul(0.35).add(0.75);
     const patchy = mx_noise_float(vec3(q.mul(1 / 32000), ev.mul(0.3))).mul(0.5).add(0.5);
     const hiA = smoothstep(0.08, 0.55, fib.mul(comb).mul(patchy.mul(1.5))).mul(this.cirrus).mul(0.36)
