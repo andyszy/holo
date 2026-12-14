@@ -336,7 +336,7 @@ export class LabSky {
     const lowCol = mix(top, base, clamp(baseness.mul(this.build.mul(0.15).add(0.85)), 0, 1)).toVar();
     // At night the clouds are dark shapes on the moonlit sky, edged with
     // moonlight only where they pass near the moon.
-    const nightCol = clearSky.mul(float(0.5).add(moonEdge.mul(float(1).sub(thick)).mul(0.5)))
+    const nightCol = clearSky.mul(float(0.66).add(moonEdge.mul(float(1).sub(thick)).mul(0.5)))
       .add(this.direct.mul(moonEdge.mul(0.08)));
     lowCol.assign(mix(lowCol, nightCol, this.night));
     // Aerial perspective: far clouds sink into the horizon haze, no hard line.

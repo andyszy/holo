@@ -11,7 +11,8 @@
  * crossing the surface. The returned state is reused, so copy it if retained.
  */
 import { Color, Vector3, type Camera } from "three";
-import { Fn, If, fog, positionView, positionWorld, smoothstep, time, uniform, vec3 } from "three/tsl";
+import type { Node } from "three/webgpu";
+import { Fn, If, fog, positionView, positionWorld, smoothstep, time, uniform, vec2, vec3 } from "three/tsl";
 import type { Water } from "./water";
 
 export class Underwater {
@@ -27,11 +28,27 @@ export class Underwater {
     const tint = this.tint.rgb.toVar();
     If(this.amount.greaterThan(0), () => {
       const p = positionWorld;
+      // Caustics: two nets at unrelated scales and angles drifting different
+      // ways, each bent by a slow warp, dimmed patch by patch. The 32 s clock
+      // wrap is a whole number of periods of every term, so nothing jumps.
       const t = time.mod(32).mul(Math.PI / 16);
-      const warp = p.x.mul(4.2).add(p.z.mul(5.7)).add(t.mul(5)).sin();
-      const x = p.x.mul(15).add(warp.mul(2)).sub(t.mul(7)).sin();
-      const z = p.z.mul(12).sub(warp).add(t.mul(4)).sin();
-      const light = smoothstep(0, 0.13, x.add(z).abs()).oneMinus()
+      // (mx_noise does not compile inside the fog node here, so the warps are sums of sines.)
+      const warp = vec2(
+        p.x.mul(0.43).add(p.z.mul(0.21)).add(t).sin().add(p.z.mul(1.13).sub(p.x.mul(0.71)).sub(t.mul(2)).sin().mul(0.6)),
+        p.z.mul(0.37).sub(p.x.mul(0.17)).sub(t).cos().add(p.x.mul(0.97).add(p.z.mul(0.83)).add(t.mul(3)).sin().mul(0.55)),
+      );
+      // Interference of two wave trains, each bent by its own noise warp so the
+      // net is irregular; a second, finer net at another angle drifts across it.
+      const layer = (ax: number, az: number, bx: number, bz: number, w: Node<"float">, speed: number) => {
+        const x = p.x.mul(ax).add(p.z.mul(az)).add(w.mul(3.6)).sub(t.mul(speed)).sin();
+        const z = p.x.mul(bx).add(p.z.mul(bz)).sub(w.mul(2.9)).add(t.mul(Math.round(speed * 0.6))).sin();
+        return smoothstep(0, 0.16, x.add(z).abs()).oneMinus();
+      };
+      const c1 = layer(15, 2.3, -1.7, 12, warp.x, 7);
+      const c2 = layer(6.1, -9.8, 10.4, 5.3, warp.y, -5);
+      const net = c1.mul(0.75).add(c2.mul(0.5)).add(c1.mul(c2).mul(0.8));
+      const patches = p.x.mul(0.09).add(p.z.mul(0.07).sin()).sin().mul(0.4).add(0.7);
+      const light = net.mul(patches)
         .mul(smoothstep(-5, -1, p.y)).mul(smoothstep(-0.35, -0.12, p.y).oneMinus())
         .mul(smoothstep(2, 10, positionView.length()).oneMinus());
       tint.addAssign(vec3(0.16, 0.32, 0.28).mul(light).mul(this.tint.g).mul(1.8));
