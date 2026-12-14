@@ -1,0 +1,153 @@
+/**
+ * Connects the objects layer to a running world: picks the object source,
+ * feeds the layer from it, and (on /preview) frames one draft for a camera
+ * taken from the query string and reports when it has drawn.
+ *
+ * Query parameters:
+ *   ?fixture=palm,site,bigtree,plaque   draw fixtures instead of the server's objects
+ *   ?draft=<id>&view=front|side|iso|eye|canopy   preview mode (with the /preview route)
+ */
+import { Box3, Vector3, type PerspectiveCamera } from "three";
+
+import type { World } from "@/world/World";
+import { ObjectsLayer } from "./ObjectsLayer";
+import { emptySource, fixtureSource, type ObjectSource, type Unsubscribe } from "./source";
+
+export type PreviewView = "front" | "side" | "iso" | "eye" | "canopy";
+
+export interface HoloPreview {
+  /** Resolves after the draft has drawn at least two frames. */
+  ready: Promise<{ draft: string; view: PreviewView; bounds: [number, number, number, number, number, number] }>;
+}
+
+declare global {
+  interface Window {
+    __holoPreview?: HoloPreview;
+  }
+}
+
+export interface ObjectsHookup {
+  layer: ObjectsLayer;
+  /** True on the preview route: the camera belongs to the preview, not the walker. */
+  preview: boolean;
+  dispose(): void;
+}
+
+const EYE = 1.65;
+
+/** Place `camera` to look at `box` from the named view. Ground keeps the eye above the terrain. */
+export function frameView(
+  camera: PerspectiveCamera,
+  box: Box3,
+  view: PreviewView,
+  ground: (x: number, z: number) => number,
+): void {
+  const c = box.getCenter(new Vector3());
+  const size = box.getSize(new Vector3());
+  const span = Math.max(size.x, size.y, size.z, 0.5);
+  const fov = (camera.fov * Math.PI) / 180;
+  const fit = (span * 0.62) / Math.tan(fov / 2) + span * 0.5;
+  const eye = new Vector3();
+  const target = c.clone();
+  switch (view) {
+    case "front":
+      eye.set(c.x, c.y, c.z + fit);
+      break;
+    case "side":
+      eye.set(c.x + fit, c.y, c.z);
+      break;
+    case "iso":
+      eye.copy(c).add(new Vector3(0.62, 0.48, 0.62).normalize().multiplyScalar(fit));
+      break;
+    case "eye": {
+      const d = Math.max(4, size.x * 0.5 + 6, size.y * 0.9);
+      eye.set(c.x, 0, c.z + d);
+      eye.y = ground(eye.x, eye.z) + EYE;
+      target.y = Math.max(eye.y, box.min.y + size.y * 0.45);
+      break;
+    }
+    case "canopy": {
+      const r = Math.max(1.2, Math.min(size.x, size.z) * 0.18);
+      eye.set(c.x + r, 0, c.z + r * 0.6);
+      eye.y = ground(eye.x, eye.z) + EYE;
+      target.set(c.x - r * 0.3, box.max.y, c.z - r * 0.2);
+      break;
+    }
+  }
+  eye.y = Math.max(eye.y, ground(eye.x, eye.z) + 0.6, 0.6);
+  camera.position.copy(eye);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(target);
+  camera.updateMatrixWorld();
+}
+
+function isView(v: string | null): v is PreviewView {
+  return v === "front" || v === "side" || v === "iso" || v === "eye" || v === "canopy";
+}
+
+export function attachObjects(opts: {
+  world: World;
+  camera: PerspectiveCamera;
+  params: URLSearchParams;
+  /** World time now, seconds. */
+  now: number;
+  /** The live source, when the app has one; fixtures win when ?fixture= is given. */
+  source?: ObjectSource;
+  /** True on the /preview route. */
+  preview?: boolean;
+}): ObjectsHookup {
+  const { world, camera, params } = opts;
+  const ground = (x: number, z: number) => world.groundHeight(x, z);
+  const layer = new ObjectsLayer(ground, { shadowLight: world.sky.sunLight, tier: world.qualityName });
+  world.scene.add(layer.group);
+  const hook = (cam: PerspectiveCamera) => {
+    layer.setTier(world.qualityName);
+    layer.update(world.currentTime, cam);
+  };
+  world.beforeRender.push(hook);
+
+  const fixtures = (params.get("fixture") ?? "").split(",").filter(Boolean);
+  const source = fixtures.length ? fixtureSource({ names: fixtures, ground, now: opts.now }) : (opts.source ?? emptySource);
+  const subs: Unsubscribe[] = [];
+
+  const draftId = params.get("draft");
+  const preview = !!opts.preview && !!draftId;
+  if (preview && draftId) {
+    const viewParam = params.get("view");
+    const view: PreviewView = isView(viewParam) ? viewParam : "iso";
+    let resolve!: (v: Awaited<HoloPreview["ready"]>) => void;
+    const ready = new Promise<Awaited<HoloPreview["ready"]>>((r) => (resolve = r));
+    window.__holoPreview = { ready };
+    subs.push(
+      source.watchDraft(draftId, (draft) => {
+        // A draft is shown as already landed: no fade.
+        layer.setObjects(draft ? [{ ...draft, landedAt: -Infinity }] : []);
+        if (!draft) return;
+        void layer.whenLoaded().then(async () => {
+          const box = layer.bounds(draft.id);
+          if (!box) return;
+          frameView(camera, box, view, ground);
+          // Two drawn frames after the camera is placed.
+          for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(() => r(null)));
+          const b = box;
+          resolve({ draft: draftId, view, bounds: [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z] });
+        });
+      }),
+    );
+  } else {
+    subs.push(source.watchObjects((list) => layer.setObjects(list)));
+    subs.push(source.watchSites((list) => layer.setSites(list)));
+  }
+
+  return {
+    layer,
+    preview,
+    dispose: () => {
+      subs.forEach((u) => u());
+      const i = world.beforeRender.indexOf(hook);
+      if (i >= 0) world.beforeRender.splice(i, 1);
+      layer.dispose();
+      if (preview) delete window.__holoPreview;
+    },
+  };
+}

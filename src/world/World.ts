@@ -39,6 +39,8 @@ export class World {
   private readonly sun = new Vector3();
   private readonly moon = new Vector3();
   private time = 0;
+  /** Objects layer hook (src/world/objects): called before each scene render with the camera. */
+  readonly beforeRender: ((camera: PerspectiveCamera) => void)[] = [];
 
   constructor(options: WorldOptions) {
     const { renderer, law, quality } = options;
@@ -169,6 +171,7 @@ export class World {
 
   /** Draw the scene (water simulation, then everything) for this camera. */
   renderScene(camera: PerspectiveCamera): void {
+    for (const hook of this.beforeRender) hook(camera); // objects layer (src/world/objects)
     this.water.update(this.renderer, camera);
     this.renderer.render(this.scene, camera);
   }
