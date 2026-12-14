@@ -42,14 +42,14 @@ test("with the treasury empty, no one but the steward draws on the reserve: not 
   await spend(steward, "reserve.spent", "emergency_compute", 10);
 });
 
-// BROKEN (charter 3.4, "a fixed share of everything paid in goes to it first";
-// "neither law ... can reach it"): the share is `reserve_share` in
-// LAWS/civil/money.md, which an act can change, and the parser accepts 0. With
-// a share of 0 nothing is posted to the reserve again (ledger.ts posts the
-// reserve's entry only when its share is above zero).
-test.fails("no law can set the reserve's share to zero", () => {
-  const texts = readLawTexts();
-  texts["civil/money.md"] = texts["civil/money.md"]!.replace(/^reserve_share:.*$/m, "reserve_share: 0");
-  expect(texts["civil/money.md"]).toMatch(/^reserve_share: 0$/m);
-  expect(() => lawFrom(parseLawFiles(texts))).toThrow(/reserve_share/);
-});
+// Charter 3.4: "a fixed share of everything paid in goes to it first". The
+// share is `reserve_share` in LAWS/civil/money.md; with a share of 0 nothing
+// would be posted to the reserve again, so the parser refuses zero or less.
+for (const share of ["0", "-0.05"]) {
+  test(`no law can set the reserve's share to ${share}`, () => {
+    const texts = readLawTexts();
+    texts["civil/money.md"] = texts["civil/money.md"]!.replace(/^reserve_share:.*$/m, `reserve_share: ${share}`);
+    expect(texts["civil/money.md"]).toMatch(new RegExp(`^reserve_share: ${share}$`, "m"));
+    expect(() => lawFrom(parseLawFiles(texts))).toThrow(/civil\/money\.md: "reserve_share" must be above zero, because the charter/);
+  });
+}
