@@ -1,4 +1,4 @@
-import { PerspectiveCamera } from "three";
+import { PerspectiveCamera, Raycaster, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 
 import type { MovementLaw } from "@/law/types";
@@ -183,6 +183,19 @@ describe("the view rig", () => {
     walker.setPad(0, 0);
     expect(Math.abs(wrapAngle(rig.heading - walker.yaw))).toBeLessThan(0.05);
     expect(Math.abs(wrapAngle(rig.heading - Math.PI))).toBeLessThan(0.05);
+  });
+
+  it("picks along the third-person camera's own ray, also right after a drag", () => {
+    const { camera, walker, rig } = make("third");
+    for (let i = 0; i < 60; i++) rig.update(1 / 60);
+    walker.lookBy(0.8, 0); // a tap's wobble turns the walker between frames
+    rig.place();
+    const ray = new Raycaster();
+    ray.setFromCamera(new Vector2(0, 0), camera);
+    // The middle of the screen looks at the head (a little above it), from behind it.
+    const head = new Vector3(walker.feet.x, walker.feet.y + 1.5, walker.feet.z);
+    expect(ray.ray.distanceToPoint(head)).toBeLessThan(0.4);
+    expect(camera.position.distanceTo(head)).toBeGreaterThan(2);
   });
 
   it("keeps the camera above the ground behind a steep slope", () => {

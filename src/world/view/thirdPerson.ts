@@ -14,8 +14,9 @@
  * Your figure keeps its own heading: standing still it does not turn with
  * the camera, so you can look at your own face; walking, it turns smoothly to
  * face the way it goes, and the camera eases back in behind (unless you are
- * dragging). The camera is pulled in toward your head when the ground would
- * come between them, and rises to stay above the sea.
+ * dragging). When the ground would come between the camera and your head,
+ * the camera first rises a little over it, then is pulled in toward your head
+ * (your figure fades if it comes very close). It rises to stay above the sea.
  *
  * HARDEN LATER: the camera passes through what citizens have built. The
  * objects layer keeps a box round each build, but a box round a tree holds
@@ -64,6 +65,10 @@ const TELEPORT_METRES = 3;
 /** The camera comes in toward the head this fast (blocked) and goes back out this fast (clear). */
 const IN_RATE = 22;
 const OUT_RATE = 2.5;
+/** Over a slope behind, the camera tries rising in steps of this much pitch, up to this much, and eases to it at this rate. */
+const RISE_STEP = 0.15;
+const RISE_MAX = 0.6;
+const RISE_RATE = 5;
 /** Your figure fades out when the camera is pulled this close to the head. */
 const FADE_NEAR = 0.95;
 const FADE_FAR = 1.35;
@@ -87,6 +92,8 @@ export class ViewRig {
   private readonly up = new Vector3(0, 1, 0);
   private readonly lastFeet = new Vector3();
   private pivotY = 0;
+  /** Extra downward pitch, eased, that lifts the camera over a slope behind. */
+  private rise = 0;
   private swim = 0;
   private sinceDrag = Infinity;
   private started = false;
@@ -181,10 +188,22 @@ export class ViewRig {
     if (this.mode === "third") {
       this.pivotY = teleported ? this.pivotY : ease(this.pivotY, feet.y + PIVOT_HEIGHT + SWIM_PIVOT_LIFT * this.swim, dt, 14);
       const want = this.frameDistance();
-      const allowed = this.allowedDistance(want);
+      // Hemmed in by a slope behind: rise over it a little before coming in close.
+      let rise = 0;
+      let best = this.allowedDistance(want, w.pitch);
+      for (let r = -RISE_STEP; best < 0.7 * want && w.pitch + r >= PITCH_MIN - 1e-6 && r >= -RISE_MAX; r -= RISE_STEP) {
+        const d = this.allowedDistance(want, w.pitch + r);
+        if (d > best + 0.05) {
+          best = d;
+          rise = r;
+        }
+      }
+      this.rise = teleported ? rise : ease(this.rise, rise, dt, RISE_RATE);
+      const pitch = this.pitch();
+      const allowed = this.allowedDistance(want, pitch);
       this.distance = teleported ? allowed : Math.min(want, ease(this.distance, allowed, dt, allowed < this.distance ? IN_RATE : OUT_RATE));
       // Never deeper into the hill than a hard stop just short of it.
-      this.distance = Math.min(this.distance, this.allowedDistance(want, 0.06));
+      this.distance = Math.min(this.distance, this.allowedDistance(want, pitch, 0.06));
     }
     const near = this.mode === "third" ? Math.min(1, Math.max(0, (this.distance - FADE_NEAR) / (FADE_FAR - FADE_NEAR))) : 0;
     own.visible = ease(own.visible, near, dt, 9);
@@ -217,10 +236,15 @@ export class ViewRig {
     this.camera.updateMatrixWorld();
   }
 
-  /** How far back the camera may stand for the current orbit, before easing. */
-  private allowedDistance(want: number, clearance?: number): number {
+  /** The orbit's pitch now: the drag's, raised over a slope behind. */
+  private pitch(): number {
+    return Math.max(PITCH_MIN, this.walker.pitch + this.rise);
+  }
+
+  /** How far back the camera may stand at `pitch`, before easing. */
+  private allowedDistance(want: number, pitchIn: number, clearance?: number): number {
     const w = this.walker;
-    const pitch = pitchOverFloor(w.pitch, this.pivotY, want, SEA_CLEARANCE);
+    const pitch = pitchOverFloor(pitchIn, this.pivotY, want, SEA_CLEARANCE);
     const b = backDirection(w.yaw, pitch, this.back);
     return clearDistance(w.feet.x, this.pivotY, w.feet.z, b.x, b.y, b.z, want, this.ground, clearance);
   }
@@ -228,7 +252,7 @@ export class ViewRig {
   private orbitPose(pos: Vector3, quat: Quaternion): void {
     const w = this.walker;
     const d = this.distance;
-    const pitch = pitchOverFloor(w.pitch, this.pivotY, d, SEA_CLEARANCE);
+    const pitch = pitchOverFloor(this.pitch(), this.pivotY, d, SEA_CLEARANCE);
     const b = backDirection(w.yaw, pitch, this.back);
     pos.set(w.feet.x + b.x * d, this.pivotY + b.y * d, w.feet.z + b.z * d);
     // Look at a point a little above the head, so the figure stands low in the frame.
