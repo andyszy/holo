@@ -280,6 +280,11 @@ export function moneyLawFrom(mo: Record<string, unknown>): MoneyLaw {
   }
   const tokenSurcharge = num(mo, "token_surcharge", file);
   if (tokenSurcharge < 0) throw new Error(`LAWS/${file}: "token_surcharge" cannot be below zero, or tokens would sell below cost`);
+  if (num(mo, "reserve_share", file) <= 0) {
+    throw new Error(
+      `LAWS/${file}: "reserve_share" must be above zero, because the charter requires a share of every payment to go to the reserve first`,
+    );
+  }
   const reserveShare = fraction(mo, "reserve_share", file);
   const packs = mo.token_packs_usd;
   if (!Array.isArray(packs) || packs.length === 0) {

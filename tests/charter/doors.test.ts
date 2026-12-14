@@ -1,0 +1,277 @@
+/**
+ * Charter: the doors. Every way in to the world's record is listed here, so a
+ * new one cannot open without a change to these tests (which only the
+ * sovereign reviews).
+ *
+ * - The event kinds are a closed list: who may write each, at what visibility,
+ *   under which law. Money kinds have no citizen author; only the steward
+ *   spends; only the sovereign and Stripe bring money in.
+ * - Which source file appends which kind. The money-in, spending and bare
+ *   object kinds are appended by no file at all: only `log.append`, which only
+ *   the deploy key reaches.
+ * - Every internal function is reached either from a listed place in the code
+ *   or from nowhere but the command line. The sovereign's powers (minting
+ *   codes, gifts, takedowns, money in) are in the second group.
+ * - The HTTP routes are a closed list.
+ * - No public function lets the caller name the citizen it acts as.
+ * - Nothing deletes a row of the permanent record; only short-lived tables
+ *   are ever deleted from.
+ */
+import { describe, expect, test } from "vitest";
+
+import { internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import http from "../../convex/http";
+import { KINDS } from "../../convex/kinds";
+import { SYSTEM_ACTORS } from "../../convex/model";
+import { applyStripeEvent } from "../../convex/payments";
+import { world } from "../setup";
+import { serverSources, tableCalls } from "./source";
+
+type Registered = { isPublic?: boolean; isInternal?: boolean; isQuery?: boolean; isMutation?: boolean; isAction?: boolean; exportArgs?: () => string };
+
+/** Every registered Convex function in convex/, by "module.name". The auth component's own files are left out. */
+async function registered(): Promise<Map<string, Registered>> {
+  const out = new Map<string, Registered>();
+  for (const { file } of serverSources()) {
+    if (file.startsWith("authClaim/") || file.includes("config")) continue;
+    const mod = (await import(/* @vite-ignore */ `../../convex/${file}`)) as Record<string, unknown>;
+    for (const [name, fn] of Object.entries(mod)) {
+      const f = fn as Registered;
+      if (typeof fn === "function" && (f.isPublic || f.isInternal)) out.set(`${file.replace(/\.ts$/, "")}.${name}`, f);
+    }
+  }
+  return out;
+}
+
+describe("the event kinds", () => {
+  test("are exactly these, with these authors, visibilities and laws", () => {
+    const table = Object.fromEntries(
+      Object.entries(KINDS).map(([kind, rule]) => [
+        kind,
+        { citizens: rule.authors.citizens, system: [...rule.authors.system].sort(), visibility: rule.visibility ?? "any", law: rule.law },
+      ]),
+    );
+    const civil = (f: string) => `LAWS/civil/${f}.md`;
+    expect(table).toEqual({
+      "citizen.founded": { citizens: false, system: ["registrar"], visibility: "public", law: civil("citizenship") },
+      "invite.made": { citizens: true, system: [], visibility: "private", law: civil("citizenship") },
+      "invite.cancelled": { citizens: true, system: [], visibility: "private", law: civil("citizenship") },
+      "claim.minted": { citizens: false, system: ["sovereign"], visibility: "private", law: civil("citizenship") },
+      "citizen.phone.set": { citizens: true, system: [], visibility: "private", law: civil("citizenship") },
+      takedown: { citizens: false, system: ["sovereign", "steward"], visibility: "public", law: "charter" },
+      "takedown.lifted": { citizens: false, system: ["sovereign", "steward"], visibility: "public", law: "charter" },
+      "object.placed": { citizens: true, system: ["steward"], visibility: "any", law: "LAWS/natural/movement.md" },
+      "object.revised": { citizens: true, system: ["steward"], visibility: "any", law: "LAWS/natural/movement.md" },
+      "build.committed": { citizens: true, system: [], visibility: "public", law: "LAWS/natural/building.md" },
+      "payment.received": { citizens: false, system: ["sovereign"], visibility: "public", law: civil("money") },
+      "treasury.spent": { citizens: false, system: ["steward"], visibility: "public", law: "charter" },
+      "reserve.spent": { citizens: false, system: ["steward"], visibility: "public", law: "charter" },
+      "dues.paid": { citizens: false, system: ["stripe"], visibility: "private", law: civil("money") },
+      "dues.lapsed": { citizens: false, system: ["stripe"], visibility: "private", law: civil("money") },
+      "tokens.purchased": { citizens: false, system: ["stripe"], visibility: "private", law: civil("money") },
+      "payment.reversed": { citizens: false, system: ["stripe"], visibility: "private", law: civil("money") },
+      "tokens.granted": { citizens: false, system: ["sovereign"], visibility: "private", law: civil("money") },
+      "tokens.drawn": { citizens: true, system: [], visibility: "private", law: civil("money") },
+      "chat.posted": { citizens: true, system: [], visibility: "public", law: civil("speech") },
+    });
+  });
+
+  test("the write path refuses every author the table does not name, for every kind", async () => {
+    const t = world();
+    const citizen = await t.run(async (ctx) => await ctx.db.insert("citizens", { name: "bea", role: "citizen", foundedAt: Date.now() }));
+    const authors = [{ kind: "citizen" as const, id: citizen as Id<"citizens"> }, ...SYSTEM_ACTORS.map((name) => ({ kind: "system" as const, name }))];
+    for (const [kind, rule] of Object.entries(KINDS)) {
+      for (const author of authors) {
+        const allowed = author.kind === "citizen" ? rule.authors.citizens : rule.authors.system.includes(author.name);
+        const attempt = t.mutation(internal.log.append, { reality: "main", author, kind, payload: {}, visibility: rule.visibility ?? "public" });
+        const error = await attempt.then(
+          () => null,
+          (e: unknown) => String(e),
+        );
+        const who = author.kind === "citizen" ? "a citizen" : author.name;
+        if (allowed) expect(error ?? "", `${who} writing ${kind}`).not.toMatch(/NOT_PERMITTED/);
+        else expect(error, `${who} writing ${kind}`).toMatch(/NOT_PERMITTED/);
+      }
+    }
+  });
+});
+
+/** The top-level `kind:` of each `appendEvent(ctx, {...})` call in a file, or the bare argument when it is not an object literal. */
+function appendedKinds(code: string): string[] {
+  const out: string[] = [];
+  for (const m of code.matchAll(/\bappendEvent\(\s*\w+\s*,\s*/g)) {
+    const start = m.index + m[0].length;
+    if (code[start] !== "{") {
+      out.push(`(${/^[\w.]+/.exec(code.slice(start))?.[0] ?? "?"})`);
+      continue;
+    }
+    let depth = 0;
+    let end = start;
+    for (; end < code.length; end++) {
+      if (code[end] === "{") depth++;
+      else if (code[end] === "}" && --depth === 0) break;
+    }
+    // Collapse nested objects (the author, the payload) so only the outer object's own keys are left.
+    let inner = code.slice(start + 1, end);
+    for (let prev = ""; prev !== inner; ) [prev, inner] = [inner, inner.replace(/\{[^{}]*\}/g, "{}")];
+    const kind = /\bkind\s*:\s*("([\w.]+)"|[\w.]+)/.exec(inner);
+    out.push(kind ? (kind[2] ?? `(${kind[1]})`) : "?");
+  }
+  return out;
+}
+
+describe("who appends what", () => {
+  test("each kind is appended only from its own file", () => {
+    const byFile: Record<string, string[]> = {};
+    for (const { file, code } of serverSources()) {
+      const kinds = appendedKinds(code);
+      if (kinds.length) byFile[file] = [...new Set(kinds)].sort();
+    }
+    expect(byFile).toEqual({
+      // The internal append: reached only with the deploy key (see the next describe).
+      "log.ts": ["(args)"],
+      "citizens.ts": ["citizen.founded"],
+      "invites.ts": ["invite.cancelled", "invite.made"],
+      "claim.ts": ["claim.minted"],
+      "phone.ts": ["citizen.phone.set"],
+      "takedowns.ts": ["takedown", "takedown.lifted"],
+      "builds.ts": ["build.committed"],
+      "chat.ts": ["chat.posted"],
+      "tokens.ts": ["tokens.drawn", "tokens.granted"],
+      // The Stripe webhook: `a.kind` is one of the kinds its validator admits (next test).
+      "payments.ts": ["(a.kind)", "payment.reversed"],
+    });
+  });
+
+  test("the webhook can append only Stripe's four kinds", () => {
+    const args = JSON.parse((applyStripeEvent as unknown as Required<Registered>).exportArgs()) as { value: { kind: { fieldType: { value: { type: string; value?: string }[] } } } };
+    const kinds = args.value.kind.fieldType.value.map((v) => (v.type === "literal" ? v.value : v.type)).sort();
+    expect(kinds).toEqual(["dues.lapsed", "dues.paid", "null", "payment.reversed", "tokens.purchased"]);
+  });
+
+  test("money in, spending, and objects outside the hooks are appended by no code at all", () => {
+    const appended = new Set(serverSources().flatMap(({ code }) => appendedKinds(code)));
+    for (const kind of ["payment.received", "treasury.spent", "reserve.spent", "object.placed", "object.revised"]) {
+      expect(appended.has(kind), kind).toBe(false);
+    }
+  });
+});
+
+describe("internal functions", () => {
+  test("the sovereign's powers are reached from nowhere but the command line", async () => {
+    const fns = await registered();
+    const internalNames = [...fns].filter(([, f]) => f.isInternal).map(([n]) => n);
+    // Every reference in server and browser code: `internal.mod.fn`, a string reference "mod:fn", and the scheduler's targets (which use `internal.`).
+    const referenced = new Set<string>();
+    const texts = serverSources().map((s) => s.code);
+    for (const text of texts) {
+      for (const m of text.matchAll(/\binternal\.(\w+)\.(\w+)/g)) referenced.add(`${m[1]}.${m[2]}`);
+      for (const m of text.matchAll(/makeFunctionReference\(\s*["'`](\w+):(\w+)["'`]/g)) referenced.add(`${m[1]}.${m[2]}`);
+      expect(text).not.toMatch(/\banyApi\b/);
+    }
+    const cliOnly = internalNames.filter((n) => !referenced.has(n)).sort();
+    expect(cliOnly).toEqual(
+      [
+        "agents.mintFor",
+        "agents.revokeFor",
+        "claim.mint",
+        "claim.mintFor",
+        "invites.makeForSovereign",
+        "log.append",
+        "payments.setAsideEvents",
+        "takedowns.putBackFor",
+        "takedowns.takeDownFor",
+        "tokens.draw",
+        "tokens.grant",
+        "waitlist.all",
+        "waitlist.remove",
+      ].sort(),
+    );
+    // References to functions that do not exist would hide a door: every one must name a real function.
+    for (const name of referenced) expect(fns.has(name), name).toBe(true);
+  });
+
+  test("no browser code reaches the server except through the public API", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const path = await import("node:path");
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) walk(full);
+        else if (/\.(ts|tsx|js|mjs)$/.test(e.name)) files.push(full);
+      }
+    };
+    walk(path.join(process.cwd(), "src"));
+    expect(files.length).toBeGreaterThan(10);
+    for (const f of files) {
+      const code = readFileSync(f, "utf8");
+      expect(code, f).not.toMatch(/\binternal\.\w+\.\w+|makeFunctionReference|CONVEX_DEPLOY_KEY|setAdminAuth/);
+    }
+  });
+});
+
+describe("the HTTP routes", () => {
+  test("are exactly these", () => {
+    const routes = http
+      .getRoutes()
+      .map(([path, method]) => `${method} ${path}`)
+      .sort();
+    expect(routes).toEqual(
+      [
+        "GET /api/v1/guide",
+        "GET /api/v1/laws",
+        "GET /api/v1/terrain",
+        "POST /api/v1/terrain",
+        "GET /api/v1/objects",
+        "POST /api/v1/sites",
+        "DELETE /api/v1/sites/*",
+        "POST /api/v1/visitor",
+        "POST /api/v1/waitlist",
+        "POST /api/v1/builds/check",
+        "POST /api/v1/builds",
+        "GET /api/v1/drafts/*",
+        "POST /stripe/webhook",
+      ].sort(),
+    );
+  });
+});
+
+describe("no one acts as someone else", () => {
+  test("no public function takes a citizen's id as an argument; the citizen comes from the session", async () => {
+    for (const [name, f] of await registered()) {
+      if (!f.isPublic || !f.exportArgs) continue;
+      expect(f.exportArgs(), name).not.toMatch(/"tableName"\s*:\s*"citizens"/);
+    }
+  });
+});
+
+describe("nothing in the record is deleted", () => {
+  test("only short-lived tables are ever deleted from", () => {
+    const deleted = new Set(tableCalls("delete").map((c) => c.table));
+    expect([...deleted].sort()).toEqual(
+      [
+        // Ephemeral by law or by design: none is part of the permanent record.
+        "drafts", // a checked plan, kept for a law-set time
+        "keyUse", // rate-limit counters
+        "phoneProofs", // one-time proofs of a number
+        "presence", // where a citizen stands now (LAWS/natural/presence.md)
+        "sandBuilds", // sand washes away (LAWS/civil/sand.md)
+        "sites", // construction sites end
+        "takedowns", // which takedowns stand now; both events stay in the log
+        "visitorKeyMinutes", // visitor-key counters
+        "visitorKeys", // a visitor key expires
+        "waitlist", // deleted when its owner asks (LAWS/civil/citizenship.md)
+      ].sort(),
+    );
+  });
+
+  test("files are deleted only for drafts, refused plans and sand", () => {
+    const files = serverSources()
+      .filter(({ code }) => /\bstorage\s*\.\s*delete\(/.test(code))
+      .map((s) => s.file)
+      .sort();
+    expect(files).toEqual(["builds.ts", "sand.ts"]);
+  });
+});

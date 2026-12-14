@@ -16,7 +16,7 @@ async function signedIn() {
   return { t, andy: t.withIdentity(sessionIdentity(r.tokens.accessToken)) };
 }
 
-test("a citizen moves within the speed limit, and a jump is refused", async () => {
+test("a citizen moves within the speed limit, and a step faster than a run is refused", async () => {
   const { t, andy } = await signedIn();
   await andy.mutation(api.presence.move, { reality: "main", position: { x: 0, y: 1, z: 0 }, heading: 0 });
   vi.advanceTimersByTime(1000);
