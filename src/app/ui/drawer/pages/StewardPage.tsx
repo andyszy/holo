@@ -11,10 +11,12 @@ export default function StewardPage({ onNavigate }: { onNavigate(page: DrawerPag
         The steward will answer questions about the laws, explain what a change would cost, and help a citizen write a petition. Until then, the laws are all here to
         read.
       </p>
-      <div style={{ marginTop: 18 }}>
+      <p style={body}>Petitions filed now wait on the docket until the steward takes office.</p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 18 }}>
         <Button primary onClick={() => onNavigate({ kind: "laws" })}>
           Open the Holo code of laws
         </Button>
+        <Button onClick={() => onNavigate({ kind: "docket" })}>Open the docket</Button>
       </div>
     </>
   );

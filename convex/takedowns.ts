@@ -8,7 +8,7 @@
  * Nothing here suspends a citizen, touches anyone's keys or deletes anything.
  *
  * From the command line (deploy access):
- *   npx convex run takedowns:takeDownFor '{"target":"<event, object, handle or post id>","reason":"..."}'
+ *   npx convex run takedowns:takeDownFor '{"target":"<event, object, handle, post or petition id>","reason":"..."}'
  *   npx convex run takedowns:putBackFor '{"target":"<takedown event, or what it took down>","reason":"..."}'
  */
 import { v } from "convex/values";
@@ -24,7 +24,8 @@ const vResult = v.object({ event: v.id("events"), seq: v.number(), target: v.id(
 
 /**
  * The event that made a thing, from whatever names it: an event id, an object
- * id, a protected thing's handle, or a post (its event id or its row id).
+ * id, a protected thing's handle, a post (its event id or its row id), or a
+ * petition (its filing event's id or its docket row's id).
  * Sand is never an event and cannot be named here.
  */
 export async function resolveTarget(ctx: QueryCtx, raw: string): Promise<Id<"events">> {
@@ -37,6 +38,9 @@ export async function resolveTarget(ctx: QueryCtx, raw: string): Promise<Id<"eve
   const postId = ctx.db.normalizeId("chatPosts", s);
   const post = postId ? await ctx.db.get("chatPosts", postId) : null;
   if (post) return post.event;
+  const petitionId = ctx.db.normalizeId("petitions", s);
+  const petition = petitionId ? await ctx.db.get("petitions", petitionId) : null;
+  if (petition) return petition.event;
   if (s.length > 0 && s.length <= 64) {
     const byHandle = await ctx.db
       .query("objects")

@@ -36,6 +36,8 @@ const ARGS: Record<string, (ids: { draft: string }) => Record<string, unknown>> 
   "log.page": () => ({ reality: "main", paginationOpts: { numItems: 100, cursor: null } }),
   "payments.account": () => ({}),
   "payments.books": () => ({}),
+  "petitions.docket": () => ({ paginationOpts: { numItems: 100, cursor: null } }),
+  "petitions.one": () => ({ number: 1 }),
   "phone.available": () => ({}),
   "phone.mine": () => ({}),
   "presence.here": () => ({ reality: "main" }),
@@ -74,6 +76,7 @@ const MARK = {
   draftName: "Quokka draft",
   takenBuild: "Wombat build",
   takenPost: "Numbat post words",
+  takenPetition: "Bilby petition words",
   grantMemo: "Tapir gift memo",
   drawMemo: "Okapi draw memo",
   phoneHash: "c0ffee00".repeat(8),
@@ -186,6 +189,10 @@ beforeAll(async () => {
   await bea.as.mutation(api.chat.post, { channel: "general", text: MARK.takenPost });
   const post = (await t.run((ctx) => ctx.db.query("chatPosts").collect()))[0]!;
   await t.mutation(internal.takedowns.takeDownFor, { target: post.event, reason: "A test of taking down a post." });
+  // A petition, Petition 1, taken down: its number, author and status stay on the docket, its words do not.
+  await bea.as.mutation(api.petitions.file, { text: MARK.takenPetition });
+  const petition = (await t.run((ctx) => ctx.db.query("petitions").collect()))[0]!;
+  await t.mutation(internal.takedowns.takeDownFor, { target: petition.event, reason: "A test of taking down a petition." });
 
   // A checked plan, never committed: a draft only andy may see.
   await t.mutation(internal.sites.claim, { citizen: andy.id, key: andyKey.id, x: 40, z: 40, radius: 6, title: "A cup", etaMinutes: 10 });
@@ -226,7 +233,7 @@ async function everything(as: Reader, agentKey: string | null): Promise<string> 
 }
 
 /** Marks no one is ever shown again: secrets handed out once, a number's hash, the waitlist, Stripe's ids, and what was taken down. */
-const neverShown = () => [...fx.secrets, MARK.phoneHash, MARK.waitlist, MARK.customer, MARK.takenBuild, MARK.takenPost];
+const neverShown = () => [...fx.secrets, MARK.phoneHash, MARK.waitlist, MARK.customer, MARK.takenBuild, MARK.takenPost, MARK.takenPetition];
 /** Marks only their owner (andy) may see, or no one. */
 const andysOnly = [MARK.privateObject, MARK.draftName, MARK.grantMemo, MARK.drawMemo];
 

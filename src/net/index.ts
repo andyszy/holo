@@ -8,6 +8,8 @@ export type { WorldClock } from "./clock";
 export { connect } from "./connection";
 export { cancelInvite, identifyCode, makeInvite, redeemInvite, watchCitizens, watchInvites } from "./invites";
 export type { Citizen, CodeKind, Invite, Invites, RedeemError } from "./invites";
+export { filePetition, watchDocket, watchPetition, withdrawPetition } from "./petitions";
+export type { DocketPetition, Petition, PetitionStatus } from "./petitions";
 export { checkCode, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTextsOn } from "./phone";
 export type { MyPhone, PhoneError, PhonePurpose } from "./phone";
 export { putBack, takeDown, watchRecord } from "./takedowns";

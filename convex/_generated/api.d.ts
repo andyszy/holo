@@ -30,6 +30,7 @@ import type * as limits from "../limits.js";
 import type * as log from "../log.js";
 import type * as model from "../model.js";
 import type * as payments from "../payments.js";
+import type * as petitions from "../petitions.js";
 import type * as phone from "../phone.js";
 import type * as presence from "../presence.js";
 import type * as sand from "../sand.js";
@@ -71,6 +72,7 @@ declare const fullApi: ApiFromModules<{
   log: typeof log;
   model: typeof model;
   payments: typeof payments;
+  petitions: typeof petitions;
   phone: typeof phone;
   presence: typeof presence;
   sand: typeof sand;

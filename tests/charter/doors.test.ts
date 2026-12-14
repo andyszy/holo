@@ -74,6 +74,9 @@ describe("the event kinds", () => {
       "tokens.granted": { citizens: false, system: ["sovereign"], visibility: "private", law: civil("money") },
       "tokens.drawn": { citizens: true, system: [], visibility: "private", law: civil("money") },
       "chat.posted": { citizens: true, system: [], visibility: "public", law: civil("speech") },
+      // Filing and withdrawing a petition: a citizen's own, public and permanent (petitions.file, petitions.withdraw).
+      "petition.filed": { citizens: true, system: [], visibility: "public", law: civil("petitions") },
+      "petition.withdrawn": { citizens: true, system: [], visibility: "public", law: civil("petitions") },
     });
   });
 
@@ -138,6 +141,7 @@ describe("who appends what", () => {
       "takedowns.ts": ["takedown", "takedown.lifted"],
       "builds.ts": ["build.committed"],
       "chat.ts": ["chat.posted"],
+      "petitions.ts": ["petition.filed", "petition.withdrawn"],
       "tokens.ts": ["tokens.drawn", "tokens.granted"],
       // The Stripe webhook: `a.kind` is one of the kinds its validator admits (next test).
       "payments.ts": ["(a.kind)", "payment.reversed"],

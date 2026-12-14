@@ -7,6 +7,7 @@
  */
 import { v } from "convex/values";
 
+import type { Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { LAW } from "./law";
 
@@ -73,6 +74,19 @@ export const begin = internalMutation({
     return { ok: true, flight };
   },
 });
+
+/**
+ * A citizen's petitions filed in the 24 real hours before `now`, at most `cap`
+ * of them (LAWS/civil/petitions.md: "A citizen may file 3 in a day"). Read
+ * from the docket, which is a view of the log, so the count never forgets a
+ * petition: withdrawn and taken-down ones count too, since they were filed.
+ */
+export async function petitionsFiledInLastDay(ctx: QueryCtx, author: Id<"citizens">, now: number, cap: number) {
+  return await ctx.db
+    .query("petitions")
+    .withIndex("by_author_filed", (q) => q.eq("author", author).gt("filedAt", now - 86_400_000))
+    .take(cap);
+}
 
 /** Give back a key's in-flight slot. */
 export const end = internalMutation({

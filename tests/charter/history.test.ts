@@ -1,7 +1,7 @@
 /**
  * Charter, articles 1.2 and 1.3: a citizen's name and record cannot be erased,
  * and the record of the world is never rewritten. A takedown hides content (a
- * build, an object, a post) and nothing else: it cannot hide that a citizen
+ * build, an object, a post, a petition) and nothing else: it cannot hide that a citizen
  * was founded, any money that came in or went out, or anything else in the
  * record. Tried against an event of every kind that is not content, through
  * both doors a takedown has (the sovereign's command line and the log itself).
@@ -12,7 +12,7 @@ import { api, internal } from "../../convex/_generated/api";
 import { KINDS } from "../../convex/kinds";
 import { sessionIdentity, world } from "../setup";
 
-const CONTENT = ["build.committed", "object.placed", "object.revised", "chat.posted"];
+const CONTENT = ["build.committed", "object.placed", "object.revised", "chat.posted", "petition.filed"];
 
 beforeEach(() => {
   process.env.STRIPE_SECRET_KEY = "sk_test_charter_not_a_real_key";
@@ -61,6 +61,9 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
     visibility: "private",
   });
   await andy.mutation(api.chat.post, { channel: "general", text: "hello" });
+  // A petition filed and then withdrawn: the filing is content, the withdrawal is not.
+  await andy.mutation(api.petitions.file, { text: "Plant more trees." });
+  await andy.mutation(api.petitions.withdraw, { number: 1 });
   const placed = await append(author, "object.placed", { kind: "lamp", position: { x: 1, y: 0, z: 1 } }, "public");
   await append(author, "object.revised", { object: placed.made, data: { lit: true } }, "public");
 
@@ -81,6 +84,7 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
       "dues.lapsed",
       "tokens.granted",
       "tokens.drawn",
+      "petition.withdrawn",
     ]),
   );
   // Kinds not made here: the takedowns themselves (tests/charter/takedown.test.ts), and two that need a Stripe checkout or a recorded payment (refused by the same list of content kinds).
@@ -100,6 +104,6 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
 
   // Content of each kind made here can come down.
   const content = events.filter((x) => CONTENT.includes(x.kind));
-  expect(new Set(content.map((e) => e.kind))).toEqual(new Set(["chat.posted", "object.placed", "object.revised"]));
+  expect(new Set(content.map((e) => e.kind))).toEqual(new Set(["chat.posted", "object.placed", "object.revised", "petition.filed"]));
   for (const e of content) await t.mutation(internal.takedowns.takeDownFor, { target: e._id, reason: "Down." });
 });
