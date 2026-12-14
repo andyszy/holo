@@ -724,6 +724,21 @@ describe("refunds never make money (review)", () => {
     await expectRebuilds(t);
   });
 
+  test("3. refunding the rest afterwards takes back the part that went to the balance, with no shortfall", async () => {
+    const t = world();
+    const { bea } = await citizenWithDues(t);
+    const paid = giftCheckout(bea.id, 2);
+    await deliver(t, paid);
+    const payment = (await bea.as.query(api.invites.mine, {}))!.paidWaiting[0]!.id;
+    const made = await bea.as.mutation(api.invites.reveal, { payment });
+    await deliver(t, refunded(paid.data.object.payment_intent, 300));
+    await deliver(t, refunded(paid.data.object.payment_intent, 1000));
+    expect(await inviteRow(t, made.id)).toMatchObject({ uses: 0, gift: { heldMicros: 0 } });
+    expect((await reversals(t)).map((r) => r.shortfallMicros)).toEqual([0, 0]);
+    expect(await balanceOf(t, bea.id)).toBe(GIFT);
+    await expectRebuilds(t);
+  });
+
   test("3. the same before the code is made: the paid invitation keeps whole places, the rest goes to the balance", async () => {
     const t = world();
     const { bea } = await citizenWithDues(t);

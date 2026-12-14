@@ -1503,7 +1503,8 @@ export interface ReversalTerms {
    * Tokens: from the buyer's balance first, then from gifts still held on
    * their own balance-funded codes, oldest code first. An invitation's gifts:
    * from what that code (or payment) still holds, then from the maker's
-   * balance up to what that code returned to it. What was given, or spent,
+   * balance up to what those gifts put back there (the code closing, or an
+   * earlier part refund). What was given, or spent,
    * counts as spent and is the shortfall.
    */
   clawbackMicros: number;
@@ -1591,14 +1592,24 @@ async function returnedByCode(ctx: QueryCtx, invite: Doc<"invites"> | null): Pro
   return typeof back === "number" ? back : 0;
 }
 
-/** What earlier reversals of this payment already took from its maker's balance. */
-async function takenFromBalanceBefore(ctx: QueryCtx, row: Doc<"stripePayments">): Promise<number> {
+/**
+ * What earlier reversals of this payment did to its maker's balance: what they
+ * took from it, and what they sent back to it from places emptied in part.
+ */
+async function reversedBefore(ctx: QueryCtx, row: Doc<"stripePayments">): Promise<{ takenMicros: number; backMicros: number }> {
   const earlier = await ctx.db
     .query("events")
     .withIndex("by_kind_citizen", (q) => q.eq("reality", "main").eq("kind", "payment.reversed").eq("payload.citizen", row.citizen))
     .filter((q) => q.eq(q.field("payload.payment"), row._id))
     .take(100);
-  return earlier.reduce((sum, e) => sum + ((e.payload as { fromBalanceMicros?: number }).fromBalanceMicros ?? 0), 0);
+  let takenMicros = 0;
+  let backMicros = 0;
+  for (const e of earlier) {
+    const p = e.payload as { fromBalanceMicros?: number; fromHolds?: { backMicros?: number }[] };
+    takenMicros += p.fromBalanceMicros ?? 0;
+    for (const h of p.fromHolds ?? []) backMicros += h.backMicros ?? 0;
+  }
+  return { takenMicros, backMicros };
 }
 
 /**
@@ -1650,9 +1661,11 @@ export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, r
       });
       rest -= take.takenMicros;
     }
-    // Then the maker's balance, up to what this code gave back to it when it closed.
-    if (rest > 0 && hold?.invite) {
-      const room = (await returnedByCode(ctx, hold.invite)) - (await takenFromBalanceBefore(ctx, row));
+    // Then the maker's balance, up to what this payment's gifts put there: what the code gave back
+    // when it closed, and what earlier part refunds sent back from places they emptied in part.
+    if (rest > 0 && hold) {
+      const before = await reversedBefore(ctx, row);
+      const room = (await returnedByCode(ctx, hold.invite)) + before.backMicros - before.takenMicros;
       fromBalanceMicros = Math.max(0, Math.min(rest, room, await available(ctx, row.citizen, row.mode)));
       rest -= fromBalanceMicros;
     }
