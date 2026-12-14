@@ -11,5 +11,5 @@ export { checkCode, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTe
 export type { MyPhone, PhoneError, PhonePurpose } from "./phone";
 export { putBack, takeDown, watchRecord } from "./takedowns";
 export type { Notice, RecordBuild } from "./takedowns";
-export { claim, sendPosition, signOut, watchDraft, watchMe, watchObjects, watchPresence, watchSites } from "./world";
-export type { Draft, Me, Presence, Site, WorldObject } from "./world";
+export { claim, sendPosition, signOut, watchDraft, watchMe, watchObjects, watchPresence, watchSites, watchThingRecord } from "./world";
+export type { Draft, Me, Presence, Site, ThingRecord, WorldObject } from "./world";

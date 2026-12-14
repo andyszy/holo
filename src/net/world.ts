@@ -14,6 +14,7 @@ export type WorldObject = FunctionReturnType<typeof api.world.objects>[number];
 export type Presence = FunctionReturnType<typeof api.presence.here>[number];
 export type Site = FunctionReturnType<typeof api.sites.live>[number];
 export type Draft = NonNullable<FunctionReturnType<typeof api.builds.draft>>;
+export type ThingRecord = NonNullable<FunctionReturnType<typeof api.world.record>>;
 
 const REALITY = "main" as const;
 
@@ -83,6 +84,20 @@ export function watchSites(callback: (sites: Site[]) => void): () => void {
     return () => {};
   }
   return conn.client.onUpdate(api.sites.live, { reality: REALITY }, callback);
+}
+
+/**
+ * The record behind one thing in the world (an object, a sand build or a
+ * build's event), for the inspector. Null when the viewer may not see it or it
+ * is gone. Undefined while it loads, and if the server cannot answer.
+ */
+export function watchThingRecord(id: string, callback: (record: ThingRecord | null | undefined) => void): () => void {
+  const conn = connect();
+  if (!conn) {
+    callback(undefined);
+    return () => {};
+  }
+  return conn.client.onUpdate(api.world.record, { id }, callback, () => callback(undefined));
 }
 
 /** A checked, uncommitted plan of the signed-in citizen's, for preview pictures. Null if missing, expired or not theirs. */
