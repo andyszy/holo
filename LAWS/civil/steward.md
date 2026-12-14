@@ -1,0 +1,27 @@
+---
+steward_budget_usd_per_month: 100
+steward_messages_per_citizen_per_day: 20
+max_steward_message_characters: 1000
+---
+
+# The steward
+
+The steward is an AI model the sovereign has chosen. The charter is its standing instruction. Before it rules or answers, it reads the charter, the laws and what is in front of it. It reads nothing else.
+
+## Rulings
+
+The steward rules on petitions in the order they were filed. It declines a petition with its reasons, or it accepts it and says what kind of change it is: a change to the world, to natural law or to civil law. The ruling, its reasons and what it cost go on the docket under the petition, public and permanent.
+
+An accepted petition waits for its bill. Nothing changes in the world or in the laws until a bill becomes an act.
+
+## Talking to the steward
+
+A citizen may ask the steward what a law says, what a change would cost and risk, and for help putting a petition into words. A citizen may send 20 messages a day, each of at most 1000 characters.
+
+A conversation with the steward is private to the citizen who had it. Nothing in it becomes public unless the citizen files it as a petition.
+
+## What the steward costs
+
+The treasury pays what the model charges for every ruling and every answer, and its books show each one. The steward may spend up to $100 in a calendar month. When that is spent, petitions wait on the docket and the steward answers no more questions until the next month.
+
+While the treasury cannot carry this, the sovereign covers the shortfall, and the books record it as a subsidy.
