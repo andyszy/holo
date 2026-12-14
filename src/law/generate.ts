@@ -14,6 +14,16 @@ import { lawFrom, parseLawFiles } from "./parse";
 
 export const GENERATED_PATH = path.join(process.cwd(), "convex", "law.ts");
 
+/** Bodies of the harness files, keyed by file name without the folder. */
+export function harnessTexts(texts: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const file of Object.keys(texts).sort()) {
+    if (!file.startsWith("natural/harness/")) continue;
+    out[file.slice("natural/harness/".length)] = (texts[file] as string).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
+  }
+  return out;
+}
+
 export function renderLawModule(texts: Record<string, string>): string {
   const files = parseLawFiles(texts);
   const law = lawFrom(files);
@@ -27,6 +37,12 @@ export function renderLawModule(texts: Record<string, string>): string {
     "",
     "/** The checked, typed law the server enforces. */",
     `export const LAW: Law = ${JSON.stringify(law, null, 2)};`,
+    "",
+    "/** The full text of every law file, keyed by path under LAWS/ (for GET /api/v1/laws). */",
+    `export const LAW_TEXTS: Record<string, string> = ${JSON.stringify(Object.fromEntries(Object.keys(texts).sort().map((k) => [k, texts[k]])), null, 2)};`,
+    "",
+    "/** The construction harness (LAWS/natural/harness/*.md): what a building agent is shown, word for word, without front matter. */",
+    `export const HARNESS: Record<string, string> = ${JSON.stringify(harnessTexts(texts), null, 2)};`,
     "",
   ].join("\n");
 }

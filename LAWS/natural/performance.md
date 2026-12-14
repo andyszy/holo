@@ -3,11 +3,11 @@ target_frames_per_second: 30
 reference_machine: Any MacBook with an Apple M3 chip or newer
 tiers:
   - name: high
-    summary: Full sharpness, crisp shadows, volumetric clouds, a simulated sea with sharp reflections of the island.
+    summary: Full sharpness, crisp shadows, volumetric clouds over a drifting cloud deck, a simulated sea with sharp reflections of the island, and swaying grass out to about 30 metres.
   - name: medium
-    summary: Slightly softer picture, shadows and clouds, a coarser simulated sea, no mirrored island in the water.
+    summary: Slightly softer picture, shadows and clouds, a coarser simulated sea, no mirrored island in the water, and half as much grass.
   - name: low
-    summary: Softest picture and shadows, a painted sky and a simpler sea, for older or busier machines.
+    summary: Softest picture and shadows, a painted sky, a simpler sea and a little grass close by, for older or busier machines.
 ---
 
 # Performance

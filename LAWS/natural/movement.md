@@ -9,9 +9,8 @@ body_height_meters: 1.75
 swim_depth_meters: 1.3
 flying: false
 world_radius_meters: 400
-ghost_speed_meters_per_second: 12
-lowest_height_meters: -20
-highest_height_meters: 400
+deepest_dive_meters: 20
+highest_reach_meters: 150
 ---
 
 # Movement
@@ -22,4 +21,4 @@ A person stands 1.75 meters tall and sees from 1.65 meters up. Where the water i
 
 A visitor who has not signed in moves the same way, but no one sees them and they can touch nothing.
 
-The ghost speed and the lowest and highest heights above are being retired and will be removed once nothing reads them.
+No one dives deeper than 20 meters below the sea, and no one stands higher than 150 meters above it, which is above the top of anything that can be built.

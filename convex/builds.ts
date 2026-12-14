@@ -1,0 +1,297 @@
+/**
+ * The database half of building: the world context a plan is checked against,
+ * drafts (checked plans kept briefly for their maker to look at), and `land`,
+ * which re-checks a plan against the law and appends its ONE event. The
+ * evaluation half (recipes in sandboxes) is convex/buildNode.ts; both are
+ * reached only through `buildNode.run`, the one entry point for a plan.
+ */
+import { v } from "convex/values";
+
+import type { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
+import { internalMutation, internalQuery, type QueryCtx, query } from "./_generated/server";
+import { currentCitizen } from "./citizens";
+import type { BuildPayload, BuiltObject } from "./kinds";
+import { LAW } from "./law";
+import { appendEvent } from "./log";
+import type { ObjectMesh } from "./model";
+import type { MaterialGraph } from "../src/hooks/materials";
+import type { HookCall, Refusal, Vec3 } from "../src/hooks/plan";
+import { type ExistingObject, type MeasuredMesh, type ResolvedObject, checkPlacements } from "../src/hooks/placement";
+
+function measuredOf(mesh: ObjectMesh): MeasuredMesh {
+  return { triangles: mesh.triangles, bytes: mesh.bytes, min: mesh.min as Vec3, max: mesh.max as Vec3, slots: mesh.slots };
+}
+
+function existingOf(o: Doc<"objects">, me: Id<"citizens">): ExistingObject | null {
+  if (!o.mesh || o.hiddenBy || o.removedBy) return null;
+  return {
+    id: o._id,
+    mine: o.owner.kind === "citizen" && o.owner.id === me,
+    ...(o.handle ? { handle: o.handle } : {}),
+    name: o.name ?? "",
+    position: [o.position.x, o.position.y, o.position.z],
+    rotation: (o.rotation ?? [0, 0, 0]) as Vec3,
+    scale: o.scale ?? 1,
+    ...(o.instances ? { instances: o.instances } : {}),
+    mesh: measuredOf(o.mesh),
+    materials: (o.materials ?? {}) as Record<string, MaterialGraph>,
+    ...(o.plaque ? { plaque: o.plaque } : {}),
+  };
+}
+
+async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"agentKeys"> | undefined, objectIds: string[]) {
+  const me = await ctx.db.get("citizens", citizen);
+  const existing: [string, ExistingObject][] = [];
+  for (const raw of objectIds) {
+    const id = ctx.db.normalizeId("objects", raw);
+    const o = id ? await ctx.db.get("objects", id) : null;
+    const e = o ? existingOf(o, citizen) : null;
+    if (e) existing.push([raw, e]);
+  }
+  const handlesTaken: string[] = [];
+  for (const p of LAW.civil.protected) {
+    if (await ctx.db.query("objects").withIndex("by_handle", (q) => q.eq("handle", p.id)).first()) handlesTaken.push(p.id);
+  }
+  const siteRow = key
+    ? await ctx.db.query("sites").withIndex("by_key", (q) => q.eq("key", key)).first()
+    : await ctx.db.query("sites").withIndex("by_citizen", (q) => q.eq("citizen", citizen)).first();
+  const site = siteRow && siteRow.expiresAt > Date.now() ? { id: siteRow._id, x: siteRow.x, z: siteRow.z, radius: siteRow.radius, title: siteRow.title } : null;
+  return { authorName: me?.name ?? "", existing, handlesTaken, site };
+}
+
+/** What the plan will be checked against. Read by the evaluating action. */
+export const context = internalQuery({
+  args: { citizen: v.id("citizens"), key: v.optional(v.id("agentKeys")), objectIds: v.array(v.string()) },
+  handler: async (ctx, { citizen, key, objectIds }) => await worldContext(ctx, citizen, key, objectIds),
+});
+
+/** A resolved object with its files, as the action hands it to `land` or `saveDraft`. */
+const vResolved = v.any();
+
+function placementInput(
+  calls: HookCall[],
+  resolvedMeshes: Record<string, MeasuredMesh>,
+  materials: Record<string, MaterialGraph>,
+  context: Awaited<ReturnType<typeof worldContext>>,
+  requireSite: boolean,
+) {
+  return {
+    calls,
+    meshes: new Map(Object.entries(resolvedMeshes)),
+    materials: new Map(Object.entries(materials)),
+    authorName: context.authorName,
+    site: context.site,
+    requireSite,
+    protectedThings: LAW.civil.protected,
+    existing: new Map(context.existing),
+    handlesTaken: new Set(context.handlesTaken),
+    worldRadius: LAW.natural.movement.worldRadiusMeters,
+    law: LAW.natural.building,
+  };
+}
+
+/**
+ * Commit a checked plan: check it again against the world as it is now (rights,
+ * site, protected things, limits), then append ONE `build.committed` event and
+ * end the site. All or nothing: a refusal writes nothing. The meshes were
+ * evaluated from source by the server itself (buildNode.run), never taken from a client.
+ */
+export const land = internalMutation({
+  args: {
+    citizen: v.id("citizens"),
+    key: v.optional(v.id("agentKeys")),
+    keyName: v.optional(v.string()),
+    calls: v.any(),
+    meshes: v.any(),
+    materials: v.any(),
+  },
+  handler: async (ctx, args): Promise<{ ok: true; event: Id<"events">; seq: number; objects: string[] } | { ok: false; refusals: Refusal[] }> => {
+    const calls = args.calls as HookCall[];
+    const meshes = args.meshes as Record<string, ObjectMesh>;
+    const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
+    const context = await worldContext(ctx, args.citizen, args.key, objectIds);
+    const measured = Object.fromEntries(Object.entries(meshes).map(([id, m]) => [id, measuredOf(m)]));
+    const result = checkPlacements(placementInput(calls, measured, args.materials as Record<string, MaterialGraph>, context, true));
+    if (result.refusals.length) return { ok: false, refusals: result.refusals };
+
+    const objects: BuiltObject[] = result.objects.map((o: ResolvedObject) => ({
+      kind: o.kind,
+      ...(o.object ? { object: o.object } : {}),
+      name: o.name,
+      handle: o.handle,
+      mesh: o.mesh !== null ? (meshes[o.mesh] as ObjectMesh) : null,
+      materials: o.materialIds ? o.materials : null,
+      position: o.position,
+      rotation: o.rotation,
+      scale: o.scale,
+      instances: o.instances,
+      plaque: o.plaque,
+    }));
+    const payload: BuildPayload = {
+      via: args.keyName ? { kind: "agent", key: args.keyName } : { kind: "server" },
+      site: context.site ? { x: context.site.x, z: context.site.z, radius: context.site.radius, title: context.site.title } : null,
+      objects,
+      removals: result.removals,
+      renderedTriangles: result.renderedTriangles,
+    };
+    const appended = await appendEvent(ctx, {
+      reality: "main",
+      author: { kind: "citizen", id: args.citizen },
+      kind: "build.committed",
+      payload,
+      visibility: "public",
+    });
+    if (context.site) await ctx.db.delete("sites", context.site.id);
+    const made = await ctx.db
+      .query("objects")
+      .withIndex("by_created_by", (q) => q.eq("createdBy", appended.id))
+      .collect();
+    return { ok: true, event: appended.id, seq: appended.seq, objects: made.map((o) => o._id) };
+  },
+});
+
+/** Keep a checked plan for its maker to look at, for a law-set time. */
+export const saveDraft = internalMutation({
+  args: {
+    citizen: v.optional(v.id("citizens")),
+    key: v.optional(v.id("agentKeys")),
+    visitorKey: v.optional(v.id("visitorKeys")),
+    objects: vResolved,
+    removals: v.array(v.string()),
+    files: v.array(v.id("_storage")),
+  },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const expiresAt = now + LAW.natural.building.draftLifetimeMinutes * 60_000;
+    const id = await ctx.db.insert("drafts", { ...args, createdAt: now, expiresAt });
+    await ctx.scheduler.runAt(expiresAt, internal.builds.dropDraft, { id });
+    return { id, expiresAt };
+  },
+});
+
+/** Forget an expired draft and its files. */
+export const dropDraft = internalMutation({
+  args: { id: v.id("drafts") },
+  handler: async (ctx, { id }) => {
+    const d = await ctx.db.get("drafts", id);
+    if (!d) return null;
+    for (const f of d.files) await ctx.storage.delete(f);
+    await ctx.db.delete("drafts", id);
+    return null;
+  },
+});
+
+/** Delete files the action stored for a plan that was then refused. */
+export const dropFiles = internalMutation({
+  args: { files: v.array(v.id("_storage")) },
+  handler: async (ctx, { files }) => {
+    for (const f of files) await ctx.storage.delete(f);
+    return null;
+  },
+});
+
+export interface DraftObjectView {
+  kind: "place" | "revise";
+  object: string | null;
+  name: string;
+  meshUrl: string | null;
+  previews: Record<string, string | null>;
+  triangles: number;
+  slots: string[];
+  materials: Record<string, MaterialGraph>;
+  position: Vec3;
+  rotation: Vec3;
+  scale: number;
+  instances: unknown[] | null;
+  plaque: unknown;
+  bounds: { min: Vec3; max: Vec3 };
+}
+
+async function draftView(ctx: QueryCtx, d: Doc<"drafts">) {
+  const objects = d.objects as (Omit<DraftObjectView, "meshUrl" | "previews"> & { glb: Id<"_storage">; previewFiles: Record<string, Id<"_storage">> })[];
+  return {
+    id: d._id,
+    createdAt: d.createdAt,
+    expiresAt: d.expiresAt,
+    removals: d.removals,
+    objects: await Promise.all(
+      objects.map(async ({ glb, previewFiles, ...o }) => ({
+        ...o,
+        meshUrl: glb ? await ctx.storage.getUrl(glb) : null,
+        previews: Object.fromEntries(await Promise.all(Object.entries(previewFiles ?? {}).map(async ([k, f]) => [k, await ctx.storage.getUrl(f)]))),
+      })),
+    ),
+  };
+}
+
+/** A draft, for its owner only (the browser draws it for preview pictures). */
+export const draft = query({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const me = await currentCitizen(ctx);
+    const draftId = ctx.db.normalizeId("drafts", id);
+    const d = draftId ? await ctx.db.get("drafts", draftId) : null;
+    if (!me || !d || !d.citizen || d.citizen !== me._id) return null;
+    return await draftView(ctx, d);
+  },
+});
+
+/** A draft for an agent key's citizen, or for the visitor key that made it (HTTP API). */
+export const draftFor = internalQuery({
+  args: { id: v.string(), citizen: v.optional(v.id("citizens")), visitorKey: v.optional(v.id("visitorKeys")) },
+  handler: async (ctx, { id, citizen, visitorKey }) => {
+    const draftId = ctx.db.normalizeId("drafts", id);
+    const d = draftId ? await ctx.db.get("drafts", draftId) : null;
+    if (!d || !((citizen && d.citizen === citizen) || (visitorKey && d.visitorKey === visitorKey))) return null;
+    return await draftView(ctx, d);
+  },
+});
+
+/** Objects standing near a point (HTTP API: what is already there). Public data only. */
+export const near = internalQuery({
+  args: { x: v.number(), z: v.number(), radius: v.number() },
+  handler: async (ctx, { x, z, radius }) => {
+    const rows = await ctx.db.query("objects").withIndex("by_reality", (q) => q.eq("reality", "main")).collect();
+    const out = [];
+    for (const o of rows) {
+      if (o.hiddenBy || o.removedBy || o.visibility !== "public") continue;
+      if (Math.hypot(o.position.x - x, o.position.z - z) > radius) continue;
+      const owner = o.owner.kind === "citizen" ? (await ctx.db.get("citizens", o.owner.id))?.name : o.owner.name;
+      out.push({
+        id: o._id,
+        name: o.name ?? o.kind,
+        handle: o.handle ?? null,
+        by: owner ?? "",
+        position: [o.position.x, o.position.y, o.position.z],
+        rotation: o.rotation ?? [0, 0, 0],
+        scale: o.scale ?? 1,
+        instances: o.instances ? (o.instances as unknown[]).length : 1,
+        size: o.mesh ? o.mesh.max.map((m, i) => (m - o.mesh!.min[i]!) * (o.scale ?? 1)) : null,
+        triangles: o.mesh?.triangles ?? null,
+        createdBy: o.createdBy as string | null,
+        sand: false,
+        expiresAt: null as number | null,
+      });
+    }
+    for (const o of await ctx.db.query("sandBuilds").withIndex("by_reality", (q) => q.eq("reality", "main")).take(200)) {
+      if (Math.hypot(o.position.x - x, o.position.z - z) > radius) continue;
+      out.push({
+        id: o._id as string,
+        name: o.name,
+        handle: null,
+        by: "",
+        position: [o.position.x, o.position.y, o.position.z],
+        rotation: o.rotation,
+        scale: o.scale,
+        instances: 1,
+        size: o.mesh.max.map((m, i) => (m - o.mesh.min[i]!) * o.scale),
+        triangles: o.mesh.triangles,
+        createdBy: null,
+        sand: true,
+        expiresAt: o.expiresAt,
+      });
+    }
+    return out;
+  },
+});

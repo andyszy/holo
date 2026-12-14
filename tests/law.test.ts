@@ -15,7 +15,7 @@ test("convex/law.ts is up to date with LAWS/", () => {
 
 test("the client and the server read the same numbers", () => {
   const natural = loadNaturalLaw();
-  expect({ ...natural, presence: LAW.natural.presence }).toEqual(LAW.natural);
+  expect({ ...natural, presence: LAW.natural.presence, building: LAW.natural.building }).toEqual(LAW.natural);
   expect(lawFrom(parseLawFiles(readLawTexts()))).toEqual(LAW);
 });
 

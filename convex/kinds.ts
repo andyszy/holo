@@ -9,7 +9,7 @@ import type { MutationCtx } from "./_generated/server";
 import { refuse } from "./errors";
 import { LAW } from "./law";
 import { postReserve, postTreasury, splitPayment } from "./ledger";
-import { type Author, type Point, type Reality, type SystemActor, type Visibility, widens } from "./model";
+import { type Author, type ObjectMesh, type Point, type Reality, type SystemActor, type Visibility, widens } from "./model";
 
 export interface Draft {
   reality: Reality;
@@ -22,6 +22,32 @@ export interface Draft {
 }
 
 export type Written = Doc<"events">;
+
+/** One object in a `build.committed` event, as it now stands. */
+export interface BuiltObject {
+  kind: "place" | "revise";
+  object?: string;
+  name: string;
+  handle: string | null;
+  /** The checked mesh, or null when a revision keeps the old one. */
+  mesh: ObjectMesh | null;
+  /** Slot -> validated material graph, or null when a revision keeps the old ones. */
+  materials: Record<string, unknown> | null;
+  position: [number, number, number];
+  rotation: number[];
+  scale: number;
+  instances: unknown[] | null;
+  plaque: unknown;
+}
+
+export interface BuildPayload {
+  /** How the plan arrived: an agent key (by its name), or the server itself. */
+  via: { kind: "agent"; key: string } | { kind: "server" };
+  site: { x: number; z: number; radius: number; title: string } | null;
+  objects: BuiltObject[];
+  removals: string[];
+  renderedTriangles: number;
+}
 
 interface KindRule {
   /** The law this kind is made under, by default. */
@@ -62,8 +88,8 @@ export function checkInBounds(point: unknown): Point {
   if (Math.hypot(x, z) > m.worldRadiusMeters) {
     refuse("OUT_OF_BOUNDS", `That is more than ${m.worldRadiusMeters} m from the middle of the island.`);
   }
-  if (y < m.lowestHeightMeters || y > m.highestHeightMeters) {
-    refuse("OUT_OF_BOUNDS", `Height must be between ${m.lowestHeightMeters} m and ${m.highestHeightMeters} m.`);
+  if (y < -m.deepestDiveMeters || y > m.highestReachMeters) {
+    refuse("OUT_OF_BOUNDS", `Height must be between ${-m.deepestDiveMeters} m and ${m.highestReachMeters} m.`);
   }
   return { x, y, z };
 }
@@ -147,8 +173,8 @@ export const KINDS: Record<string, KindRule> = {
       const made = await ctx.db
         .query("objects")
         .withIndex("by_created_by", (q) => q.eq("createdBy", target))
-        .first();
-      if (made && !made.hiddenBy) await ctx.db.patch("objects", made._id, { hiddenBy: event._id });
+        .take(100);
+      for (const o of made) if (!o.hiddenBy) await ctx.db.patch("objects", o._id, { hiddenBy: event._id });
       return null;
     },
   },
@@ -209,6 +235,84 @@ export const KINDS: Record<string, KindRule> = {
         updatedBy: event._id,
       });
       return id;
+    },
+  },
+
+  /**
+   * A build through the hooks (LAWS/natural/building.md): one plan, one event,
+   * all or nothing. The author is the citizen; an agent's key is named in
+   * `via`. convex/builds.ts checks the plan against the law first; this check
+   * repeats the rules of property so no other path can skip them.
+   */
+  "build.committed": {
+    law: "LAWS/natural/building.md",
+    authors: { citizens: true, system: [] },
+    visibility: "public",
+    async check(ctx, draft) {
+      const p = obj(draft.payload) as unknown as BuildPayload;
+      if (!Array.isArray(p.objects) || !Array.isArray(p.removals)) refuse("BAD_PAYLOAD", "A build lists objects and removals.");
+      if (p.objects.length + p.removals.length === 0) refuse("BAD_PAYLOAD", "A build changes something.");
+      const touched = [...p.removals, ...p.objects.filter((o) => o.kind === "revise").map((o) => o.object as string)];
+      for (const raw of touched) {
+        const id = typeof raw === "string" ? ctx.db.normalizeId("objects", raw) : null;
+        const object = id ? await ctx.db.get("objects", id) : null;
+        if (!object || object.reality !== draft.reality || object.hiddenBy || object.removedBy) refuse("NO_SUCH_OBJECT", "There is no such object.");
+        if (object.handle && LAW.civil.protected.some((t) => t.id === object.handle)) refuse("PROTECTED", "That is protected by law.");
+        if (!sameAuthor(object.owner, draft.author)) refuse("NOT_YOURS", "You may change only what you made.");
+      }
+      for (const o of p.objects) {
+        if (o.kind === "place") checkInBounds({ x: o.position[0], y: o.position[1], z: o.position[2] });
+        if (o.kind === "place" && o.handle) {
+          const thing = LAW.civil.protected.find((t) => t.id === o.handle);
+          const author = draft.author.kind === "citizen" ? await ctx.db.get("citizens", draft.author.id) : null;
+          if (!thing || author?.name !== thing.keeper) refuse("PROTECTED", "Only a protected thing's keeper may place it.");
+          const taken = await ctx.db
+            .query("objects")
+            .withIndex("by_handle", (q) => q.eq("handle", o.handle as string))
+            .first();
+          if (taken) refuse("PROTECTED", "A protected thing is placed once.");
+        }
+      }
+    },
+    async apply(ctx, event) {
+      const p = event.payload as BuildPayload;
+      let first: string | null = null;
+      for (const o of p.objects) {
+        const fields = {
+          name: o.name,
+          ...(o.mesh ? { mesh: o.mesh } : {}),
+          ...(o.materials ? { materials: o.materials } : {}),
+          rotation: o.rotation,
+          scale: o.scale,
+          instances: o.instances ?? undefined,
+          plaque: o.plaque ?? undefined,
+        };
+        const position = { x: o.position[0], y: o.position[1], z: o.position[2] };
+        if (o.kind === "place") {
+          const id = await ctx.db.insert("objects", {
+            reality: event.reality,
+            kind: "built",
+            data: null,
+            position,
+            owner: event.author,
+            visibility: event.visibility,
+            createdBy: event._id,
+            updatedBy: event._id,
+            ...(o.handle ? { handle: o.handle } : {}),
+            ...fields,
+          });
+          first ??= id;
+        } else {
+          const id = ctx.db.normalizeId("objects", o.object as string) as Id<"objects">;
+          await ctx.db.patch("objects", id, { ...fields, position, updatedBy: event._id });
+          first ??= id;
+        }
+      }
+      for (const raw of p.removals) {
+        const id = ctx.db.normalizeId("objects", raw) as Id<"objects">;
+        await ctx.db.patch("objects", id, { removedBy: event._id, updatedBy: event._id });
+      }
+      return first;
     },
   },
 

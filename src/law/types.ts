@@ -21,12 +21,10 @@ export interface MovementLaw {
   flying: boolean;
   /** How far from the island's middle anyone can go. */
   worldRadiusMeters: number;
-  /** Being retired: read only by the old ghost controls. */
-  ghostSpeedMetersPerSecond: number;
-  /** Being retired. */
-  lowestHeightMeters: number;
-  /** Being retired. */
-  highestHeightMeters: number;
+  /** No one goes deeper than this below the sea. */
+  deepestDiveMeters: number;
+  /** No one stands higher than this above the sea. */
+  highestReachMeters: number;
 }
 
 export interface PerformanceLaw {
@@ -63,11 +61,67 @@ export interface MoneyLaw {
   reserveShare: number;
 }
 
+export interface BuildingLaw {
+  maxTrianglesPerObject: number;
+  maxMeshBytes: number;
+  maxInstancesPerObject: number;
+  maxRenderedTrianglesPerBuild: number;
+  maxObjectSizeMeters: number;
+  maxMaterialsPerObject: number;
+  maxRecipeSourceBytes: number;
+  maxMaterialNodes: number;
+  maxMaterialGraphBytes: number;
+  maxDisplacementFraction: number;
+  sandboxTimeMs: number;
+  sandboxMemoryMb: number;
+  maxObjectsPerPlan: number;
+  maxCallsPerPlan: number;
+  lowestBaseMeters: number;
+  highestTopMeters: number;
+  draftLifetimeMinutes: number;
+  maxSiteRadiusMeters: number;
+  maxSiteMinutes: number;
+  maxSiteTitleCharacters: number;
+  maxPlaqueCharacters: number;
+  /** Regular expression source a plaque's text must match. */
+  plaqueCharacters: string;
+  maxAgentKeysPerCitizen: number;
+}
+
+export interface ProtectedThing {
+  /** The object's handle, e.g. "monkeypod". */
+  id: string;
+  title: string;
+  /** World x, z of its middle. */
+  center: [number, number];
+  keepClearMeters: number;
+  /** The one citizen who may place it, once. */
+  keeper: string;
+  plaque: string;
+}
+
 /** Every number of law the server enforces. Built from the same front matter as NaturalLaw. */
 export interface Law {
-  natural: NaturalLaw & { presence: PresenceLaw };
-  civil: { citizenship: CitizenshipLaw; money: MoneyLaw };
+  natural: NaturalLaw & { presence: PresenceLaw; building: BuildingLaw };
+  civil: { citizenship: CitizenshipLaw; money: MoneyLaw; protected: ProtectedThing[]; sand: SandLaw };
 }
 
 /** Raw front matter of every file under LAWS/, keyed by path relative to LAWS/. */
 export type LawFiles = Record<string, Record<string, unknown>>;
+
+/** LAWS/civil/sand.md: building in sand on the beach, open to everyone. */
+export interface SandLaw {
+  materials: string[];
+  maxAcrossMeters: number;
+  maxHeightMeters: number;
+  maxTriangles: number;
+  maxObjectsPerBuild: number;
+  waterlineMeters: number;
+  beachHighestMeters: number;
+  lifetimeHours: number;
+  maxSandBuilds: number;
+  visitorKeyMinutes: number;
+  visitorKeysPerMinute: number;
+  /** The plain sentence every visitor refusal carries. */
+  needsCitizenship: string;
+}

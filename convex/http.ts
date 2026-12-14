@@ -1,0 +1,214 @@
+/**
+ * The building API for agents, under /api/v1/. JSON in and out. Building
+ * routes need `Authorization: Bearer <agent key>`; a key carries its citizen's
+ * rights and no more. Errors are `{error: {code, message, law, details}}`.
+ * Every build goes through the one entry point, buildNode.run.
+ */
+import { httpRouter } from "convex/server";
+import { ConvexError } from "convex/values";
+
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { type ActionCtx, httpAction } from "./_generated/server";
+import { HARNESS, LAW, LAW_TEXTS } from "./law";
+import { agentGuide } from "./guide";
+import { groundHeight } from "../src/hooks/terrain";
+
+const http = httpRouter();
+
+const HEADERS = { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" };
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: HEADERS });
+}
+
+function fail(status: number, code: string, message: string, law?: string, details?: unknown): Response {
+  return json({ error: { code, message, law: law ?? null, details: details ?? null } }, status);
+}
+
+type Agent =
+  | { visitor: false; keyId: Id<"agentKeys">; keyName: string; citizen: Id<"citizens">; citizenName: string }
+  | { visitor: true; visitorKey: Id<"visitorKeys"> };
+
+/** What the builder is, as the internal functions want it. */
+const whoOf = (a: Agent) => (a.visitor ? { visitorKey: a.visitorKey } : { citizen: a.citizen, key: a.keyId });
+
+async function agentOf(ctx: ActionCtx, req: Request): Promise<Agent | Response> {
+  const header = req.headers.get("authorization") ?? "";
+  const m = /^Bearer\s+(\S+)$/i.exec(header);
+  if (!m) return fail(401, "NO_KEY", "Send your agent key as `Authorization: Bearer <key>`. A citizen makes one for their agent.", "LAWS/natural/building.md");
+  const key = m[1]!;
+  if (key.startsWith("holo_vk_")) {
+    const v = await ctx.runQuery(internal.sand.resolveVisitor, { key });
+    if (!v) return fail(401, "BAD_KEY", "That visitor key is unknown or has expired. Ask for a new one: POST /api/v1/visitor.", "LAWS/civil/sand.md");
+    return { visitor: true, visitorKey: v.visitorKey };
+  }
+  const agent = await ctx.runQuery(internal.agents.resolve, { key });
+  if (!agent) return fail(401, "BAD_KEY", "That key is unknown or has been revoked.", "LAWS/natural/building.md");
+  return { visitor: false, ...agent };
+}
+
+async function body(req: Request): Promise<Record<string, unknown> | Response> {
+  try {
+    const b = (await req.json()) as unknown;
+    if (b === null || typeof b !== "object" || Array.isArray(b)) return fail(400, "BAD_JSON", "Send a JSON object.");
+    return b as Record<string, unknown>;
+  } catch {
+    return fail(400, "BAD_JSON", "The body is not JSON.");
+  }
+}
+
+function refused(e: unknown, agent?: Agent): Response {
+  if (e instanceof ConvexError) {
+    const d = e.data as { code?: string; message?: string };
+    let message = d.message ?? "Refused.";
+    const plain = LAW.civil.sand.needsCitizenship;
+    if (agent?.visitor && !message.includes(plain)) message = `${message} (${plain}.)`;
+    return fail(d.code === "SLOW_DOWN" ? 429 : 422, d.code ?? "REFUSED", message, agent?.visitor ? "LAWS/civil/sand.md" : undefined);
+  }
+  throw e;
+}
+
+const route = (path: string, method: "GET" | "POST" | "DELETE", handler: (ctx: ActionCtx, req: Request) => Promise<Response>) =>
+  http.route({ path, method, handler: httpAction(handler) });
+
+route("/api/v1/guide", "GET", async (_ctx, req) => {
+  const guide = agentGuide();
+  if (new URL(req.url).searchParams.get("format") === "md") return new Response(guide.markdown, { headers: { "content-type": "text/markdown; charset=utf-8" } });
+  return json(guide);
+});
+
+route("/api/v1/laws", "GET", async () => json({ files: LAW_TEXTS, harness: Object.keys(HARNESS) }));
+
+function terrainPoint(x: unknown, z: unknown) {
+  const xn = Number(x), zn = Number(z);
+  if (!Number.isFinite(xn) || !Number.isFinite(zn)) return null;
+  return { x: xn, z: zn, ground: Math.round(groundHeight(xn, zn) * 1000) / 1000, inWorld: Math.hypot(xn, zn) <= LAW.natural.movement.worldRadiusMeters };
+}
+
+route("/api/v1/terrain", "GET", async (_ctx, req) => {
+  const q = new URL(req.url).searchParams;
+  const p = terrainPoint(q.get("x"), q.get("z"));
+  return p ? json({ ...p, seaLevel: 0 }) : fail(400, "BAD_POINT", "Give ?x=<metres>&z=<metres>. Sea level is 0; y is up.");
+});
+
+route("/api/v1/terrain", "POST", async (_ctx, req) => {
+  const b = await body(req);
+  if (b instanceof Response) return b;
+  const points = b.points;
+  if (!Array.isArray(points) || points.length === 0 || points.length > 4096) return fail(400, "BAD_POINTS", 'Send {"points": [[x, z], ...]} with 1 to 4096 points.');
+  const out = [];
+  for (const p of points) {
+    const t = Array.isArray(p) ? terrainPoint(p[0], p[1]) : null;
+    if (!t) return fail(400, "BAD_POINTS", "Each point is [x, z] in metres.");
+    out.push(t.ground);
+  }
+  return json({ ground: out, seaLevel: 0 });
+});
+
+route("/api/v1/objects", "GET", async (ctx, req) => {
+  const q = new URL(req.url).searchParams;
+  const [x, z] = (q.get("near") ?? "0,0").split(",").map(Number);
+  const radius = Math.min(Number(q.get("radius") ?? 40), 400);
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius)) return fail(400, "BAD_POINT", "Give ?near=<x>,<z>&radius=<metres>.");
+  const objects = await ctx.runQuery(internal.builds.near, { x: x!, z: z!, radius });
+  return json({
+    objects,
+    protected: LAW.civil.protected.map((p) => ({ id: p.id, title: p.title, center: p.center, keepClearMeters: p.keepClearMeters })),
+  });
+});
+
+route("/api/v1/sites", "POST", async (ctx, req) => {
+  const agent = await agentOf(ctx, req);
+  if (agent instanceof Response) return agent;
+  const b = await body(req);
+  if (b instanceof Response) return b;
+  try {
+    const site = await ctx.runMutation(internal.sites.claim, {
+      ...whoOf(agent),
+      x: Number(b.x),
+      z: Number(b.z),
+      radius: Number(b.radius),
+      title: String(b.title ?? ""),
+      etaMinutes: Number(b.etaMinutes),
+    });
+    return json({ site: { id: site.id, expiresAt: site.expiresAt } }, 201);
+  } catch (e) {
+    return refused(e, agent);
+  }
+});
+
+http.route({
+  pathPrefix: "/api/v1/sites/",
+  method: "DELETE",
+  handler: httpAction(async (ctx, req) => {
+    const agent = await agentOf(ctx, req);
+    if (agent instanceof Response) return agent;
+    const id = new URL(req.url).pathname.slice("/api/v1/sites/".length);
+    try {
+      await ctx.runMutation(internal.sites.release, { id, ...(agent.visitor ? { visitorKey: agent.visitorKey } : { citizen: agent.citizen }) });
+      return json({ released: id });
+    } catch (e) {
+      return refused(e, agent);
+    }
+  }),
+});
+
+async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Promise<Response> {
+  const agent = await agentOf(ctx, req);
+  if (agent instanceof Response) return agent;
+  const b = await body(req);
+  if (b instanceof Response) return b;
+  const result = await ctx.runAction(
+    internal.buildNode.run,
+    agent.visitor ? { visitorKey: agent.visitorKey, plan: b, mode } : { citizen: agent.citizen, key: agent.keyId, keyName: agent.keyName, plan: b, mode },
+  );
+  if (!result.ok) {
+    const first = result.refusals[0];
+    return json(
+      {
+        error: {
+          code: "REFUSED",
+          message: `The plan was refused (${result.refusals.length} problem${result.refusals.length === 1 ? "" : "s"}). ${first?.message ?? ""}`.trim(),
+          law: first?.law ?? (agent.visitor ? "LAWS/civil/sand.md" : "LAWS/natural/building.md"),
+          details: { refusals: result.refusals, meshes: result.meshes },
+        },
+      },
+      422,
+    );
+  }
+  return json(result, mode === "commit" ? 201 : 200);
+}
+
+route("/api/v1/visitor", "POST", async (ctx) => {
+  try {
+    const issued = await ctx.runMutation(internal.sand.issueVisitorKey, {});
+    return json(
+      {
+        key: issued.key,
+        expiresAt: issued.expiresAt,
+        note: `A visitor key builds sand on the beach and nothing else (LAWS/civil/sand.md). It is shown once. ${LAW.civil.sand.needsCitizenship}.`,
+      },
+      201,
+    );
+  } catch (e) {
+    return refused(e);
+  }
+});
+
+route("/api/v1/builds/check", "POST", async (ctx, req) => await build(ctx, req, "check"));
+route("/api/v1/builds", "POST", async (ctx, req) => await build(ctx, req, "commit"));
+
+http.route({
+  pathPrefix: "/api/v1/drafts/",
+  method: "GET",
+  handler: httpAction(async (ctx, req) => {
+    const agent = await agentOf(ctx, req);
+    if (agent instanceof Response) return agent;
+    const id = new URL(req.url).pathname.slice("/api/v1/drafts/".length);
+    const draft = await ctx.runQuery(internal.builds.draftFor, { id, ...(agent.visitor ? { visitorKey: agent.visitorKey } : { citizen: agent.citizen }) });
+    return draft ? json(draft) : fail(404, "NO_SUCH_DRAFT", "There is no such draft of yours (drafts are kept for a law-set time).", "LAWS/natural/building.md#draft_lifetime_minutes");
+  }),
+});
+
+export default http;

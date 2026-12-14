@@ -1,0 +1,172 @@
+// @vitest-environment node
+/**
+ * Charter: sand (LAWS/civil/sand.md). Anyone may build sand on the beach: a
+ * visitor key can commit a legal sand build and nothing else; nothing a visitor
+ * does reaches the permanent record; sand washes away; a citizen builds sand
+ * under the same limits.
+ */
+import { describe, expect, test, vi } from "vitest";
+
+import { api, internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { LAW } from "../../convex/law";
+import { groundHeight } from "../../src/hooks/terrain";
+import { type World, world } from "../setup";
+
+const BEACH: [number, number] = [0, -60];
+const PLAIN = LAW.civil.sand.needsCitizenship;
+
+const MOUND = `lathe("sand", [[0, 0], [0.6, 0], [0.5, 0.3], [0.3, 0.5], [0, 0.55]], { segments: 24 });`;
+
+function sandPlan(at: [number, number] = BEACH, extra: { calls?: object[]; starter?: string; source?: string } = {}) {
+  const [x, z] = at;
+  return {
+    calls: [
+      { hook: "mesh.fromRecipe", id: "mound", language: "js", source: extra.source ?? MOUND },
+      { hook: "material.use", id: "s", starter: extra.starter ?? "wet-sand" },
+      { hook: "object.place", name: "Sandcastle", mesh: "mound", materials: { sand: "s" }, position: [x, groundHeight(x, z), z] },
+      ...(extra.calls ?? []),
+    ],
+  };
+}
+
+async function visitorKey(t: World): Promise<{ key: string; id: Id<"visitorKeys"> }> {
+  const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
+  const r = await t.query(internal.sand.resolveVisitor, { key });
+  return { key, id: r!.visitorKey };
+}
+
+const events = (t: World) => t.run(async (ctx) => (await ctx.db.query("events").collect()).length);
+
+describe("visitors", () => {
+  test("a visitor key commits a legal sand build; it is not an event, carries no author, and shows as sand", async () => {
+    const t = world();
+    const { id } = await visitorKey(t);
+    const r = await t.action(internal.buildNode.run, { visitorKey: id, plan: sandPlan(), mode: "commit" });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.sand?.expiresAt).toBeGreaterThan(Date.now() + 11 * 3_600_000);
+    expect(await events(t)).toBe(0);
+    const objects = await t.query(api.world.objects, { reality: "main" });
+    expect(objects).toHaveLength(1);
+    expect(objects[0]).toMatchObject({ sand: true, owner: null, by: "", createdBy: null, name: "Sandcastle" });
+    expect(objects[0]!.expiresAt).toBeGreaterThan(Date.now());
+    const row = await t.run(async (ctx) => (await ctx.db.query("sandBuilds").collect())[0]);
+    expect(Object.keys(row!)).not.toContain("visitorKey");
+  });
+
+  test("a visitor key can do nothing else, and every refusal says plainly what citizenship is for", async () => {
+    const t = world();
+    const { id } = await visitorKey(t);
+    const plans = [
+      sandPlan(BEACH, { starter: "rock" }),
+      sandPlan(BEACH, { calls: [{ hook: "material.define", id: "x", graph: { nodes: {}, out: {} } }] }),
+      sandPlan([20, 0]), // up on the hill, not the beach
+      sandPlan(BEACH, { calls: [{ hook: "object.remove", object: "anything" }] }),
+      sandPlan(BEACH, { source: `lathe("sand", [[0, 0], [2.5, 0], [0, 1]], { segments: 24 });` }), // 5 m across
+      { calls: [{ hook: "object.remove", object: "anything" }] },
+    ];
+    for (const plan of plans) {
+      for (const mode of ["check", "commit"] as const) {
+        const r = await t.action(internal.buildNode.run, { visitorKey: id, plan, mode });
+        expect(r.ok, JSON.stringify(plan).slice(0, 80)).toBe(false);
+        if (!r.ok) for (const refusal of r.refusals) expect(refusal.message).toContain(PLAIN);
+      }
+    }
+    // A plaque is not sand either.
+    const plaque = sandPlan();
+    (plaque.calls[2] as Record<string, unknown>).plaque = { text: "hi", position: [0, 0.3, 0], width: 0.4, height: 0.1 };
+    expect((await t.action(internal.buildNode.run, { visitorKey: id, plan: plaque, mode: "commit" })).ok).toBe(false);
+    expect(await events(t)).toBe(0);
+    expect(await t.run((ctx) => ctx.db.query("sandBuilds").collect())).toEqual([]);
+  }, 30_000);
+
+  test("over HTTP: a visitor key is issued without identity, and refusals name the sand law", async () => {
+    const t = world();
+    const res = await t.fetch("/api/v1/visitor", { method: "POST" });
+    expect(res.status).toBe(201);
+    const { key } = (await res.json()) as { key: string };
+    expect(key.startsWith("holo_vk_")).toBe(true);
+    const stored = await t.run((ctx) => ctx.db.query("visitorKeys").collect());
+    expect(JSON.stringify(stored)).not.toContain(key);
+    const bad = await t.fetch("/api/v1/builds", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify(sandPlan(BEACH, { starter: "glass" })) });
+    expect(bad.status).toBe(422);
+    const body = (await bad.json()) as { error: { message: string; law: string } };
+    expect(body.error.law).toMatch(/LAWS\/civil\/sand\.md/);
+    expect(JSON.stringify(body)).toContain(PLAIN);
+    const site = await t.fetch("/api/v1/sites", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ x: 0, z: -60, radius: 20, title: "castle", etaMinutes: 5 }) });
+    expect(site.status).toBe(422);
+    expect(((await site.json()) as { error: { message: string } }).error.message).toContain(PLAIN);
+    expect(await events(t)).toBe(0);
+  });
+
+  test("visitor keys are rate-limited by a per-minute count, and expire", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = world();
+      for (let i = 0; i < LAW.civil.sand.visitorKeysPerMinute; i++) await t.mutation(internal.sand.issueVisitorKey, {});
+      await expect(t.mutation(internal.sand.issueVisitorKey, {})).rejects.toThrow(/SLOW_DOWN/);
+      const counts = await t.run((ctx) => ctx.db.query("visitorKeyMinutes").collect());
+      expect(Object.keys(counts[0]!).sort()).toEqual(["_creationTime", "_id", "count", "minute"]);
+      vi.advanceTimersByTime(LAW.civil.sand.visitorKeyMinutes * 60_000 + 1000);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(await t.run((ctx) => ctx.db.query("visitorKeys").collect())).toEqual([]);
+      await t.mutation(internal.sand.issueVisitorKey, {}); // a new minute
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("sand washes away", () => {
+  test("after the law's time, and the oldest goes first past the law's number", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = world();
+      const { id } = await visitorKey(t);
+      const r = await t.action(internal.buildNode.run, { visitorKey: id, plan: sandPlan(), mode: "commit" });
+      expect(r.ok).toBe(true);
+      expect(await t.run((ctx) => ctx.db.query("sandBuilds").collect())).toHaveLength(1);
+      vi.advanceTimersByTime(LAW.civil.sand.lifetimeHours * 3_600_000 + 1000);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(await t.run((ctx) => ctx.db.query("sandBuilds").collect())).toEqual([]);
+      expect(await t.run((ctx) => ctx.db.system.query("_storage").collect())).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 20_000);
+
+  test("past the law's number, the oldest washes away", async () => {
+    const t = world();
+    const mesh = await t.run(async (ctx) => {
+      const glb = await ctx.storage.store(new Blob(["x"]));
+      const source = await ctx.storage.store(new Blob(["x"]));
+      return { glb, source, language: "js" as const, triangles: 10, bytes: 1, min: [0, 0, 0], max: [1, 1, 1], slots: ["sand"] };
+    });
+    const land = (name: string) =>
+      t.mutation(internal.sand.land, { name, position: [0, 1, -60], rotation: [0, 0, 0], scale: 1, mesh, materials: {} });
+    for (let i = 0; i < LAW.civil.sand.maxSandBuilds; i++) await t.run((ctx) => ctx.db.insert("sandBuilds", { reality: "main", name: `old ${i}`, position: { x: 0, y: 1, z: -60 }, rotation: [0, 0, 0], scale: 1, mesh, materials: {}, createdAt: i, expiresAt: Date.now() + 1e9 }));
+    await land("newest");
+    const names = (await t.run((ctx) => ctx.db.query("sandBuilds").collect())).map((r) => r.name);
+    expect(names).toHaveLength(LAW.civil.sand.maxSandBuilds);
+    expect(names).not.toContain("old 0");
+    expect(names).toContain("newest");
+  });
+});
+
+test("a citizen builds sand under the same limits, also without an event", async () => {
+  const t = world();
+  const andy = await t.run((ctx) => ctx.db.insert("citizens", { name: "andy", role: "citizen", foundedAt: Date.now() }));
+  const ok = await t.action(internal.buildNode.run, { citizen: andy, plan: { ...sandPlan(BEACH, { starter: "dry-sand" }), sand: true }, mode: "commit" });
+  expect(ok.ok).toBe(true);
+  const tooBig = await t.action(internal.buildNode.run, {
+    citizen: andy,
+    plan: { ...sandPlan(BEACH, { source: `lathe("sand", [[0, 0], [2.5, 0], [0, 1]], { segments: 24 });` }), sand: true },
+    mode: "commit",
+  });
+  expect(tooBig.ok).toBe(false);
+  if (!tooBig.ok) {
+    expect(tooBig.refusals[0]).toMatchObject({ code: "TOO_BIG", law: "LAWS/civil/sand.md#max_across_meters" });
+    expect(tooBig.refusals[0]!.message).not.toContain(PLAIN);
+  }
+  expect(await events(t)).toBe(0);
+});

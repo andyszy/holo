@@ -12,6 +12,8 @@ import { connect } from "./connection";
 export type Me = FunctionReturnType<typeof api.citizens.whoAmI>;
 export type WorldObject = FunctionReturnType<typeof api.world.objects>[number];
 export type Presence = FunctionReturnType<typeof api.presence.here>[number];
+export type Site = FunctionReturnType<typeof api.sites.live>[number];
+export type Draft = NonNullable<FunctionReturnType<typeof api.builds.draft>>;
 
 const REALITY = "main" as const;
 
@@ -68,4 +70,27 @@ export async function signOut(): Promise<void> {
   if (!conn) return;
   await conn.auth.signOut();
   conn.client.setAuth(conn.auth.fetchAccessToken);
+}
+
+/**
+ * Live construction sites: scaffolding and a sign ("what, by whom, done about
+ * when"). Rows carry `expiresAt`; drop expired ones by the synced clock.
+ */
+export function watchSites(callback: (sites: Site[]) => void): () => void {
+  const conn = connect();
+  if (!conn) {
+    callback([]);
+    return () => {};
+  }
+  return conn.client.onUpdate(api.sites.live, { reality: REALITY }, callback);
+}
+
+/** A checked, uncommitted plan of the signed-in citizen's, for preview pictures. Null if missing, expired or not theirs. */
+export function watchDraft(draftId: string, callback: (draft: Draft | null) => void): () => void {
+  const conn = connect();
+  if (!conn) {
+    callback(null);
+    return () => {};
+  }
+  return conn.client.onUpdate(api.builds.draft, { id: draftId }, callback);
 }

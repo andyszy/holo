@@ -1,0 +1,86 @@
+/**
+ * Agent keys. A citizen makes a key for an agent they trust (Claude Code,
+ * Codex, any program). The key is shown once and only its keyed hash is kept.
+ * A key carries its citizen's rights and no more: everything it builds is
+ * authored by the citizen, and the build event names the key. A revoked key
+ * does nothing. Keys are bookkeeping, not part of the permanent record.
+ */
+import { v } from "convex/values";
+
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, internalQuery, type MutationCtx, query } from "./_generated/server";
+import { currentCitizen } from "./citizens";
+import { refuse } from "./errors";
+import { citizenMutation } from "./functions";
+import { LAW } from "./law";
+import { keyedHash, randomSecret } from "./secrets";
+
+const PURPOSE = "agent-key";
+
+async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string): Promise<{ id: Id<"agentKeys">; key: string }> {
+  const clean = name.trim();
+  if (clean.length < 1 || clean.length > 60) refuse("BAD_NAME", "Name the key in 1 to 60 characters, e.g. \"Claude Code on my laptop\".");
+  const live = (await ctx.db.query("agentKeys").withIndex("by_citizen", (q) => q.eq("citizen", citizen._id)).collect()).filter((k) => !k.revokedAt);
+  const max = LAW.natural.building.maxAgentKeysPerCitizen;
+  if (live.length >= max) refuse("TOO_MANY_KEYS", `You hold ${live.length} keys; the law allows ${max}. Revoke one first.`);
+  const key = randomSecret("holo_ak_");
+  const hash = await keyedHash(PURPOSE, key);
+  if (hash === null) throw new Error("Set HOLO_CLAIM_SECRET (16+ characters) on the deployment first.");
+  const id = await ctx.db.insert("agentKeys", { citizen: citizen._id, name: clean, hash, createdAt: Date.now() });
+  return { id, key };
+}
+
+/** Make a key for your agent. The key is returned once; keep it somewhere safe. */
+export const mint = citizenMutation({
+  args: { name: v.string() },
+  handler: async (ctx, { name }) => await mintKey(ctx, ctx.citizen, name),
+});
+
+/** Revoke one of your keys. It stops working at once. */
+export const revoke = citizenMutation({
+  args: { id: v.id("agentKeys") },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db.get("agentKeys", id);
+    if (!row || row.citizen !== ctx.citizen._id) refuse("NO_SUCH_KEY", "You have no such key.");
+    if (!row.revokedAt) await ctx.db.patch("agentKeys", id, { revokedAt: Date.now() });
+    const site = await ctx.db.query("sites").withIndex("by_key", (q) => q.eq("key", id)).first();
+    if (site) await ctx.db.delete("sites", site._id);
+    return null;
+  },
+});
+
+/** Your keys, without their secrets. */
+export const list = query({
+  args: {},
+  handler: async (ctx) => {
+    const me = await currentCitizen(ctx);
+    if (!me) return [];
+    const rows = await ctx.db.query("agentKeys").withIndex("by_citizen", (q) => q.eq("citizen", me._id)).collect();
+    return rows.map((k) => ({ id: k._id, name: k.name, createdAt: k.createdAt, revokedAt: k.revokedAt ?? null }));
+  },
+});
+
+/** Mint a key for a named citizen. Deploy access only (`npx convex run agents:mintFor`), for the sovereign's tests. */
+export const mintFor = internalMutation({
+  args: { citizenName: v.string(), name: v.string() },
+  handler: async (ctx, { citizenName, name }) => {
+    const citizen = await ctx.db.query("citizens").withIndex("by_name", (q) => q.eq("name", citizenName)).unique();
+    if (!citizen) refuse("NO_SUCH_CITIZEN", "There is no such citizen.");
+    return await mintKey(ctx, citizen, name);
+  },
+});
+
+/** Who a presented key belongs to, or null if it is unknown or revoked. */
+export const resolve = internalQuery({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    if (key.length > 200) return null;
+    const hash = await keyedHash(PURPOSE, key);
+    if (hash === null) return null;
+    const row = await ctx.db.query("agentKeys").withIndex("by_hash", (q) => q.eq("hash", hash)).unique();
+    if (!row || row.revokedAt) return null;
+    const citizen = await ctx.db.get("citizens", row.citizen);
+    if (!citizen) return null;
+    return { keyId: row._id, keyName: row.name, citizen: citizen._id, citizenName: citizen.name };
+  },
+});

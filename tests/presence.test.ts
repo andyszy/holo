@@ -40,7 +40,7 @@ test("the world's edge holds for citizens", async () => {
     /OUT_OF_BOUNDS/,
   );
   await expect(
-    andy.mutation(api.presence.move, { reality: "main", position: { x: 0, y: LAW.natural.movement.highestHeightMeters + 1, z: 0 }, heading: 0 }),
+    andy.mutation(api.presence.move, { reality: "main", position: { x: 0, y: LAW.natural.movement.highestReachMeters + 1, z: 0 }, heading: 0 }),
   ).rejects.toThrow(/OUT_OF_BOUNDS/);
 });
 

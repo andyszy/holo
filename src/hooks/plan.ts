@@ -1,0 +1,322 @@
+/**
+ * Hook calls and plans: the shapes an agent sends, and the checks that need no
+ * database. The server runs these first, evaluates recipes, then runs the
+ * object checks below with the measured meshes. Pure TypeScript, shared by
+ * server and browser.
+ */
+import type { BuildingLaw } from "../law/types";
+import { type MaterialGraph, starterGraph, validateGraph } from "./materials";
+
+export type Vec3 = [number, number, number];
+
+export interface Instance {
+  /** Offset from the object's position, metres. */
+  position: Vec3;
+  /** Euler angles in radians, applied X then Y then Z. */
+  rotation?: Vec3;
+  /** Uniform scale. */
+  scale?: number;
+}
+
+export interface Plaque {
+  text: string;
+  /** Object-space centre of the plaque face, metres. */
+  position: Vec3;
+  /** Euler angles in radians; the face points along +Z before rotation. */
+  rotation?: Vec3;
+  /** Width and height of the face, metres. The text is fitted inside it. */
+  width: number;
+  height: number;
+  /** Linear rgb of the letters. Default: dark bronze. */
+  color?: Vec3;
+  /** How the letters sit: raised from the face, or cut into it. Default "raised". */
+  relief?: "raised" | "engraved";
+}
+
+export type HookCall =
+  | { hook: "mesh.fromRecipe"; id: string; language: "sculta" | "js"; source: string }
+  | { hook: "material.define"; id: string; graph: MaterialGraph }
+  | { hook: "material.use"; id: string; starter: string; params?: Record<string, unknown> }
+  | {
+      hook: "object.place";
+      name: string;
+      mesh: string;
+      materials: Record<string, string>;
+      /** World position of the object's origin (the base centre of its mesh), metres. */
+      position: Vec3;
+      rotation?: Vec3;
+      scale?: number;
+      /** Copies of the mesh. Omit for one copy at the origin. */
+      instances?: Instance[];
+      plaque?: Plaque;
+      /** Only for a protected thing, placed by its keeper. */
+      handle?: string;
+    }
+  | {
+      hook: "object.revise";
+      /** The id of an object you made. */
+      object: string;
+      name?: string;
+      mesh?: string;
+      materials?: Record<string, string>;
+      position?: Vec3;
+      rotation?: Vec3;
+      scale?: number;
+      instances?: Instance[];
+      plaque?: Plaque | null;
+    }
+  | { hook: "object.remove"; object: string };
+
+export interface Plan {
+  calls: HookCall[];
+}
+
+/** Why a plan was refused: which call, which law, and the numbers, so an agent can fix it. */
+export interface Refusal {
+  /** Index of the hook call in the plan, or null for the plan as a whole. */
+  call: number | null;
+  hook: string | null;
+  code: string;
+  message: string;
+  /** The law the refusal rests on, e.g. "LAWS/natural/building.md#max_triangles_per_object". */
+  law?: string;
+  details?: Record<string, unknown>;
+}
+
+export const BUILDING_LAW = "LAWS/natural/building.md";
+export const lawKey = (key: string) => `${BUILDING_LAW}#${key}`;
+
+const ID = /^[a-z][a-z0-9-]{0,47}$/;
+const SLOT = /^[a-z][a-z0-9-]{0,31}$/;
+const byteLength = (s: string) => new TextEncoder().encode(s).length;
+
+function isVec3(v: unknown): v is Vec3 {
+  return Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === "number" && Number.isFinite(x));
+}
+
+function isScale(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0.01 && v <= 100;
+}
+
+/** A checked, expanded material: its graph after `material.use` is expanded. */
+export interface PlanMaterial {
+  id: string;
+  graph: MaterialGraph;
+  starter?: string;
+}
+
+export interface ShapeCheck {
+  refusals: Refusal[];
+  recipes: Map<string, { call: number; language: "sculta" | "js"; source: string }>;
+  materials: Map<string, PlanMaterial & { call: number }>;
+}
+
+/**
+ * Everything that can be checked before any recipe runs: shapes, ids,
+ * references, counts, text sizes, material graphs (without the per-object
+ * displacement cap) and plaques.
+ */
+export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
+  const refusals: Refusal[] = [];
+  const recipes: ShapeCheck["recipes"] = new Map();
+  const materials: ShapeCheck["materials"] = new Map();
+  const out = { refusals, recipes, materials };
+  const refuse = (call: number | null, hook: string | null, code: string, message: string, law?: string, details?: Record<string, unknown>) =>
+    refusals.push({ call, hook, code, message, ...(law ? { law } : {}), ...(details ? { details } : {}) });
+
+  const calls = (plan as Plan | null)?.calls;
+  if (!Array.isArray(calls) || calls.length === 0) {
+    refuse(null, null, "BAD_PLAN", "A plan is {\"calls\": [hook call, ...]} with at least one call.");
+    return out;
+  }
+  if (calls.length > law.maxCallsPerPlan) {
+    refuse(null, null, "TOO_MANY_CALLS", `The plan has ${calls.length} calls; the law allows ${law.maxCallsPerPlan}.`, lawKey("max_calls_per_plan"), {
+      calls: calls.length,
+      limit: law.maxCallsPerPlan,
+    });
+  }
+  let objects = 0;
+  calls.forEach((raw, i) => {
+    const call = raw as HookCall;
+    const hook = typeof call?.hook === "string" ? call.hook : null;
+    const r = (code: string, message: string, lawRef?: string, details?: Record<string, unknown>) => refuse(i, hook, code, message, lawRef, details);
+    switch (call?.hook) {
+      case "mesh.fromRecipe": {
+        if (typeof call.id !== "string" || !ID.test(call.id)) return r("BAD_ID", "A mesh id is lower-case letters, digits and hyphens, starting with a letter.");
+        if (recipes.has(call.id)) return r("DUPLICATE_ID", `Mesh "${call.id}" is defined twice.`);
+        if (call.language !== "sculta" && call.language !== "js") return r("BAD_LANGUAGE", 'The recipe language is "sculta" or "js".');
+        if (typeof call.source !== "string" || call.source.trim() === "") return r("BAD_RECIPE", "The recipe source is empty.");
+        const bytes = byteLength(call.source);
+        if (bytes > law.maxRecipeSourceBytes) {
+          return r("RECIPE_TOO_LONG", `The recipe is ${bytes} bytes; the law allows ${law.maxRecipeSourceBytes}.`, lawKey("max_recipe_source_bytes"), {
+            bytes,
+            limit: law.maxRecipeSourceBytes,
+          });
+        }
+        recipes.set(call.id, { call: i, language: call.language, source: call.source });
+        return;
+      }
+      case "material.define":
+      case "material.use": {
+        if (typeof call.id !== "string" || !ID.test(call.id)) return r("BAD_ID", "A material id is lower-case letters, digits and hyphens, starting with a letter.");
+        if (materials.has(call.id)) return r("DUPLICATE_ID", `Material "${call.id}" is defined twice.`);
+        let graph: MaterialGraph;
+        if (call.hook === "material.use") {
+          try {
+            graph = starterGraph(call.starter, (call.params ?? {}) as Record<string, unknown>);
+          } catch (e) {
+            return r("BAD_STARTER", (e as Error).message);
+          }
+        } else graph = call.graph;
+        const problems = validateGraph(graph, { maxNodes: law.maxMaterialNodes, maxGraphBytes: law.maxMaterialGraphBytes });
+        for (const p of problems) {
+          r(
+            p.code,
+            `Material "${call.id}": ${p.message}`,
+            p.code === "TOO_MANY_NODES" ? lawKey("max_material_nodes") : p.code === "TOO_BIG" ? lawKey("max_material_graph_bytes") : undefined,
+          );
+        }
+        if (problems.length === 0) materials.set(call.id, { id: call.id, graph, call: i, ...(call.hook === "material.use" ? { starter: call.starter } : {}) });
+        return;
+      }
+      case "object.place":
+      case "object.revise": {
+        if (call.hook === "object.place") {
+          objects++;
+          if (typeof call.name !== "string" || call.name.trim() === "" || call.name.length > 80) r("BAD_NAME", "An object's name is 1 to 80 characters.");
+          if (typeof call.mesh !== "string") r("BAD_REFERENCE", "object.place needs a mesh id.");
+          if (!isVec3(call.position)) r("BAD_POSITION", "position is [x, y, z] in world metres.");
+          if (call.materials === undefined || call.materials === null || typeof call.materials !== "object") r("BAD_MATERIALS", "materials maps each slot of the mesh to a material id.");
+          if (call.handle !== undefined && typeof call.handle !== "string") r("BAD_HANDLE", "handle is text.");
+        } else {
+          if (typeof call.object !== "string") r("BAD_REFERENCE", "object.revise needs the id of an object you made.");
+          if (call.name !== undefined && (typeof call.name !== "string" || call.name.trim() === "" || call.name.length > 80)) r("BAD_NAME", "An object's name is 1 to 80 characters.");
+          if (call.position !== undefined && !isVec3(call.position)) r("BAD_POSITION", "position is [x, y, z] in world metres.");
+          if (call.materials !== undefined && (call.mesh === undefined || typeof call.materials !== "object")) {
+            r("BAD_MATERIALS", "To change materials in a revision, give the mesh too, with a material for each of its slots.");
+          }
+          if (call.mesh !== undefined && call.materials === undefined) r("BAD_MATERIALS", "A revision with a new mesh needs its materials too.");
+        }
+        if (call.mesh !== undefined && typeof call.mesh === "string" && !recipes.has(call.mesh)) {
+          r("BAD_REFERENCE", `There is no mesh "${call.mesh}" earlier in the plan.`);
+        }
+        if (call.materials && typeof call.materials === "object") {
+          for (const [slot, id] of Object.entries(call.materials)) {
+            if (!SLOT.test(slot)) r("BAD_SLOT", `"${slot}" is not a slot name.`);
+            if (typeof id !== "string" || !materials.has(id)) r("BAD_REFERENCE", `Slot "${slot}" names material "${String(id)}", which is not defined earlier in the plan.`);
+          }
+          const count = Object.keys(call.materials).length;
+          if (count > law.maxMaterialsPerObject) {
+            r("TOO_MANY_MATERIALS", `This object has ${count} materials; the law allows ${law.maxMaterialsPerObject}.`, lawKey("max_materials_per_object"), {
+              materials: count,
+              limit: law.maxMaterialsPerObject,
+            });
+          }
+        }
+        if (call.rotation !== undefined && !isVec3(call.rotation)) r("BAD_ROTATION", "rotation is [rx, ry, rz] in radians.");
+        if (call.scale !== undefined && !isScale(call.scale)) r("BAD_SCALE", "scale is a number above 0.01 and at most 100.");
+        if (call.instances !== undefined) {
+          if (!Array.isArray(call.instances) || call.instances.length === 0) r("BAD_INSTANCES", "instances is a non-empty list of {position, rotation?, scale?}.");
+          else {
+            if (call.instances.length > law.maxInstancesPerObject) {
+              r("TOO_MANY_INSTANCES", `This object has ${call.instances.length} instances; the law allows ${law.maxInstancesPerObject}.`, lawKey("max_instances_per_object"), {
+                instances: call.instances.length,
+                limit: law.maxInstancesPerObject,
+              });
+            }
+            const badAt = call.instances.findIndex(
+              (inst) => !inst || !isVec3(inst.position) || (inst.rotation !== undefined && !isVec3(inst.rotation)) || (inst.scale !== undefined && !isScale(inst.scale)),
+            );
+            if (badAt >= 0) r("BAD_INSTANCES", `Instance ${badAt} needs position [x,y,z], and rotation [rx,ry,rz] and scale (0.01..100) if given.`);
+          }
+        }
+        if (call.plaque !== undefined && call.plaque !== null) checkPlaque(call.plaque, law, r);
+        return;
+      }
+      case "object.remove":
+        if (typeof call.object !== "string") r("BAD_REFERENCE", "object.remove needs the id of an object you made.");
+        return;
+      default:
+        r("UNKNOWN_HOOK", `There is no hook "${String(hook)}". Hooks: mesh.fromRecipe, material.define, material.use, object.place, object.revise, object.remove.`);
+    }
+  });
+  if (objects > law.maxObjectsPerPlan) {
+    refuse(null, null, "TOO_MANY_OBJECTS", `The plan places ${objects} objects; the law allows ${law.maxObjectsPerPlan}.`, lawKey("max_objects_per_plan"), {
+      objects,
+      limit: law.maxObjectsPerPlan,
+    });
+  }
+  return out;
+}
+
+function checkPlaque(p: Plaque, law: BuildingLaw, r: (code: string, message: string, lawRef?: string, details?: Record<string, unknown>) => void) {
+  if (!p || typeof p.text !== "string" || p.text.trim() === "") return r("BAD_PLAQUE", "A plaque has text, position, width and height.");
+  if (p.text.length > law.maxPlaqueCharacters) {
+    r("PLAQUE_TOO_LONG", `The plaque has ${p.text.length} characters; the law allows ${law.maxPlaqueCharacters}.`, lawKey("max_plaque_characters"), {
+      characters: p.text.length,
+      limit: law.maxPlaqueCharacters,
+    });
+  }
+  if (!new RegExp(law.plaqueCharacters).test(p.text)) r("PLAQUE_CHARACTERS", "A plaque may hold letters, digits, spaces and ordinary punctuation only.", lawKey("plaque_characters"));
+  if (!isVec3(p.position)) r("BAD_PLAQUE", "plaque.position is [x, y, z] in object metres.");
+  if (p.rotation !== undefined && !isVec3(p.rotation)) r("BAD_PLAQUE", "plaque.rotation is [rx, ry, rz] in radians.");
+  if (typeof p.width !== "number" || typeof p.height !== "number" || !(p.width > 0.02 && p.width <= 10) || !(p.height > 0.02 && p.height <= 10)) {
+    r("BAD_PLAQUE", "plaque width and height are metres, more than 0.02 and at most 10.");
+  }
+  if (p.color !== undefined && (!isVec3(p.color) || p.color.some((x) => x < 0 || x > 1))) r("BAD_PLAQUE", "plaque.color is [r, g, b] in 0..1.");
+  if (p.relief !== undefined && p.relief !== "raised" && p.relief !== "engraved") r("BAD_PLAQUE", 'plaque.relief is "raised" or "engraved".');
+}
+
+// ---------------------------------------------------------------------------
+// Placement geometry: world bounds of a mesh under a transform and instances.
+
+function rotate(v: Vec3, r: Vec3 | undefined): Vec3 {
+  if (!r) return v;
+  let [x, y, z] = v;
+  const [rx, ry, rz] = r;
+  // X, then Y, then Z (three.js Euler order "XYZ" applies Z first to the vector; we document and use this one everywhere).
+  let c = Math.cos(rx), s = Math.sin(rx);
+  [y, z] = [y * c - z * s, y * s + z * c];
+  c = Math.cos(ry);
+  s = Math.sin(ry);
+  [x, z] = [x * c + z * s, -x * s + z * c];
+  c = Math.cos(rz);
+  s = Math.sin(rz);
+  [x, y] = [x * c - y * s, x * s + y * c];
+  return [x, y, z];
+}
+
+export interface Transform {
+  position: Vec3;
+  rotation?: Vec3;
+  scale?: number;
+  instances?: Instance[];
+}
+
+/** World axis-aligned bounds of a mesh's box under a placement (corners of the box, so slightly generous). */
+export function worldBounds(min: Vec3, max: Vec3, t: Transform): { min: Vec3; max: Vec3 } {
+  const lo: Vec3 = [Infinity, Infinity, Infinity];
+  const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+  const copies = t.instances ?? [{ position: [0, 0, 0] as Vec3 }];
+  for (const inst of copies) {
+    for (let k = 0; k < 8; k++) {
+      let p: Vec3 = [k & 1 ? max[0] : min[0], k & 2 ? max[1] : min[1], k & 4 ? max[2] : min[2]];
+      const is = inst.scale ?? 1;
+      p = rotate([p[0] * is, p[1] * is, p[2] * is], inst.rotation);
+      p = [p[0] + inst.position[0], p[1] + inst.position[1], p[2] + inst.position[2]];
+      const s = t.scale ?? 1;
+      p = rotate([p[0] * s, p[1] * s, p[2] * s], t.rotation);
+      p = [p[0] + t.position[0], p[1] + t.position[1], p[2] + t.position[2]];
+      for (let a = 0; a < 3; a++) {
+        lo[a] = Math.min(lo[a]!, p[a]!);
+        hi[a] = Math.max(hi[a]!, p[a]!);
+      }
+    }
+  }
+  return { min: lo, max: hi };
+}
+
+/** The most an object's material may move it (metres), by law. */
+export function displacementCap(size: Vec3, law: BuildingLaw): number {
+  return Math.max(size[0], size[1], size[2]) * law.maxDisplacementFraction;
+}

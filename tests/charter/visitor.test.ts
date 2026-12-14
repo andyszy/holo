@@ -37,6 +37,11 @@ test("static: a client can reach only the expected public functions", async () =
   }
   expect(reachable.sort()).toEqual(
     [
+      "agents.list",
+      "agents.mint",
+      "agents.revoke",
+      "builds.draft",
+      "sites.live",
       "auth.isAuthenticated",
       "auth.refreshSession",
       "auth.signOut",
