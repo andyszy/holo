@@ -22,6 +22,6 @@ A conversation with the steward is private to the citizen who had it. Nothing in
 
 ## What the steward costs
 
-The treasury pays what the model charges for every ruling and every answer, and its books show each one. The steward may spend up to $100 in a calendar month. When that is spent, petitions wait on the docket and the steward answers no more questions until the next month.
+The treasury pays what the model charges for every ruling and every answer. Its books show each ruling as a line of its own. A day's private answers go on the books together as one line the day after, so the books never show when a citizen talked with the steward. The steward may spend up to $100 in a calendar month. When that is spent, petitions wait on the docket and the steward answers no more questions until the next month.
 
 While the treasury cannot carry this, the sovereign covers the shortfall, and the books record it as a subsidy.

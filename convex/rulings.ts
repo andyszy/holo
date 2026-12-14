@@ -37,6 +37,8 @@ import { CHARTER_TEXT } from "../src/law/library";
 export const MAX_RULING_TRIES = 4;
 /** The first retry waits this long; each after waits four times longer (1, 4, 16 minutes). */
 const RETRY_FIRST_MS = 60_000;
+/** How long a petition whose ruling failed for good waits before the steward tries it again. Not law: a bound on spending. */
+const HARD_FAILURE_WAIT_MS = 24 * 60 * 60 * 1000;
 /** How long a run may hold the desk: the harness's own deadline for a ruling, and a minute to spare. */
 const CLAIM_MS = JOBS.rule.deadlineMs + 60_000;
 
@@ -68,7 +70,16 @@ export async function snapshot(ctx: MutationCtx, now: number): Promise<WorldSnap
  */
 export async function wakeSteward(ctx: MutationCtx): Promise<void> {
   if (!(await stewardInOffice())) return;
-  for (const row of await ctx.db.query("rulingTries").take(100)) if (row.gaveUpAt !== undefined) await ctx.db.delete("rulingTries", row._id);
+  const now = Date.now();
+  for (const row of await ctx.db.query("rulingTries").take(100)) {
+    if (row.gaveUpAt === undefined) continue;
+    // Giving up before the last try means trying again could not help (the model's
+    // answer failed the checks, or it refused). Such a petition waits a day, so one
+    // petition the steward cannot rule on does not spend the month's budget by the hour.
+    const hard = row.tries < MAX_RULING_TRIES;
+    if (hard && now - row.gaveUpAt < HARD_FAILURE_WAIT_MS) continue;
+    await ctx.db.delete("rulingTries", row._id);
+  }
   await ctx.scheduler.runAfter(0, internal.rulings.run, {});
 }
 

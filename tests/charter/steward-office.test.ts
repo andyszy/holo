@@ -320,6 +320,28 @@ test("output that fails the checks is paid for and never posted as a ruling; the
   expect(memos[1]).toContain("The steward's ruling on petition 2");
 });
 
+test("a petition whose ruling failed for good waits a day before the sweep tries it again", async () => {
+  const calls = mockApi(() => ({ output: { ...ACCEPTED, law_files: ["LAWS/made-up.md"] } }));
+  const t = world();
+  const a = await andy(t);
+  await a.as.mutation(api.petitions.file, { text: "first" });
+  await settle(t);
+  expect(calls).toHaveLength(1);
+
+  // Hourly sweeps through the rest of the day spend nothing more on it.
+  for (let hour = 0; hour < 5; hour++) {
+    vi.advanceTimersByTime(60 * 60_000);
+    await t.mutation(internal.rulings.sweep, {});
+    await settle(t);
+  }
+  expect(calls).toHaveLength(1);
+
+  vi.advanceTimersByTime(24 * 60 * 60_000);
+  await t.mutation(internal.rulings.sweep, {});
+  await settle(t);
+  expect(calls).toHaveLength(2);
+});
+
 test("over the month's budget: nothing is called and nothing is posted", async () => {
   const calls = mockApi(() => ({ output: ACCEPTED }));
   const t = world();
