@@ -16,6 +16,7 @@ import BuildPage from "./pages/BuildPage";
 import ChannelPage from "./pages/ChannelPage";
 import CitizensPage from "./pages/CitizensPage";
 import ClerksPage from "./pages/ClerksPage";
+import DocketPage, { PetitionPage } from "./pages/DocketPage";
 import { LawPage, LawsPage } from "./pages/LawPages";
 import RecordPage from "./pages/RecordPage";
 import StewardPage from "./pages/StewardPage";
@@ -31,7 +32,9 @@ export type DrawerPage =
   | { kind: "clerks" }
   | { kind: "tokens" }
   | { kind: "citizens" }
-  | { kind: "record" };
+  | { kind: "record" }
+  | { kind: "docket" }
+  | { kind: "petition"; number: number };
 
 export interface DrawerProps {
   open: boolean;
@@ -52,6 +55,8 @@ export interface DrawerProps {
 
 /** Two pages are the same row in the navigation. */
 function samePage(a: DrawerPage | null, b: DrawerPage): boolean {
+  // A petition's page belongs to the docket's row.
+  if (a?.kind === "petition" && b.kind === "docket") return true;
   if (!a || a.kind !== b.kind) return false;
   if (a.kind === "build" && b.kind === "build") return a.siteId === b.siteId;
   if (a.kind === "law" && b.kind === "law") return a.file === b.file;
@@ -203,6 +208,11 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
         <span style={rowText}>#general</span>
       </NavRow>
 
+      <NavSection>Petitions</NavSection>
+      <NavRow icon={pageIcon} current={samePage(page, { kind: "docket" })} onClick={() => onNavigate({ kind: "docket" })}>
+        <span style={rowText}>Docket</span>
+      </NavRow>
+
       <NavSection>Holo code of laws</NavSection>
       {lawRows("charter")}
       <p style={{ margin: 0, padding: "0 10px 2px 35px", font: `400 11.5px/1.35 ${FONT}`, color: C.muted }}>Only the sovereign changes it.</p>
@@ -265,6 +275,10 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
       return <CitizensPage />;
     case "record":
       return <RecordPage me={props.me} />;
+    case "docket":
+      return <DocketPage me={props.me} onNavigate={props.onNavigate} />;
+    case "petition":
+      return <PetitionPage number={page.number} me={props.me} />;
     case "channel":
       return null;
   }
@@ -272,6 +286,7 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
 
 /** A key for the page, so a new page starts with fresh state and at its top. */
 function pageKey(page: DrawerPage): string {
+  if (page.kind === "petition") return `petition:${page.number}`;
   return page.kind === "build" ? `build:${page.siteId}` : page.kind === "law" ? `law:${page.file}` : page.kind;
 }
 
@@ -295,7 +310,9 @@ function OpenDrawer(props: DrawerProps) {
     closeRef.current?.focus({ preventScroll: true });
   }, []);
 
-  const back = <BackButton onBack={() => onNavigate(null)} />;
+  // From a petition, back goes to the docket it was opened from.
+  const backTo: DrawerPage | null = page?.kind === "petition" ? { kind: "docket" } : null;
+  const back = <BackButton onBack={() => onNavigate(backTo)} />;
 
   return (
     <div

@@ -1,0 +1,279 @@
+"use client";
+
+/**
+ * The docket (LAWS/civil/petitions.md): every petition, newest first, with its
+ * status, and a citizen's form for filing one. A petition's own page shows its
+ * whole text and its history, with "Withdraw" for its author while it waits.
+ * Everyone reads all of it, visitors included. A petition that was taken down
+ * keeps its place, number, author and date, and shows the notice instead of its words.
+ */
+import Link from "next/link";
+import { type FormEvent, useEffect, useId, useState } from "react";
+
+import { type DocketPetition, filePetition, type Me, type Petition, type PetitionStatus, watchDocket, watchPetition, withdrawPetition } from "@/net";
+import { FONT, clockTime, plainError, shortDate } from "../../kit";
+import type { DrawerPage } from "../Drawer";
+import { maxPetitionCharacters } from "../laws";
+import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, pillLink, small } from "../parts";
+import { NoticeLine, TakedownControl } from "../Takedown";
+import { useNow } from "../useNow";
+
+/** How many petitions the docket shows at first, and how many more each press of "Show older petitions" adds. */
+const PAGE = 50;
+
+/** A status in plain words. */
+export function statusWords(status: PetitionStatus): string {
+  switch (status) {
+    case "filed":
+      return "Waiting for the steward";
+    case "withdrawn":
+      return "Withdrawn";
+  }
+}
+
+/** What each step in a petition's history says. */
+function stepWords(status: PetitionStatus): string {
+  switch (status) {
+    case "filed":
+      return "Filed";
+    case "withdrawn":
+      return "Withdrawn by its author";
+  }
+}
+
+function firstLine(text: string): string {
+  return text.split("\n").find((l) => l.trim().length > 0) ?? "";
+}
+
+function StatusTag({ status }: { status: PetitionStatus }) {
+  return (
+    <span style={{ flex: "none", font: `600 12.5px/1.4 ${FONT}`, color: status === "filed" ? C.accent : C.muted }}>{statusWords(status)}</span>
+  );
+}
+
+function FileForm({ me, onFiled }: { me: NonNullable<Me>; onFiled(number: number): void }) {
+  const max = maxPetitionCharacters();
+  const id = useId();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const length = [...text.trim()].length;
+  const over = length > max;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !text.trim() || over) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const number = await filePetition(text);
+      setText("");
+      onFiled(number);
+    } catch (err) {
+      setError(plainError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={(e) => void submit(e)}>
+      <Section first>
+        <label htmlFor={id}>Write a petition</label>
+      </Section>
+      <textarea
+        id={id}
+        className="drawer-field"
+        rows={5}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        style={{
+          display: "block",
+          width: "100%",
+          boxSizing: "border-box",
+          resize: "vertical",
+          padding: "10px 12px",
+          borderRadius: 12,
+          border: `1px solid color-mix(in srgb, ${C.ink} 26%, transparent)`,
+          background: C.paper,
+          color: C.ink,
+          font: `400 15px/1.5 ${FONT}`,
+        }}
+      />
+      <p aria-live="polite" style={{ ...small, marginTop: 6, color: over ? C.warn : C.muted, fontVariantNumeric: "tabular-nums" }}>
+        {length} of {max} characters
+      </p>
+      <p style={{ ...small, marginTop: 4, color: C.ink }}>It will be public and permanent, under your name, {me.name}.</p>
+      <div style={{ marginTop: 12 }}>
+        <Button primary type="submit" disabled={busy || !text.trim() || over}>
+          {busy ? "Filing…" : "File the petition"}
+        </Button>
+      </div>
+      {error ? <ErrorLine>{error}</ErrorLine> : null}
+    </form>
+  );
+}
+
+function VisitorLine() {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+      <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>Citizens file petitions; visitors read them. Holo is by invite only.</p>
+      <Link href="/claim" className="drawer-btn" style={pillLink}>
+        Enter invite code
+      </Link>
+    </div>
+  );
+}
+
+function Row({ p, onOpen }: { p: DocketPetition; onOpen(): void }) {
+  return (
+    <li style={{ borderTop: `1px solid ${C.rule}` }}>
+      <button
+        type="button"
+        className="drawer-row"
+        onClick={onOpen}
+        style={{ display: "block", width: "100%", padding: "10px 6px", margin: "0 -6px", border: 0, borderRadius: 8, background: "none", textAlign: "left", cursor: "pointer", boxSizing: "content-box" }}
+      >
+        <span style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+          <span style={{ flex: 1, font: `700 14px/1.4 ${FONT}`, color: C.ink }}>Petition {p.number}</span>
+          <StatusTag status={p.status} />
+        </span>
+        <span
+          style={{
+            display: "block",
+            margin: "2px 0 0",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            font: p.takenDown ? `italic 400 14.5px/1.5 ${FONT}` : `400 14.5px/1.5 ${FONT}`,
+            color: p.takenDown ? C.muted : C.ink,
+          }}
+        >
+          {p.takenDown ? `Taken down by the ${p.takenDown.by}` : firstLine(p.text)}
+        </span>
+        <span style={{ display: "block", margin: "1px 0 0", font: `500 12.5px/1.4 ${FONT}`, color: C.muted }}>
+          {p.by} · {shortDate(p.filedAt)}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+export default function DocketPage({ me, onNavigate }: { me: Me; onNavigate(page: DrawerPage): void }) {
+  const [count, setCount] = useState(PAGE);
+  const [docket, setDocket] = useState<{ petitions: DocketPetition[]; more: boolean } | undefined>(undefined);
+  useEffect(() => watchDocket(count, setDocket), [count]);
+
+  return (
+    <>
+      <PageHead kicker="Docket · public · permanent" title="Petitions" />
+      <div style={{ marginBottom: 26 }}>{me ? <FileForm me={me} onFiled={(number) => onNavigate({ kind: "petition", number })} /> : <VisitorLine />}</div>
+
+      <Section first>On the docket</Section>
+      {docket === undefined ? null : docket.petitions.length === 0 ? (
+        <Empty>No one has filed a petition yet.</Empty>
+      ) : (
+        <>
+          <ol aria-label="Petitions, newest first" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {docket.petitions.map((p) => (
+              <Row key={p.number} p={p} onOpen={() => onNavigate({ kind: "petition", number: p.number })} />
+            ))}
+          </ol>
+          {docket.more ? (
+            <div style={{ marginTop: 12 }}>
+              <Button onClick={() => setCount((n) => n + PAGE)}>Show older petitions</Button>
+            </div>
+          ) : null}
+        </>
+      )}
+    </>
+  );
+}
+
+function Withdraw({ number }: { number: number }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function confirm() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await withdrawPetition(number);
+      setAsking(false);
+    } catch (err) {
+      setError(plainError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 22 }}>
+      {asking ? (
+        <Panel role="alert">
+          <p style={{ margin: "0 0 10px" }}>Withdraw Petition {number}? It stays on the docket, marked withdrawn, and you can&apos;t undo this.</p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Button primary disabled={busy} onClick={() => void confirm()}>
+              {busy ? "Withdrawing…" : "Yes, withdraw it"}
+            </Button>
+            <Button disabled={busy} onClick={() => setAsking(false)}>
+              Keep it
+            </Button>
+          </div>
+        </Panel>
+      ) : (
+        <Button onClick={() => setAsking(true)}>Withdraw</Button>
+      )}
+      {error ? <ErrorLine>{error}</ErrorLine> : null}
+    </div>
+  );
+}
+
+export function PetitionPage({ number, me }: { number: number; me: Me }) {
+  const now = useNow(60_000);
+  const [petition, setPetition] = useState<Petition | null | undefined>(undefined);
+  useEffect(() => watchPetition(number, setPetition), [number]);
+
+  if (petition === undefined) return <PageHead kicker="Petition · public · permanent" title={`Petition ${number}`} />;
+  if (petition === null) {
+    return (
+      <>
+        <PageHead kicker="Petition" title={`Petition ${number}`} />
+        <Empty>There is no petition with that number.</Empty>
+      </>
+    );
+  }
+  const mine = me !== null && me.name === petition.by;
+  return (
+    <>
+      <PageHead kicker="Petition · public · permanent" title={`Petition ${petition.number}`} aside={<StatusTag status={petition.status} />} />
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, margin: "-6px 0 14px" }}>
+        <span style={{ font: `500 13.5px/1.4 ${FONT}`, color: C.muted }}>
+          Filed by {petition.by} on {shortDate(petition.filedAt)}
+        </span>
+        {me?.role === "sovereign" ? <TakedownControl target={petition.id} down={petition.takenDown !== null} what="petition" /> : null}
+      </div>
+      {petition.takenDown ? (
+        <NoticeLine notice={petition.takenDown} now={now} />
+      ) : (
+        <p style={{ ...body, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{petition.text}</p>
+      )}
+
+      <Section>History</Section>
+      <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {petition.history.map((h) => (
+          <li key={`${h.status}:${h.at}`} style={{ display: "flex", gap: 10, alignItems: "baseline", padding: "7px 0", borderTop: `1px solid ${C.rule}` }}>
+            <span style={{ flex: 1, font: `500 14px/1.45 ${FONT}`, color: C.ink }}>{stepWords(h.status)}</span>
+            <span style={{ font: `500 12.5px/1.45 ${FONT}`, color: C.muted, fontVariantNumeric: "tabular-nums" }}>
+              {shortDate(h.at)}, {clockTime(h.at)}
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      {mine && petition.status === "filed" ? <Withdraw number={petition.number} /> : null}
+    </>
+  );
+}

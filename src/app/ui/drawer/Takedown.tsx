@@ -26,7 +26,7 @@ export function NoticeLine({ notice, now }: { notice: Notice; now: number }) {
  * names the thing: its event id (a post's or a build's). Place it as a child
  * of a wrapping flex row: closed it sits at the row's end, open it takes a line.
  */
-export function TakedownControl({ target, down, what }: { target: string; down: boolean; what: "post" | "build" }) {
+export function TakedownControl({ target, down, what }: { target: string; down: boolean; what: "post" | "build" | "petition" }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
