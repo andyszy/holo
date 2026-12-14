@@ -101,7 +101,7 @@ skin(curve([[1.57,-.075],[1.49,.16],[1.32,.5],[1.21,1],[1.15,1.6],[1.14,2.4],[1.
  let rid=.014*sin(7*u+3*y)+.035*sin(13*u)+.022*sin(29*u+y)+.014*sin(51*u)
  let r=base+flute*(.079+1.33*exp(-1.64*y))+rid
  let [x,h,z]=polar(a,r,y)
- if(z>.68&&abs(x)<.7)z=lerp(z,1.21,(1-smoothstep(.57,.7,abs(x)))*(1-smoothstep(.27,.45,abs(y-1.5))))
+ if(z>.68&&abs(x)<.7)z=lerp(z,1.21,(1-smoothstep(.57,.7,abs(x)))*(1-smoothstep(.34,.52,abs(y-1.5))))
  return [x,h+ground(x,z)*max(0,1-y),z]
 }),128,7.6)
 roots.forEach((b,i)=>{
@@ -152,7 +152,7 @@ function casting(slot,layers){
  let c=m.vertex([0,1.5,.14+layers[layers.length-1][3]])
  for(let i=0;i<28;i++)m.tri(c,prev[i],prev[(i+1)%28])
 }
-// Tall enough for the renderer's own layout of the words: a heading line and two lines under it.
-casting('bronze',[[.468,.221,.042,1.066],[.468,.221,.042,1.087],[.461,.214,.036,1.101],[.455,.208,.032,1.104],[.449,.202,.028,1.1]])
-casting('patina',[[.447,.2,.028,1.099],[.443,.196,.025,1.102]])
-for(let x of [-.418,.418])for(let y of [1.336,1.664])sphere('bronze',[.012,.012,.007],{center:[x,y,1.243],segments:10,rings:6})
+// Sized for the renderer's own layout of the words (a heading, a rule and two lines), which wants a face about 0.72 as tall as it is wide.
+casting('bronze',[[.403,.293,.042,1.066],[.403,.293,.042,1.087],[.396,.286,.036,1.101],[.39,.28,.032,1.104],[.384,.274,.028,1.1]])
+casting('patina',[[.382,.272,.028,1.099],[.378,.268,.025,1.102]])
+for(let x of [-.353,.353])for(let y of [1.264,1.736])sphere('bronze',[.012,.012,.007],{center:[x,y,1.243],segments:10,rings:6})
