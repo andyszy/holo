@@ -127,7 +127,7 @@ function FileForm({ me, draft, onFiled }: { me: NonNullable<Me>; draft?: string;
 function VisitorLine() {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-      <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>Citizens file petitions; visitors read them. Holo is by invite only.</p>
+      <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>Citizens file petitions. As a visitor you can read them. Holo is by invite only.</p>
       <Link href="/claim" className="drawer-btn" style={pillLink}>
         Enter invite code
       </Link>
