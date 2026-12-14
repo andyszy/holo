@@ -18,8 +18,14 @@ import {
   noticesThatFit,
   objectBounds,
   pushNotice,
+  freshWaiting,
+  giftText,
+  ONCE_KEPT,
+  readShown,
   standPoint,
+  WAITING_TEXT,
   withoutTakenDown,
+  writeShown,
 } from "@/app/ui/chrome/noticeRules";
 import { standLink } from "@/hooks/review";
 
@@ -148,5 +154,38 @@ describe("standPoint", () => {
   it("gives nothing for numbers that are not finite", () => {
     const o = { ...cube(0, 0), position: { x: NaN, y: 0, z: 0 } } as unknown as Placed;
     expect(standPoint(o, flat)).toBeNull();
+  });
+});
+
+describe("once-only notices: a waiting plan and the gift a citizen arrived with", () => {
+  it("say what happened in the law's words, and name Billing", () => {
+    expect(WAITING_TEXT).toBe("A plan from your agent is waiting. Your balance is short.");
+    expect(giftText("andy", 5_000_000)).toBe("andy gave you $5 to build with.");
+    expect(giftText("andy", 2_500_000)).toBe("andy gave you $2.50 to build with.");
+    expect(actionLabel({ id: 1, kind: "waiting", key: "w1", text: WAITING_TEXT })).toBe("Open Billing");
+    expect(actionLabel({ id: 2, kind: "gift", key: "e1", text: giftText("andy", 5_000_000) })).toBe("Open Billing");
+  });
+
+  it("raise one notice for each plan that waits, never again for one already shown", () => {
+    const plans = [
+      { id: "a", state: "waiting" },
+      { id: "b", state: "running" },
+      { id: "c", state: "waiting" },
+      { id: "d", state: "done" },
+    ];
+    expect(freshWaiting(plans, new Set()).map((p) => p.id)).toEqual(["a", "c"]);
+    const shown = readShown(writeShown(new Set(["a"])));
+    expect(freshWaiting(plans, shown).map((p) => p.id)).toEqual(["c"]);
+  });
+
+  it("remember what was shown across reloads, keeping only the newest, and survive a broken store", () => {
+    expect(readShown(null)).toEqual(new Set());
+    expect(readShown("not json")).toEqual(new Set());
+    expect(readShown('{"a":1}')).toEqual(new Set());
+    const many = new Set(Array.from({ length: ONCE_KEPT + 10 }, (_, i) => `id${i}`));
+    const kept = readShown(writeShown(many));
+    expect(kept.size).toBe(ONCE_KEPT);
+    expect(kept.has(`id${ONCE_KEPT + 9}`)).toBe(true);
+    expect(kept.has("id0")).toBe(false);
   });
 });

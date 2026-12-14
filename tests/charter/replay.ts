@@ -25,7 +25,8 @@ export function replayBalances(events: readonly Doc<"events">[]): Map<string, nu
     }
     const draw = DRAW_KINDS[e.kind];
     if (draw && e.author.kind === "citizen") {
-      const micros = p[draw.field];
+      // A build drawn before a dollar was a dollar of balance recorded only its cost, and drew that.
+      const micros = p[draw.field] ?? (e.kind === "tokens.drawn" ? p.modelCostMicros : undefined);
       if (typeof micros === "number") add(e.author.id, -micros);
       continue;
     }

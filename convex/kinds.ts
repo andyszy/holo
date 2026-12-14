@@ -28,7 +28,25 @@ export function longestCheckMs(): number {
   return LAW.natural.building.requestLockSeconds * 1000;
 }
 
-/** What a check that ran `ms` draws, cost plus the surcharge, under the money law in force. */
+/**
+ * What a check that ran `ms` draws, cost plus the surcharge, under the money law in force.
+ *
+ * The rate, `check_usd_per_second` (LAWS/civil/money.md), is $0.0001 a second.
+ * Why: a check runs in a Node action (convex/buildNode.ts). Convex bills action
+ * compute by memory held over time: $0.33 per GB-hour on Starter, $0.30 on
+ * Professional, $0.32 for Node actions on Business
+ * (node_modules/convex/docs/production/state/limits.mdx). convex.json sets no
+ * `node.defaultMemoryMb`, so an action holds 512 MiB: 0.5 GB x $0.33 / 3600 s
+ * = $0.0000458 a second. Calls ($2 a million) and the few preview files a
+ * check stores are small beside that. Real checks on a local backend
+ * (2026-12-14) took 6 to 27 ms for one small lathe, 480 to 495 ms for the
+ * garden bench example (25,176 triangles) and 1,284 to 1,305 ms for the palm
+ * example (37,232 triangles). Cloud machines may run these two or three times
+ * slower than the laptop measured, and the time between the action starting
+ * and the plan running is billed too. $0.0001 covers twice the compute price,
+ * so a check costs what it uses with room for that, and a large one still
+ * draws well under a cent ($0.00017 for the palm, with the surcharge).
+ */
 export function checkPrice(ms: number): { costMicros: number; priceMicros: number } {
   const money = LAW.civil.money;
   const costMicros = checkCostMicros(Math.min(ms, longestCheckMs()), money.checkUsdPerSecond);
