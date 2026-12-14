@@ -27,7 +27,7 @@ const REDRAW_SECONDS = 0.05;
 /** ...or when the view has turned this far since its last picture (radians, inside the margin). */
 const REDRAW_TURN = (4 * Math.PI) / 180;
 /** Cloud deck resolution as a fraction of the drawing buffer, per axis. */
-const DECK_SCALE = 0.2;
+const DECK_SCALE = 0.3;
 
 export type CloudMode = "auto" | "lab" | "mesh";
 

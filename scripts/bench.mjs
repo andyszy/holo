@@ -20,7 +20,9 @@ import { chromium } from "playwright-core";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const config = JSON.parse(readFileSync(path.join(root, "scripts/bench.config.json"), "utf8"));
-const outDir = path.join(root, "bench-out");
+// HOLO_BENCH_URL points the bench at another server; BENCH_OUT at another folder.
+if (process.env.HOLO_BENCH_URL) config.url = process.env.HOLO_BENCH_URL;
+const outDir = process.env.BENCH_OUT ? path.resolve(process.env.BENCH_OUT) : path.join(root, "bench-out");
 mkdirSync(outDir, { recursive: true });
 
 function frontMatter(file) {
@@ -94,7 +96,9 @@ async function runBackend(name, query, withShots = true) {
 
     // a) screenshots
     const shots = [];
-    const shotList = withShots ? [...SHOTS.map(([l, p]) => [l, p, SHOT_CAMERA]), ...EYE_SHOTS] : [];
+    let shotList = withShots ? [...SHOTS.map(([l, p]) => [l, p, SHOT_CAMERA]), ...EYE_SHOTS] : [];
+    // BENCH_SHOTS=noon,eye-swash takes only those screenshots; BENCH_SHOTS_ONLY=1 skips the timing.
+    if (process.env.BENCH_SHOTS) shotList = shotList.filter(([l]) => process.env.BENCH_SHOTS.split(",").includes(l));
     for (const [label, phase, cam] of shotList) {
       const t = phase * dayLength;
       await page.evaluate(
@@ -162,6 +166,7 @@ async function runBackend(name, query, withShots = true) {
       shots.push(path.relative(root, file));
     }
 
+    if (process.env.BENCH_SHOTS_ONLY === "1") return { requested: name, backend: name, p95Ms: 0, console: consoleLines, screenshots: shots };
     // b) frames along a fixed path at mid-morning: the first half one low orbit
     // of the island, the second half a walk at eye height across the grassy
     // terrace where everyone arrives and down toward the beach, looking around
@@ -259,7 +264,8 @@ await checkServer();
 const results = [];
 // BENCH_QUICK=1: WebGPU high only, no screenshots. BENCH_HIDE=grass,water: hide parts to time them.
 const QUICK = process.env.BENCH_QUICK === "1";
-for (const [name, query] of QUICK ? [["webgpu", ""]] : [
+const ONLY_GL = process.env.BENCH_WEBGL_ONLY === "1";
+for (const [name, query] of QUICK ? [["webgpu", ""]] : ONLY_GL ? [["webgl", "&webgl=1"]] : process.env.BENCH_SHOTS_ONLY === "1" && process.env.BENCH_NO_GL === "1" ? [["webgpu", ""]] : [
   ["webgpu", ""],
   ["webgl", "&webgl=1"],
 ]) {
