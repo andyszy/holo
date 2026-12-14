@@ -1,0 +1,9 @@
+{
+  "p95LimitMs": 12,
+  "gatedBackends": ["webgpu"],
+  "note": "Provisional. This Mac is an M4 Pro; 12 ms here stands in for the 33 ms frame budget (30 fps, LAWS/natural/performance.md) on an M3 MacBook Air until the bench runs on a real M3.",
+  "frames": 300,
+  "warmupFrames": 30,
+  "viewport": { "width": 1280, "height": 832, "deviceScaleFactor": 2 },
+  "url": "http://localhost:4317/"
+}
