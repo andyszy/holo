@@ -23,8 +23,6 @@ export default function InviteView({ inviter, gift }: { inviter: string | null; 
       taken.current = codeFromFragment(window.location.hash);
       if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
     }
-    // Reading the address bar is a one-time sync from outside React.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setCode(taken.current);
   }, []);
 
