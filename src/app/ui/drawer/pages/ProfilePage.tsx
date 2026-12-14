@@ -192,8 +192,8 @@ function Keys() {
       {error ? <ErrorLine>{error}</ErrorLine> : null}
 
       <p style={{ ...small, marginTop: 22 }}>
-        A key lets an agent claim sites and build as you, wherever you may build. It can&apos;t spend your balance or move money. Your agent&apos;s own model use is billed by
-        its maker.
+        A key lets an agent claim sites and build as you, wherever you may build. Each check it asks for is paid from your building balance, usually well under a
+        cent, and it can&apos;t move money anywhere else. Your agent&apos;s own model use is billed by its maker.
       </p>
     </>
   );
