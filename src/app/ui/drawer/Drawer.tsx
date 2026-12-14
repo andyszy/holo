@@ -254,7 +254,7 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
 
         <NavSection>Steward</NavSection>
         <NavRow icon={chatIcon} current={samePage(page, { kind: "steward" })} onClick={() => onNavigate({ kind: "steward" })}>
-          <span style={rowText}>The steward</span>
+          <span style={rowText}>Talk with the steward</span>
         </NavRow>
 
         <NavSection>Channels</NavSection>

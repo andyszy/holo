@@ -9,13 +9,15 @@ const VISITOR_NOTE = "Citizens post; visitors read. Holo is by invite only.";
 
 /**
  * The composer bar: where a message goes (the chips) and what it says. Only
- * #general takes posts for now; the steward and the built-in agent come later.
+ * #general takes posts here. The Steward chip opens the steward's page, where
+ * citizens talk with it; the built-in agent comes later.
  */
 export default function Composer({
   citizen,
   style,
   measure,
   onPosted,
+  onSteward,
   onClose,
 }: {
   citizen: boolean;
@@ -23,6 +25,8 @@ export default function Composer({
   style: CSSProperties;
   measure(el: HTMLElement | null): void;
   onPosted(): void;
+  /** Opens the steward's page, which says whether it is in office. */
+  onSteward(): void;
   onClose(): void;
 }) {
   const [text, setText] = useState("");
@@ -67,7 +71,7 @@ export default function Composer({
           className="chrome-chip"
           onClick={(e) => {
             unfocus(e);
-            setNote("The steward takes office later.");
+            onSteward();
           }}
         >
           Steward

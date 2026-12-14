@@ -522,6 +522,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
               style={low(composerWidth, PHONE_COMPOSER_BOTTOM)}
               measure={measureComposer}
               onPosted={() => openDrawer({ kind: "channel", channel: "general" })}
+              onSteward={() => openDrawer({ kind: "steward" })}
               onClose={() => setComposer(false)}
             />
           )}
