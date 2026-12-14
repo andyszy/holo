@@ -56,6 +56,10 @@ export class Walker {
   private clock = 0;
   private carry = 0;
   private readonly held = new Set<Key>();
+  // Touch screens: the walking pad's push and a jump waiting for the next step.
+  private padForward = 0;
+  private padRight = 0;
+  private jumpQueued = false;
   private readonly euler = new Euler(0, 0, 0, "YXZ");
   private readonly move = new Vector3();
   private detach: (() => void) | null = null;
@@ -132,8 +136,31 @@ export class Walker {
     this.applyRotation();
   }
 
+  /**
+   * Touch: how far the walking pad is pushed, each from -1 to 1. A light push
+   * walks slowly, and a push to the rim runs.
+   */
+  setPad(forward: number, right: number): void {
+    this.padForward = Math.max(-1, Math.min(1, forward));
+    this.padRight = Math.max(-1, Math.min(1, right));
+  }
+
+  /** Touch: turn and tilt the head by a drag, in radians. */
+  lookBy(yaw: number, pitch: number): void {
+    this.yaw += yaw;
+    this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch + pitch));
+    this.applyRotation();
+  }
+
+  /** Touch: jump at the next step, if the feet are on the ground. */
+  jump(): void {
+    this.jumpQueued = true;
+  }
+
   attach(element: HTMLElement): void {
-    const onClick = () => {
+    const onClick = (e: MouseEvent) => {
+      // A finger looks by dragging (touch.ts), and phones have no pointer lock to ask for.
+      if ((e as PointerEvent).pointerType === "touch" || !element.requestPointerLock) return;
       if (document.pointerLockElement !== element) void element.requestPointerLock();
     };
     const onMouseMove = (e: MouseEvent) => {
@@ -204,17 +231,22 @@ export class Walker {
     if (h.has("KeyS") || h.has("ArrowDown")) f -= 1;
     if (h.has("KeyD")) s += 1;
     if (h.has("KeyA")) s -= 1;
+    // Keys push all the way; the pad pushes as far as the thumb does.
+    f += this.padForward;
+    s += this.padRight;
+    const push = Math.min(1, Math.hypot(f, s));
     // Forward is (sx, sz); right is (-sz, sx).
     this.move.set(f * sx - s * sz, 0, f * sz + s * sx);
 
-    const running = h.has("ShiftLeft") || h.has("ShiftRight");
+    const padPush = Math.hypot(this.padForward, this.padRight);
+    const running = h.has("ShiftLeft") || h.has("ShiftRight") || padPush > 0.92;
     const speed = this.swimming
       ? law.swimSpeedMetersPerSecond
       : running
         ? law.runSpeedMetersPerSecond
         : law.walkSpeedMetersPerSecond;
     if (this.move.lengthSq() > 0) {
-      this.move.normalize().multiplyScalar(speed * dt);
+      this.move.normalize().multiplyScalar(speed * push * dt);
       this.feet.x += this.move.x;
       this.feet.z += this.move.z;
     }
@@ -227,6 +259,8 @@ export class Walker {
 
     const ground = this.groundHeight(this.feet.x, this.feet.z);
     const depth = -ground; // sea level is 0
+    const jump = h.has("Space") || this.jumpQueued;
+    this.jumpQueued = false;
     if (depth > law.swimDepthMeters) {
       // Swimming: float with the eyes just above the water.
       this.swimming = true;
@@ -240,7 +274,7 @@ export class Walker {
       this.swimming = false;
       this.feet.y = Math.max(this.feet.y, ground);
     }
-    if (this.onGround && h.has("Space")) {
+    if (this.onGround && jump) {
       this.vy = Math.sqrt(2 * law.gravityMetersPerSecondSquared * law.jumpHeightMeters);
       this.onGround = false;
     }

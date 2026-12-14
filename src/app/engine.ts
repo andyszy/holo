@@ -12,6 +12,8 @@
  *                midnight, so with a 1800 s day 900 is noon (0.42 is midnight).
  *   ?t=NAME      the same, by name: night, morning, noon, sunset
  *   ?bench=1     no render loop; expose window.__holo for scripted frames
+ *   ?stats=1     show the backend, quality level, pixel ratio and frame rate
+ *                in a corner, to see what a phone or an old laptop is getting
  *
  * Sound starts with the first click or key press, because browsers allow none
  * before that. The bench and build previews stay silent.
@@ -24,7 +26,8 @@ import { startClockSync, worldTime as serverWorldTime } from "@/net";
 import { dayPhase } from "@/world/clock";
 import { IslandSound, type SoundFrame } from "@/world/sound";
 import { Walker } from "@/world/walker";
-import { QualityController, TIERS, assertTiersMatchLaw, isTierName } from "@/world/quality";
+import { QualityController, TIERS, assertTiersMatchLaw, isTierName, pixelRatioFor, startingTier } from "@/world/quality";
+import { attachTouch } from "@/world/touch";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
 
@@ -130,8 +133,13 @@ export async function startHolo(
   container.appendChild(renderer.domElement);
   renderer.domElement.tabIndex = 0;
 
-  const camera = new PerspectiveCamera(55, 1, 0.5, 30000);
-  const controller = new QualityController(law.performance, lockedTier ?? "high", lockedTier !== null || bench);
+  const camera = new PerspectiveCamera(FIELD_OF_VIEW, 1, 0.5, 30000);
+  // A finger as the main pointer means a phone or tablet, which starts at the lowest level.
+  const handheld = !bench && window.matchMedia("(pointer: coarse)").matches;
+  const controller = new QualityController(law.performance, lockedTier ?? startingTier(handheld), lockedTier !== null || bench);
+  const pixelRatio = () =>
+    pixelRatioFor(TIERS[controller.tier], window.devicePixelRatio, container.clientWidth, container.clientHeight, handheld) *
+    controller.scale;
   const cloudParam = params.get("clouds");
   const world = new World({
     renderer,
@@ -139,7 +147,7 @@ export async function startHolo(
     quality: TIERS[controller.tier],
     clouds: cloudParam === "lab" ? "lab" : cloudParam === "mesh" ? "mesh" : "auto",
   });
-  world.setQuality(TIERS[controller.tier], window.devicePixelRatio);
+  world.setQuality(TIERS[controller.tier], pixelRatio());
   await world.initSky();
   if (signal.aborted) {
     world.dispose();
@@ -159,8 +167,11 @@ export async function startHolo(
   const resize = () => {
     const w = container.clientWidth;
     const h = container.clientHeight;
+    // A tier draws a budget of pixels, so the ratio follows the window's size.
+    if (!bench) renderer.setPixelRatio(pixelRatio());
     renderer.setSize(w, h, false);
     camera.aspect = w / Math.max(h, 1);
+    camera.fov = fieldOfView(camera.aspect);
     camera.updateProjectionMatrix();
   };
   resize();
@@ -177,9 +188,13 @@ export async function startHolo(
   let stopped = false;
   let benchApi: HoloBench | undefined;
   let stopSound = () => {};
+  let stopTouch = () => {};
+  let stopStats = () => {};
   const cleanup = () => {
     stopped = true;
     stopSound();
+    stopTouch();
+    stopStats();
     stopClockSync();
     objects.dispose(); // objects layer
     window.removeEventListener("resize", resize);
@@ -196,7 +211,12 @@ export async function startHolo(
     return { stop: cleanup, backend: backendName, bench, sound: null };
   }
 
-  if (!objects.preview) walker.attach(renderer.domElement); // objects: preview owns the camera
+  if (!objects.preview) {
+    walker.attach(renderer.domElement); // objects: preview owns the camera
+    stopTouch = attachTouch(container, renderer.domElement, walker);
+  }
+  const stats = params.get("stats") === "1" ? statsReadout(container) : null;
+  if (stats) stopStats = () => stats.element.remove();
 
   // Sound: built now, started by the first click or key press.
   const sound = objects.preview ? null : new IslandSound({ groundHeight: (x, z) => world.groundHeight(x, z), seed: WORLD_SEED });
@@ -206,12 +226,11 @@ export async function startHolo(
   const startSound = () => sound?.start();
   const awaySound = () => sound?.setAway(document.hidden);
   if (sound) {
-    window.addEventListener("pointerdown", startSound);
-    window.addEventListener("keydown", startSound);
+    // A phone counts the end of a tap as the person's say-so, a computer the press.
+    for (const type of SOUND_GESTURES) window.addEventListener(type, startSound);
     document.addEventListener("visibilitychange", awaySound);
     stopSound = () => {
-      window.removeEventListener("pointerdown", startSound);
-      window.removeEventListener("keydown", startSound);
+      for (const type of SOUND_GESTURES) window.removeEventListener(type, startSound);
       document.removeEventListener("visibilitychange", awaySound);
       soundListeners.clear();
       sound.dispose();
@@ -231,8 +250,10 @@ export async function startHolo(
     if (stopped) return;
     const dt = last === null ? 1 / 60 : (now - last) / 1000;
     last = now;
+    const scaleWas = controller.scale;
     const changed = controller.sample(dt * 1000, dt);
-    if (changed) world.setQuality(TIERS[changed], window.devicePixelRatio);
+    if (changed || controller.scale !== scaleWas) world.setQuality(TIERS[controller.tier], pixelRatio());
+    stats?.frame(dt, `${backendName} · ${controller.tier} · ${renderer.getPixelRatio().toFixed(2)}x`);
     if (!objects.preview) walker.update(dt); // objects: preview owns the camera
     const t = worldTime();
     world.seek(t);
@@ -258,6 +279,58 @@ export async function startHolo(
   });
 
   return { stop: cleanup, backend: backendName, bench, sound: soundHandle };
+}
+
+/** Degrees of view from top to bottom on a screen wider than it is tall. */
+const FIELD_OF_VIEW = 55;
+
+/**
+ * The vertical field of view for a screen's shape. A wide screen keeps the
+ * usual one. A phone held upright would see only a narrow slot of the world
+ * through it, so there the view widens to keep the same sweep from side to
+ * side, up to 80 degrees, past which things near the edges stretch.
+ */
+export function fieldOfView(aspect: number): number {
+  if (aspect >= 1) return FIELD_OF_VIEW;
+  const half = Math.atan(Math.tan((FIELD_OF_VIEW * Math.PI) / 360) / Math.max(aspect, 0.1));
+  return Math.min(80, (half * 360) / Math.PI);
+}
+
+/** The events a browser takes as leave to start sound. */
+const SOUND_GESTURES = ["pointerdown", "pointerup", "touchend", "click", "keydown"] as const;
+
+/** ?stats=1: one line in the top left corner, refreshed twice a second. */
+function statsReadout(container: HTMLElement) {
+  const element = document.createElement("div");
+  Object.assign(element.style, {
+    position: "fixed",
+    left: "calc(10px + env(safe-area-inset-left, 0px))",
+    top: "calc(10px + env(safe-area-inset-top, 0px))",
+    padding: "4px 8px",
+    borderRadius: "6px",
+    background: "rgba(0,0,0,0.55)",
+    color: "#fff",
+    font: "500 12px/1.4 ui-monospace, Menlo, monospace",
+    pointerEvents: "none",
+    zIndex: "20",
+  });
+  container.appendChild(element);
+  let seconds = 0;
+  let frames = 0;
+  let worst = 0;
+  return {
+    element,
+    frame(dt: number, label: string) {
+      seconds += dt;
+      frames++;
+      worst = Math.max(worst, dt);
+      if (seconds < 0.5) return;
+      element.textContent = `${label} · ${Math.round(frames / seconds)} fps · slowest ${Math.round(worst * 1000)} ms`;
+      seconds = 0;
+      frames = 0;
+      worst = 0;
+    },
+  };
 }
 
 function installBench(

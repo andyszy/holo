@@ -168,10 +168,11 @@ export class World {
     return this.time;
   }
 
-  setQuality(quality: QualitySettings, devicePixelRatio: number): void {
+  /** `pixelRatio` is the ratio to draw at (see pixelRatioFor in quality.ts), already capped for this screen. */
+  setQuality(quality: QualitySettings, pixelRatio: number): void {
     const changed = this.quality.name !== quality.name || this.quality.islandSegments !== quality.islandSegments;
     this.quality = quality;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, quality.maxPixelRatio));
+    this.renderer.setPixelRatio(pixelRatio);
     this.sky.sunLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
     this.water.setTier(quality.name);
     this.director.setQuality(quality);

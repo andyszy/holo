@@ -19,6 +19,15 @@ const CONTROLS: [string, string][] = [
   ["?", "Show or hide this list"],
 ];
 
+/** The same list for a touch screen, where there are no keys. */
+const TOUCH_CONTROLS: [string, string][] = [
+  ["Pad, bottom left", "Walk; push to the rim to run"],
+  ["Drag", "Look around"],
+  ["Arrow button", "Jump"],
+  ["Deep water", "You swim; the pad still steers"],
+  ["Speaker", "Sound on or off"],
+];
+
 const FONT = "var(--font-hanken), 'Hanken Grotesk', system-ui, -apple-system, sans-serif";
 /** Where the sound choice is remembered in this browser. */
 const SOUND_KEY = "holo.sound";
@@ -50,8 +59,8 @@ const pill: CSSProperties = { ...glass, padding: "0 16px 0 12px" };
 
 const bar: CSSProperties = {
   position: "fixed",
-  right: 20,
-  bottom: 20,
+  right: "calc(20px + env(safe-area-inset-right, 0px))",
+  bottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
   display: "flex",
   gap: 10,
   alignItems: "center",
@@ -59,15 +68,15 @@ const bar: CSSProperties = {
 
 const panel: CSSProperties = {
   position: "fixed",
-  right: 20,
-  bottom: 72,
+  right: "calc(20px + env(safe-area-inset-right, 0px))",
+  bottom: "calc(72px + env(safe-area-inset-bottom, 0px))",
   padding: "16px 20px",
   borderRadius: 14,
   background: "rgba(10,14,20,0.86)",
   color: "#fff",
   font: `400 14px/1.5 ${FONT}`,
   boxShadow: "0 4px 24px rgba(0,0,0,0.35)",
-  maxWidth: 300,
+  maxWidth: "min(300px, calc(100vw - 40px))",
 };
 
 const menuLink: CSSProperties = {
@@ -115,6 +124,8 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   const mutedNow = useRef(false);
   /** Sound is playing: the browser has had its click or key press. */
   const [playing, setPlaying] = useState(false);
+  /** A finger is the main pointer: a phone or tablet. */
+  const [touch, setTouch] = useState(false);
 
   useEffect(() => {
     const container = ref.current;
@@ -136,6 +147,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
         mutedNow.current = wasMuted;
         setMuted(wasMuted);
         sound.current = handle.sound;
+        setTouch(window.matchMedia("(pointer: coarse)").matches);
         stop = () => {
           stopListening?.();
           sound.current = null;
@@ -263,12 +275,12 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
         </div>
       )}
       {ready && open === "help" && (
-        <div role="dialog" aria-label="Keys" style={{ ...panel, maxWidth: 440 }}>
+        <div role="dialog" aria-label="Keys" style={{ ...panel, maxWidth: "min(440px, calc(100vw - 40px))" }}>
           <table style={{ borderCollapse: "collapse" }}>
             <tbody>
-              {CONTROLS.map(([key, what]) => (
+              {(touch ? TOUCH_CONTROLS : CONTROLS).map(([key, what]) => (
                 <tr key={key}>
-                  <td style={{ padding: "3px 18px 3px 0", fontWeight: 600, whiteSpace: "nowrap" }}>{key}</td>
+                  <td style={{ padding: "3px 18px 3px 0", fontWeight: 600, whiteSpace: "nowrap", verticalAlign: "top" }}>{key}</td>
                   <td style={{ padding: "3px 0", color: "rgba(255,255,255,0.85)" }}>{what}</td>
                 </tr>
               ))}
