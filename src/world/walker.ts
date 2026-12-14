@@ -73,6 +73,19 @@ export class Walker {
     this.place();
   }
 
+  /** Stand on the ground at (x, z), facing the point (faceX, faceZ). Used by links to a place ("go to the site"). */
+  standAt(x: number, z: number, faceX: number, faceZ: number): void {
+    this.feet.set(x, Math.max(this.groundHeight(x, z), 0), z);
+    this.vy = 0;
+    this.onGround = true;
+    this.swimming = false;
+    const dx = faceX - x;
+    const dz = faceZ - z;
+    if (Math.hypot(dx, dz) > 1e-3) this.yaw = Math.atan2(-dx, -dz);
+    this.pitch = -0.04;
+    this.place();
+  }
+
   standOnBeach(bearing: number): void {
     const cx = Math.cos(bearing);
     const cz = Math.sin(bearing);

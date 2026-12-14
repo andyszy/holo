@@ -18,6 +18,7 @@ import { startClockSync, worldTime as serverWorldTime } from "@/net";
 import { Walker } from "@/world/walker";
 import { QualityController, TIERS, assertTiersMatchLaw, isTierName } from "@/world/quality";
 import { WORLD_SEED, World } from "@/world/World";
+import { attachObjects } from "@/world/objects/hookup"; // objects layer
 
 export interface HoloHandle {
   stop: () => void;
@@ -83,6 +84,7 @@ export async function startHolo(
   law: NaturalLaw,
   search: string,
   signal: AbortSignal,
+  options: { preview?: boolean } = {}, // objects: the /preview route
 ): Promise<HoloHandle | null> {
   assertTiersMatchLaw(law.performance);
   const params = new URLSearchParams(search);
@@ -121,7 +123,11 @@ export async function startHolo(
 
   const walker = new Walker(camera, law.movement, (x, z) => world.groundHeight(x, z));
   // Everyone arrives under the monkeypod; ?start=beach keeps the old beach start.
+  // ?start=x,z or ?start=x,z,faceX,faceZ stands at a place, for links to something built.
+  const startAt = (params.get("start") ?? "").split(",").map(Number);
+  const startOk = (startAt.length === 2 || startAt.length === 4) && startAt.every((n) => Number.isFinite(n) && Math.abs(n) <= law.movement.worldRadiusMeters);
   if (params.get("start") === "beach") walker.standOnBeach(START_BEARING);
+  else if (startOk) walker.standAt(startAt[0]!, startAt[1]!, startAt[2] ?? 0, startAt[3] ?? 0);
   else walker.standAtArrival(WORLD_SEED);
 
   const resize = () => {
@@ -139,12 +145,15 @@ export async function startHolo(
   // time (?t=, or the bench's seek) overrides it and needs no network.
   const stopClockSync = frozenTime === null && !bench ? startClockSync() : () => {};
   const worldTime = () => (frozenTime !== null && Number.isFinite(frozenTime) ? frozenTime : serverWorldTime());
+  // Objects layer: placed objects, construction sites, drafts (src/world/objects/hookup.ts).
+  const objects = attachObjects({ world, camera, params, now: worldTime(), preview: options.preview });
 
   let stopped = false;
   let benchApi: HoloBench | undefined;
   const cleanup = () => {
     stopped = true;
     stopClockSync();
+    objects.dispose(); // objects layer
     window.removeEventListener("resize", resize);
     void renderer.setAnimationLoop(null);
     walker.dispose();
@@ -159,7 +168,7 @@ export async function startHolo(
     return { stop: cleanup, backend: backendName, bench };
   }
 
-  walker.attach(renderer.domElement);
+  if (!objects.preview) walker.attach(renderer.domElement); // objects: preview owns the camera
   let last: number | null = null;
   await renderer.setAnimationLoop((now: number) => {
     if (stopped) return;
@@ -167,7 +176,7 @@ export async function startHolo(
     last = now;
     const changed = controller.sample(dt * 1000, dt);
     if (changed) world.setQuality(TIERS[changed], window.devicePixelRatio);
-    walker.update(dt);
+    if (!objects.preview) walker.update(dt); // objects: preview owns the camera
     world.seek(worldTime());
     world.render(camera);
   });

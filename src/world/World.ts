@@ -48,6 +48,8 @@ export class World {
   private readonly sun = new Vector3();
   private readonly moon = new Vector3();
   private time = 0;
+  /** Objects layer hook (src/world/objects): called before each scene render with the camera. */
+  readonly beforeRender: ((camera: PerspectiveCamera) => void)[] = [];
 
   constructor(options: WorldOptions) {
     const { renderer, law, quality } = options;
@@ -208,6 +210,7 @@ export class World {
   renderScene(camera: PerspectiveCamera): void {
     camera.layers.enable(DETAIL_LAYER);
     this.grass.update(camera);
+    for (const hook of this.beforeRender) hook(camera); // objects layer (src/world/objects)
     const { underwater } = this.immersion.update(camera, this.water);
     this.water.update(this.renderer, camera);
     // Below the surface the water above takes most of the light before it

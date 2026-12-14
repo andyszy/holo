@@ -14,7 +14,7 @@ const CONTROLS: [string, string][] = [
   ["?", "Show or hide this list"],
 ];
 
-const FONT = "'Hanken Grotesk', system-ui, -apple-system, sans-serif";
+const FONT = "var(--font-hanken), 'Hanken Grotesk', system-ui, -apple-system, sans-serif";
 
 const button: CSSProperties = {
   position: "fixed",
