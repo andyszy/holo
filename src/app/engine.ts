@@ -1,5 +1,5 @@
 /**
- * Client runtime: creates the renderer, the world and the ghost camera, and
+ * Client runtime: creates the renderer, the world and the walker, and
  * drives them. Holds the clock source: for now the browser's wall clock stands
  * in for the server clock, which arrives in build step 2. Scene code never reads
  * the clock itself; it is handed a time through World.seek().
@@ -14,7 +14,8 @@ import { PerspectiveCamera, Vector2, Vector3 } from "three";
 import { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
-import { GhostControls } from "@/world/ghost";
+import { startClockSync, worldTime as serverWorldTime } from "@/net";
+import { Walker } from "@/world/walker";
 import { QualityController, TIERS, assertTiersMatchLaw, isTierName } from "@/world/quality";
 import { World } from "@/world/World";
 
@@ -34,6 +35,10 @@ export interface HoloStats {
   /** Wall time of the last frame: render() until the GPU reports the work done. */
   wallMs: number;
   timestampQueries: boolean;
+  /** Cloud Lab's share of the last frame (included in gpuMs and wallMs), or 0 without Cloud Lab. */
+  cloudMs: number;
+  /** Cloud Lab settings in use, or null when the sky is three's SkyMesh. */
+  clouds: { width: number; height: number; quality: number } | null;
   /** Per render pass GPU durations of the last frame, keyed by three's render-context id. */
   gpuPassesMs: Record<string, number> | null;
   pixelRatio: number;
@@ -44,6 +49,8 @@ export interface HoloBench {
   ready: Promise<{ backend: string; tier: string }>;
   seek(t: number): void;
   camera(px: number, py: number, pz: number, tx: number, ty: number, tz: number): void;
+  /** Ground height under (x, z), for placing eye-height cameras. */
+  ground(x: number, z: number): number;
   /** Render one frame on the next animation frame, then wait for the GPU. */
   frame(): Promise<void>;
   /**
@@ -62,8 +69,8 @@ declare global {
   }
 }
 
-const START_POSITION = new Vector3(-150, 22, 190);
-const START_TARGET = new Vector3(0, 6, 0);
+/** The visitor starts on this beach (bearing in radians from +X toward +Z). */
+const START_BEARING = (100 * Math.PI) / 180;
 
 const nextAnimationFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -93,12 +100,23 @@ export async function startHolo(
 
   const camera = new PerspectiveCamera(55, 1, 0.5, 30000);
   const controller = new QualityController(law.performance, lockedTier ?? "high", lockedTier !== null || bench);
-  const world = new World({ renderer, law, quality: TIERS[controller.tier] });
+  const cloudParam = params.get("clouds");
+  const world = new World({
+    renderer,
+    law,
+    quality: TIERS[controller.tier],
+    clouds: cloudParam === "lab" ? "lab" : cloudParam === "mesh" ? "mesh" : "auto",
+  });
   world.setQuality(TIERS[controller.tier], window.devicePixelRatio);
+  await world.initSky();
+  if (signal.aborted) {
+    world.dispose();
+    renderer.dispose();
+    return null;
+  }
 
-  const ghost = new GhostControls(camera, law.movement, (x, z) => world.groundHeight(x, z));
-  ghost.lookAt(START_POSITION, START_TARGET);
-  ghost.clamp();
+  const walker = new Walker(camera, law.movement, (x, z) => world.groundHeight(x, z));
+  walker.standOnBeach(START_BEARING);
 
   const resize = () => {
     const w = container.clientWidth;
@@ -110,16 +128,20 @@ export async function startHolo(
   resize();
   window.addEventListener("resize", resize);
 
-  // Stand-in for the server clock (build step 2).
-  const worldTime = () => (frozenTime !== null && Number.isFinite(frozenTime) ? frozenTime : Date.now() / 1000);
+  // The server keeps the one clock. The scene follows it through src/net, which
+  // estimates this browser's offset and never asks the server per frame. A frozen
+  // time (?t=, or the bench's seek) overrides it and needs no network.
+  const stopClockSync = frozenTime === null && !bench ? startClockSync() : () => {};
+  const worldTime = () => (frozenTime !== null && Number.isFinite(frozenTime) ? frozenTime : serverWorldTime());
 
   let stopped = false;
   let benchApi: HoloBench | undefined;
   const cleanup = () => {
     stopped = true;
+    stopClockSync();
     window.removeEventListener("resize", resize);
     void renderer.setAnimationLoop(null);
-    ghost.dispose();
+    walker.dispose();
     world.dispose();
     renderer.dispose();
     renderer.domElement.remove();
@@ -127,11 +149,11 @@ export async function startHolo(
   };
 
   if (bench) {
-    benchApi = installBench(renderer, world, camera, ghost, backendName, controller.tier);
+    benchApi = installBench(renderer, world, camera, walker, backendName, controller.tier);
     return { stop: cleanup, backend: backendName, bench };
   }
 
-  ghost.attach(renderer.domElement);
+  walker.attach(renderer.domElement);
   let last: number | null = null;
   await renderer.setAnimationLoop((now: number) => {
     if (stopped) return;
@@ -139,7 +161,7 @@ export async function startHolo(
     last = now;
     const changed = controller.sample(dt * 1000, dt);
     if (changed) world.setQuality(TIERS[changed], window.devicePixelRatio);
-    ghost.update(dt);
+    walker.update(dt);
     world.seek(worldTime());
     world.render(camera);
   });
@@ -151,7 +173,7 @@ function installBench(
   renderer: WebGPURenderer,
   world: World,
   camera: PerspectiveCamera,
-  ghost: GhostControls,
+  walker: Walker,
   backend: string,
   tier: string,
 ): HoloBench {
@@ -165,6 +187,7 @@ function installBench(
   const pixel = new Uint8Array(4);
   let gpuMs: number | null = null;
   let wallMs = 0;
+  let cloudMs = 0;
   // Counters are copied right after render(): three's own animation-frame loop
   // resets renderer.info on every display frame, which can land before stats().
   let drawCalls = 0;
@@ -181,16 +204,26 @@ function installBench(
   };
 
   const renderTimed = async () => {
+    // Cloud Lab draws on its own WebGL 2 context, outside three's timestamp
+    // queries. Its time is the wall clock until its GPU work is done, and it is
+    // added into the frame below.
     const t0 = performance.now();
+    if (world.renderClouds(camera)) {
+      world.finishClouds();
+      cloudMs = performance.now() - t0;
+    } else {
+      cloudMs = 0;
+    }
     const before = { calls: renderer.info.render.drawCalls, tris: renderer.info.render.triangles };
-    world.render(camera);
+    world.renderScene(camera);
     drawCalls = renderer.info.render.drawCalls - before.calls;
     triangles = renderer.info.render.triangles - before.tris;
     await waitForGpu();
     wallMs = performance.now() - t0;
     if (timestamps) {
       const v = await renderer.resolveTimestampsAsync("render");
-      gpuMs = typeof v === "number" ? v : null;
+      const c = await renderer.resolveTimestampsAsync("compute");
+      gpuMs = typeof v === "number" ? v + (typeof c === "number" ? c : 0) + cloudMs : null;
     }
   };
 
@@ -226,9 +259,10 @@ function installBench(
     ready,
     seek: (t) => world.seek(t),
     camera: (px, py, pz, tx, ty, tz) => {
-      ghost.lookAt(new Vector3(px, py, pz), new Vector3(tx, ty, tz));
+      walker.lookAt(new Vector3(px, py, pz), new Vector3(tx, ty, tz));
       camera.updateMatrixWorld();
     },
+    ground: (x, z) => world.groundHeight(x, z),
     frame,
     frameUncapped,
     stats: () => {
@@ -240,6 +274,8 @@ function installBench(
         triangles,
         gpuMs,
         wallMs,
+        cloudMs,
+        clouds: world.cloudSettings(),
         timestampQueries: timestamps,
         gpuPassesMs: timestamps
           ? Object.fromEntries(backendAny.timestampQueryPool?.render?.timestamps ?? new Map<string, number>())

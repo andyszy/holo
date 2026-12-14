@@ -4,35 +4,34 @@
  * `render(camera)`. Nothing in here reads the wall clock or unseeded randomness.
  */
 import { PCFShadowMap, Scene, Vector3, type PerspectiveCamera } from "three";
-import { AgXToneMapping, type WebGPURenderer } from "three/webgpu";
+import type { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
 import { dayPhase, moonDirection, sunDirection } from "./clock";
 import { Island } from "./island";
 import type { QualitySettings } from "./quality";
 import { setShaderTime } from "./shaderTime";
-import { Sky } from "./sky";
+import type { Sky } from "./sky";
+import { SkyDirector, type CloudMode } from "./skyDirector";
 import { Water } from "./water";
 
 export const WORLD_SEED = 0x401011;
-
-const smoothstep = (a: number, b: number, x: number) => {
-  const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
-  return t * t * (3 - 2 * t);
-};
 
 export interface WorldOptions {
   renderer: WebGPURenderer;
   law: NaturalLaw;
   quality: QualitySettings;
   seed?: number;
+  /** "auto": Cloud Lab on WebGPU at tiers that allow it; "lab" forces it; "mesh" forces SkyMesh. */
+  clouds?: CloudMode;
 }
 
 export class World {
   readonly scene = new Scene();
   readonly island: Island;
   readonly water: Water;
-  readonly sky = new Sky();
+  readonly director: SkyDirector;
+  readonly sky: Sky;
 
   private readonly renderer: WebGPURenderer;
   private readonly law: NaturalLaw;
@@ -48,27 +47,35 @@ export class World {
     this.law = law;
     this.quality = quality;
 
-    renderer.toneMapping = AgXToneMapping;
+    this.director = new SkyDirector(renderer, quality, options.clouds ?? "auto", seed);
+    this.sky = this.director.sky;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap;
 
     this.island = new Island(seed, quality.islandSegments);
-    this.water = new Water(seed + 1, quality.waterResolutionScale);
+    this.water = new Water({
+      seed: seed + 1,
+      tier: quality.name,
+      compute: !!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend,
+      resolutionScale: quality.waterResolutionScale,
+      heightAt: (x, z) => this.island.shape.heightAt(x, z),
+      skyColor: this.director.skyColor,
+    });
 
     const sky = this.sky;
     const sunLight = sky.sunLight;
     const shadow = sunLight.shadow;
-    shadow.camera.left = -170;
-    shadow.camera.right = 170;
-    shadow.camera.top = 170;
-    shadow.camera.bottom = -170;
+    shadow.camera.left = -95;
+    shadow.camera.right = 95;
+    shadow.camera.top = 95;
+    shadow.camera.bottom = -95;
     shadow.camera.near = 10;
     shadow.camera.far = 700;
     shadow.bias = -0.0004;
     shadow.normalBias = 0.06;
     shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
 
-    this.scene.add(sky.mesh, this.island.mesh, this.water.mesh);
+    this.scene.add(this.director.mesh, this.island.mesh, this.water.mesh);
     this.scene.add(sunLight, sunLight.target, sky.moonLight, sky.moonLight.target, sky.ambient);
   }
 
@@ -78,6 +85,10 @@ export class World {
   }
 
   /** Set every time-dependent part of the scene to world time `t` (seconds). */
+  private readonly shadowDir = new Vector3();
+  private readonly shadowLast = new Vector3();
+  private shadowFresh = false;
+
   seek(t: number): void {
     this.time = t;
     const day = this.law.time.dayLengthSeconds;
@@ -86,27 +97,35 @@ export class World {
     moonDirection(t, day, this.moon);
 
     setShaderTime(t);
-    this.sky.update(this.sun, this.moon, phase);
+    this.director.update(this.sun, this.moon, phase);
     // Keep the lights a fixed distance from the island, pointing at its middle.
-    this.sky.sunLight.position.copy(this.sun).multiplyScalar(400);
-    this.sky.moonLight.position.copy(this.moon).multiplyScalar(400);
-
-    // Exposure follows the sun, as an eye adapts: brighter at night.
-    const daylight = smoothstep(-0.14, 0.12, this.sun.y);
-    this.renderer.toneMappingExposure = 0.55 + 0.75 * (1 - daylight);
-
-    // Water takes its highlight from whichever of sun and moon is up.
-    const sunUp = smoothstep(-0.04, 0.08, this.sun.y);
-    const moonUp = smoothstep(-0.04, 0.1, this.moon.y) * (1 - sunUp);
-    const warm = smoothstep(0.0, 0.35, this.sun.y);
-    if (sunUp >= moonUp) {
-      this.water.sunDirection.value.copy(this.sun);
-      this.water.sunColor.value.setRGB(1.0, 0.55 + 0.4 * warm, 0.3 + 0.62 * warm).multiplyScalar(sunUp);
-    } else {
-      this.water.sunDirection.value.copy(this.moon);
-      this.water.sunColor.value.setRGB(0.6, 0.7, 0.9).multiplyScalar(0.25 * moonUp);
+    if (!this.director.lab) {
+      this.sky.sunLight.position.copy(this.sun).multiplyScalar(400);
+      this.sky.moonLight.position.copy(this.moon).multiplyScalar(400);
     }
-    this.water.waterColor.value.setRGB(0.02, 0.1, 0.12).multiplyScalar(0.04 + 0.96 * daylight);
+
+    // The island is the only shadow caster and never moves, so the shadow map
+    // is redrawn only when the key light has turned by more than a tenth of a
+    // degree: an invisible lag that saves a full shadow pass on most frames.
+    const key = this.sky.sunLight;
+    const shadow = key.shadow;
+    shadow.autoUpdate = false;
+    const dir = this.shadowDir.copy(key.position).normalize();
+    if (this.shadowFresh === false || dir.dot(this.shadowLast) < 0.9999985) {
+      this.shadowLast.copy(dir);
+      shadow.needsUpdate = true;
+      this.shadowFresh = true;
+    }
+
+    // Water takes its highlight from whichever light is up.
+    const sea = this.director.seaLight;
+    this.water.sunDirection.value.copy(sea.direction);
+    this.water.sunColor.value.setRGB(...sea.color);
+    const daylight = sea.daylight;
+    // Body colour follows the skylight that enters the water.
+    const body = this.director.lab ? Math.min(1.2, this.director.skyLum * 2.2) : 0.03 + 0.97 * daylight;
+    this.water.waterColor.value.setRGB(0.02, 0.1, 0.12).multiplyScalar(body);
+    this.water.fogColor.value.copy(this.sky.ambient.color);
     this.water.seek(t);
   }
 
@@ -118,21 +137,50 @@ export class World {
     this.quality = quality;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, quality.maxPixelRatio));
     this.sky.sunLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
+    this.water.setTier(quality.name);
+    this.director.setQuality(quality);
     this.water.resolutionScale = quality.waterResolutionScale;
     this.island.setSegments(quality.islandSegments);
+    this.shadowFresh = false;
   }
 
   get qualityName(): string {
     return this.quality.name;
   }
 
-  render(camera: PerspectiveCamera): void {
+  /** Load the sky's assets (Cloud Lab's shaders and noise). */
+  async initSky(): Promise<void> {
+    await this.director.init();
+  }
+
+  /** Draw the clouds for this camera. False when the sky has no Cloud Lab. */
+  renderClouds(camera: PerspectiveCamera): boolean {
+    return this.director.renderClouds(camera, this.time);
+  }
+
+  /** Wait for Cloud Lab's GPU work (bench timing only). */
+  finishClouds(): void {
+    this.director.finishClouds();
+  }
+
+  cloudSettings() {
+    return this.director.settings;
+  }
+
+  /** Draw the scene (water simulation, then everything) for this camera. */
+  renderScene(camera: PerspectiveCamera): void {
+    this.water.update(this.renderer, camera);
     this.renderer.render(this.scene, camera);
+  }
+
+  render(camera: PerspectiveCamera): void {
+    this.renderClouds(camera);
+    this.renderScene(camera);
   }
 
   dispose(): void {
     this.island.dispose();
     this.water.dispose();
-    this.sky.dispose();
+    this.director.dispose();
   }
 }

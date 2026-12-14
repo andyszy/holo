@@ -1,0 +1,182 @@
+/**
+ * Chooses and drives the sky: Cloud Lab's volumetric clouds (cloudSky.ts and
+ * labSky.ts) on WebGPU at the high and medium tiers, three's SkyMesh (sky.ts)
+ * on the low tier and on WebGL2. Whichever is in use also sets the sun, moon and
+ * sky-fill lights, the exposure and the sea's light, so the island, the water
+ * and the sky agree.
+ */
+import { Euler, Vector2, Vector3, type PerspectiveCamera } from "three";
+import { AgXToneMapping, type Node, type WebGPURenderer } from "three/webgpu";
+import { mix, smoothstep, vec3 } from "three/tsl";
+
+import { CloudSky } from "./cloudSky";
+import { LabSky, installFilmToneMapping, nightVision } from "./labSky";
+import type { QualitySettings } from "./quality";
+import { Sky } from "./sky";
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
+  return t * t * (3 - 2 * t);
+};
+
+/** How much wider than the camera Cloud Lab draws, as a ratio of tan(fov/2). */
+const FOV_MARGIN = 1.1;
+
+export type CloudMode = "auto" | "lab" | "mesh";
+
+/** Light the sea should use: direction and colour of its highlight. */
+export interface SeaLight {
+  direction: Vector3;
+  color: [number, number, number];
+  /** 0..1, how much daylight there is (water body colour). */
+  daylight: number;
+}
+
+export class SkyDirector {
+  /** three's SkyMesh sky; its lights are used in both modes. */
+  readonly sky = new Sky();
+  readonly lab: LabSky | null = null;
+  readonly clouds: CloudSky | null = null;
+  readonly seaLight: SeaLight = { direction: new Vector3(0, 1, 0), color: [1, 1, 1], daylight: 1 };
+
+  private readonly euler = new Euler(0, 0, 0, "YXZ");
+  private readonly lightDir = new Vector3();
+  private phase = 0;
+  private sunY = 1;
+  /** Luminance of the rig's skylight, for the water body colour. */
+  skyLum = 0.5;
+  private readonly size = new Vector2();
+  private cloudSettings: QualitySettings["clouds"];
+
+  constructor(
+    private readonly renderer: WebGPURenderer,
+    quality: QualitySettings,
+    mode: CloudMode,
+    seed: number,
+  ) {
+    const webgpu = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true;
+    this.cloudSettings = quality.clouds ?? (mode === "lab" ? { scale: 0.2, quality: 0 } : null);
+    const useLab = mode === "lab" || (mode === "auto" && webgpu && quality.clouds !== null);
+    if (useLab) {
+      this.clouds = new CloudSky(this.cloudSettings ?? { scale: 0.2, quality: 0 }, "cumulus", seed);
+      this.lab = new LabSky(this.clouds.canvas);
+      installFilmToneMapping(renderer);
+    } else {
+      renderer.toneMapping = AgXToneMapping;
+    }
+  }
+
+  /** The object to add to the scene as the sky. */
+  get mesh() {
+    return this.lab ? this.lab.mesh : this.sky.mesh;
+  }
+
+  async init(): Promise<void> {
+    if (this.clouds) await this.clouds.init();
+  }
+
+  /** Sky radiance for a world direction, in scene units, for reflections and fog. */
+  skyColor = (dir: Node<"vec3">): Node<"vec3"> => {
+    if (this.lab) return this.lab.radiance(dir);
+    // SkyMesh path: a simple gradient that follows the day.
+    const day = this.sky.daylightUniform;
+    const horizon = mix(vec3(0.004, 0.006, 0.012), vec3(0.75, 0.85, 0.95), day);
+    const zenith = mix(vec3(0.001, 0.0015, 0.004), vec3(0.25, 0.45, 0.85), day);
+    return mix(horizon, zenith, smoothstep(0.0, 0.5, dir.y.max(0)));
+  };
+
+  setQuality(quality: QualitySettings): void {
+    if (this.clouds && quality.clouds) {
+      this.cloudSettings = quality.clouds;
+      this.clouds.setSettings(quality.clouds);
+    }
+  }
+
+  get settings(): { width: number; height: number; quality: number } | null {
+    if (!this.clouds || !this.cloudSettings) return null;
+    return { width: this.clouds.canvas.width, height: this.clouds.canvas.height, quality: this.cloudSettings.quality };
+  }
+
+  /** Set everything for sun and moon directions and the day phase. */
+  update(sun: Vector3, moon: Vector3, phase: number): void {
+    this.phase = phase;
+    this.sunY = sun.y;
+    const sky = this.sky;
+    sky.update(sun, moon, phase);
+    const daylight = smooth(-0.14, 0.12, sun.y);
+
+    if (!this.clouds || !this.lab) {
+      // SkyMesh path: as before.
+      this.renderer.toneMappingExposure = 0.55 + 0.75 * (1 - daylight);
+      const sunUp = smooth(-0.04, 0.08, sun.y);
+      const moonUp = smooth(-0.04, 0.1, moon.y) * (1 - sunUp);
+      const warm = smooth(0.0, 0.35, sun.y);
+      if (sunUp >= moonUp) {
+        this.seaLight.direction.copy(sun);
+        this.seaLight.color = [sunUp, (0.55 + 0.4 * warm) * sunUp, (0.3 + 0.62 * warm) * sunUp];
+      } else {
+        this.seaLight.direction.copy(moon);
+        this.seaLight.color = [0.15 * moonUp, 0.175 * moonUp, 0.225 * moonUp];
+      }
+      this.seaLight.daylight = daylight;
+      return;
+    }
+
+    const light = this.clouds.updateLight(sun, moon, phase < 0.5);
+    const r = light.rig;
+    const body = light.moonlit ? moon : sun;
+    this.lightDir.copy(body);
+    this.renderer.toneMappingExposure = Math.pow(2, light.exposure);
+
+    // The key light is Cloud Lab's direct beam: same colour, same units.
+    const up = smooth(-0.03, 0.06, body.y);
+    const key = sky.sunLight;
+    key.color.setRGB(r.direct[0], r.direct[1], r.direct[2]);
+    key.intensity = Math.PI * (light.moonlit ? 0.35 : 0.62) * up;
+    key.position.copy(body).multiplyScalar(400);
+    sky.moonLight.intensity = 0;
+    // Sky fill from the rig's scattered skylight and ground bounce.
+    sky.ambient.color.setRGB(r.sky[0], r.sky[1], r.sky[2]);
+    sky.ambient.groundColor.setRGB(r.bounce[0] * 1.6, r.bounce[1] * 1.5, r.bounce[2] * 1.3);
+    sky.ambient.intensity = Math.PI * (light.moonlit ? 0.4 : 0.55);
+    this.lab.night.value = smooth(-2, -12, (Math.asin(Math.max(-1, Math.min(1, sun.y))) * 180) / Math.PI);
+    nightVision.value = this.lab.night.value;
+    this.skyLum = 0.2126 * r.sky[0] + 0.7152 * r.sky[1] + 0.0722 * r.sky[2];
+
+    this.seaLight.direction.copy(body);
+    this.seaLight.color = [r.direct[0] * up, r.direct[1] * up, r.direct[2] * up];
+    this.seaLight.daylight = daylight;
+  }
+
+  /**
+   * Draw Cloud Lab for this camera and hand the picture to three. Returns false
+   * when the sky has no Cloud Lab.
+   */
+  renderClouds(camera: PerspectiveCamera, t: number): boolean {
+    const clouds = this.clouds;
+    const lab = this.lab;
+    if (!clouds || !lab || !clouds.ready) return false;
+    const size = this.renderer.getDrawingBufferSize(this.size);
+    clouds.resize(size.x, size.y);
+    this.euler.setFromQuaternion(camera.quaternion, "YXZ");
+    const yaw = this.euler.y;
+    const pitch = this.euler.x;
+    // Cloud Lab draws a slightly wider view than the camera's, so the frame's
+    // edges sit inside its picture and its own edge fade is never on screen.
+    const fov = (2 * Math.atan(Math.tan((camera.fov * Math.PI) / 360) * FOV_MARGIN) * 180) / Math.PI;
+    lab.update(clouds.light, this.lightDir, yaw, pitch, fov, camera.aspect, this.phase);
+    clouds.draw(t, yaw, pitch, fov);
+    lab.pictureUpdated();
+    return true;
+  }
+
+  finishClouds(): void {
+    this.clouds?.finish();
+  }
+
+  dispose(): void {
+    this.sky.dispose();
+    this.lab?.dispose();
+    this.clouds?.dispose();
+  }
+}

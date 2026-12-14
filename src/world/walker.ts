@@ -1,0 +1,204 @@
+/**
+ * First-person walker: everyone walks, runs, jumps and swims. Nobody flies.
+ *
+ * Pointer-lock mouse look; WASD to walk, Shift to run, Space to jump. Feet
+ * follow the island's ground under gravity. Where the water is deeper than the
+ * law's swim depth, the walker swims: eyes just above the surface, bobbing
+ * gently, at swimming speed. Every number comes from LAWS/natural/movement.md.
+ *
+ * The caller supplies the time step, and the walker advances in fixed sub-steps,
+ * so the same inputs and steps always give the same path.
+ */
+import { Euler, Vector3, type PerspectiveCamera } from "three";
+
+import type { MovementLaw } from "@/law/types";
+
+const KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "Space", "ShiftLeft", "ShiftRight"] as const;
+type Key = (typeof KEYS)[number];
+
+/** Physics sub-step, in seconds. */
+const STEP = 1 / 120;
+/** Eyes sit this far above the water when swimming, in metres. */
+const SWIM_EYE = 0.14;
+/** Height of the gentle swell bob while swimming, in metres. */
+const BOB = 0.06;
+
+export class Walker {
+  yaw = 0;
+  pitch = 0;
+  /** Feet position (x, ground or water level, z). */
+  readonly feet = new Vector3();
+  swimming = false;
+  private vy = 0;
+  private onGround = true;
+  private clock = 0;
+  private carry = 0;
+  private readonly held = new Set<Key>();
+  private readonly euler = new Euler(0, 0, 0, "YXZ");
+  private readonly move = new Vector3();
+  private detach: (() => void) | null = null;
+
+  constructor(
+    readonly camera: PerspectiveCamera,
+    private readonly law: MovementLaw,
+    private readonly groundHeight: (x: number, z: number) => number,
+  ) {}
+
+  /**
+   * Stand on the beach facing the island with the sea behind: walk in from the
+   * sea along `bearing` (radians, from +X toward +Z) to the first dry sand.
+   */
+  standOnBeach(bearing: number): void {
+    const cx = Math.cos(bearing);
+    const cz = Math.sin(bearing);
+    let d = this.law.worldRadiusMeters * 0.5;
+    while (d > 0 && this.groundHeight(cx * d, cz * d) < 0.6) d -= 0.5;
+    const x = cx * d;
+    const z = cz * d;
+    this.feet.set(x, this.groundHeight(x, z), z);
+    this.vy = 0;
+    this.onGround = true;
+    this.swimming = false;
+    this.yaw = Math.atan2(cx, cz); // face the middle of the island
+    this.pitch = 0.08;
+    this.place();
+  }
+
+  /** Put the eye at `position` looking at `target` (bench views; no physics). */
+  lookAt(position: Vector3, target: Vector3): void {
+    this.camera.position.copy(position);
+    this.feet.set(position.x, position.y - this.law.eyeHeightMeters, position.z);
+    const d = target.clone().sub(position).normalize();
+    this.yaw = Math.atan2(-d.x, -d.z);
+    this.pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
+    this.applyRotation();
+  }
+
+  attach(element: HTMLElement): void {
+    const onClick = () => {
+      if (document.pointerLockElement !== element) void element.requestPointerLock();
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      if (document.pointerLockElement !== element) return;
+      this.yaw -= e.movementX * 0.0022;
+      this.pitch -= e.movementY * 0.0022;
+      this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+      this.applyRotation();
+    };
+    const onKey = (down: boolean) => (e: KeyboardEvent) => {
+      if (!(KEYS as readonly string[]).includes(e.code)) return;
+      if (down) this.held.add(e.code as Key);
+      else this.held.delete(e.code as Key);
+      if (e.code === "Space") e.preventDefault();
+    };
+    const onDown = onKey(true);
+    const onUp = onKey(false);
+    const onBlur = () => this.held.clear();
+    element.addEventListener("click", onClick);
+    document.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    this.detach = () => {
+      element.removeEventListener("click", onClick);
+      document.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }
+
+  dispose(): void {
+    this.detach?.();
+    this.detach = null;
+  }
+
+  private applyRotation(): void {
+    this.euler.set(this.pitch, this.yaw, 0);
+    this.camera.quaternion.setFromEuler(this.euler);
+  }
+
+  /** Advance by `dt` seconds of input, in fixed sub-steps. */
+  update(dt: number): void {
+    this.carry += Math.min(Math.max(dt, 0), 0.25);
+    while (this.carry >= STEP) {
+      this.carry -= STEP;
+      this.step(STEP);
+    }
+    this.place();
+  }
+
+  private step(dt: number): void {
+    const law = this.law;
+    const h = this.held;
+    this.clock += dt;
+    const sx = -Math.sin(this.yaw);
+    const sz = -Math.cos(this.yaw);
+    let f = 0;
+    let s = 0;
+    if (h.has("KeyW")) f += 1;
+    if (h.has("KeyS")) f -= 1;
+    if (h.has("KeyD")) s += 1;
+    if (h.has("KeyA")) s -= 1;
+    // Forward is (sx, sz); right is (-sz, sx).
+    this.move.set(f * sx - s * sz, 0, f * sz + s * sx);
+
+    const running = h.has("ShiftLeft") || h.has("ShiftRight");
+    const speed = this.swimming
+      ? law.swimSpeedMetersPerSecond
+      : running
+        ? law.runSpeedMetersPerSecond
+        : law.walkSpeedMetersPerSecond;
+    if (this.move.lengthSq() > 0) {
+      this.move.normalize().multiplyScalar(speed * dt);
+      this.feet.x += this.move.x;
+      this.feet.z += this.move.z;
+    }
+    const r = Math.hypot(this.feet.x, this.feet.z);
+    const maxR = law.worldRadiusMeters;
+    if (r > maxR) {
+      this.feet.x *= maxR / r;
+      this.feet.z *= maxR / r;
+    }
+
+    const ground = this.groundHeight(this.feet.x, this.feet.z);
+    const depth = -ground; // sea level is 0
+    if (depth > law.swimDepthMeters) {
+      // Swimming: float with the eyes just above the water.
+      this.swimming = true;
+      this.vy = 0;
+      this.onGround = false;
+      this.feet.y = SWIM_EYE - law.eyeHeightMeters;
+      return;
+    }
+    if (this.swimming) {
+      // Back in standing depth: find your feet.
+      this.swimming = false;
+      this.feet.y = Math.max(this.feet.y, ground);
+    }
+    if (this.onGround && h.has("Space")) {
+      this.vy = Math.sqrt(2 * law.gravityMetersPerSecondSquared * law.jumpHeightMeters);
+      this.onGround = false;
+    }
+    this.vy -= law.gravityMetersPerSecondSquared * dt;
+    this.feet.y += this.vy * dt;
+    if (this.feet.y <= ground) {
+      this.feet.y = ground;
+      this.vy = 0;
+      this.onGround = true;
+    } else if (this.onGround && this.feet.y - ground < 0.35 && this.vy <= 0) {
+      // Walking down a slope: stay on it rather than skipping off.
+      this.feet.y = ground;
+      this.vy = 0;
+    } else {
+      this.onGround = false;
+    }
+  }
+
+  /** Put the camera at the eye. */
+  private place(): void {
+    const bob = this.swimming ? BOB * Math.sin(this.clock * 1.7) + 0.5 * BOB * Math.sin(this.clock * 2.9 + 1) : 0;
+    this.camera.position.set(this.feet.x, this.feet.y + this.law.eyeHeightMeters + bob, this.feet.z);
+    this.applyRotation();
+  }
+}

@@ -1,0 +1,4 @@
+Cloud Lab volumetric cloud renderer, by Lovis Odin.
+https://github.com/lovisdotio/cloud-lab (commit f248776), engine/ folder copied unchanged except for an eslint-disable line at the top of index.mjs.
+Andy Szybalski reports the author describes it as MIT licensed; the repository had no licence file on Dec 14, 2026.
+Holo runs it on its own offscreen WebGL 2 canvas as the sky backdrop (src/world/cloudSky.ts).

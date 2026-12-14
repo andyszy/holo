@@ -60,6 +60,8 @@ export class Sky {
 
   /** 0 by day, 1 at full night. */
   private readonly night = uniform(0);
+  /** 1 by day, 0 at night (for reflections on the SkyMesh path). */
+  readonly daylightUniform = uniform(1);
   private readonly moonDir = uniform(new Vector3(0, -1, 0));
   /** Turns the star field with the day. */
   private readonly starRotation = uniform(new Matrix3());
@@ -133,6 +135,7 @@ export class Sky {
 
     const daylight = smooth(-0.12, 0.1, sun.y);
     this.night.value = 1 - daylight;
+    this.daylightUniform.value = daylight;
     // The celestial pole sits above the northern horizon at the island's latitude.
     this.starRotation.value.setFromMatrix4(this.spin.makeRotationAxis(this.pole, -2 * Math.PI * dayPhase));
 

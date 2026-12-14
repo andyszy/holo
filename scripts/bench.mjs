@@ -38,8 +38,19 @@ const SHOTS = [
   ["dusk", 0.742],
   ["midnight", 0.0],
 ];
-// A fixed viewpoint for the screenshots.
-const SHOT_CAMERA = [-150, 22, 190, 0, 6, 0];
+// One aerial establishing shot per time of day.
+const SHOT_CAMERA = [-78, 20, 100, 0, 3, 0];
+// Eye-height views (eyes 1.65 m above the ground), placed from the island's own
+// ground height in the page: [label, day phase, spec]. Judge these hardest.
+const EYE_SHOTS = [
+  ["eye-beach", 0.42, { kind: "beach" }],
+  ["eye-summit", 0.55, { kind: "summit" }],
+  ["eye-wading", 0.62, { kind: "wading" }],
+  ["eye-sunset", 0.738, { kind: "sunset" }],
+  ["eye-night", 0.06, { kind: "night" }],
+];
+// BENCH_TIERS=1 also times the medium and low tiers on WebGPU (no screenshots).
+const TIER_RUNS = process.env.BENCH_TIERS === "1";
 
 const percentile = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.floor(p * (sorted.length - 1) + 0.5))];
 const round = (v) => Math.round(v * 1000) / 1000;
@@ -54,7 +65,7 @@ async function checkServer() {
   }
 }
 
-async function runBackend(name, query) {
+async function runBackend(name, query, withShots = true) {
   const browser = await chromium.launch({
     channel: "chrome",
     headless: false,
@@ -76,30 +87,66 @@ async function runBackend(name, query) {
 
     // a) screenshots
     const shots = [];
-    for (const [label, phase] of SHOTS) {
+    const shotList = withShots ? [...SHOTS.map(([l, p]) => [l, p, SHOT_CAMERA]), ...EYE_SHOTS] : [];
+    for (const [label, phase, cam] of shotList) {
       const t = phase * dayLength;
       await page.evaluate(
         async ({ t, cam }) => {
-          window.__holo.camera(...cam);
+          const h = window.__holo;
+          const EYE = 1.65;
+          const g = (x, z) => h.ground(x, z);
+          // First point along a bearing (radians, from +X toward +Z) where the
+          // ground drops below `level`.
+          const along = (a, level) => {
+            for (let d = 0; d < 200; d += 0.25) {
+              const x = Math.cos(a) * d, z = Math.sin(a) * d;
+              if (g(x, z) < level) return [x, z, d];
+            }
+            return [0, 0, 0];
+          };
+          let c = cam;
+          if (!Array.isArray(cam)) {
+            const deg = Math.PI / 180;
+            if (cam.kind === "beach" || cam.kind === "night") {
+              const [x, z] = along(100 * deg, 0.35);
+              const [tx, tz] = along(55 * deg, 0);
+              c = [x, g(x, z) + EYE, z, tx, 0.8, tz];
+              if (cam.kind === "night") c = [x, g(x, z) + EYE, z, x - 300, 25, z + 400];
+            } else if (cam.kind === "summit") {
+              let best = [0, 0, -1e9];
+              for (let x = -40; x <= 40; x += 1) for (let z = -40; z <= 40; z += 1) {
+                const y = g(x, z);
+                if (y > best[2]) best = [x, z, y];
+              }
+              c = [best[0], best[2] + EYE, best[1], best[0] - 300, 0, best[1] + 260];
+            } else if (cam.kind === "wading") {
+              const [x, z] = along(120 * deg, -1.0);
+              c = [x, -1.0 + EYE, z, 0, 5, 0];
+            } else if (cam.kind === "sunset") {
+              const [x, z] = along(185 * deg, 0.35);
+              c = [x, g(x, z) + EYE, z, x - 1000, 12, z - 60];
+            }
+          }
+          h.camera(...c);
           window.__holo.seek(t);
-          // A few frames so per-frame passes (stars, reflections) settle.
-          for (let i = 0; i < 4; i++) await window.__holo.frame();
+          // Frames so per-frame passes (stars, reflections, cloud history) settle.
+          for (let i = 0; i < 12; i++) await window.__holo.frame();
         },
-        { t, cam: SHOT_CAMERA },
+        { t, cam },
       );
       const file = path.join(outDir, `${name}-${label}.png`);
       await page.screenshot({ path: file });
       shots.push(path.relative(root, file));
     }
 
-    // b) frames along a fixed path: one orbit of the island at mid-morning.
+    // b) frames along a fixed path: one low orbit of the island at mid-morning.
     const samples = await page.evaluate(
       async ({ frames, warmup, t0 }) => {
         const h = window.__holo;
         const at = (i) => {
           const a = (i / frames) * Math.PI * 2;
-          const r = 230 + 40 * Math.sin(a * 3);
-          h.camera(Math.cos(a) * r, 26 + 10 * Math.sin(a * 2), Math.sin(a) * r, 0, 8, 0);
+          const r = 105 + 25 * Math.sin(a * 3);
+          h.camera(Math.cos(a) * r, 12 + 6 * Math.sin(a * 2), Math.sin(a) * r, 0, 4, 0);
           h.seek(t0 + i / 30);
         };
         for (let i = 0; i < warmup; i++) {
@@ -111,7 +158,7 @@ async function runBackend(name, query) {
           at(i);
           await h.frameUncapped();
           const s = h.stats();
-          out.push({ gpuMs: s.gpuMs, wallMs: s.wallMs, drawCalls: s.drawCalls, triangles: s.triangles });
+          out.push({ gpuMs: s.gpuMs, wallMs: s.wallMs, cloudMs: s.cloudMs, drawCalls: s.drawCalls, triangles: s.triangles });
         }
         return { out, last: h.stats() };
       },
@@ -125,7 +172,7 @@ async function runBackend(name, query) {
       requested: name,
       tier: samples.last.tier,
       method: useGpu
-        ? "gpu: WebGPU timestamp queries, sum of render-pass durations per frame (renderer.resolveTimestampsAsync), frames back to back"
+        ? "gpu: WebGPU timestamp queries, sum of render- and compute-pass durations per frame (renderer.resolveTimestampsAsync), plus the Cloud Lab draw (see clouds), frames back to back"
         : "wall: render() until the GPU reports the work done (1px readPixels on WebGL2), frames back to back with no vsync wait",
       frames: times.length,
       p50Ms: round(percentile(times, 0.5)),
@@ -138,6 +185,16 @@ async function runBackend(name, query) {
           p50Ms: round(percentile(w, 0.5)),
           p95Ms: round(percentile(w, 0.95)),
           maxMs: round(w[w.length - 1]),
+        };
+      })(),
+      clouds: (() => {
+        const c = samples.out.map((s) => s.cloudMs ?? 0).sort((a, b) => a - b);
+        return {
+          method: "Cloud Lab draw on its own WebGL 2 canvas, timed on the wall clock until a 1px readPixels returns; added into every frame time above",
+          p50Ms: round(percentile(c, 0.5)),
+          p95Ms: round(percentile(c, 0.95)),
+          maxMs: round(c[c.length - 1]),
+          settings: samples.last.clouds,
         };
       })(),
       gpuPassesMsLastFrame: samples.last.gpuPassesMs,
@@ -167,6 +224,12 @@ for (const [name, query] of [
   ["webgl", "&webgl=1"],
 ]) {
   results.push(await runBackend(name, query));
+}
+if (TIER_RUNS) {
+  for (const tier of ["medium", "low"]) {
+    const r = await runBackend(`webgpu-${tier}`, `&tier=${tier}`, false);
+    results.push(r);
+  }
 }
 
 const failures = [];
