@@ -114,9 +114,28 @@ export function nameProblem(name: string): { code: "BAD_NAME" | "NAME_RESERVED";
   return null;
 }
 
-/** An invite's state, by the time `now`. */
+/** How many people a code was made good for. A row from before shared codes has no `uses` and was good for one. */
+export function inviteUses(row: Doc<"invites">): number {
+  return row.uses ?? 1;
+}
+
+/**
+ * Everyone who joined on a code, oldest first. A row from before shared codes
+ * keeps its one joiner in `usedBy`/`usedAt` and has no `joined`.
+ */
+export function inviteJoins(row: Doc<"invites">): { citizen: Id<"citizens">; at: number }[] {
+  if (row.joined !== undefined) return row.joined;
+  return row.usedBy !== undefined ? [{ citizen: row.usedBy, at: row.usedAt ?? row.madeAt }] : [];
+}
+
+/** Uses a code has left, whatever its state. */
+export function inviteUsesLeft(row: Doc<"invites">): number {
+  return Math.max(0, inviteUses(row) - inviteJoins(row).length);
+}
+
+/** An invite's state, by the time `now`. "used" means every use is spent. */
 export function inviteState(row: Doc<"invites">, now: number): "open" | "used" | "cancelled" | "expired" {
-  if (row.usedBy !== undefined) return "used";
+  if (inviteUsesLeft(row) === 0) return "used";
   if (row.cancelledAt !== undefined) return "cancelled";
   return row.expiresAt <= now ? "expired" : "open";
 }
@@ -134,9 +153,11 @@ async function openInvite(ctx: QueryCtx, raw: unknown): Promise<Doc<"invites">> 
 }
 
 /**
- * How many more invites a citizen may make now: null for the sovereign (no
- * limit), "unpaid" when their dues are not paid in this deployment's books.
- * Used and open invites count; cancelled and expired unused ones come back.
+ * How many more people a citizen may invite now, counted in uses: null for the
+ * sovereign (no limit), "unpaid" when their dues are not paid in this
+ * deployment's books. Everyone who joined on any of their codes counts, and so
+ * do the uses left on their open codes; uses left on a cancelled or expired
+ * code come back.
  */
 export async function invitesLeft(ctx: QueryCtx, citizen: Doc<"citizens">): Promise<number | null | "unpaid"> {
   if (citizen.role === "sovereign") return null;
@@ -151,10 +172,8 @@ export async function invitesLeft(ctx: QueryCtx, citizen: Doc<"citizens">): Prom
     .take(1000);
   // Past a thousand made and cancelled, the count would no longer be read whole: stop there.
   if (rows.length >= 1000) return 0;
-  const counted = rows.filter((r) => {
-    const state = inviteState(r, now);
-    return state === "used" || state === "open";
-  }).length;
+  let counted = 0;
+  for (const r of rows) counted += inviteJoins(r).length + (inviteState(r, now) === "open" ? inviteUsesLeft(r) : 0);
   return Math.max(0, max - counted);
 }
 
@@ -205,7 +224,11 @@ export const KINDS: Record<string, KindRule> = {
         foundedAt: event.at,
         ...(p.invitedBy ? { invitedBy: p.invitedBy } : {}),
       });
-      if (p.invite) await ctx.db.patch("invites", p.invite, { usedAt: event.at, usedBy: id });
+      if (p.invite) {
+        // Spend one use. The check above found the code open in this same transaction, so two people racing for its last use cannot both land.
+        const invite = (await ctx.db.get("invites", p.invite)) as Doc<"invites">;
+        await ctx.db.patch("invites", p.invite, { joined: [...inviteJoins(invite), { citizen: id, at: event.at }] });
+      }
       return id;
     },
   },
@@ -226,11 +249,22 @@ export const KINDS: Record<string, KindRule> = {
       if (typeof p.expiresAt !== "number" || p.expiresAt <= now || p.expiresAt > now + days * 86_400_000) {
         refuse("BAD_PAYLOAD", `An invite runs out within ${days} days.`);
       }
+      const maxUses = LAW.civil.citizenship.inviteCodeMaxUses;
+      const uses = p.uses === undefined ? 1 : p.uses;
+      if (typeof uses !== "number" || !Number.isInteger(uses) || uses < 1 || uses > maxUses) {
+        refuse("BAD_USES", `A code is good for 1 to ${maxUses} people.`);
+      }
       const maker = (await ctx.db.get("citizens", draft.author.id)) as Doc<"citizens">;
       const left = await invitesLeft(ctx, maker);
       if (left === "unpaid") refuse("DUES_UNPAID", "Invites come with paid dues.");
-      if (left !== null && left <= 0) {
-        refuse("NO_INVITES_LEFT", `You have used all ${LAW.civil.citizenship.invitesPerPaidCitizen} of your invites. Cancel an open one to get it back.`);
+      if (left !== null && uses > left) {
+        const all = LAW.civil.citizenship.invitesPerPaidCitizen;
+        refuse(
+          "NO_INVITES_LEFT",
+          left === 0
+            ? `You have none of your ${all} invites left. Cancel an open code to get back the uses it has left.`
+            : `You have ${left} ${left === 1 ? "invite" : "invites"} left, so this code can be good for at most ${left} ${left === 1 ? "person" : "people"}.`,
+        );
       }
     },
     async apply() {
@@ -238,7 +272,10 @@ export const KINDS: Record<string, KindRule> = {
     },
   },
 
-  /** The maker of an open invite cancelled it, and it comes back to them. Private to its maker. */
+  /**
+   * The maker of an open invite cancelled it, and the uses it had left come
+   * back to them. Whoever already joined on it stays. Private to its maker.
+   */
   "invite.cancelled": {
     law: "LAWS/civil/citizenship.md",
     authors: { citizens: true, system: [] },

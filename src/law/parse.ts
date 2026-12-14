@@ -131,6 +131,7 @@ export function lawFrom(files: LawFiles): Law {
     waitlistMax: num(c, "waitlist_max", "civil/citizenship.md", true),
     invitesPerPaidCitizen: num(c, "invites_per_paid_citizen", "civil/citizenship.md"),
     inviteLifetimeDays: num(c, "invite_lifetime_days", "civil/citizenship.md", true),
+    inviteCodeMaxUses: num(c, "invite_code_max_uses", "civil/citizenship.md", true),
     signInCodesPerNumberPerHour: num(c, "sign_in_codes_per_number_per_hour", "civil/citizenship.md", true),
     reservedNames: c.reserved_names as string[],
   };
@@ -139,6 +140,9 @@ export function lawFrom(files: LawFiles): Law {
   }
   if (!Number.isInteger(citizenship.invitesPerPaidCitizen) || citizenship.invitesPerPaidCitizen < 0) {
     throw new Error('LAWS/civil/citizenship.md: "invites_per_paid_citizen" must be a whole number, zero or more');
+  }
+  if (!Number.isInteger(citizenship.inviteCodeMaxUses)) {
+    throw new Error('LAWS/civil/citizenship.md: "invite_code_max_uses" must be a whole number');
   }
   if (!Number.isInteger(citizenship.signInCodesPerNumberPerHour)) {
     throw new Error('LAWS/civil/citizenship.md: "sign_in_codes_per_number_per_hour" must be a whole number');

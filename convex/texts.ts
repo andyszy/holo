@@ -86,6 +86,8 @@ export async function sendCode(e164: string): Promise<SendOutcome> {
     if (json.code === 60200 || json.code === 60410) return "BAD_NUMBER";
     // 60203: Twilio's own cap on codes to one number.
     if (json.code === 60203 || status === 429) return "SLOW_DOWN";
+    // Twilio's own reason, for the deployment's logs. Never the number.
+    console.warn(`Twilio would not text a code: HTTP ${status}, error ${String(json.code)}`);
     return "TEXT_FAILED";
   } catch {
     return "TEXT_FAILED";

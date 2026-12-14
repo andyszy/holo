@@ -23,6 +23,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, type MutationCtx, type QueryCtx, query } from "./_generated/server";
 import { currentCitizen } from "./citizens";
 import { findInvite } from "./claim";
+import { inviteUses } from "./kinds";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { LAW } from "./law";
@@ -35,9 +36,10 @@ const HOUR = 3_600_000;
 /** How long a texted code, a decoy and a proof last. Twilio's codes last 10 minutes. */
 const CODE_LIFETIME_MS = 10 * 60_000;
 /**
- * Codes one invite, or one citizen changing their number, may have texted in
- * an hour, so neither can be used to text many strangers. No limit is shared
- * by everyone: one person could then lock everybody out.
+ * Codes one citizen changing their number, or one invite for each person it was
+ * made good for, may have texted in an hour, so neither can be used to text
+ * many strangers. No limit is shared by everyone: one person could then lock
+ * everybody out.
  */
 const TEXTS_PER_HOLDER_PER_HOUR = 10;
 /**
@@ -60,7 +62,7 @@ const MESSAGES = {
 
 const INVITE_MESSAGES = {
   INVALID_CODE: "That invite code doesn't open anything. Check it and try again.",
-  CODE_USED: "That invite has already been used. Each code works once.",
+  CODE_USED: "That invite has already been used.",
   CODE_EXPIRED: "That invite has run out. Ask the citizen who sent it for a new one.",
   CODE_CANCELLED: "That invite was cancelled. Ask the citizen who sent it for a new one.",
   SLOW_DOWN: "Too many tries just now. Wait a minute, then try again.",
@@ -208,16 +210,18 @@ export const allowSend = internalMutation({
   handler: async (ctx, { phone, purpose, invite }) => {
     const now = Date.now();
     let holder: string | null = null;
+    let perHolder = TEXTS_PER_HOLDER_PER_HOUR;
     if (purpose === "join") {
       const found = await findInvite(ctx, invite ?? "");
       if ("error" in found) refuse(found.error, INVITE_MESSAGES[found.error]);
       holder = found.invite._id;
+      perHolder = TEXTS_PER_HOLDER_PER_HOUR * inviteUses(found.invite);
     } else if (purpose === "change") {
       const me = await currentCitizen(ctx);
       if (me === null) refuse("NOT_A_CITIZEN", "Visitors can look but not change anything. Sign in first.");
       holder = me._id;
     }
-    if (holder !== null && (await usedSince(ctx, holder, "text", now - HOUR, TEXTS_PER_HOLDER_PER_HOUR)).length >= TEXTS_PER_HOLDER_PER_HOUR) {
+    if (holder !== null && (await usedSince(ctx, holder, "text", now - HOUR, perHolder)).length >= perHolder) {
       refuse("SLOW_DOWN", "Too many codes sent just now. Wait a while, then try again.");
     }
     const perNumber = LAW.civil.citizenship.signInCodesPerNumberPerHour;

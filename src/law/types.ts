@@ -53,10 +53,16 @@ export interface CitizenshipLaw {
   sessionLifetimeDays: number;
   /** Most email addresses the waitlist holds. */
   waitlistMax: number;
-  /** How many invite codes a citizen whose dues are paid may have used or open at once. The sovereign has no limit. */
+  /**
+   * How many people a citizen whose dues are paid may invite, counted by uses:
+   * the uses left on their open codes plus everyone who joined on any of their
+   * codes. The sovereign has no limit.
+   */
   invitesPerPaidCitizen: number;
-  /** Days an invite code lasts before it runs out unused. */
+  /** Days an invite code lasts before it runs out. */
   inviteLifetimeDays: number;
+  /** The most people one invite code may be made good for. */
+  inviteCodeMaxUses: number;
   /** How many sign-in codes one phone number may be texted in an hour. */
   signInCodesPerNumberPerHour: number;
   /** Names kept back that no citizen may take. */

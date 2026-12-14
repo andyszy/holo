@@ -10,7 +10,7 @@ import { phoneMessage, usePhoneCode } from "../ui/usePhoneCode";
 
 const MESSAGES: Record<string, string> = {
   INVALID_CODE: "That code doesn't open anything. Check it and try again.",
-  CODE_USED: "That code has already been used. Each code works once.",
+  CODE_USED: "That code has already been used.",
   CODE_EXPIRED: "That invite has run out. Ask the citizen who sent it for a new one.",
   CODE_CANCELLED: "That invite was cancelled. Ask the citizen who sent it for a new one.",
   SLOW_DOWN: "Too many tries just now. Wait a minute, then try again.",

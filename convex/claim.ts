@@ -32,7 +32,7 @@ import type { AuthCore as AuthCoreWithMethods } from "../node_modules/@convex-de
 import { auth } from "./auth";
 import { refuse } from "./errors";
 import { appendEvent } from "./log";
-import { inviteState, nameProblem } from "./kinds";
+import { inviteState, inviteUses, nameProblem } from "./kinds";
 import { LAW } from "./law";
 import { record, usedSince } from "./limits";
 import { phoneHolder, proofRow, recordPhone } from "./phone";
@@ -180,9 +180,10 @@ export const claim = authMutation({
  * visitors, so wrong codes are not counted: a shared count would let anyone
  * shut everyone out by typing nonsense. A code carries about 100 bits, far past
  * guessing. Name refusals are counted per invite, which only someone holding a
- * real code can reach.
+ * real code can reach: this many an hour for each person the code was made
+ * good for, so friends sharing one code do not run into each other.
  */
-const NAME_TRIES_PER_INVITE_PER_HOUR = 30;
+const NAME_TRIES_PER_USE_PER_HOUR = 30;
 
 type CodeError = "INVALID_CODE" | "CODE_USED" | "CODE_EXPIRED" | "CODE_CANCELLED" | "SLOW_DOWN";
 type NameError = "BAD_NAME" | "NAME_RESERVED" | "NAME_TAKEN";
@@ -269,7 +270,8 @@ export const redeemInvite = inviteMutation({
     if ("error" in found) return fail(found.error);
     const invite = found.invite;
     const hour = 3_600_000;
-    if ((await usedSince(db, invite._id, "code", Date.now() - hour, NAME_TRIES_PER_INVITE_PER_HOUR)).length >= NAME_TRIES_PER_INVITE_PER_HOUR) {
+    const tries = NAME_TRIES_PER_USE_PER_HOUR * inviteUses(invite);
+    if ((await usedSince(db, invite._id, "code", Date.now() - hour, tries)).length >= tries) {
       return fail("SLOW_DOWN");
     }
     const name = typed.trim();

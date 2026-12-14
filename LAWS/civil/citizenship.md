@@ -6,6 +6,7 @@ session_lifetime_days: 365
 waitlist_max: 5000
 invites_per_paid_citizen: 10
 invite_lifetime_days: 14
+invite_code_max_uses: 100
 reserved_names: [steward, sovereign, system, holo, admin, visitor, citizen, clerk, treasury, reserve, anonymous, everyone, general]
 sign_in_codes_per_number_per_hour: 5
 ---
@@ -34,9 +35,9 @@ A citizen who loses their number asks the sovereign, who can give them a one-tim
 
 ## Invites
 
-A new citizen joins by entering an invite code. A code makes one new citizen and works once.
+A new citizen joins by entering an invite code. Most codes make one new citizen and work once. Whoever makes a code can make it good for several people, up to 100, and each person who joins with it uses it once.
 
-A citizen whose dues are paid may make 10 invite codes. The sovereign may make as many as he likes. A code lasts 14 days. The citizen who made it can cancel it before it is used, and an invite that is cancelled or runs out unused comes back to them.
+A citizen whose dues are paid may invite 10 people, counted by uses: one code good for ten people spends all ten. The sovereign may invite as many as he likes. A code lasts 14 days. The citizen who made it can cancel it while it has uses left, and the uses left on a code that is cancelled or runs out come back to them.
 
 The person who enters a code picks their name then, and the name is theirs for good. A few names are kept back and belong to no citizen; they are `reserved_names` above.
 

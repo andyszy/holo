@@ -1,8 +1,9 @@
 /**
  * Charter: invites (LAWS/civil/citizenship.md, "Invites"). A citizen whose
- * dues are paid may make the law's number of codes, the sovereign as many as
- * he likes; a code makes one citizen, once, before it runs out; the person
- * who enters it picks a name the law allows; the record says who invited them.
+ * dues are paid may invite the law's number of people, counted by uses, the
+ * sovereign as many as he likes; a code makes one citizen for each use it was
+ * made good for, before it runs out; the person who enters it picks a name the
+ * law allows; the record says who invited them.
  */
 import { afterEach, beforeEach, expect, test } from "vitest";
 
@@ -326,6 +327,168 @@ test("wrong codes shut no one out, and a code's name tries are limited", async (
 
   // Thirty name refusals on one code, then it waits.
   for (let i = 0; i < 30; i++) expect(await redeem(t, code, "admin")).toEqual({ status: "error", userError: { error: "NAME_RESERVED" } });
+  expect(await redeem(t, code, "bea")).toEqual({ status: "error", userError: { error: "SLOW_DOWN" } });
+});
+
+test("a code good for three admits three people and refuses a fourth", async () => {
+  const t = world();
+  const a = await andy(t);
+  const { id, code } = await a.as.mutation(api.invites.make, { uses: 3 });
+  for (const name of ["bea", "cal", "dan"]) {
+    expect(await t.mutation(api.claim.identify, { code })).toBe("invite");
+    await join(t, code, name);
+  }
+  expect(await redeem(t, code, "eve")).toEqual({ status: "error", userError: { error: "CODE_USED" } });
+  expect(await t.mutation(api.claim.identify, { code })).toBe("CODE_USED");
+  await expect(a.as.mutation(api.invites.cancel, { id })).rejects.toThrow(/CODE_USED/);
+  const row = (await a.as.query(api.invites.mine, {}))!.invites.find((i) => i.id === id)!;
+  expect(row).toMatchObject({ uses: 3, joinedCount: 3, usesLeft: 0, usedAt: expect.any(Number) });
+  expect(row.people.map((p) => p.name)).toEqual(["bea", "cal", "dan"]);
+  const citizens = await t.query(api.citizens.list, {});
+  expect(citizens.filter((c) => c.invitedBy === "andy").map((c) => c.name)).toEqual(["bea", "cal", "dan"]);
+});
+
+test("two people racing for a code's last use cannot both join", async () => {
+  const t = world();
+  const a = await andy(t);
+  const { code } = await a.as.mutation(api.invites.make, { uses: 2 });
+  await join(t, code, "bea");
+  const results = await Promise.all([redeem(t, code, "cal"), redeem(t, code, "dan")]);
+  expect(results.filter((r) => r.status === "complete")).toHaveLength(1);
+  expect(results.filter((r) => r.status === "error")).toEqual([{ status: "error", userError: { error: "CODE_USED" } }]);
+  expect(await t.run((ctx) => ctx.db.query("citizens").collect())).toHaveLength(3);
+});
+
+test("the allowance counts uses: a 7-use code leaves room for 3, not 4", async () => {
+  const t = world();
+  const a = await andy(t);
+  const bea = await paidCitizen(t, a, "bea");
+  expect(law.invitesPerPaidCitizen).toBe(10);
+  await bea.as.mutation(api.invites.make, { uses: 7 });
+  expect(await bea.as.query(api.invites.mine, {})).toMatchObject({ limit: 10, left: 3 });
+  await expect(bea.as.mutation(api.invites.make, { uses: 4 })).rejects.toThrow(/NO_INVITES_LEFT.*3 invites left/);
+  await bea.as.mutation(api.invites.make, { uses: 3 });
+  expect(await bea.as.query(api.invites.mine, {})).toMatchObject({ left: 0 });
+  await expect(bea.as.mutation(api.invites.make, {})).rejects.toThrow(/NO_INVITES_LEFT.*none of your 10/);
+});
+
+test("cancelling a partly used code gives back only the rest and keeps who joined", async () => {
+  const t = world();
+  const a = await andy(t);
+  const bea = await paidCitizen(t, a, "bea");
+  const shared = await bea.as.mutation(api.invites.make, { uses: 5 });
+  await join(t, shared.code, "cal");
+  await join(t, shared.code, "dan");
+  expect(await bea.as.query(api.invites.mine, {})).toMatchObject({ left: 5 });
+  await bea.as.mutation(api.invites.cancel, { id: shared.id });
+  const mine = (await bea.as.query(api.invites.mine, {}))!;
+  // Two joined and stay counted; the three left came back.
+  expect(mine.left).toBe(8);
+  expect(mine.invites[0]).toMatchObject({ uses: 5, joinedCount: 2, usesLeft: 3, cancelledAt: expect.any(Number), usedAt: null });
+  expect(mine.invites[0]!.people.map((p) => p.name)).toEqual(["cal", "dan"]);
+  expect(await redeem(t, shared.code, "eve")).toEqual({ status: "error", userError: { error: "CODE_CANCELLED" } });
+  await expect(bea.as.mutation(api.invites.cancel, { id: shared.id })).rejects.toThrow(/CODE_CANCELLED/);
+  expect((await t.run((ctx) => ctx.db.query("citizens").collect())).map((c) => c.name).sort()).toEqual(["andy", "bea", "cal", "dan"]);
+});
+
+test("a partly used code that runs out gives back the rest", async () => {
+  const t = world();
+  const a = await andy(t);
+  const bea = await paidCitizen(t, a, "bea");
+  const shared = await bea.as.mutation(api.invites.make, { uses: 4 });
+  await join(t, shared.code, "cal");
+  expect(await bea.as.query(api.invites.mine, {})).toMatchObject({ left: 6 });
+  await t.run((ctx) => ctx.db.patch("invites", shared.id, { expiresAt: Date.now() - 1 }));
+  expect(await bea.as.query(api.invites.mine, {})).toMatchObject({ left: 9 });
+  expect(await redeem(t, shared.code, "dan")).toEqual({ status: "error", userError: { error: "CODE_EXPIRED" } });
+});
+
+test("a code is good for a whole number of people from 1 to the law's most", async () => {
+  const t = world();
+  const a = await andy(t);
+  const bea = await paidCitizen(t, a, "bea");
+  for (const uses of [0, -1, 1.5, law.inviteCodeMaxUses + 1, Number.NaN]) {
+    await expect(a.as.mutation(api.invites.make, { uses })).rejects.toThrow(/BAD_USES/);
+    await expect(bea.as.mutation(api.invites.make, { uses })).rejects.toThrow(/BAD_USES/);
+  }
+  await expect(t.mutation(internal.invites.makeForSovereign, { uses: law.inviteCodeMaxUses + 1 })).rejects.toThrow(/BAD_USES/);
+  // The log itself refuses a bad `uses`, whoever writes it.
+  await expect(
+    t.mutation(internal.log.append, {
+      reality: "main",
+      author: { kind: "citizen", id: a.id },
+      kind: "invite.made",
+      payload: { expiresAt: Date.now() + 86_400_000, uses: "3" },
+      visibility: "private",
+    }),
+  ).rejects.toThrow(/BAD_USES/);
+  // None of the refusals wrote anything.
+  expect(await t.run((ctx) => ctx.db.query("invites").collect())).toHaveLength(1);
+  await a.as.mutation(api.invites.make, { uses: law.inviteCodeMaxUses });
+});
+
+test("the sovereign can make a code good for ten, from the drawer and the command line", async () => {
+  const t = world();
+  const a = await andy(t);
+  const made = await a.as.mutation(api.invites.make, { uses: 10 });
+  await a.as.mutation(api.invites.make, { uses: 10 });
+  const { code } = await t.mutation(internal.invites.makeForSovereign, { uses: 10 });
+  for (let i = 0; i < 10; i++) await join(t, code, `p${i}x`);
+  expect(await redeem(t, code, "late")).toEqual({ status: "error", userError: { error: "CODE_USED" } });
+  const mine = (await a.as.query(api.invites.mine, {}))!;
+  expect(mine).toMatchObject({ sovereign: true, limit: null, left: null });
+  expect(mine.invites.find((i) => i.id === made.id)).toMatchObject({ uses: 10, joinedCount: 0, usesLeft: 10 });
+});
+
+test("a row from before shared codes reads as a one-use code", async () => {
+  const t = world();
+  const a = await andy(t);
+  const bea = await paidCitizen(t, a, "bea");
+  // Rows in the old shape: no `uses` or `joined`; a used one has `usedAt`/`usedBy`.
+  const insertOld = (code: string, used: boolean) =>
+    t.run(async (ctx) => {
+      const { keyedHash } = await import("../../convex/secrets");
+      const { normalizeCode } = await import("../../convex/claim");
+      const hash = (await keyedHash("invite-code", normalizeCode(code)))!;
+      const made = (await ctx.db.query("events").first())!._id;
+      const now = Date.now();
+      return await ctx.db.insert("invites", {
+        maker: bea.id,
+        hash,
+        madeAt: now - 1000,
+        expiresAt: now + 86_400_000,
+        made,
+        ...(used ? { usedAt: now - 500, usedBy: a.id } : {}),
+      });
+    });
+  const usedCode = "OLDU-SEDC-ODEA-AAAA-AAAA";
+  const freshCode = "OLDF-RESH-CODE-AAAA-AAAA";
+  const usedId = await insertOld(usedCode, true);
+  const freshId = await insertOld(freshCode, false);
+
+  expect(await t.mutation(api.claim.identify, { code: usedCode })).toBe("CODE_USED");
+  expect(await redeem(t, usedCode, "cal")).toEqual({ status: "error", userError: { error: "CODE_USED" } });
+  await expect(bea.as.mutation(api.invites.cancel, { id: usedId })).rejects.toThrow(/CODE_USED/);
+
+  let mine = (await bea.as.query(api.invites.mine, {}))!;
+  expect(mine.left).toBe(law.invitesPerPaidCitizen - 2);
+  expect(mine.invites.find((i) => i.id === usedId)).toMatchObject({ uses: 1, joinedCount: 1, usesLeft: 0, joined: "andy", usedAt: expect.any(Number) });
+  expect(mine.invites.find((i) => i.id === freshId)).toMatchObject({ uses: 1, joinedCount: 0, usesLeft: 1, joined: null, usedAt: null, people: [] });
+
+  // The unused old row admits exactly one person.
+  expect(await t.mutation(api.claim.identify, { code: freshCode })).toBe("invite");
+  await join(t, freshCode, "cal");
+  expect(await redeem(t, freshCode, "dan")).toEqual({ status: "error", userError: { error: "CODE_USED" } });
+  mine = (await bea.as.query(api.invites.mine, {}))!;
+  expect(mine.invites.find((i) => i.id === freshId)).toMatchObject({ joinedCount: 1, usesLeft: 0, joined: "cal" });
+  expect(mine.left).toBe(law.invitesPerPaidCitizen - 2);
+});
+
+test("a shared code's name tries scale with its uses", async () => {
+  const t = world();
+  const a = await andy(t);
+  const { code } = await a.as.mutation(api.invites.make, { uses: 3 });
+  for (let i = 0; i < 90; i++) expect(await redeem(t, code, "admin")).toEqual({ status: "error", userError: { error: "NAME_RESERVED" } });
   expect(await redeem(t, code, "bea")).toEqual({ status: "error", userError: { error: "SLOW_DOWN" } });
 });
 

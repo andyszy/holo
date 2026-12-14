@@ -327,6 +327,14 @@ test("a number is texted at most the law's number of codes an hour; an invite or
   expect(rows).toContain((await keyedHash("phone", BEA))!);
 });
 
+test("a shared code may have texts sent for each person it is good for", async () => {
+  const t = world();
+  const a = await andy(t);
+  const { code } = await a.as.mutation(api.invites.make, { uses: 3 });
+  for (let i = 0; i < 30; i++) expect(await refused(t.action(api.phone.start, { number: `+1808556${String(1000 + i)}`, purpose: "join", invite: code }))).toBe("sent");
+  expect(await refused(t.action(api.phone.start, { number: "+18085562000", purpose: "join", invite: code }))).toBe("SLOW_DOWN");
+});
+
 test("fake numbers never reach Twilio, and their code is 000000", async () => {
   process.env.HOLO_FAKE_TEXTS = "1";
   textsOffExceptFake();

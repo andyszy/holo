@@ -97,6 +97,8 @@ export default defineSchema({
    * kept; the code is shown once to its maker. convex/invites.ts inserts a row
    * in the same transaction as its `invite.made` event; after that only the
    * applies in kinds.ts change it (`invite.cancelled`, `citizen.founded`).
+   * Read a row through `inviteUses`/`inviteJoins` in kinds.ts, which also
+   * understand the older one-use shape.
    */
   invites: defineTable({
     maker: v.id("citizens"),
@@ -106,8 +108,12 @@ export default defineSchema({
     /** The `invite.made` event. */
     made: v.id("events"),
     cancelledAt: v.optional(v.number()),
+    /** How many people the code is good for. Absent on a row from before shared codes, which was good for one. */
+    uses: v.optional(v.number()),
+    /** Everyone who joined on the code, oldest first. Absent on a row from before shared codes. */
+    joined: v.optional(v.array(v.object({ citizen: v.id("citizens"), at: v.number() }))),
+    /** A row from before shared codes: when its one use was spent, and the citizen it made. New rows never set these. */
     usedAt: v.optional(v.number()),
-    /** The citizen the code made. */
     usedBy: v.optional(v.id("citizens")),
   })
     .index("by_hash", ["hash"])

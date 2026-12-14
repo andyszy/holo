@@ -21,7 +21,7 @@ export const PHONE_MESSAGES: Record<string, string> = {
   UNKNOWN_NUMBER: "No citizen signs in with that number.",
   NOT_A_CITIZEN: "Sign in first.",
   INVALID_CODE: "That invite code doesn't open anything. Start again with the code you were sent.",
-  CODE_USED: "That invite has already been used. Each code works once.",
+  CODE_USED: "That invite has already been used.",
   CODE_EXPIRED_INVITE: "That invite has run out. Ask the citizen who sent it for a new one.",
   CODE_CANCELLED: "That invite was cancelled. Ask the citizen who sent it for a new one.",
   NO_SERVER: "This copy of Holo isn't connected to a server.",

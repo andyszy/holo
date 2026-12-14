@@ -2,13 +2,15 @@
 
 /**
  * The account page's invites (LAWS/civil/citizenship.md, "Invites"): how many
- * are left of the law's number, a code made and shown once, open invites with
- * when they run out, and who joined by the used ones.
+ * people are left of the law's number, a code made good for some of them and
+ * shown once, open codes with how far each shared one is used and when they
+ * run out, and everyone who joined on any of them.
  */
 import { useEffect, useState } from "react";
 
+import { LAW } from "../../../../../convex/law";
 import { type Invites as InvitesData, cancelInvite, makeInvite, watchInvites } from "@/net";
-import { MONO, plainError, shortDate } from "../../kit";
+import { FONT, MONO, plainError, shortDate } from "../../kit";
 import { Button, C, ErrorLine, Panel, Section, TextButton, small, table, td, th } from "../parts";
 import { useNow } from "../useNow";
 
@@ -19,8 +21,10 @@ export default function Invites() {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   // The new code, held only here and only until "Done".
-  const [fresh, setFresh] = useState<{ code: string; expiresAt: number } | null>(null);
+  const [fresh, setFresh] = useState<{ code: string; expiresAt: number; uses: number } | null>(null);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  // How many people the next code is good for, as typed.
+  const [usesText, setUsesText] = useState("1");
 
   useEffect(() => watchInvites(setData), []);
 
@@ -35,9 +39,13 @@ export default function Invites() {
     );
   }
 
-  const open = data.invites.filter((i) => i.usedAt === null && i.cancelledAt === null && i.expiresAt > now);
-  const joined = data.invites.filter((i) => i.usedAt !== null);
-  const left = data.limit === null ? null : Math.max(0, data.limit - open.length - joined.length);
+  const open = data.invites.filter((i) => i.usesLeft > 0 && i.cancelledAt === null && i.expiresAt > now);
+  const joined = data.invites.flatMap((i) => i.people.map((p, n) => ({ key: `${i.id}-${n}`, ...p }))).sort((a, b) => b.at - a.at);
+  const left = data.left;
+  // The most people the next code can be good for: the law's most per code, and no more than are left.
+  const most = Math.min(LAW.civil.citizenship.inviteCodeMaxUses, left ?? Infinity);
+  const uses = Number(usesText);
+  const usesOk = Number.isInteger(uses) && uses >= 1 && uses <= most;
 
   async function act(work: () => Promise<void>) {
     setBusy(true);
@@ -87,7 +95,9 @@ export default function Invites() {
           >
             {fresh.code}
           </div>
-          <p style={{ margin: "10px 0 12px", fontSize: 14 }}>Shown only this once. Runs out {shortDate(fresh.expiresAt)}.</p>
+          <p style={{ margin: "10px 0 12px", fontSize: 14 }}>
+            Shown only this once.{fresh.uses > 1 ? ` Good for ${fresh.uses} people.` : ""} Runs out {shortDate(fresh.expiresAt)}.
+          </p>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <Button onClick={() => void copy(fresh.code)}>Copy</Button>
             <Button
@@ -106,19 +116,53 @@ export default function Invites() {
           </div>
         </Panel>
       ) : (
-        <Button
-          primary
-          disabled={busy || left === 0}
-          onClick={() =>
-            void act(async () => {
-              const made = await makeInvite();
-              setFresh({ code: made.code, expiresAt: made.expiresAt });
-              setCopied(null);
-            })
-          }
-        >
-          {busy ? "Making…" : "Make an invite code"}
-        </Button>
+        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <Button
+            primary
+            disabled={busy || left === 0 || !usesOk}
+            onClick={() =>
+              void act(async () => {
+                const made = await makeInvite(uses);
+                setFresh({ code: made.code, expiresAt: made.expiresAt, uses });
+                setCopied(null);
+                setUsesText("1");
+              })
+            }
+          >
+            {busy ? "Making…" : "Make an invite code"}
+          </Button>
+          <label style={{ display: "inline-flex", gap: 8, alignItems: "center", font: `400 14px/1 ${FONT}`, color: C.ink }}>
+            Good for
+            <input
+              className="drawer-field"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={Math.max(1, most)}
+              step={1}
+              value={usesText}
+              disabled={busy || left === 0}
+              onChange={(e) => setUsesText(e.target.value)}
+              onBlur={() => {
+                if (!Number.isFinite(uses) || uses < 1) setUsesText("1");
+                else if (uses > most) setUsesText(String(Math.max(1, most)));
+                else setUsesText(String(Math.floor(uses)));
+              }}
+              style={{
+                width: 64,
+                height: 36,
+                padding: "0 10px",
+                borderRadius: 999,
+                border: `1px solid color-mix(in srgb, ${C.ink} 26%, transparent)`,
+                background: C.paper,
+                color: C.ink,
+                font: `400 15px/1 ${FONT}`,
+                textAlign: "center",
+              }}
+            />
+            {uses === 1 ? "person" : "people"}
+          </label>
+        </div>
       )}
       {error ? <ErrorLine>{error}</ErrorLine> : null}
 
@@ -136,7 +180,14 @@ export default function Invites() {
           <tbody>
             {open.map((i) => (
               <tr key={i.id}>
-                <td style={{ ...td, color: C.muted, whiteSpace: "nowrap" }}>Made {shortDate(i.madeAt)}</td>
+                <td style={{ ...td, color: C.muted, whiteSpace: "nowrap" }}>
+                  Made {shortDate(i.madeAt)}
+                  {i.uses > 1 ? (
+                    <div style={{ color: C.ink }}>
+                      {i.joinedCount} of {i.uses} used
+                    </div>
+                  ) : null}
+                </td>
                 <td style={{ ...td, whiteSpace: "nowrap" }}>{shortDate(i.expiresAt)}</td>
                 <td style={{ ...td, paddingRight: 0, textAlign: "right", whiteSpace: "nowrap" }}>
                   {asking === i.id ? (
@@ -151,14 +202,14 @@ export default function Invites() {
                           })
                         }
                       >
-                        Cancel it
+                        {i.joinedCount > 0 ? "Cancel the rest" : "Cancel it"}
                       </TextButton>
                       <TextButton tone="muted" disabled={busy} onClick={() => setAsking(null)}>
                         Keep
                       </TextButton>
                     </span>
                   ) : (
-                    <TextButton onClick={() => setAsking(i.id)}>Cancel</TextButton>
+                    <TextButton onClick={() => setAsking(i.id)}>{i.joinedCount > 0 ? "Cancel the rest" : "Cancel"}</TextButton>
                   )}
                 </td>
               </tr>
@@ -176,10 +227,10 @@ export default function Invites() {
             </tr>
           </thead>
           <tbody>
-            {joined.map((i) => (
-              <tr key={i.id}>
-                <td style={{ ...td, fontWeight: 600 }}>{i.joined ?? "—"}</td>
-                <td style={{ ...td, color: C.muted, whiteSpace: "nowrap" }}>{shortDate(i.usedAt!)}</td>
+            {joined.map((p) => (
+              <tr key={p.key}>
+                <td style={{ ...td, fontWeight: 600 }}>{p.name}</td>
+                <td style={{ ...td, color: C.muted, whiteSpace: "nowrap" }}>{shortDate(p.at)}</td>
               </tr>
             ))}
           </tbody>
