@@ -26,8 +26,8 @@ const FOV_MARGIN = 1.22;
 const REDRAW_SECONDS = 0.05;
 /** ...or when the view has turned this far since its last picture (radians, inside the margin). */
 const REDRAW_TURN = (4 * Math.PI) / 180;
-/** Cloud deck resolution as a fraction of the drawing buffer, per axis. */
-const DECK_SCALE = 0.2;
+/** Cloud deck resolution relative to Cloud Lab's (the tier's cloud scale), per axis. */
+const DECK_SCALE = 0.95;
 
 export type CloudMode = "auto" | "lab" | "mesh";
 
@@ -98,9 +98,17 @@ export class SkyDirector {
     if (this.lab) return this.lab.reflectedRadiance(dir);
     // SkyMesh path: a simple gradient that follows the day.
     const day = this.sky.daylightUniform;
-    const horizon = mix(vec3(0.004, 0.006, 0.012), vec3(0.75, 0.85, 0.95), day);
-    const zenith = mix(vec3(0.001, 0.0015, 0.004), vec3(0.25, 0.45, 0.85), day);
-    return mix(horizon, zenith, smoothstep(0.0, 0.5, dir.y.max(0)));
+    // Pale at the very horizon (where the sea's haze meets SkyMesh), a clear
+    // saturated blue a few degrees up, which is what most of the sea reflects.
+    const horizon = mix(vec3(0.004, 0.006, 0.012), vec3(0.95, 1.15, 1.45), day);
+    const low = mix(vec3(0.002, 0.003, 0.008), vec3(0.22, 0.44, 0.86), day);
+    const zenith = mix(vec3(0.001, 0.0015, 0.004), vec3(0.08, 0.2, 0.6), day);
+    const y = dir.y.max(0);
+    // The sea's haze probes the sky just above the horizon (y < 0.01; its
+    // reflections never look below 0.015): there SkyMesh is near white, far
+    // brighter than this model, so match it or the sea ends in a grey band.
+    const haze = smoothstep(0.012, 0.005, y).mul(1.7).add(1);
+    return mix(mix(horizon.mul(haze), low, smoothstep(0.0, 0.08, y)), zenith, smoothstep(0.06, 0.6, y));
   };
 
   setQuality(quality: QualitySettings): void {
@@ -184,7 +192,7 @@ export class SkyDirector {
     const fov = (2 * Math.atan(Math.tan((camera.fov * Math.PI) / 360) * FOV_MARGIN) * 180) / Math.PI;
     const w = this.weatherClock.at(t, this.weather);
     lab.setWeather(w.cover, w.cirrus, w.build, w.driftX, w.driftZ);
-    lab.renderDeck(this.renderer, camera, size.x, size.y, DECK_SCALE);
+    lab.renderDeck(this.renderer, camera, size.x, size.y, DECK_SCALE * (this.cloudSettings?.scale ?? 0.18));
 
     // Cloud Lab is the costliest thing in the frame. Its picture carries the
     // camera it was drawn with, and the sky shader maps every direction back

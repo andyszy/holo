@@ -125,6 +125,13 @@ function swash(p: Node<"vec2">) {
   return { amplitude, phase, level: cos(phase).mul(amplitude).add(0.025) };
 }
 
+/** Rotate a world-plane coordinate by `angle` radians. */
+function rotatedUV(p: Node<"vec2">, angle: number) {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return vec2(p.x.mul(c).sub(p.y.mul(s)), p.x.mul(s).add(p.y.mul(c)));
+}
+
 interface WaterOptions {
   seed: number;
   tier: Tier;
@@ -191,25 +198,44 @@ export class Water {
     const coast = coastAt(restUV);
     const depth = coast.x;
     const distanceToLand = coast.y;
-    const waveStrength = varying(damping);
+    // Ease reflected wave contrast across the shelf too. Geometry retains
+    // the actual depth damping used by the swim query.
+    const waveStrength = smoothstep(3, 36, distanceToLand).mul(0.96).add(0.04);
     const eye = cameraPosition.sub(positionWorld);
     const distance = length(eye);
     const view = normalize(eye);
-    const a = texture(this.normals, restUV.div(6.7).add(this.drift));
-    const b = texture(this.normals, restUV.yx.div(2.9).add(this.crossDrift));
-    const ripples = a.xy.add(b.yx).sub(1).mul(0.24);
-    // Rotate each capillary layer back into world space after sampling.
-    const fineRipple = (c: number, s: number, scale: number, drift: Node<"vec2">) => {
-      const u = vec2(c, s);
-      const v = vec2(-s, c);
+    const low = this.options.tier === "low";
+    // Rotate the sampled gradients back into the same world basis. Retain
+    // the original texels for the surf so its noise costs no extra reads.
+    const ripple = (angle: number, scale: number, drift: Node<"vec2">) => {
+      const u = vec2(Math.cos(angle), Math.sin(angle));
+      const v = vec2(-Math.sin(angle), Math.cos(angle));
       const uv = vec2(dot(restUV, u), dot(restUV, v)).div(scale).add(drift);
-      const n = texture(this.normals, uv).xy.sub(0.5);
-      return u.mul(n.x).add(v.mul(n.y));
+      const texel = texture(this.normals, uv);
+      const n = texel.xy.sub(0.5);
+      return { texel, tilt: u.mul(n.x).add(v.mul(n.y)) };
     };
-    const fine = fineRipple(0.8, 0.6, 1.13, this.drift)
-      .add(fineRipple(0.6, -0.8, 0.47, this.crossDrift));
-    const capillary = fine.mul(smoothstep(3, 32, distance).oneMinus().mul(0.32));
-    const gradient = ripples.add(capillary).sub(slope.mul(waveStrength));
+    const { texel: a, tilt: broad } = ripple(0.31, 6.7, this.drift);
+    const { texel: b, tilt: cross } = ripple(-0.83, 6.7 / Math.sqrt(5), this.crossDrift);
+    const fine = ripple(1.17, 6.7 / (3 * Math.PI), this.drift.yx).tilt;
+    // A grazing pixel covers a longer strip of water. Retire the shortest
+    // wavelengths first, before the projected pattern starts to shimmer.
+    const grazing = smoothstep(0.015, 0.34, view.y.abs()).oneMinus();
+    const range = distance.mul(grazing.mul(1.6).add(1));
+    const ripples = broad.mul(smoothstep(30, 225, range).oneMinus())
+      .add(cross.mul(smoothstep(18, 155, range).oneMinus()))
+      .add(fine.mul(smoothstep(4, 42, range).oneMinus().mul(1.35)))
+      .mul(low ? 0.34 : 0.26);
+    const far = smoothstep(65, 340, distance);
+    // Break the FFT tile's repetition: a very broad, slowly drifting variation
+    // in how steep the swell and ripples are (gusts and slicks on the sea).
+    const gustA = texture(this.normals, rotatedUV(restUV, 0.53).div(211).add(this.washDrift.mul(0.5))).z;
+    // Below high, one lookup: the second only adds aperiodicity at long range.
+    const gust = this.options.tier === "high"
+      ? gustA.mul(texture(this.normals, rotatedUV(restUV, -1.21).div(137).sub(this.washDrift.yx)).z).mul(2.2).add(0.35)
+      : gustA.mul(1.1).add(0.35);
+    const swell = waveStrength.mul(mix(low ? 1.3 : 1, 0.32, far)).mul(gust);
+    const gradient = ripples.mul(gust.mul(0.6).add(0.4)).sub(slope.mul(swell));
     const normal = normalize(vec3(gradient.x, 1, gradient.y));
     const ray = reflect(view.negate(), normal);
     // Water to air. Outside the critical cone the refracted vector is
@@ -230,39 +256,52 @@ export class Water {
       mirror.uvNode = uv.add(tilt.mul(vec2(-0.12, 0.24))).clamp(0.001, 0.999);
       const island = smoothstep(10, 95, distanceToLand).oneMinus()
         .mul(smoothstep(0.24, 0.85, view.y).oneMinus());
-      reflection = mix(sky, mirror.rgb.mul(0.58), island);
+      // SkyMesh (no compute) is far brighter than the sea's own sky model.
+      reflection = mix(sky, mirror.rgb.mul(this.options.compute ? 0.58 : 0.3), island);
     }
 
     const facing = dot(view, normal).clamp(0, 1);
-    const fresnel = pow(facing.oneMinus(), 5).mul(0.98).add(0.02);
+    // Without the darker island reflection, keep more body colour at
+    // intermediate angles and reserve the bright sky for grazing facets.
+    const fresnel = pow(facing.oneMinus(), low ? 7 : 5).mul(0.98).add(0.02);
     // Approximate the refracted ray's intersection with the local shelf.
     // Keep the sand pattern anchored to the bottom as waves pass over it.
     const column = max(0, depth.add(positionWorld.y));
+    // Follow the real bottom at the waterline, then replace the abrupt
+    // drop with a continuous descent to the open sea floor over ~60 m.
+    const offshoreMetres = distanceToLand.clamp(0, 60);
+    const shelf = mix(offshoreMetres.mul(0.055), -SEA_FLOOR, smoothstep(7, 60, offshoreMetres));
+    const opticalDepth = mix(column, shelf, smoothstep(1, 7, offshoreMetres));
     const transmitted = refract(view.negate(), normal, float(1 / 1.333));
-    const path = column.div(max(0.5, transmitted.y.negate()));
+    const path = opticalDepth.div(max(0.5, transmitted.y.negate()));
     const bed = positionWorld.xz.add(transmitted.xz.mul(path));
     const sandNoise = texture(this.normals, bed.div(9.3)).z.sub(0.5);
-    const fold = texture(this.normals, bed.div(9.7).add(this.washDrift)).a
-      .min(texture(this.normals, bed.yx.div(6.2).sub(this.washDrift.mul(2))).a);
-    const caustic = fold.mul(smoothstep(0.04, 0.4, column))
-      .mul(smoothstep(1, 5, column).oneMinus()).mul(smoothstep(20, 90, distance).oneMinus());
+    const folds = texture(this.normals, bed.div(9.7).add(this.washDrift));
+    const rotated = vec2(dot(bed, vec2(0.8, 0.6)), dot(bed, vec2(-0.6, 0.8)));
+    const crossing = texture(this.normals, rotated.mul(Math.SQRT2 / 9.7).sub(this.washDrift.mul(2)));
+    // Patch-to-patch brightness from the sand texel already fetched (its height channel).
+    const lightPatch = sandNoise.add(0.5);
+    const fold = folds.a.mul(crossing.a).mul(smoothstep(0.32, 0.66, lightPatch).mul(2).add(0.35));
+    const caustic = fold.mul(smoothstep(0.04, 0.4, opticalDepth))
+      .mul(smoothstep(1, 5, opticalDepth).oneMinus()).mul(smoothstep(20, 90, distance).oneMinus());
     const sun = this.sunColor.rgb.mul(max(0, this.sunDirection.y)).mul(1 / Math.PI);
-    const sand = mix(color(0x927d65), color(0xd9caa0), smoothstep(0, 0.46, column))
+    const sand = mix(color(0x927d65), color(0xd9caa0), smoothstep(0, 0.46, opticalDepth))
       .mul(sandNoise.mul(0.32).add(1))
       .mul(sun.mul(caustic.mul(1.45).add(1)).add(this.fogColor.rgb.mul(0.18)));
     // The eased shelf is only ~10–50 cm deep. Account for both incident
     // and outgoing paths, losing warm sand tones first, then reef light.
-    const optical = path.add(column);
+    const optical = path.add(opticalDepth);
     const absorption = exp(vec3(-3.8, -1.15, -0.85).mul(optical));
-    const reef = exp(column.mul(-0.34));
-    const volume = this.waterColor.rgb.mul(mix(vec3(0.16, 0.4, 0.98), vec3(0.52, 3.6, 3.15), reef));
+    const reef = exp(optical.mul(-0.18));
+    const volume = this.waterColor.rgb.mul(mix(vec3(0.16, 0.32, 1.05), vec3(0.52, 3.6, 3.15), reef));
     const body = mix(volume, sand, absorption);
     const backlight = pow(max(0, dot(view.negate(), this.sunDirection)), 4);
     const crest = smoothstep(0.04, 0.54, positionWorld.y);
     const scatter = this.sunColor.rgb.mul(vec3(0.035, 0.41, 0.32)).mul(backlight).mul(crest);
     const glint = dot(ray, this.sunDirection).clamp(0, 1);
     const moon = smoothstep(0.025, 0.075, this.waterColor.g).oneMinus();
-    const glitter = pow(glint, moon.mul(2900).add(1800)).mul(moon.mul(58).add(32))
+    const sharpness = mix(moon.mul(2900).add(1800), 175, far);
+    const glitter = pow(glint, sharpness).mul(mix(moon.mul(58).add(32), 1.6, far))
       .add(pow(glint, 120).mul(moon.mul(-0.49).add(0.65)))
       .mul(this.sunColor).mul(fresnel.mul(5).add(0.6));
     const water = mix(body.add(scatter), reflection, fresnel).add(glitter);
@@ -292,9 +331,12 @@ export class Water {
     const ridge = front.mul(ebb.mul(-0.26).add(0.72)).add(breaker.mul(0.55));
     const coverage = ridge.mul(lace.mul(0.7).add(0.67)).add(trail.mul(0.77))
       .mul(islands).mul(smoothstep(0, 0.12, behind)).saturate();
+    // The key also drives specular moonlight. Diffuse foam receives only
+    // a small fraction of that radiance and the night sky fill.
     const white = this.sunColor.rgb.mul(0.52).add(this.fogColor.rgb.mul(0.48))
+      .mul(mix(1, 0.055, moon))
       .mul(vec3(0.87, 0.96, 1));
-    const haze = smoothstep(140, 4750, distance);
+    const haze = exp(distance.sub(45).max(0).mul(-0.00115)).oneMinus();
     // Fade to the sky's own colour at the horizon in this direction, so the sea
     // meets the sky without a seam.
     const horizon = this.options.skyColor(normalize(vec3(view.x.negate(), 0.004, view.z.negate())));

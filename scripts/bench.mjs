@@ -20,7 +20,9 @@ import { chromium } from "playwright-core";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const config = JSON.parse(readFileSync(path.join(root, "scripts/bench.config.json"), "utf8"));
-const outDir = path.join(root, "bench-out");
+// HOLO_BENCH_URL points the bench at another server; BENCH_OUT at another folder.
+if (process.env.HOLO_BENCH_URL) config.url = process.env.HOLO_BENCH_URL;
+const outDir = process.env.BENCH_OUT ? path.resolve(process.env.BENCH_OUT) : path.join(root, "bench-out");
 mkdirSync(outDir, { recursive: true });
 
 function frontMatter(file) {
@@ -54,6 +56,7 @@ const EYE_SHOTS = [
   ["eye-swash", 0.47, { kind: "swash" }],
   ["underwater", 0.52, { kind: "underwater" }],
   ["arrival", 0.4, { kind: "arrival" }],
+  ["close-stones", 0.44, { kind: "close" }],
 ];
 // BENCH_TIERS=1 also times the medium and low tiers on WebGPU (no screenshots).
 const TIER_RUNS = process.env.BENCH_TIERS === "1";
@@ -94,7 +97,9 @@ async function runBackend(name, query, withShots = true) {
 
     // a) screenshots
     const shots = [];
-    const shotList = withShots ? [...SHOTS.map(([l, p]) => [l, p, SHOT_CAMERA]), ...EYE_SHOTS] : [];
+    let shotList = withShots ? [...SHOTS.map(([l, p]) => [l, p, SHOT_CAMERA]), ...EYE_SHOTS] : [];
+    // BENCH_SHOTS=noon,eye-swash takes only those screenshots; BENCH_SHOTS_ONLY=1 skips the timing.
+    if (process.env.BENCH_SHOTS) shotList = shotList.filter(([l]) => process.env.BENCH_SHOTS.split(",").includes(l));
     for (const [label, phase, cam] of shotList) {
       const t = phase * dayLength;
       await page.evaluate(
@@ -144,6 +149,11 @@ async function runBackend(name, query, withShots = true) {
             } else if (cam.kind === "underwater") {
               const [x, z] = along(120 * deg, -1.9);
               c = [x, -0.75, z, x * 0.4, 0.6, z * 0.4];
+            } else if (cam.kind === "close") {
+              // Crouched at the swash line, looking down at the stones a metre away.
+              const [x, z] = along(100 * deg, 0.3);
+              const [tx, tz] = along(100 * deg, 0.05);
+              c = [x - 0.4, g(x - 0.4, z) + 0.9, z, tx, g(tx, tz), tz];
             } else if (cam.kind === "sunset") {
               const [x, z] = along(185 * deg, 0.35);
               c = [x, g(x, z) + EYE, z, x - 1000, 12, z - 60];
@@ -162,6 +172,7 @@ async function runBackend(name, query, withShots = true) {
       shots.push(path.relative(root, file));
     }
 
+    if (process.env.BENCH_SHOTS_ONLY === "1") return { requested: name, backend: name, p95Ms: 0, console: consoleLines, screenshots: shots };
     // b) frames along a fixed path at mid-morning: the first half one low orbit
     // of the island, the second half a walk at eye height across the grassy
     // terrace where everyone arrives and down toward the beach, looking around
@@ -259,7 +270,8 @@ await checkServer();
 const results = [];
 // BENCH_QUICK=1: WebGPU high only, no screenshots. BENCH_HIDE=grass,water: hide parts to time them.
 const QUICK = process.env.BENCH_QUICK === "1";
-for (const [name, query] of QUICK ? [["webgpu", ""]] : [
+const ONLY_GL = process.env.BENCH_WEBGL_ONLY === "1";
+for (const [name, query] of QUICK ? [["webgpu", ""]] : ONLY_GL ? [["webgl", "&webgl=1"]] : process.env.BENCH_SHOTS_ONLY === "1" && process.env.BENCH_NO_GL === "1" ? [["webgpu", ""]] : [
   ["webgpu", ""],
   ["webgl", "&webgl=1"],
 ]) {

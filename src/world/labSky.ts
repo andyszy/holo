@@ -132,6 +132,8 @@ export class LabSky {
   readonly cirrus = uniform(0.3);
   readonly build = uniform(0);
   readonly drift = uniform(new Vector2());
+  /** Slow re-forming of the clouds: noise time coordinate, one unit per ten minutes. */
+  readonly evolve = uniform(0);
 
   /** Sky radiance for a world direction, in scene units (before tone mapping). */
   readonly radiance: (dir: V3) => V3;
@@ -256,60 +258,114 @@ export class LabSky {
   }
 
   /**
-   * The rest of the sky's clouds, cheap and 2D: a deck of fair-weather cumulus
-   * at 1.6 km, thick or sparse with the weather, foreshortening toward the
-   * horizon so near clouds stand overhead and far ones crowd the haze line, and
-   * thin cirrus at 9 km. Lit by the rig's direct beam (warm at dawn and dusk)
-   * and its skylight; drifts with the trade wind. Returns colour and coverage.
+   * The rest of the sky's clouds: a deck of fair-weather trade cumulus at
+   * 1.6 km and thin cirrus at 9 km, drawn as a 2.5D layer. The deck's density
+   * field doubles as a height field (thick middles stand tall, edges are thin),
+   * and two samples taken toward the sun give each puff a lit side and a
+   * shaded side. Seen from below, thick middles are grey-blue bases and thin
+   * edges glow where the light comes through; toward the horizon the clouds
+   * shrink, flatten and sink into the haze. Lit by the rig's direct beam (warm
+   * at dawn and dusk, warming the bases as the sun drops) and its skylight;
+   * drifts and slowly re-forms with the trade wind. Returns colour and coverage.
    */
   private deck(d: V3, clearSky: V3, cheap = false): Node<"vec4"> {
     const y = max(d.y, 0.004);
-    const above = smoothstep(0.0, 0.04, d.y);
     const lowH = float(1600);
-    const p = d.xz.div(y).mul(lowH).sub(this.drift);
     const dist = lowH.div(y);
-    const near = smoothstep(30000, 5000, dist);
-    // Where clouds gather (km scale), then round cauliflower puffs inside that.
-    const mask = mx_fractal_noise_float(vec3(p.mul(1 / 2600), 0.0), cheap ? 2 : 3, 2.0, 0.5, 1).mul(0.5).add(0.5);
-    let fill: Node<"float"> = mask;
-    if (!cheap) {
-      const puffs = mx_worley_noise_float(p.mul(1 / 480)).oneMinus();
-      const small = mx_worley_noise_float(p.mul(1 / 150)).oneMinus().mul(near);
-      fill = mask.mul(0.8).add(puffs.mul(0.32)).add(small.mul(0.1)).sub(0.2);
+    // Beyond a few kilometres, compress distance along the line of sight: far
+    // clouds stand taller and fewer instead of crowding into slivers.
+    const radial = dist.sub(max(dist.sub(3000), 0).mul(0.78));
+    const p = d.xz.div(max(d.xz.length(), 0.0001)).mul(radial).sub(this.drift);
+    // Fine detail fades with distance before it can alias into speckle.
+    const near = smoothstep(14000, 3000, dist);
+    const mid = smoothstep(30000, 9000, dist);
+    const ev = this.evolve;
+    const thr = float(0.5).sub(this.cover.mul(0.38)).sub(smoothstep(5000, 30000, dist).mul(0.1));
+    // Coverage of the sky (km scale) and the cauliflower puffs inside it.
+    // Coverage of the sky (km scale) and the cauliflower puffs inside it.
+    const maskAt = (q: Node<"vec2">) =>
+      mx_fractal_noise_float(vec3(q.mul(1 / 4200), ev), 2, 2.0, 0.5, 1).mul(0.5).add(0.5);
+    const puffsAt = (q: Node<"vec2">) =>
+      mx_worley_noise_float(q.mul(1 / 1150).add(vec2(ev.mul(0.31), ev.mul(-0.17)))).oneMinus();
+    // The coverage barely changes over a few hundred metres, so offset samples
+    // (lighting, line-of-sight slope) reuse this point's and look up only the puffs.
+    const field = (q: Node<"vec2">, detail: boolean, mask: Node<"float"> = maskAt(q)): Node<"float"> => {
+      let f: Node<"float"> = mask.mul(0.62).add(puffsAt(q).mul(0.55)).sub(0.24);
+      if (detail) {
+        const small = mx_noise_float(vec3(q.mul(1 / 330), ev.mul(1.3)));
+        f = f.add(small.mul(0.13).mul(mid));
+      }
+      return f;
+    };
+    if (cheap) {
+      // Reflections: coverage only, no puffs (this runs for every sea pixel).
+      const f = mx_fractal_noise_float(vec3(p.mul(1 / 4200), ev), 2, 2.0, 0.5, 1).mul(0.5).add(0.5).mul(1.15).sub(0.1);
+      const a = smoothstep(thr, thr.add(0.22), f).mul(smoothstep(0.0, 0.06, d.y)).mul(0.85);
+      const sky = this.zenith.mul(0.5).add(this.horizon.mul(0.6));
+      const c = mix(sky.mul(0.85).add(this.direct.mul(0.12)), clearSky, float(1).sub(exp(dist.mul(-1 / 22000))).mul(0.85));
+      return vec4(mix(c, clearSky.mul(0.6), this.night.mul(0.7)), a);
     }
-    const thr = float(0.64).sub(this.cover.mul(0.4));
-    const soft = float(0.16).add(float(0.2).mul(smoothstep(5000, 40000, dist)));
-    const density = smoothstep(thr, thr.add(soft), fill);
-    const thick = smoothstep(thr.add(0.08), thr.add(0.42), fill);
-    // Seen from beneath, a cumulus is a grey base with bright, thin edges that
-    // the sun shines through; toward the horizon we see their sunlit sides.
-    const sky = this.zenith.mul(0.5).add(this.horizon.mul(0.6));
-    const mu = clamp(dot(d, this.lightDir), -1, 1);
-    const silver = exp(float(1).sub(mu).mul(-5)).mul(2.2).add(1);
-    const side = smoothstep(2500, 16000, dist);
-    const baseCol = sky.mul(0.95).add(this.direct.mul(0.07));
-    const rim = this.direct.mul(silver.mul(0.34)).add(sky.mul(1.05));
-    const sideLit = this.direct.mul(silver.mul(0.3).add(0.1)).add(sky.mul(0.9));
-    const under = mix(rim, baseCol, thick.mul(this.build.mul(0.25).add(0.6)));
-    // At night the deck reads as dark shapes against the moonlit sky, lit
-    // only where it passes near the moon.
-    const dim = mix(float(1), float(0.38).add(silver.sub(1).mul(0.25)), this.night);
-    let lowCol = mix(under, sideLit, side.mul(0.8)).mul(dim);
-    // Aerial perspective: far clouds sink into the horizon haze.
-    const haze = float(1).sub(exp(dist.mul(-1 / 26000)));
-    lowCol = mix(lowCol, clearSky, haze.mul(0.8));
-    const lowA = density.mul(above).mul(float(1).sub(haze.mul(0.5)));
-    if (cheap) return vec4(lowCol, lowA);
+    // One layer, shaded as if it had depth. The field doubles as a height field:
+    // thick middles stand tall, edges are thin. Toward the horizon a cloud's
+    // near edge is the bottom of it on screen and its far edge the top, so the
+    // field's slope along the line of sight separates flat grey bases from
+    // sunlit domes; a sample toward the sun gives each puff a lit and a shaded side.
+    const hdir = d.xz.div(max(d.xz.length(), 0.0001));
+    const mask0 = maskAt(p).toVar();
+    const f = field(p, true, mask0).toVar();
+    const wisp = mx_noise_float(vec3(p.mul(1 / 110), ev.mul(2.0)));
+    const edgeZone = smoothstep(thr.sub(0.12), thr.add(0.1), f).mul(smoothstep(thr.add(0.3), thr.add(0.05), f));
+    f.addAssign(wisp.mul(0.12).mul(edgeZone).mul(near));
+    const soft = float(0.16).add(float(0.2).mul(smoothstep(6000, 40000, dist)));
+    const density = smoothstep(thr, thr.add(soft), f);
+    const thick = smoothstep(thr.add(0.02), thr.add(0.28), f);
+    const sunXZ = this.lightDir.xz.div(max(this.lightDir.xz.length(), 0.001));
+    const lowSun = smoothstep(0.45, 0.05, this.lightDir.y);
+    const reach = mix(float(200), float(560), lowSun);
+    const fSun = field(p.add(sunXZ.mul(reach)), false, mask0);
+    const lit = exp(max(fSun.sub(thr), 0).mul(-4.0)).mul(0.72).add(0.28);
+    // Line-of-sight slope: more cloud beyond this point means we see its base.
+    const span = clamp(dist.mul(0.05), 120, 900);
+    const fFar = field(p.add(hdir.mul(span)), false, mask0);
+    const fNear = f;
+    const side = smoothstep(2500, 14000, dist);
+    const baseness = mix(thick, smoothstep(-0.04, 0.08, fFar.sub(fNear)).mul(0.8).add(thick.mul(0.35)), side);
 
-    // Cirrus: long fibres stretched along the wind.
+    const sky = this.zenith.mul(0.45).add(this.horizon.mul(0.6));
+    const mu = clamp(dot(d, this.lightDir), -1, 1);
+    // Forward scattering: thin cloud near the sun glows (silver lining).
+    const forward = exp(float(1).sub(mu).mul(-6)).mul(2.4);
+    const moonEdge = exp(float(1).sub(mu).mul(-14)).mul(1.4);
+    const top = this.direct.mul(lit.mul(0.62).add(0.08).add(forward.mul(float(1).sub(thick)).mul(0.35))).add(sky.mul(0.74));
+    // Bases: skylight from above, bounce from the sea, and the low sun's warm
+    // light reaching underneath at dawn and dusk.
+    const base = sky.mul(vec3(0.5, 0.56, 0.68)).add(this.direct.mul(lowSun.mul(0.3).add(0.03)).mul(lit.mul(0.5).add(0.5)));
+    const lowCol = mix(top, base, clamp(baseness.mul(this.build.mul(0.15).add(0.85)), 0, 1)).toVar();
+    // At night the clouds are dark shapes on the moonlit sky, edged with
+    // moonlight only where they pass near the moon.
+    const nightCol = clearSky.mul(float(0.76).add(moonEdge.mul(float(1).sub(thick)).mul(0.5)))
+      .add(this.direct.mul(moonEdge.mul(0.08)));
+    lowCol.assign(mix(lowCol, nightCol, this.night));
+    // Aerial perspective: far clouds sink into the horizon haze, no hard line.
+    const haze = float(1).sub(exp(dist.mul(-1 / 21000)));
+    lowCol.assign(mix(lowCol, clearSky, haze.mul(0.72)));
+    const fade = smoothstep(0.0, 0.07, d.y);
+    const lowA = density.mul(fade).mul(float(1).sub(haze.mul(0.35))).mul(float(1).sub(this.night.mul(0.2)));
+
+    // Cirrus: long fibres stretched along the wind, combed by a second layer.
     const hiH = float(9000);
     const q = d.xz.div(max(d.y, 0.02)).mul(hiH).sub(this.drift.mul(2.2));
     const along = vec2(q.x.mul(-0.924).add(q.y.mul(0.383)), q.x.mul(0.383).add(q.y.mul(0.924)));
-    const fib = mx_fractal_noise_float(vec3(along.x.mul(1 / 9000), along.y.mul(1 / 900), 3.0), 3, 2.0, 0.55, 1);
-    const patchy = mx_noise_float(q.mul(1 / 30000)).mul(0.5).add(0.5);
-    const hiA = smoothstep(0.05, 0.5, fib.mul(patchy.mul(1.4))).mul(this.cirrus).mul(0.32)
-      .mul(smoothstep(0.02, 0.12, d.y));
-    const hiCol = this.direct.mul(silver.mul(0.16)).add(sky.mul(1.1)).mul(dim);
+    const fib = mx_fractal_noise_float(vec3(along.x.mul(1 / 11000), along.y.mul(1 / 700), ev.mul(0.5).add(3.0)), 2, 2.0, 0.55, 1);
+    const comb = mx_noise_float(vec3(along.x.mul(1 / 2600), along.y.mul(1 / 240), 7.0)).mul(0.35).add(0.75);
+    const patchy = mx_noise_float(vec3(q.mul(1 / 32000), ev.mul(0.3))).mul(0.5).add(0.5);
+    const hiA = smoothstep(0.08, 0.55, fib.mul(comb).mul(patchy.mul(1.5))).mul(this.cirrus).mul(0.36)
+      .mul(smoothstep(0.02, 0.15, d.y));
+    const hiCol = mix(
+      this.direct.mul(forward.mul(0.1).add(0.22)).add(sky.mul(1.05)),
+      clearSky.mul(float(0.55).add(moonEdge.mul(0.5))),
+      this.night,
+    );
     const a = lowA.add(hiA.mul(float(1).sub(lowA)));
     const c = mix(hiCol, lowCol, lowA.div(max(a, 0.0001)));
     return vec4(c, a);
@@ -338,6 +394,7 @@ export class LabSky {
     this.cirrus.value = cirrus;
     this.build.value = build;
     this.drift.value.set(driftX, driftZ);
+    this.evolve.value = Math.hypot(driftX, driftZ) / 5400;
   }
 
   /** Copy the blended rig and the camera into the uniforms. */

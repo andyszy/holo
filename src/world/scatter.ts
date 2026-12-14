@@ -10,7 +10,7 @@ import {
   Vector3,
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { mx_noise_float, positionGeometry, positionWorld, vec3 } from "three/tsl";
+import { float, mix, mx_noise_float, positionGeometry, positionWorld, smoothstep, vec3 } from "three/tsl";
 import { MeshStandardNodeMaterial } from "three/webgpu";
 
 import type { TierName } from "@/law/types";
@@ -103,6 +103,42 @@ function basalt(seed: number, detail: number) {
   return geometry;
 }
 
+/** A water-worn pebble: a smooth, slightly lopsided ellipsoid with no facets. */
+function pebble(seed: number) {
+  const geometry = new IcosahedronGeometry(1, 1);
+  const noise = new Noise2D(seed);
+  const p = geometry.getAttribute("position");
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = p.getZ(i);
+    const scale = 1 + 0.09 * noise.sample(0.9 * x + 0.3 * z, 0.9 * y - 0.4 * z);
+    // Flatter underneath, where it settled into the sand.
+    p.setXYZ(i, x * scale, (y < 0 ? y * 0.62 : y) * scale, z * scale);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** A cockle shell: a shallow ribbed dome, open side down. */
+function shell() {
+  const geometry = new IcosahedronGeometry(1, 1);
+  const p = geometry.getAttribute("position");
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      z = p.getZ(i);
+    let y = p.getY(i);
+    y = y < 0 ? y * 0.08 : y;
+    const a = Math.atan2(z, x);
+    const rib = 1 + 0.06 * Math.max(0, Math.cos(a * 11)) * Math.min(1, Math.hypot(x, z) * 1.6);
+    // A hinge at one end: narrower toward -x.
+    const taper = 0.78 + 0.22 * (x + 1) * 0.5;
+    p.setXYZ(i, x * rib, y * rib, z * rib * taper);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 function driftwood() {
   const trunk = new CylinderGeometry(0.064, 0.108, 2, 10, 6);
   const p = trunk.getAttribute("position");
@@ -126,6 +162,7 @@ export class Scatter {
   readonly group = new Group();
   private readonly batches: { mesh: InstancedMesh; spots: Spot[]; counts: Record<TierName, number> }[] = [];
   private readonly stone = new MeshStandardNodeMaterial({ roughness: 0.89 });
+  private readonly shellMaterial = new MeshStandardNodeMaterial({ roughness: 0.55 });
   private readonly wood = new MeshStandardNodeMaterial({ roughness: 0.96 });
 
   constructor(
@@ -137,12 +174,17 @@ export class Scatter {
     const rand = mulberry32(seed ^ 0xb45a17);
     const field = new Noise2D(seed ^ 0x51e11);
     const p = positionWorld;
-    this.stone.colorNode = vec3(
-      mx_noise_float(p.mul(4))
-        .mul(0.38)
-        .add(mx_noise_float(p.mul(48)).mul(0.26))
-        .add(1),
+    // Stones darken and turn glossy where the swash keeps them wet, and are
+    // darker toward their undersides where they meet the sand.
+    const wet = smoothstep(0.5, 0.12, p.y);
+    const underside = smoothstep(-0.55, 0.35, positionGeometry.y).mul(0.45).add(0.55);
+    const mottle = mx_noise_float(p.mul(4)).mul(0.3).add(mx_noise_float(p.mul(48)).mul(0.18)).add(1);
+    this.stone.colorNode = vec3(mottle.mul(underside).mul(wet.mul(-0.42).add(1)));
+    this.stone.roughnessNode = mix(float(0.86), float(0.22), wet);
+    this.shellMaterial.colorNode = vec3(
+      underside.mul(mx_noise_float(positionGeometry.mul(vec3(26, 4, 26))).mul(0.12).add(1)),
     );
+    this.shellMaterial.roughnessNode = mix(float(0.6), float(0.25), wet);
     this.wood.colorNode = vec3(
       mx_noise_float(positionGeometry.mul(vec3(3, 60, 60)))
         .mul(0.36)
@@ -151,53 +193,69 @@ export class Scatter {
     );
 
     const occupied: Spot[] = [];
-    for (const kind of ["boulder", "log", "rock", "beach"] as const) {
+    // Beach stones: pale coral limestone, tan sandstone, grey and basalt.
+    const pebbleColors = [0xd8d2c4, 0xbfb6a4, 0xa89a82, 0x8f8a84, 0x6e6a66, 0x47443f, 0xc9b48f].map((c) => new Color(c));
+    for (const kind of ["boulder", "log", "rock", "beach", "shell"] as const) {
       const counts = {
         boulder: { high: 7, medium: 7, low: 7 },
         log: { high: 6, medium: 6, low: 6 },
         rock: { high: 64, medium: 44, low: 22 },
-        beach: { high: 480, medium: 300, low: 120 },
+        beach: { high: 1000, medium: 560, low: 200 },
+        shell: { high: 320, medium: 180, low: 70 },
       }[kind];
       const geometry =
-        kind === "log" ? driftwood() : basalt(seed + counts.high, kind === "boulder" ? 5 : kind === "rock" ? 2 : 0);
+        kind === "log"
+          ? driftwood()
+          : kind === "beach"
+            ? pebble(seed + 7)
+            : kind === "shell"
+              ? shell()
+              : basalt(seed + counts.high, kind === "boulder" ? 5 : 2);
       geometry.computeBoundingSphere();
       const sphere = geometry.boundingSphere!;
       const extent = sphere.center.length() + sphere.radius;
       const spots: Spot[] = [];
-      for (let trial = 0; trial < 40000 && spots.length < counts.high; trial++) {
+      for (let trial = 0; trial < 90000 && spots.length < counts.high; trial++) {
         const x = (rand() - 0.5) * 166,
           z = (rand() - 0.5) * 166;
         const h = shape.heightAt(x, z);
         if (kind === "log" && (h < 0.44 || h > 1.13)) continue;
-        if (kind === "beach" && (h < -0.18 || h > 1.23 || field.sample(x * 0.46, z * 0.46) < rand() - 0.62)) continue;
+        // Stones gather in drifts along the swash line; shells strand higher up.
+        const cluster = field.sample(x * 0.21, z * 0.21) * 0.7 + field.sample(x * 0.9 + 17, z * 0.9 - 5) * 0.5;
+        if (kind === "beach" && (h < -0.25 || h > 1.1 || cluster + (h < 0.55 ? 0.35 : 0) < rand() * 0.9 + 0.1)) continue;
+        if (kind === "shell" && (h < 0.05 || h > 1.2 || cluster < rand() - 0.55)) continue;
         if (kind === "boulder" && (spots.length < 3 ? h < 0.88 || h > 1.65 : h < 2.5 || h > 10)) continue;
         if (kind === "rock" && h < 1.5) continue;
         const dx = shape.heightAt(x + 0.5, z) - shape.heightAt(x - 0.5, z);
         const dz = shape.heightAt(x, z + 0.5) - shape.heightAt(x, z - 0.5);
         if (kind === "rock" && h < 10.6 && Math.hypot(dx, dz) < 0.62) continue;
-        if (occupied.some((s) => Math.hypot(s.x - x, s.z - z) < (kind === "beach" ? 1.3 : 5))) continue;
+        const small = kind === "beach" || kind === "shell";
+        if (occupied.some((s) => Math.hypot(s.x - x, s.z - z) < (small ? 1.3 : 5))) continue;
         const log = kind === "log";
-        const shell = kind === "beach" && rand() < 0.36;
+        const isShell = kind === "shell";
         const r =
           kind === "boulder"
             ? 0.78 + rand() * 0.85
             : kind === "rock"
               ? 0.16 + rand() * 0.36
-              : shell
-                ? 0.018 + rand() * 0.022
-                : 0.024 + rand() ** 2 * 0.083;
+              : isShell
+                ? 0.016 + rand() * 0.02
+                : 0.02 + rand() ** 2.5 * 0.085;
         const spot = {
           x,
           z,
           yaw: log ? Math.atan2(dx, dz) + (rand() - 0.5) * 0.65 : rand() * Math.PI * 2,
           scale: log
             ? new Vector3(0.64 + rand() * 0.75, 0.7 + rand() * 0.5, 1)
-            : new Vector3(r, r * (shell ? 0.24 : 0.48 + rand() * 0.45), r * (0.56 + rand() * 0.43)),
-          color: new Color(log ? 0xc3a885 : shell ? 0xffe6cd : 0x39383a).lerp(
-            new Color(log ? 0xeee0c9 : shell ? 0xdb9674 : 0x807063),
-            rand() ** 2,
-          ),
-          lift: log ? 0.052 : kind === "beach" ? 0 : -0.09 * r,
+            : new Vector3(r, r * (isShell ? 0.42 : kind === "beach" ? 0.45 + rand() * 0.3 : 0.48 + rand() * 0.45), r * (0.62 + rand() * 0.35)),
+          color:
+            kind === "beach"
+              ? pebbleColors[Math.floor(rand() * pebbleColors.length)]!.clone().lerp(pebbleColors[Math.floor(rand() * pebbleColors.length)]!, rand() * 0.5)
+              : new Color(log ? 0xc3a885 : isShell ? 0xfbe9d6 : 0x4a4744).lerp(
+                  new Color(log ? 0xeee0c9 : isShell ? 0xd9a184 : 0x8a7f72),
+                  rand() ** 2,
+                ),
+          lift: log ? 0.052 : kind === "beach" ? -0.2 * r : isShell ? -0.05 * r : -0.09 * r,
         };
         // Include the entire tilted object, even after a change of terrain tier.
         const clearance = kind === "boulder" ? 6 : 2.5;
@@ -207,7 +265,11 @@ export class Scatter {
         spots.push(spot);
         if (log || kind === "boulder") occupied.push(spot);
       }
-      const mesh = new InstancedMesh(geometry, kind === "log" ? this.wood : this.stone, spots.length);
+      const mesh = new InstancedMesh(
+        geometry,
+        kind === "log" ? this.wood : kind === "shell" ? this.shellMaterial : this.stone,
+        spots.length,
+      );
       mesh.name = kind;
       mesh.castShadow = kind === "boulder";
       mesh.receiveShadow = true;
@@ -244,6 +306,7 @@ export class Scatter {
       mesh.dispose();
     }
     this.stone.dispose();
+    this.shellMaterial.dispose();
     this.wood.dispose();
   }
 }
