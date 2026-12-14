@@ -10,9 +10,12 @@
  *
  * Query parameters (bench only, ?bench=1):
  *   ?people=N     N made-up people walking about (benchCrowd.ts), for timing
- *   ?look=NAME    draw the figure as stroll, pebble or coat (figure.ts)
+ *   ?look=NAME    draw the figure as stroll, pebble, coat (figure.ts), sprout
+ *                 (sprout.ts) or rambler (rambler.ts)
  * On the bench `window.__holoPeople.set(rows)` draws any rows a script hands
- * it, for pictures.
+ * it, for pictures, and `window.__holoPeople.clock(ms, dt)` pins the people's
+ * clock to `ms` with frames `dt` seconds apart (null lets it run again), so a
+ * script can step a walk frame by frame.
  */
 import type { PerspectiveCamera } from "three";
 
@@ -32,7 +35,7 @@ export interface PeopleHookup {
 
 declare global {
   interface Window {
-    __holoPeople?: { set(rows: PersonRow[]): void; drawn(): number };
+    __holoPeople?: { set(rows: PersonRow[]): void; drawn(): number; clock(ms: number | null, dt?: number): void };
   }
 }
 
@@ -52,7 +55,9 @@ export function attachPeople(opts: {
   const lookParam = params.get("look");
   const look = bench && isLookName(lookParam) ? lookParam : undefined;
   // The bench has no server clock; its made-up crowd runs on this machine's.
-  const serverNowMs = bench ? () => Date.now() : () => worldTime() * 1000;
+  let pinnedMs: number | null = null;
+  let pinnedDt = 1 / 60;
+  const serverNowMs = bench ? () => pinnedMs ?? Date.now() : () => worldTime() * 1000;
   const people = createPeople(world.scene, {
     groundHeight: (x, z) => world.groundHeight(x, z),
     serverNowMs,
@@ -71,7 +76,14 @@ export function attachPeople(opts: {
       const timer = setInterval(() => people.set(crowd.rows(Date.now())), MOVING_INTERVAL_MS);
       stops.push(() => clearInterval(timer));
     }
-    window.__holoPeople = { set: (rows) => people.set(rows), drawn: () => people.drawn };
+    window.__holoPeople = {
+      set: (rows) => people.set(rows),
+      drawn: () => people.drawn,
+      clock: (ms, dt) => {
+        pinnedMs = ms;
+        pinnedDt = dt ?? 1 / 60;
+      },
+    };
     stops.push(() => delete window.__holoPeople);
   } else {
     sender = createPresenceSender({
@@ -92,7 +104,7 @@ export function attachPeople(opts: {
   let last: number | null = null;
   const hook = (camera: PerspectiveCamera) => {
     const now = performance.now();
-    const dt = last === null ? 1 / 60 : Math.min(0.25, (now - last) / 1000);
+    const dt = pinnedMs !== null ? pinnedDt : last === null ? 1 / 60 : Math.min(0.25, (now - last) / 1000);
     last = now;
     sender?.tick(now, walker.feet, walker.yaw);
     people.update(dt, camera, opts.viewHeight(), world.director.seaLight.daylight);

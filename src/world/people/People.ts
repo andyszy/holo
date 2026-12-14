@@ -41,11 +41,14 @@ import { float, instancedDynamicBufferAttribute, smoothstep, uv, vec3 } from "th
 import { InstancedBufferAttribute, MeshBasicNodeMaterial } from "three/webgpu";
 
 import { skyLitMaterial } from "@/world/objects/plaque";
-import { LOOKS, type FigureLook, type LookName } from "./figure";
+import { LOOKS, isClassicLook, type FigureLook, type LookName } from "./figure";
 import { hereNow } from "./hereNow";
 import { NameLabels } from "./labels";
 import { colorFor } from "./palette";
 import { APPEAR_SECONDS, LEAVE_SECONDS, PRESENCE_TIMEOUT_MS } from "./rates";
+import { PuppetDrawer, type PuppetState } from "./puppet";
+import { ramblerLook } from "./rambler";
+import { sproutLook } from "./sprout";
 import { Track, type Pose } from "./track";
 
 /** One row of `presence.here`, as the server sends it. */
@@ -105,6 +108,8 @@ interface Person {
   phase: number;
   gait: number;
   swim: number;
+  /** A painted look's own moving state (puppet.ts). */
+  puppet: PuppetState | null;
 }
 
 /** One instanced part (body, legs, arms or contact shadows) with a per-instance fade. */
@@ -172,7 +177,12 @@ function contactShadowMaterial(fade: InstancedBufferAttribute): Material {
 }
 
 export function createPeople(scene: Scene, options: PeopleOptions): People {
-  const look: FigureLook = LOOKS[options.look ?? "coat"]();
+  const lookName: LookName = options.look ?? "coat";
+  const look: FigureLook | null = isClassicLook(lookName) ? LOOKS[lookName]() : null;
+  const puppets = look ? null : new PuppetDrawer(scene, lookName === "sprout" ? sproutLook() : ramblerLook());
+  const stride = puppets ? puppets.stride : STRIDE;
+  const swimLift = puppets ? puppets.swimLift : SWIM_LIFT;
+  const nameHeight = puppets ? puppets.nameHeight : look!.nameHeight;
   const detailLayer = options.detailLayer ?? 1;
   const people = new Map<string, Person>();
   const list: Person[] = [];
@@ -200,9 +210,12 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       scene.add(part.mesh);
       return part;
     };
-    body = figure(look.body, cap);
-    legs = look.leg ? figure(look.leg, cap * 2) : null;
-    arms = look.arm ? figure(look.arm, cap * 2) : null;
+    if (look) {
+      body = figure(look.body, cap);
+      legs = look.leg ? figure(look.leg, cap * 2) : null;
+      arms = look.arm ? figure(look.arm, cap * 2) : null;
+    }
+    puppets?.ensure(cap);
     shadows = new Part(shadowGeometry, cap, contactShadowMaterial, false);
     shadows.mesh.layers.set(detailLayer);
     shadows.mesh.renderOrder = 1;
@@ -259,6 +272,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
           phase: 0,
           gait: 0,
           swim: 0,
+          puppet: puppets ? puppets.state(r.name) : null,
         };
         people.set(r.citizen, p);
         list.push(p);
@@ -266,7 +280,10 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       if (!p.here && p.fade <= 0.01) p.track.clear();
       p.here = true;
       p.goneFor = 0;
-      if (p.name !== r.name) p.name = r.name;
+      if (p.name !== r.name) {
+        p.name = r.name;
+        if (puppets) p.puppet = puppets.state(r.name);
+      }
       p.track.push(r.at, r.position.x, r.position.y, r.position.z, r.heading);
     }
     for (const p of list) if (p.goneFor === -1) {
@@ -277,7 +294,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
   };
 
   /** Both legs (or both arms) of person `p`, instance n: pivot at the hip or shoulder, then swing. */
-  const poseLimbs = (part: Part, n: number, p: Person, at: readonly number[], arm: boolean, amount: number, s: number, running: number, now: number) => {
+  const poseLimbs = (look: FigureLook, part: Part, n: number, p: Person, at: readonly number[], arm: boolean, amount: number, s: number, running: number, now: number) => {
     for (let lr = 0; lr < 2; lr++) {
       const sign = lr === 0 ? 1 : -1;
       // Legs and arms swing in opposition: the right leg goes forward with the left arm.
@@ -306,6 +323,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     const ground = options.groundHeight;
     if (list.length > capacity) build(Math.max(capacity * 2, list.length));
     let n = 0;
+    puppets?.begin();
     labels.begin();
     labels.setDaylight(daylight);
     for (let k = list.length - 1; k >= 0; k--) {
@@ -335,7 +353,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       const walking = Math.min(1, Math.max(0, (p.speed - 0.15) / 0.9));
       p.gait += (walking - p.gait) * Math.min(1, dt * 5);
       const running = Math.min(1, Math.max(0, (p.speed - 2.4) / 2));
-      p.phase = (p.phase + ((p.speed * dt) / (STRIDE * (1 + 0.5 * running))) * Math.PI * 2) % (Math.PI * 200);
+      p.phase = (p.phase + ((p.speed * dt) / (stride * (1 + 0.5 * running))) * Math.PI * 2) % (Math.PI * 200);
 
       // Feet: the reported height, settled onto this browser's ground when walking on it.
       const g = ground(pose.x, pose.z);
@@ -343,20 +361,25 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       if (!swimming && Math.abs(y - g) < 0.35) y = g;
       const air = Math.max(0, y - g);
       const s = Math.sin(p.phase);
-      const bob = look.bob * p.gait * (1 - p.swim) * (Math.cos(2 * p.phase) * (1 + running)) + p.swim * 0.035 * Math.sin(now * 0.0021 + p.phase);
       const visible = p.fade * pose.blink;
+      const far = Math.hypot(pose.x - camera.position.x, pose.z - camera.position.z);
 
-      // Body: stand at the feet, face the heading, lean a little into a run.
-      q.setFromAxisAngle(up, pose.heading);
-      pos.set(pose.x, y + bob + SWIM_LIFT * p.swim, pose.z);
-      m4.compose(pos, q, one);
-      if (running > 0) m4.multiply(swing.makeRotationX(-0.1 * running * p.gait));
-      body.mesh.setMatrixAt(n, m4);
-      body.mesh.setColorAt(n, p.color);
-      (body.fade.array as Float32Array)[n] = visible;
+      if (look) {
+        // Body: stand at the feet, face the heading, lean a little into a run.
+        const bob = look.bob * p.gait * (1 - p.swim) * (Math.cos(2 * p.phase) * (1 + running)) + p.swim * 0.035 * Math.sin(now * 0.0021 + p.phase);
+        q.setFromAxisAngle(up, pose.heading);
+        pos.set(pose.x, y + bob + SWIM_LIFT * p.swim, pose.z);
+        m4.compose(pos, q, one);
+        if (running > 0) m4.multiply(swing.makeRotationX(-0.1 * running * p.gait));
+        body.mesh.setMatrixAt(n, m4);
+        body.mesh.setColorAt(n, p.color);
+        (body.fade.array as Float32Array)[n] = visible;
 
-      if (legs) poseLimbs(legs, n, p, look.hip, false, look.legSwing, s, running, now);
-      if (arms) poseLimbs(arms, n, p, look.shoulder, true, look.armSwing, s, running, now);
+        if (legs) poseLimbs(look, legs, n, p, look.hip, false, look.legSwing, s, running, now);
+        if (arms) poseLimbs(look, arms, n, p, look.shoulder, true, look.armSwing, s, running, now);
+      } else if (puppets && p.puppet) {
+        puppets.draw(p.puppet, { x: pose.x, y, z: pose.z, heading: pose.heading, air, phase: p.phase, gait: p.gait, running, swim: p.swim, visible, far, dt, now });
+      }
 
       // Contact shadow on dry ground, fainter and wider as they leave it.
       const dry = g > -0.03 && p.swim < 0.5;
@@ -370,13 +393,15 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       (shadows.fade.array as Float32Array)[n] = dry ? visible * (1 - 0.7 * lift) : 0;
 
       // The name sits a little higher the farther it is, so it clears the head as it grows.
-      const far = Math.hypot(pose.x - camera.position.x, pose.z - camera.position.z);
-      labels.add(p.name, pose.x, y + look.nameHeight + Math.min(0.35, far * 0.007) + SWIM_LIFT * p.swim, pose.z, visible);
+      labels.add(p.name, pose.x, y + nameHeight + Math.min(0.35, far * 0.007) + swimLift * p.swim, pose.z, visible);
       n++;
     }
-    body.commit(n);
-    legs?.commit(n * 2);
-    arms?.commit(n * 2);
+    if (look) {
+      body.commit(n);
+      legs?.commit(n * 2);
+      arms?.commit(n * 2);
+    }
+    puppets?.end();
     shadows.commit(n);
     drawn = n;
     labels.end(camera, viewHeightPx, dt);
@@ -401,9 +426,10 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       if (disposed) return;
       disposed = true;
       for (const p of parts()) p?.dispose();
-      look.body.dispose();
-      look.leg?.dispose();
-      look.arm?.dispose();
+      look?.body.dispose();
+      look?.leg?.dispose();
+      look?.arm?.dispose();
+      puppets?.dispose();
       shadowGeometry.dispose();
       labels.dispose();
       hereNow.reset();
