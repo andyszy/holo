@@ -8,7 +8,19 @@
     "subject": "Scaffold the island: clock-driven scene, ghost visitor, law files, frame-time bench"
    }
   ],
+  "LAWS/civil/agents.md": [
+   {
+    "hash": "99c7aa7c222a1afe86cc44a0f3f6bfb90a604328",
+    "date": "2026-12-14T08:43:52-10:00",
+    "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
+   }
+  ],
   "LAWS/civil/citizenship.md": [
+   {
+    "hash": "99c7aa7c222a1afe86cc44a0f3f6bfb90a604328",
+    "date": "2026-12-14T08:43:52-10:00",
+    "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
+   },
    {
     "hash": "167795f58d3bc8fcbb16f30c6c9fa319827ac016",
     "date": "2026-12-14T02:34:53-10:00",
@@ -61,6 +73,13 @@
     "subject": "Building through a public API: plans, sandboxes, agent keys, sites, sand"
    }
   ],
+  "LAWS/civil/speech.md": [
+   {
+    "hash": "99c7aa7c222a1afe86cc44a0f3f6bfb90a604328",
+    "date": "2026-12-14T08:43:52-10:00",
+    "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
+   }
+  ],
   "LAWS/natural/building.md": [
    {
     "hash": "9f72070d16fe752c549dfde9111a94dee5b4d8b6",
@@ -75,6 +94,11 @@
   ],
   "LAWS/natural/harness/guide.md": [
    {
+    "hash": "99c7aa7c222a1afe86cc44a0f3f6bfb90a604328",
+    "date": "2026-12-14T08:43:52-10:00",
+    "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
+   },
+   {
     "hash": "9f72070d16fe752c549dfde9111a94dee5b4d8b6",
     "date": "2026-12-14T03:40:45-10:00",
     "subject": "Building API: close the holes the security review found"
@@ -87,6 +111,11 @@
   ],
   "LAWS/natural/harness/js-kit.md": [
    {
+    "hash": "99c7aa7c222a1afe86cc44a0f3f6bfb90a604328",
+    "date": "2026-12-14T08:43:52-10:00",
+    "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
+   },
+   {
     "hash": "6834d0906bdd6f3d078389f8387c94cbd7e732ce",
     "date": "2026-12-14T03:43:54-10:00",
     "subject": "The front door for agents: /build quick start, the holo command, previews without sign-in"
@@ -98,6 +127,11 @@
    }
   ],
   "LAWS/natural/harness/materials.md": [
+   {
+    "hash": "99c7aa7c222a1afe86cc44a0f3f6bfb90a604328",
+    "date": "2026-12-14T08:43:52-10:00",
+    "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
+   },
    {
     "hash": "98b7dba8facaf9fa4b7648427c54533b72032a3e",
     "date": "2026-12-14T03:20:27-10:00",
