@@ -7,7 +7,10 @@
  * URL parameters:
  *   ?webgl=1     force the WebGL2 backend
  *   ?tier=NAME   lock the quality tier (high, medium, low)
- *   ?t=SECONDS   freeze the world clock at this time
+ *   ?t=SECONDS   freeze the world clock at this time, in seconds of world time:
+ *                the day is law.time.dayLengthSeconds long and starts at
+ *                midnight, so with a 1800 s day 900 is noon (0.42 is midnight).
+ *   ?t=NAME      the same, by name: night, morning, noon, sunset
  *   ?bench=1     no render loop; expose window.__holo for scripted frames
  */
 import { PerspectiveCamera, Vector2, Vector3 } from "three";
@@ -77,6 +80,15 @@ declare global {
 /** The visitor starts on this beach (bearing in radians from +X toward +Z). */
 const START_BEARING = (100 * Math.PI) / 180;
 
+/** Named times for ?t=, as fractions of the day (0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset). */
+export const NAMED_TIMES = { night: 0.0, morning: 0.33, noon: 0.5, sunset: 0.725 } as const;
+
+/** ?t= as world seconds: a name from NAMED_TIMES, or a number of seconds. */
+export function timeParam(value: string, dayLengthSeconds: number): number {
+  const named = (NAMED_TIMES as Record<string, number>)[value.trim().toLowerCase()];
+  return named !== undefined ? named * dayLengthSeconds : Number(value);
+}
+
 const nextAnimationFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 export async function startHolo(
@@ -92,7 +104,7 @@ export async function startHolo(
   const forceWebGL = params.get("webgl") === "1";
   const tierParam = params.get("tier");
   const lockedTier = isTierName(tierParam) ? tierParam : null;
-  const frozenTime = params.has("t") ? Number(params.get("t")) : null;
+  const frozenTime = params.has("t") ? timeParam(params.get("t") ?? "", law.time.dayLengthSeconds) : null;
 
   const renderer = new WebGPURenderer({ antialias: true, forceWebGL, trackTimestamp: bench });
   await renderer.init();

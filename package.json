@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "holo": "public/holo.mjs"
+  },
   "scripts": {
     "dev": "pnpm law && NEXT_TELEMETRY_DISABLED=1 next dev --port 4317",
     "build": "pnpm law && NEXT_TELEMETRY_DISABLED=1 next build",

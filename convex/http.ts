@@ -22,13 +22,15 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: HEADERS });
 }
 
-function fail(status: number, code: string, message: string, law?: string, details?: unknown): Response {
-  return json({ error: { code, message, law: law ?? null, details: details ?? null } }, status);
+function fail(status: number, code: string, message: string, law?: string, details?: unknown, visitor = false): Response {
+  // A visitor's refusal says, beside its own reason, what citizenship is for.
+  const beyondSand = visitor ? { beyondSand: `${LAW.civil.sand.needsCitizenship}.` } : {};
+  return json({ error: { code, message, law: law ?? null, details: details ?? null, ...beyondSand } }, status);
 }
 
 /** 429: too much, too fast. Retry-After says when to try again, in seconds. */
-function tooMany(code: string, message: string, law: string, retryAfterSeconds: number): Response {
-  const res = fail(429, code, message, law, { retryAfterSeconds });
+function tooMany(code: string, message: string, law: string, retryAfterSeconds: number, visitor = false): Response {
+  const res = fail(429, code, message, law, { retryAfterSeconds }, visitor);
   res.headers.set("retry-after", String(retryAfterSeconds));
   return res;
 }
@@ -40,8 +42,7 @@ const holderOf = (a: Agent) => (a.visitor ? (a.visitorKey as string) : (a.keyId 
 async function limited(ctx: ActionCtx, agent: Agent, mode: "check" | "commit", work: () => Promise<Response>): Promise<Response> {
   const slot = await ctx.runMutation(internal.limits.begin, { holder: holderOf(agent), mode, visitor: agent.visitor });
   if (!slot.ok) {
-    const plain = LAW.civil.sand.needsCitizenship;
-    return tooMany(slot.code, agent.visitor ? `${slot.message} (${plain}.)` : slot.message, slot.law, slot.retryAfterSeconds);
+    return tooMany(slot.code, slot.message, slot.law, slot.retryAfterSeconds, agent.visitor);
   }
   try {
     return await work();
@@ -85,12 +86,11 @@ async function body(req: Request): Promise<Record<string, unknown> | Response> {
 function refused(e: unknown, agent?: Agent): Response {
   if (e instanceof ConvexError) {
     const d = e.data as { code?: string; message?: string };
-    let message = d.message ?? "Refused.";
-    const plain = LAW.civil.sand.needsCitizenship;
-    if (agent?.visitor && !message.includes(plain)) message = `${message} (${plain}.)`;
-    if (d.code === "SLOW_DOWN") return tooMany(d.code, message, "LAWS/civil/sand.md#visitor_keys_per_minute", 60 - Math.floor((Date.now() / 1000) % 60));
-    if (d.code === "SITES_FULL") return tooMany(d.code, message, agent?.visitor ? "LAWS/civil/sand.md#max_visitor_sites" : "LAWS/natural/building.md#max_live_sites", 30);
-    return fail(422, d.code ?? "REFUSED", message, agent?.visitor ? "LAWS/civil/sand.md" : undefined);
+    const message = d.message ?? "Refused.";
+    const visitor = agent?.visitor ?? false;
+    if (d.code === "SLOW_DOWN") return tooMany(d.code, message, "LAWS/civil/sand.md#visitor_keys_per_minute", 60 - Math.floor((Date.now() / 1000) % 60), visitor);
+    if (d.code === "SITES_FULL") return tooMany(d.code, message, visitor ? "LAWS/civil/sand.md#max_visitor_sites" : "LAWS/natural/building.md#max_live_sites", 30, visitor);
+    return fail(422, d.code ?? "REFUSED", message, visitor ? "LAWS/civil/sand.md" : undefined, undefined, visitor);
   }
   throw e;
 }
@@ -201,6 +201,7 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
           message: `The plan was refused (${result.refusals.length} problem${result.refusals.length === 1 ? "" : "s"}). ${first?.message ?? ""}`.trim(),
           law: first?.law ?? (agent.visitor ? "LAWS/civil/sand.md" : "LAWS/natural/building.md"),
           details: { refusals: result.refusals, meshes: result.meshes },
+          ...(agent.visitor ? { beyondSand: `${LAW.civil.sand.needsCitizenship}.` } : {}),
         },
       },
       422,
@@ -217,7 +218,8 @@ route("/api/v1/visitor", "POST", async (ctx) => {
       {
         key: issued.key,
         expiresAt: issued.expiresAt,
-        note: `A visitor key builds sand on the beach and nothing else (LAWS/civil/sand.md). It is shown once. ${LAW.civil.sand.needsCitizenship}.`,
+        note: `A visitor key builds sand on the beach and nothing else (LAWS/civil/sand.md). It is shown once.`,
+        beyondSand: `${LAW.civil.sand.needsCitizenship}.`,
       },
       201,
     );

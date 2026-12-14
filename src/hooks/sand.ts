@@ -19,7 +19,9 @@ export interface SandSite {
 /** Before any recipe runs: only sand hooks, sand materials, one plain object. */
 export function checkSandCalls(calls: HookCall[], law: SandLaw, visitor: boolean): Refusal[] {
   const refusals: Refusal[] = [];
-  const say = (message: string) => (visitor ? `${message} (${law.needsCitizenship}.)` : message);
+  // What citizenship is for travels beside a visitor's refusals in its own field (`beyondSand`), never inside a message.
+  void visitor;
+  const say = (message: string) => message;
   const r = (call: number | null, hook: string | null, code: string, message: string, key?: string, details?: Record<string, unknown>) =>
     refusals.push({ call, hook, code, message: say(message), law: key ? `${SAND_LAW_FILE}#${key}` : SAND_LAW_FILE, ...(details !== undefined ? { details } : {}) });
   let objects = 0;
@@ -67,7 +69,8 @@ export function checkSandObjects(
   visitor: boolean,
 ): Refusal[] {
   const refusals: Refusal[] = [];
-  const say = (message: string) => (visitor ? `${message} (${law.needsCitizenship}.)` : message);
+  void visitor;
+  const say = (message: string) => message;
   for (const o of objects) {
     const r = (code: string, message: string, key: string, details?: Record<string, unknown>) =>
       refusals.push({ call: o.call, hook: "object.place", code, message: say(message), law: key ? `${SAND_LAW_FILE}#${key}` : SAND_LAW_FILE, ...(details !== undefined ? { details } : {}) });

@@ -60,7 +60,7 @@ export type RunResult =
       /** A sand build: not an event; it washes away at expiresAt. */
       sand?: { id: string; expiresAt: number };
     }
-  | { ok: false; mode: "check" | "commit"; refusals: Refusal[]; meshes: MeshReport[] };
+  | { ok: false; mode: "check" | "commit"; refusals: Refusal[]; meshes: MeshReport[]; /** For a visitor: what citizenship is for. */ beyondSand?: string };
 
 /** Convex's Node runtime finds external packages only from a function's own module, while it runs. */
 async function locateSculta(): Promise<void> {
@@ -367,9 +367,8 @@ export const run = internalAction({
     if (visitorKey) {
       const result = await runPlan(ctx, { visitorKey }, plan, mode);
       if (result.ok) return result;
-      // Every visitor refusal says plainly what citizenship is for.
-      const plain = LAW.civil.sand.needsCitizenship;
-      return { ...result, refusals: result.refusals.map((r) => (r.message.includes(plain) ? r : { ...r, message: `${r.message} (${plain}.)`, law: r.law ?? "LAWS/civil/sand.md" })) };
+      // Every visitor refusal carries, beside its own reasons, what citizenship is for.
+      return { ...result, beyondSand: `${LAW.civil.sand.needsCitizenship}.`, refusals: result.refusals.map((r) => ({ ...r, law: r.law ?? "LAWS/civil/sand.md" })) };
     }
     if (!citizen) throw new Error("A plan needs a citizen or a visitor key.");
     return await runPlan(ctx, { citizen, ...(key ? { key } : {}), ...(keyName ? { keyName } : {}) }, plan, mode);

@@ -223,9 +223,9 @@ describe("one key cannot take more than its share", () => {
     const over = await send();
     expect(over.status).toBe(429);
     expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
-    const body = (await over.json()) as { error: { code: string; law: string; message: string } };
+    const body = (await over.json()) as { error: { code: string; law: string; message: string; beyondSand?: string } };
     expect(body.error).toMatchObject({ code: "SLOW_DOWN", law: "LAWS/civil/sand.md#visitor_checks_per_minute" });
-    expect(body.error.message).toContain(LAW.civil.sand.needsCitizenship);
+    expect(body.error.beyondSand).toContain(LAW.civil.sand.needsCitizenship);
     expect(await t.run(async (ctx) => (await ctx.db.query("events").collect()).length)).toBe(0);
   });
 

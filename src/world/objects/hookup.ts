@@ -6,12 +6,16 @@
  * Query parameters:
  *   ?fixture=palm,site,bigtree,plaque   draw fixtures instead of the server's objects
  *   ?draft=<id>&view=front|side|iso|eye|canopy   preview mode (with the /preview route)
+ *   ?draft=inject&view=...   preview mode with no sign-in: a script hands the
+ *                             draft in through window.__holoPreview.show(draft)
  */
 import { Box3, Vector3, type PerspectiveCamera } from "three";
 
 import type { World } from "@/world/World";
 import { ObjectsLayer } from "./ObjectsLayer";
-import { liveSource } from "./live";
+import { draftDrawables, liveSource } from "./live";
+import type { Draft } from "@/net";
+import type { Drawable } from "./types";
 import { emptySource, fixtureSource, type ObjectSource, type Unsubscribe } from "./source";
 
 export type PreviewView = "front" | "side" | "iso" | "eye" | "canopy";
@@ -19,6 +23,11 @@ export type PreviewView = "front" | "side" | "iso" | "eye" | "canopy";
 export interface HoloPreview {
   /** Resolves after the draft has drawn at least two frames. */
   ready: Promise<{ draft: string; view: PreviewView; bounds: [number, number, number, number, number, number] }>;
+  /**
+   * With ?draft=inject only: draw this draft (the JSON that GET /api/v1/drafts/:id
+   * returns) at its place in the world. Resolves, like `ready`, after it has drawn.
+   */
+  show?: (draft: Draft) => Promise<Awaited<HoloPreview["ready"]>>;
 }
 
 declare global {
@@ -123,27 +132,35 @@ export function attachObjects(opts: {
     const view: PreviewView = isView(viewParam) ? viewParam : "iso";
     let resolve!: (v: Awaited<HoloPreview["ready"]>) => void;
     const ready = new Promise<Awaited<HoloPreview["ready"]>>((r) => (resolve = r));
-    window.__holoPreview = { ready };
-    subs.push(
-      source.watchDraft(draftId, (draft) => {
-        // A draft is shown as already landed: no fade.
-        layer.setObjects((draft ?? []).map((d) => ({ ...d, landedAt: -Infinity })));
-        if (!draft || draft.length === 0) return;
-        void layer.whenLoaded().then(async () => {
-          const box = new Box3();
-          for (const d of draft) {
-            const one = layer.bounds(d.id);
-            if (one) box.union(one);
-          }
-          if (box.isEmpty()) return;
-          frameView(camera, box, view, ground);
-          // Two drawn frames after the camera is placed.
-          for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(() => r(null)));
-          const b = box;
-          resolve({ draft: draftId, view, bounds: [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z] });
-        });
-      }),
-    );
+    const api: HoloPreview = { ready };
+    window.__holoPreview = api;
+    // Draw one draft's objects, frame the camera on them, and resolve after two drawn frames.
+    const draw = (id: string, draft: Drawable[] | null) => {
+      // A draft is shown as already landed: no fade.
+      layer.setObjects((draft ?? []).map((d) => ({ ...d, landedAt: -Infinity })));
+      if (!draft || draft.length === 0) return;
+      void layer.whenLoaded().then(async () => {
+        const box = new Box3();
+        for (const d of draft) {
+          const one = layer.bounds(d.id);
+          if (one) box.union(one);
+        }
+        if (box.isEmpty()) return;
+        frameView(camera, box, view, ground);
+        // Two drawn frames after the camera is placed.
+        for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(() => r(null)));
+        const b = box;
+        resolve({ draft: id, view, bounds: [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z] });
+      });
+    };
+    if (draftId === "inject") {
+      api.show = (draft: Draft) => {
+        draw(draft.id, draftDrawables(draft));
+        return ready;
+      };
+    } else {
+      subs.push(source.watchDraft(draftId, (draft) => draw(draftId, draft)));
+    }
   } else {
     subs.push(source.watchObjects((list) => layer.setObjects(list)));
     subs.push(source.watchSites((list) => layer.setSites(list)));

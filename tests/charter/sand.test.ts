@@ -69,7 +69,7 @@ describe("visitors", () => {
       for (const mode of ["check", "commit"] as const) {
         const r = await t.action(internal.buildNode.run, { visitorKey: id, plan, mode });
         expect(r.ok, JSON.stringify(plan).slice(0, 80)).toBe(false);
-        if (!r.ok) for (const refusal of r.refusals) expect(refusal.message).toContain(PLAIN);
+        if (!r.ok) expect(r.beyondSand).toContain(PLAIN);
       }
     }
     // A plaque is not sand either.
@@ -95,7 +95,7 @@ describe("visitors", () => {
     expect(JSON.stringify(body)).toContain(PLAIN);
     const site = await t.fetch("/api/v1/sites", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ x: 0, z: -60, radius: 20, title: "castle", etaMinutes: 5 }) });
     expect(site.status).toBe(422);
-    expect(((await site.json()) as { error: { message: string } }).error.message).toContain(PLAIN);
+    expect(((await site.json()) as { error: { beyondSand?: string } }).error.beyondSand).toContain(PLAIN);
     expect(await events(t)).toBe(0);
   });
 

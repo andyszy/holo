@@ -17,7 +17,7 @@ The sandbox has the kit below, ordinary JavaScript (Math, JSON, arrays, typed ar
 
 ## Slots and materials
 
-Every vertex and triangle belongs to a part, and each part has a slot name such as `"clay"`, `"rope"` or `"brass-trim"`: lowercase letters, digits and dashes, starting with a letter, at most 32 characters. Each slot becomes one material slot on the mesh, and when the object is placed each slot is given a material. Use one slot per material the object really has (clay and rope, bark and leaf), not one per piece. Vertex colours multiply the slot's material, so you can paint variation without new slots. At most 8 slots; the building law may allow fewer.
+Every vertex and triangle belongs to a part, and each part has a slot name such as `"clay"`, `"rope"` or `"brass-trim"`: lowercase letters, digits and dashes, starting with a letter, at most 32 characters. Each slot becomes one material slot on the mesh, and when the object is placed each slot is given a material. Use one slot per material the object really has (clay and rope, bark and leaf), not one per piece. A material shows vertex colours only if its graph reads them with the `vertexColor` node; then they multiply its colour, so you can paint variation without new slots. Most starter materials, the sand ones among them, ignore vertex colours: for a second colour, use a second slot. At most 8 slots; the building law may allow fewer.
 
 ## Limits
 

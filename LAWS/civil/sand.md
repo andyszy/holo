@@ -16,7 +16,7 @@ visitor_checks_per_minute: 6
 visitor_commits_per_hour: 4
 max_visitor_sites: 50
 visitor_site_minutes: 15
-needs_citizenship: "visitors build in sand on the beach; this needs citizenship: holo.build is by invite only, enter an invite code or join the waitlist"
+needs_citizenship: "Anything beyond sand on the beach needs citizenship. Holo is by invite only: enter an invite code or join the waitlist at holo.build"
 ---
 
 # Sand
