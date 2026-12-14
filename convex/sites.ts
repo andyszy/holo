@@ -55,7 +55,7 @@ export async function claimSite(
     refuse(
       "SITE_TOO_BIG",
       visitor
-        ? `A visitor's site is at most ${maxRadius} m across in radius (LAWS/civil/sand.md).`
+        ? `A visitor's site has a radius of more than 0 and at most ${maxRadius} m (LAWS/civil/sand.md#max_across_meters). Send a smaller radius.`
         : `A site's radius is more than 0 and at most ${law.maxSiteRadiusMeters} m (${BUILDING}#max_site_radius_meters).`,
     );
   }

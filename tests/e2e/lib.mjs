@@ -15,7 +15,8 @@ export function convex(args, input) {
 
 export function rows(table, limit = 50) {
   const out = convex(["data", table, "--limit", String(limit), "--format", "jsonArray"]);
-  return JSON.parse(out.slice(out.indexOf("[")));
+  const at = out.indexOf("[");
+  return at < 0 ? [] : JSON.parse(out.slice(at)); // an empty table prints a sentence, not []
 }
 
 /** Mints a claim code into .run/claim-code.txt and returns it, without printing it. */
