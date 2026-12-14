@@ -1,0 +1,5 @@
+# The charter, the charter tests and the code owners file itself change only
+# with the sovereign's review. A branch rule on main enforces this.
+/CHARTER.md        @andyszy
+/tests/charter/    @andyszy
+/.github/          @andyszy
