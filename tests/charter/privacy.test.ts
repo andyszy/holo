@@ -1,0 +1,252 @@
+// @vitest-environment node
+/**
+ * Charter, article 2.5: nothing shared as private is later exposed; and 1.3: a
+ * thing taken down stays hidden. Tried from every door at once: the world is
+ * filled with one of each private thing and one of each taken-down thing, each
+ * carrying a mark, and then every public query and every public HTTP GET is
+ * asked as a visitor, as another citizen and as the owner. A mark may show
+ * only to those it belongs to. The owner's view is checked too, so the sweep
+ * cannot pass by showing nothing at all.
+ *
+ * A new public query must be added to ARGS below before this passes.
+ */
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+
+import { api, internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { signWebhook } from "../../convex/stripe";
+import { groundHeight } from "../../src/hooks/terrain";
+import { sessionIdentity, type World, world } from "../setup";
+import { serverSources } from "./source";
+
+const WEBHOOK_SECRET = "whsec_test_charter_privacy_0123456789";
+
+/** Arguments for every public query. */
+const ARGS: Record<string, (ids: { draft: string }) => Record<string, unknown>> = {
+  "agents.list": () => ({}),
+  "auth.isAuthenticated": () => ({}),
+  "builds.draft": ({ draft }) => ({ id: draft }),
+  "chat.list": () => ({ channel: "general" }),
+  "citizens.list": () => ({}),
+  "citizens.population": () => ({}),
+  "citizens.whoAmI": () => ({}),
+  "clock.state": () => ({ reality: "main" }),
+  "invites.mine": () => ({}),
+  "log.page": () => ({ reality: "main", paginationOpts: { numItems: 100, cursor: null } }),
+  "payments.account": () => ({}),
+  "payments.books": () => ({}),
+  "phone.available": () => ({}),
+  "phone.mine": () => ({}),
+  "presence.here": () => ({ reality: "main" }),
+  "sites.live": () => ({ reality: "main" }),
+  "takedowns.builds": () => ({}),
+  "world.objects": () => ({ reality: "main" }),
+};
+
+/** The public queries in convex/, as "module.name". */
+async function publicQueries(): Promise<string[]> {
+  const out: string[] = [];
+  for (const { file } of serverSources()) {
+    if (file.startsWith("authClaim/") || file.includes("config")) continue;
+    const mod = (await import(/* @vite-ignore */ `../../convex/${file}`)) as Record<string, unknown>;
+    for (const [name, fn] of Object.entries(mod)) {
+      const flags = fn as { isPublic?: boolean; isQuery?: boolean };
+      if (typeof fn === "function" && flags.isPublic && flags.isQuery) out.push(`${file.replace(/\.ts$/, "")}.${name}`);
+    }
+  }
+  return out;
+}
+
+const CUP = `lathe("glaze", [[0, 0], [0.2, 0], [0.25, 0.1], [0.22, 0.4], [0, 0.4]], { segments: 24 });`;
+const cupPlan = (name: string) => ({
+  calls: [
+    { hook: "mesh.fromRecipe", id: "cup", language: "js", source: CUP },
+    { hook: "material.use", id: "g", starter: "glass" },
+    { hook: "object.place", name, mesh: "cup", materials: { glaze: "g" }, position: [40, groundHeight(40, 40), 40] },
+  ],
+});
+
+// Marks. Each is text that appears nowhere else.
+const MARK = {
+  privateObject: "Pangolin private note",
+  citizensObject: "Axolotl citizens note",
+  draftName: "Quokka draft",
+  takenBuild: "Wombat build",
+  takenPost: "Numbat post words",
+  grantMemo: "Tapir gift memo",
+  drawMemo: "Okapi draw memo",
+  phoneHash: "c0ffee00".repeat(8),
+  waitlist: "quoll.waitlist@example.com",
+  customer: "cus_DugongPrivate",
+};
+
+/** A test deployment as one viewer sees it. */
+type Reader = Pick<World, "query" | "fetch">;
+
+interface Fixture {
+  t: World;
+  andy: { id: Id<"citizens">; as: Reader };
+  bea: { id: Id<"citizens">; as: Reader; key: string };
+  draft: string;
+  /** Secrets handed out once: never to be shown again, to anyone. */
+  secrets: string[];
+}
+
+let fx: Fixture;
+
+beforeAll(async () => {
+  process.env.STRIPE_SECRET_KEY = "sk_test_charter_not_a_real_key";
+  process.env.STRIPE_WEBHOOK_SECRET = WEBHOOK_SECRET;
+  const real = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input instanceof Request ? input.url : input).startsWith("https://api.stripe.com") ? Promise.reject(new Error("no network in tests")) : real(input, init),
+  );
+
+  const t = world();
+  const secrets: string[] = [];
+  // andy, the sovereign, by claim code.
+  const { code: claimCode } = await t.mutation(internal.claim.mint, {});
+  secrets.push(claimCode);
+  const claimed = await t.mutation(api.claim.claim, { code: claimCode });
+  if (claimed.status !== "complete") throw new Error("claim failed");
+  const andy = { id: claimed.tokens.userId as Id<"citizens">, as: t.withIdentity(sessionIdentity(claimed.tokens.accessToken)) };
+
+  // bea, by invite; and a second invite left open.
+  const invite = await andy.as.mutation(api.invites.make, {});
+  const open = await andy.as.mutation(api.invites.make, {});
+  secrets.push(invite.code, open.code);
+  const joined = await t.mutation(api.claim.redeemInvite, { code: invite.code, name: "bea" });
+  if (joined.status !== "complete") throw new Error(`redeem failed: ${JSON.stringify(joined)}`);
+  const beaAs = t.withIdentity(sessionIdentity(joined.tokens.accessToken));
+  const beaKey = (await beaAs.mutation(api.agents.mint, { name: "bea's agent" })) as { key: string };
+  const bea = { id: joined.tokens.userId as Id<"citizens">, as: beaAs, key: beaKey.key };
+  secrets.push(beaKey.key);
+
+  // andy's agent key, his phone number's hash, a private and a citizens-only thing.
+  const andyKey = (await andy.as.mutation(api.agents.mint, { name: "andy's agent" })) as { id: Id<"agentKeys">; key: string };
+  secrets.push(andyKey.key);
+  const asAndy = { kind: "citizen" as const, id: andy.id };
+  await t.mutation(internal.log.append, { reality: "main", author: asAndy, kind: "citizen.phone.set", payload: { hash: MARK.phoneHash }, visibility: "private" });
+  await t.mutation(internal.log.append, {
+    reality: "main",
+    author: asAndy,
+    kind: "object.placed",
+    payload: { kind: "lamp", data: { note: MARK.privateObject }, position: { x: 100, y: 0, z: 100 } },
+    visibility: "private",
+  });
+  await t.mutation(internal.log.append, {
+    reality: "main",
+    author: asAndy,
+    kind: "object.placed",
+    payload: { kind: "lamp", data: { note: MARK.citizensObject }, position: { x: 110, y: 0, z: 100 } },
+    visibility: "citizens",
+  });
+
+  // Money: a gift, a draw, and a token pack bought through Stripe's webhook.
+  await t.mutation(internal.tokens.grant, { name: "andy", usd: 1, memo: MARK.grantMemo });
+  await t.mutation(internal.tokens.draw, { name: "andy", modelCostMicros: 10, memo: MARK.drawMemo });
+  const event = {
+    id: "evt_test_privacy_1",
+    type: "checkout.session.completed",
+    livemode: false,
+    data: {
+      object: {
+        id: "cs_test_privacy_1",
+        object: "checkout.session",
+        mode: "payment",
+        payment_status: "paid",
+        currency: "usd",
+        amount_total: 500,
+        client_reference_id: andy.id,
+        customer: MARK.customer,
+        payment_intent: "pi_test_privacy_1",
+        metadata: { citizen: andy.id, holo_kind: "tokens", pack_usd: "5" },
+      },
+    },
+  };
+  const body = JSON.stringify(event);
+  const at = Math.floor(Date.now() / 1000);
+  const sig = await signWebhook(body, at, WEBHOOK_SECRET);
+  const res = await t.fetch("/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "Stripe-Signature": `t=${at},v1=${sig}` }, body });
+  expect(((await res.json()) as { message: string }).message).toBe("recorded tokens.purchased");
+
+  // The waitlist.
+  await t.mutation(internal.waitlist.join, { email: MARK.waitlist });
+
+  // A build, committed and then taken down; a post, taken down.
+  const run = (plan: object, mode: "check" | "commit") =>
+    t.action(internal.buildNode.run, { citizen: andy.id, key: andyKey.id, keyName: "andy's agent", plan, mode });
+  await t.mutation(internal.sites.claim, { citizen: andy.id, key: andyKey.id, x: 40, z: 40, radius: 6, title: "A cup", etaMinutes: 10 });
+  const taken = cupPlan(MARK.takenBuild);
+  expect((await run(taken, "check")).ok).toBe(true);
+  const committed = await run(taken, "commit");
+  if (!committed.ok) throw new Error(JSON.stringify(committed.refusals));
+  await t.mutation(internal.takedowns.takeDownFor, { target: committed.event!.id, reason: "A test of taking down." });
+  await bea.as.mutation(api.chat.post, { channel: "general", text: MARK.takenPost });
+  const post = (await t.run((ctx) => ctx.db.query("chatPosts").collect()))[0]!;
+  await t.mutation(internal.takedowns.takeDownFor, { target: post.event, reason: "A test of taking down a post." });
+
+  // A checked plan, never committed: a draft only andy may see.
+  await t.mutation(internal.sites.claim, { citizen: andy.id, key: andyKey.id, x: 40, z: 40, radius: 6, title: "A cup", etaMinutes: 10 });
+  const checked = await run(cupPlan(MARK.draftName), "check");
+  if (!checked.ok || !checked.draft) throw new Error("check failed");
+
+  fx = { t, andy, bea, draft: checked.draft.id, secrets };
+}, 120_000);
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+  delete process.env.STRIPE_SECRET_KEY;
+  delete process.env.STRIPE_WEBHOOK_SECRET;
+});
+
+/** Everything one viewer can read through every public door, as text. */
+async function everything(as: Reader, agentKey: string | null): Promise<string> {
+  const parts: string[] = [];
+  for (const name of await publicQueries()) {
+    const args = ARGS[name];
+    expect(args, `add ${name} to the privacy sweep's ARGS`).toBeDefined();
+    const [mod, fn] = name.split(".") as [string, string];
+    const path = (api as unknown as Record<string, Record<string, unknown>>)[mod]?.[fn];
+    expect(path, name).toBeDefined();
+    const query = as.query as unknown as (ref: unknown, args: unknown) => Promise<unknown>;
+    const answer = await query.call(as, path, args!({ draft: fx.draft })).then(
+      (v) => v,
+      (e: unknown) => `error: ${String(e)}`,
+    );
+    parts.push(`${name}: ${JSON.stringify(answer)}`);
+  }
+  const headers: Record<string, string> = agentKey ? { authorization: `Bearer ${agentKey}` } : {};
+  for (const path of ["/api/v1/objects?near=0,0&radius=400", "/api/v1/laws", "/api/v1/guide", "/api/v1/terrain?x=40&z=40", `/api/v1/drafts/${fx.draft}`]) {
+    const res = await fx.t.fetch(path, { headers });
+    parts.push(`${path}: ${await res.text()}`);
+  }
+  return parts.join("\n");
+}
+
+/** Marks no one is ever shown again: secrets handed out once, a number's hash, the waitlist, Stripe's ids, and what was taken down. */
+const neverShown = () => [...fx.secrets, MARK.phoneHash, MARK.waitlist, MARK.customer, MARK.takenBuild, MARK.takenPost];
+/** Marks only their owner (andy) may see, or no one. */
+const andysOnly = [MARK.privateObject, MARK.draftName, MARK.grantMemo, MARK.drawMemo];
+
+test("the sweep asks every public query, and only those", async () => {
+  expect((await publicQueries()).sort()).toEqual(Object.keys(ARGS).sort());
+});
+
+test("a visitor sees nothing private, nothing for citizens only, and nothing taken down", async () => {
+  const seen = await everything(fx.t, null);
+  for (const mark of [...neverShown(), ...andysOnly, MARK.citizensObject]) expect(seen, mark).not.toContain(mark);
+});
+
+test("another citizen sees what is shown to citizens, and nothing private to andy or taken down", async () => {
+  const seen = await everything(fx.bea.as, fx.bea.key);
+  expect(seen).toContain(MARK.citizensObject);
+  for (const mark of [...neverShown(), ...andysOnly]) expect(seen, mark).not.toContain(mark);
+});
+
+test("andy sees his own private things, and still never a secret, a hash or what was taken down", async () => {
+  const seen = await everything(fx.andy.as, null);
+  expect(seen).toContain(MARK.privateObject);
+  expect(seen).toContain(MARK.draftName);
+  for (const mark of neverShown()) expect(seen, mark).not.toContain(mark);
+});
