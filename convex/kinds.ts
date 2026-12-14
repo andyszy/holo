@@ -8,6 +8,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
 import { LAW } from "./law";
+import { petitionsFiledInLastDay } from "./limits";
 import { booksMode, postReserve, postTreasury, splitPayment } from "./ledger";
 import type { MoneyMode } from "./ledgerKinds";
 import { type Author, type ObjectMesh, type Point, type Reality, type SystemActor, type Visibility, widens } from "./model";
@@ -361,9 +362,9 @@ export const KINDS: Record<string, KindRule> = {
       const event = target ? await ctx.db.get("events", target) : null;
       if (!event || event.reality !== draft.reality) refuse("NO_SUCH_EVENT", "There is no such event to take down.");
       if (event.kind === "takedown" || event.kind === "takedown.lifted") refuse("BAD_TARGET", "A takedown notice cannot itself be taken down.");
-      // Only content comes down: a build, an object, or a post. A citizen's founding, money and the rest of the record cannot (charter, article 1.2).
-      if (!["build.committed", "object.placed", "object.revised", "chat.posted"].includes(event.kind)) {
-        refuse("BAD_TARGET", "Only a build or a post can be taken down.");
+      // Only content comes down: a build, an object, a post or a petition. A citizen's founding, money and the rest of the record cannot (charter, article 1.2).
+      if (!["build.committed", "object.placed", "object.revised", "chat.posted", "petition.filed"].includes(event.kind)) {
+        refuse("BAD_TARGET", "Only a build, a post or a petition can be taken down.");
       }
       const already = await ctx.db
         .query("takedowns")
@@ -383,6 +384,9 @@ export const KINDS: Record<string, KindRule> = {
         .withIndex("by_event", (q) => q.eq("event", target))
         .first();
       if (post) await ctx.db.patch("chatPosts", post._id, { takenDown: p.reason });
+      // So does a petition on the docket: its number, author, date and status stay; its words do not show.
+      const petition = await petitionNamed(ctx, target);
+      if (petition) await ctx.db.patch("petitions", petition._id, { takenDown: p.reason });
       return null;
     },
   },
@@ -429,6 +433,8 @@ export const KINDS: Record<string, KindRule> = {
         .withIndex("by_event", (q) => q.eq("event", row.target))
         .first();
       if (post) await ctx.db.patch("chatPosts", post._id, { takenDown: undefined });
+      const petition = await petitionNamed(ctx, row.target);
+      if (petition) await ctx.db.patch("petitions", petition._id, { takenDown: undefined });
       return null;
     },
   },
@@ -914,7 +920,96 @@ export const KINDS: Record<string, KindRule> = {
       return null;
     },
   },
+
+  /**
+   * A citizen's petition (LAWS/civil/petitions.md): public and permanent, on
+   * the docket under its author's name. The payload carries its number, the
+   * next after the newest on the docket, so the record itself says
+   * "Petition 12". Two filed at once both read the newest number, so Convex
+   * runs one again and it takes the next.
+   */
+  "petition.filed": {
+    law: "LAWS/civil/petitions.md",
+    authors: { citizens: true, system: [] },
+    visibility: "public",
+    async check(ctx, draft) {
+      const law = LAW.civil.petitions;
+      const p = obj(draft.payload);
+      if (draft.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only citizens file petitions.");
+      petitionProblem(p.text);
+      const newest = await ctx.db
+        .query("petitions")
+        .withIndex("by_reality_number", (q) => q.eq("reality", draft.reality))
+        .order("desc")
+        .first();
+      if (p.number !== (newest?.number ?? 0) + 1) refuse("BAD_PAYLOAD", "A petition takes the next number on the docket.");
+      const recent = await petitionsFiledInLastDay(ctx, draft.author.id, Date.now(), law.petitionsPerCitizenPerDay);
+      if (recent.length >= law.petitionsPerCitizenPerDay) {
+        refuse("PETITION_LIMIT", `A citizen may file ${law.petitionsPerCitizenPerDay} petitions in a day. You can file again 24 hours after your earliest one today.`);
+      }
+    },
+    async apply(ctx, event) {
+      if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only citizens file petitions.");
+      const p = event.payload as { number: number; text: string };
+      const citizen = await ctx.db.get("citizens", event.author.id);
+      return await ctx.db.insert("petitions", {
+        reality: event.reality,
+        number: p.number,
+        event: event._id,
+        author: event.author.id,
+        by: citizen?.name ?? "",
+        text: p.text,
+        filedAt: event.at,
+        status: "filed",
+        history: [{ status: "filed", at: event.at, event: event._id }],
+      });
+    },
+  },
+
+  /**
+   * Its author takes a petition back while nothing has been decided on it
+   * (LAWS/civil/petitions.md). The petition stays in the record, marked
+   * withdrawn. Names the filing event, and the number for people reading the log.
+   */
+  "petition.withdrawn": {
+    law: "LAWS/civil/petitions.md",
+    authors: { citizens: true, system: [] },
+    visibility: "public",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      if (draft.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only a petition's author withdraws it.");
+      const row = await petitionNamed(ctx, p.petition);
+      if (!row || row.reality !== draft.reality || p.number !== row.number) refuse("NO_SUCH_PETITION", "There is no such petition.");
+      if (row.author !== draft.author.id) refuse("NOT_YOUR_PETITION", "Only the citizen who filed a petition can withdraw it.");
+      if (row.status !== "filed") refuse("NOT_WAITING", `Petition ${row.number} is no longer waiting, so it cannot be withdrawn.`);
+    },
+    async apply(ctx, event) {
+      const row = (await petitionNamed(ctx, (event.payload as { petition: string }).petition)) as Doc<"petitions">;
+      await ctx.db.patch("petitions", row._id, { status: "withdrawn", history: [...row.history, { status: "withdrawn", at: event.at, event: event._id }] });
+      return null;
+    },
+  },
 };
+
+/** The docket row of the petition whose filing event `raw` names, or null. */
+async function petitionNamed(ctx: QueryCtx, raw: unknown): Promise<Doc<"petitions"> | null> {
+  const id = typeof raw === "string" ? ctx.db.normalizeId("events", raw) : null;
+  if (!id) return null;
+  return await ctx.db
+    .query("petitions")
+    .withIndex("by_event", (q) => q.eq("event", id))
+    .first();
+}
+
+/** Refuses a petition's text unless it is plain text the law of petitions allows. Expects it trimmed. */
+function petitionProblem(text: unknown): void {
+  const max = LAW.civil.petitions.maxPetitionCharacters;
+  if (typeof text !== "string" || text.trim().length === 0) refuse("EMPTY_PETITION", "A petition needs some words.");
+  if (text !== text.trim()) refuse("BAD_PAYLOAD", "A petition's text is trimmed before it is written.");
+  // Counted as a post is (LAWS/civil/speech.md): an emoji counts once.
+  if ([...text].length > max) refuse("PETITION_TOO_LONG", `A petition can be at most ${max} characters.`);
+  if (CONTROL.test(text)) refuse("BAD_CHARACTERS", "A petition is plain text: letters, numbers, punctuation, spaces and line breaks.");
+}
 
 // Control characters, except the newline a post may break lines with.
 const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;

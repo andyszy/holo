@@ -7,7 +7,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { vMode, vReserveKind, vStripeRef, vTreasuryKind } from "./ledgerKinds";
-import { vAuthor, vObjectMesh, vPoint, vReality, vVisibility } from "./model";
+import { vAuthor, vObjectMesh, vPetitionStatus, vPoint, vReality, vVisibility } from "./model";
 
 export default defineSchema({
   /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
@@ -67,6 +67,32 @@ export default defineSchema({
     .index("by_event", ["event"])
     .index("by_reality_channel_at", ["reality", "channel", "at"])
     .index("by_author_at", ["author", "at"]),
+
+  /**
+   * Petitions on the docket (LAWS/civil/petitions.md), a view of
+   * `petition.filed` and `petition.withdrawn` events, written only by their
+   * applies in kinds.ts. One row per petition; its text is never edited.
+   */
+  petitions: defineTable({
+    reality: vReality,
+    /** "Petition 12": given in order of filing, carried in the filing event, never reused. */
+    number: v.number(),
+    /** The `petition.filed` event. */
+    event: v.id("events"),
+    author: v.id("citizens"),
+    /** The author's name, copied in because names never change. */
+    by: v.string(),
+    text: v.string(),
+    filedAt: v.number(),
+    status: vPetitionStatus,
+    /** Every change of status, oldest first, each with the event that made it. */
+    history: v.array(v.object({ status: vPetitionStatus, at: v.number(), event: v.id("events") })),
+    /** The takedown's reason, set when a `takedown` event names the filing. The filing event itself is untouched. */
+    takenDown: v.optional(v.string()),
+  })
+    .index("by_event", ["event"])
+    .index("by_reality_number", ["reality", "number"])
+    .index("by_author_filed", ["author", "filedAt"]),
 
   /**
    * The waitlist (LAWS/civil/citizenship.md): an email address and when it was
