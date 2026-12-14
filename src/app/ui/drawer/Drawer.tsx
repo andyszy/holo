@@ -33,7 +33,7 @@ export type DrawerPage =
   | { kind: "tokens" }
   | { kind: "citizens" }
   | { kind: "record" }
-  | { kind: "docket" }
+  | { kind: "docket"; draft?: string }
   | { kind: "petition"; number: number };
 
 export interface DrawerProps {
@@ -262,7 +262,7 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
     case "build":
       return <BuildPage siteId={page.siteId} sites={props.sites} view={props.view} onClose={props.onClose} />;
     case "steward":
-      return <StewardPage onNavigate={props.onNavigate} />;
+      return <StewardPage me={props.me} onNavigate={props.onNavigate} />;
     case "laws":
       return <LawsPage onNavigate={props.onNavigate} />;
     case "law":
@@ -276,9 +276,9 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
     case "record":
       return <RecordPage me={props.me} />;
     case "docket":
-      return <DocketPage me={props.me} onNavigate={props.onNavigate} />;
+      return <DocketPage me={props.me} draft={page.draft} onNavigate={props.onNavigate} />;
     case "petition":
-      return <PetitionPage number={page.number} me={props.me} />;
+      return <PetitionPage number={page.number} me={props.me} onNavigate={props.onNavigate} />;
     case "channel":
       return null;
   }

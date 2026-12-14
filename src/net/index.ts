@@ -15,3 +15,5 @@ export { putBack, takeDown, watchRecord } from "./takedowns";
 export type { Notice, RecordBuild } from "./takedowns";
 export { claim, sendPosition, signOut, watchDraft, watchMe, watchObjects, watchPresence, watchSites } from "./world";
 export type { Draft, Me, Presence, Site, WorldObject } from "./world";
+export { sendToSteward, startNewConversation, watchConversation, watchEarlierConversation, watchOffice } from "./steward";
+export type { Conversation, ConversationTurn, EarlierConversation } from "./steward";
