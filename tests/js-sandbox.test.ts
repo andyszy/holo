@@ -45,6 +45,22 @@ describe("js recipe sandbox", () => {
     for (const v of result.mesh.normals) expect(Number.isFinite(v)).toBe(true);
   }, 20_000);
 
+  test("a recipe may declare names the kit already has", async () => {
+    const source = `const TAU = Math.PI * 2;
+function lerp(a, b, t) { return a + (b - a) * t; }
+let skin = 1;
+lathe("clay", [[0, 0], [lerp(0.1, 0.3, 0.5), 0.1], [0, TAU / 20]], { segments: 6 });`;
+    const result = await runJsRecipe(source, LIMITS);
+    if (!result.ok) throw new Error(result.error);
+    expect(meshStats(result.mesh).triangles).toBeGreaterThan(0);
+  });
+
+  test("an error on a recipe's first line keeps its line and column", async () => {
+    const result = await runJsRecipe("lathe(\"clay\", null);", LIMITS);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/line 1\b/);
+  });
+
   test("an endless loop is stopped by the time limit", async () => {
     const started = Date.now();
     const result = await runJsRecipe("while (true) {}", { ...LIMITS, timeMs: 300 });

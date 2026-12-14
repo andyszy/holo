@@ -106,10 +106,11 @@ export const land = internalMutation({
     materials: v.any(),
     /** World bounds of the build, as checked (the site test uses them, not the origin). */
     bounds: v.optional(v.object({ min: v.array(v.number()), max: v.array(v.number()) })),
+    model: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const law = LAW.civil.sand;
-    const { bounds, ...who } = args;
+    const { bounds, model, ...who } = args;
     const { others, own } = await sitesOf(ctx, who);
     const [x, y, z] = args.position as [number, number, number];
     const box = bounds ?? { min: [x, y, z], max: [x, y, z] };
@@ -128,6 +129,7 @@ export const land = internalMutation({
       scale: args.scale,
       mesh: args.mesh,
       materials: args.materials,
+      ...(model ? { model } : {}),
       createdAt: now,
       expiresAt,
     });

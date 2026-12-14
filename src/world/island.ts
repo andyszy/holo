@@ -30,6 +30,7 @@ import {
 } from "three/tsl";
 import { MeshStandardNodeMaterial, type Node, PhysicalLightingModel } from "three/webgpu";
 
+import { swashNode, wetting } from "./ocean/swashNode";
 import { Noise2D } from "./prng";
 
 /** Half the width of the terrain patch, in meters. */
@@ -269,12 +270,15 @@ function buildMaterial(): MeshStandardNodeMaterial {
   const stone = fleck.mul(step(id, 0.07)).mul(0.6);
   const shell = fleck.mul(step(0.95, id)).mul(0.5);
 
-  // The upper swash line follows local hollows. Damp colour lingers above
-  // the smooth film, and both fade back to pale sand under the water.
+  // The upper swash line follows local hollows. Sand the swash has just left
+  // is dark and glossy, then drains toward damp; a fainter tide mark lingers
+  // above the reach, and all of it fades back to pale sand under the water.
   const shore = h.add(mottling.mul(0.17)).add(clumps.mul(0.062)).add(tufts.mul(0.026));
-  const wet = smoothstep(-0.39, -0.24, h).mul(smoothstep(0.1, 0.26, shore).oneMinus());
+  const wash = wetting(h.add(mottling.mul(0.05)).add(clumps.mul(0.016)), swashNode(p.xz), h.add(0.006));
+  const submerged = smoothstep(-0.39, -0.24, h);
+  const wet = submerged.mul(wash.reach.mul(wash.fresh(3.4).mul(0.62).add(0.38)).max(wash.sets.mul(0.32)));
   const damp = wet.max(smoothstep(0.2, 0.55, shore).oneMinus().mul(0.22).mul(smoothstep(-0.4, 0, h)));
-  const drySand = wet.mul(0.88).oneMinus();
+  const drySand = submerged.mul(wash.sets).mul(0.88).oneMinus();
 
   // A shallow windward ramp and steep lee face. Filter the second harmonic
   // separately so the fundamental survives at intermediate viewing angles.
@@ -285,7 +289,9 @@ function buildMaterial(): MeshStandardNodeMaterial {
     .sub(phase.mul(2).sin().mul(0.29).mul(smoothstep(0.45, 1.35, phaseWidth).oneMinus()))
     .mul(clumps.mul(0.56).add(0.78).saturate()).mul(drySand);
   const sand = mix(color(0xdac5a3), color(0xf7e9cd), patch.add(0.5).saturate());
-  const beach = mix(sand, color(0x8f8170), damp);
+  // Water still standing in the sand just after the drain darkens it further.
+  const soaked = submerged.mul(wash.reach).mul(wash.fresh(2.2)).mul(0.3).oneMinus();
+  const beach = mix(sand, color(0x8f8170), damp).mul(soaked);
   const sandTone = mottling.mul(0.11).add(dune.mul(0.058)).add(ripple.mul(0.082))
     .add(tufts.mul(0.08)).add(clods.mul(0.15)).add(fines).add(1).max(0.32);
   const base = mix(color(0xd5c9ac), beach, smoothstep(-0.75, -0.25, h)).mul(sandTone);
@@ -349,7 +355,8 @@ function buildMaterial(): MeshStandardNodeMaterial {
   const albedo = mix(mix(ground, veg, vegetation), rocks, rockMask);
   material.colorNode = albedo.mul(gully.mul(0.23).oneMinus());
   material.aoNode = mix(float(0.32), float(1), ao.mul(ao)).mul(gully.mul(0.16).oneMinus());
-  material.roughnessNode = mix(mix(float(0.94), float(0.21), wet), float(0.81), rockMask);
+  const glaze = mix(float(0.74), float(0.46), wash.fresh(1.4));
+  material.roughnessNode = mix(mix(float(0.94), glaze, wet), float(0.81), rockMask);
   material.metalnessNode = float(0);
   return material;
 }

@@ -791,6 +791,72 @@ export const JS_KIT_SOURCE = String.raw`
     return new Piece(m, from, m.vertexCount);
   }
 
+  /**
+   * A smooth surface through a grid of points: rows[i][j] is row i, column j.
+   * Front side: seen from the front, each row runs left to right and later
+   * rows lie below earlier ones, like lines of text (the face normal is
+   * (toward next row) x (along the row)). Same winding as lathe.
+   */
+  function skin(slot, rows, opts) {
+    var m = part(slot);
+    opts = opts || {};
+    if (!rows || typeof rows.length !== "number" || rows.length < 2) fail("skin needs a list of at least two rows, each a list of [x, y, z] points");
+    var closed = !!opts.closed, flip = !!opts.flip;
+    var nr = rows.length, nc = -1;
+    for (var i = 0; i < nr; i++) {
+      var row = rows[i];
+      if (!row || typeof row.length !== "number") fail("skin row " + i + " must be a list of [x, y, z] points, got " + show(row));
+      if (nc < 0) nc = row.length;
+      if (row.length !== nc) fail("skin rows must all have the same number of points: row 0 has " + nc + " and row " + i + " has " + row.length);
+      for (var j = 0; j < nc; j++) vec3(row[j], "skin row " + i + " point " + j);
+    }
+    if (nc < (closed ? 3 : 2)) fail("skin rows need at least " + (closed ? "three points each when closed" : "two points each") + ", got " + nc);
+    var cols = closed ? nc + 1 : nc;
+    var uSpan = cols - 1, vSpan = nr - 1;
+    function tri(a, b, c) { if (flip) m.tri(a, c, b); else m.tri(a, b, c); }
+    function colorFor(r, c) {
+      var u = c / uSpan, v = r / vSpan;
+      return colorAt(opts.color, [r, c % nc, u, v]);
+    }
+    var from = m.vertexCount;
+    for (var r = 0; r < nr; r++) {
+      for (var c = 0; c < cols; c++) {
+        m.vertex(rows[r][c % nc], null, [c / uSpan, r / vSpan], colorFor(r, c));
+      }
+    }
+    for (var k = 0; k < nr - 1; k++) {
+      for (var s = 0; s < cols - 1; s++) {
+        var va = from + k * cols + s, vb = va + 1, vd = va + cols, vc = vd + 1;
+        tri(va, vc, vb); tri(va, vd, vc);
+      }
+    }
+    // Caps: a fan from the row's centroid, wound to match the surface, so on
+    // an outward-facing tube they face away from the rest of the tube.
+    var ends = [];
+    if (opts.capStart) ends.push(0);
+    if (opts.capEnd) ends.push(nr - 1);
+    for (var e = 0; e < ends.length; e++) {
+      var at = ends[e], ring = rows[at];
+      var cen = [0, 0, 0];
+      for (var p = 0; p < nc; p++) cen = v3.add(cen, ring[p]);
+      cen = v3.scale(cen, 1 / nc);
+      var avg = null;
+      if (opts.color !== undefined && opts.color !== null) {
+        avg = [0, 0, 0];
+        for (var q = 0; q < nc; q++) { var cq = colorFor(at, q); if (cq) avg = v3.add(avg, vec3(cq, "skin color")); }
+        avg = v3.scale(avg, 1 / nc);
+      }
+      var center = m.vertex(cen, null, [0.5, at / vSpan], avg);
+      var rim = m.vertexCount;
+      for (var z = 0; z < cols; z++) m.vertex(ring[z % nc], null, [z / uSpan, at / vSpan], colorFor(at, z));
+      for (var w = 0; w < cols - 1; w++) {
+        if (at === 0) tri(center, rim + w, rim + w + 1);
+        else tri(center, rim + w + 1, rim + w);
+      }
+    }
+    return new Piece(m, from, m.vertexCount);
+  }
+
   function transformPart(what, t) {
     var x = target(what);
     if (x instanceof Piece) return x.transform(t);
@@ -845,7 +911,7 @@ export const JS_KIT_SOURCE = String.raw`
     rgb: rgb, hsl: hsl, mixColor: mixColor,
     spline: spline,
     part: part, lathe: lathe, sweep: sweep, ribbon: ribbon, extrudePolygon: extrudePolygon,
-    box: box, sphere: sphere, instance: instance, transformPart: transformPart, displace: displace,
+    box: box, sphere: sphere, skin: skin, instance: instance, transformPart: transformPart, displace: displace,
     console: con,
     __holoPack: pack
   };

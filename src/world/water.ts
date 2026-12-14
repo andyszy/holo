@@ -33,7 +33,6 @@ import {
   sin,
   smoothstep,
   texture,
-  time,
   uniform,
   varying,
   vec2,
@@ -44,7 +43,9 @@ import { NodeMaterial, type Node, type WebGPURenderer } from "three/webgpu";
 
 import { SEA_FLOOR, TERRAIN_HALF_SIZE } from "./island";
 import { TIERS } from "./quality";
-import { shoreField, wetBeach } from "./ocean/shoreField";
+import { meshHeight, shoreField, wetBeach } from "./ocean/shoreField";
+import { swashLevel } from "./ocean/swash";
+import { swashNode, wetting } from "./ocean/swashNode";
 import { fftSurface, gerstnerSurface, oceanGrid, rest, restUV, type Tier } from "./ocean/surface";
 import { mulberry32, Noise2D } from "./prng";
 
@@ -116,15 +117,6 @@ function makeWaveNormals(seed: number, size = 256): DataTexture {
   return tex;
 }
 
-// Coastwise variation without an angular seam. Eight seconds divides the
-// world shader clock wrap. Keep the CPU swim query in phase with this wave.
-function swash(p: Node<"vec2">) {
-  const amplitude = smoothstep(-40, 50, p.x).mul(0.045).add(0.068);
-  const phase = time.mod(8).mul(Math.PI / 4).add(p.x.mul(0.093)).sub(p.y.mul(0.061))
-    .add(p.y.mul(0.23).sin().mul(0.48));
-  return { amplitude, phase, level: cos(phase).mul(amplitude).add(0.025) };
-}
-
 /** Rotate a world-plane coordinate by `angle` radians. */
 function rotatedUV(p: Node<"vec2">, angle: number) {
   const c = Math.cos(angle);
@@ -152,7 +144,7 @@ export class Water {
   private readonly washDrift = uniform(new Vector2());
   private film!: Mesh<ReturnType<typeof wetBeach>, NodeMaterial>;
   private readonly normals: DataTexture;
-  private readonly shore: DataTexture;
+  private shore: DataTexture;
   private mirror?: ReturnType<typeof reflector>;
   private surface: ReturnType<typeof fftSurface | typeof gerstnerSurface>;
   private step: number;
@@ -163,7 +155,7 @@ export class Water {
   constructor(options: WaterOptions) {
     this.options = { ...options };
     this.normals = makeWaveNormals(options.seed);
-    this.shore = shoreField(options.heightAt, TERRAIN_HALF_SIZE, 384, options.seed);
+    this.shore = this.makeShore();
     const grid = oceanGrid(options.tier);
     this.step = grid.step;
     this.surface = this.makeSurface();
@@ -171,6 +163,13 @@ export class Water {
     this.mesh.name = "Water";
     this.mesh.frustumCulled = false;
     this.shade();
+  }
+
+  // Depth as the island mesh of this tier draws it, so foam meets the sand.
+  private makeShore() {
+    const { heightAt, tier, seed } = this.options;
+    const ground = meshHeight(heightAt, TERRAIN_HALF_SIZE, TIERS[tier].islandSegments);
+    return shoreField(ground, TERRAIN_HALF_SIZE, 384, seed);
   }
 
   private makeSurface() {
@@ -189,8 +188,11 @@ export class Water {
       return outside.select(vec4(-SEA_FLOOR, 500, 25, 0), texture(this.shore, uv).level(float(0)));
     };
     const bottom = coastAt(rest).x;
-    const damping = smoothstep(0, 4, bottom).mul(0.96).add(0.04);
-    const wave = swash(rest);
+    // Let a little swell heave across the wading-depth reef flat, easing to
+    // the full sea by 4 m. Keep surfaceHeight in step.
+    // Hold the edge itself still so the wet sand and the sound stay with it.
+    const damping = pow(smoothstep(0, 4, bottom), 0.75).mul(0.95).add(smoothstep(0, 0.5, bottom).mul(0.05));
+    const wave = swashNode(rest);
     const runup = wave.level.mul(smoothstep(0.08, 0.85, bottom).oneMinus());
     material.positionNode = positionGeometry.add(displacement.mul(damping)).add(vec3(0, runup, 0));
     // Sample the coast per pixel as well. Interpolating across the sparse
@@ -200,7 +202,9 @@ export class Water {
     const distanceToLand = coast.y;
     // Ease reflected wave contrast across the shelf too. Geometry retains
     // the actual depth damping used by the swim query.
-    const waveStrength = smoothstep(3, 36, distanceToLand).mul(0.96).add(0.04);
+    // The shallows heave a little now, so let their facets tilt with it.
+    const waveStrength = smoothstep(3, 36, distanceToLand).mul(0.96).add(0.04)
+      .max(pow(smoothstep(0, 4, depth), 0.75).mul(0.8));
     const eye = cameraPosition.sub(positionWorld);
     const distance = length(eye);
     const view = normalize(eye);
@@ -326,11 +330,22 @@ export class Water {
     const detail = smoothstep(6, 32, distance).oneMinus();
     const lace = sheet.a.mul(detail);
     const islands = smoothstep(-0.23, 0.16, patch.add(ragged));
-    const trail = smoothstep(0.07, 0.27, sheet.z.sub(0.5).add(ragged.mul(0.6)))
+    // 1 through the rush and the first moments of the drain; 0 to 1 as the
+    // drain runs on, so the lace it leaves thins out down the beach.
+    const pi = Math.PI;
+    const rushing = varying(wave.phase.greaterThan(pi)
+      .select(smoothstep(pi, pi + 0.5, wave.phase), smoothstep(1.3, 0.1, wave.phase)));
+    const draining = varying(wave.phase.greaterThan(pi)
+      .select(smoothstep(pi + 0.9, pi, wave.phase), smoothstep(0.3, pi, wave.phase)));
+    const thin = draining.mul(0.16);
+    const trail = smoothstep(thin.add(0.07), thin.add(0.27), sheet.z.sub(0.5).add(ragged.mul(0.6)))
       .mul(smoothstep(0.6, 3.8, behind).oneMinus()).mul(lace);
     const ridge = front.mul(ebb.mul(-0.26).add(0.72)).add(breaker.mul(0.55));
+    // A thin bright lip leads the rush right at the water's edge.
+    const lip = smoothstep(0.02, 0.07, behind).mul(smoothstep(0.45, 0.14, behind.sub(ragged.mul(0.24))))
+      .mul(rushing).mul(lace.mul(0.45).add(0.62));
     const coverage = ridge.mul(lace.mul(0.7).add(0.67)).add(trail.mul(0.77))
-      .mul(islands).mul(smoothstep(0, 0.12, behind)).saturate();
+      .mul(islands).mul(smoothstep(0, 0.12, behind)).max(lip).saturate();
     // The key also drives specular moonlight. Diffuse foam receives only
     // a small fraction of that radiance and the night sky fill.
     const white = this.sunColor.rgb.mul(0.52).add(this.fogColor.rgb.mul(0.48))
@@ -362,13 +377,10 @@ export class Water {
     film.polygonOffset = true;
     film.polygonOffsetFactor = -1;
     film.polygonOffsetUnits = -1;
-    const beach = swash(positionWorld.xz);
-    const dry = positionWorld.y.sub(beach.level);
-    const shoreDistance = coastAt(positionWorld.xz).y;
-    const reached = smoothstep(1.5, 2.85, shoreDistance.negate()).oneMinus()
-      .mul(smoothstep(0, 0.025, positionWorld.y.sub(beach.amplitude)).oneMinus());
-    const draining = sin(beach.phase).mul(0.35).add(0.65);
-    const sheen = reached.mul(smoothstep(0, 0.115, dry).oneMinus()).mul(draining);
+    // Sand the drain has just uncovered stays glazed for a second or two.
+    const wash = wetting(positionWorld.y, swashNode(positionWorld.xz));
+    const inland = coastAt(positionWorld.xz).y.negate();
+    const sheen = wash.fresh(0.9).mul(wash.reach).mul(smoothstep(5, 7, inland).oneMinus()).mul(0.7);
     const reflected = vec3(view.x.negate(), view.y.abs(), view.z.negate());
     // Leave the island's wet albedo visible through a grazing sky reflection.
     const shine = dot(reflected, this.sunDirection).saturate().pow(420);
@@ -392,6 +404,8 @@ export class Water {
     this.step = grid.step;
     this.mesh.geometry = grid.geometry;
     this.mesh.material = new NodeMaterial();
+    this.shore.dispose();
+    this.shore = this.makeShore();
     this.surface = this.makeSurface();
     this.surface.seek(this.seconds);
     this.shade();
@@ -412,10 +426,8 @@ export class Water {
       const f = Math.max(0, Math.min(1, v));
       return f * f * (3 - 2 * f);
     };
-    const amp = 0.068 + 0.045 * smooth((x + 40) / 90);
-    const phase = (this.seconds % 8) * Math.PI / 4 + x * 0.093 - z * 0.061 + 0.48 * Math.sin(z * 0.23);
-    const runup = (0.025 + amp * Math.cos(phase)) * (1 - smooth((depth - 0.08) / 0.77));
-    return runup + (0.04 + 0.96 * smooth(depth / 4)) * this.surface.heightAt(x, z);
+    const runup = swashLevel(x, z, this.seconds) * (1 - smooth((depth - 0.08) / 0.77));
+    return runup + (0.05 * smooth(depth / 0.5) + 0.95 * Math.pow(smooth(depth / 4), 0.75)) * this.surface.heightAt(x, z);
   }
 
   update(renderer: WebGPURenderer, camera: Camera): void {

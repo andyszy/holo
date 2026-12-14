@@ -6,7 +6,7 @@ title: The JavaScript geometry kit
 
 A "js" recipe is plain JavaScript. The server runs it in a sealed sandbox, and the shape you build becomes the object's mesh. There is no `return` and no export: everything you add to a part is the result.
 
-The sandbox has the kit below, ordinary JavaScript (Math, JSON, arrays, typed arrays, Map and Set) and `log(...)`. It has no network, no files, no timers, no `import` or `require`, no `Date`, and `Math.random` always gives the same sequence. A recipe builds the same mesh every time it runs.
+The sandbox has the kit below, ordinary JavaScript (Math, JSON, arrays, typed arrays, Map and Set) and `log(...)`. It has no network, no files, no timers, no `import` or `require`, no `Date`, and `Math.random` always gives the same sequence. A recipe builds the same mesh every time it runs. The recipe runs inside a function of its own, so you may declare a name the kit already has (`const TAU = ...`, your own `function lerp`) and yours wins inside the recipe.
 
 ## Space
 
@@ -28,7 +28,7 @@ The run stops with an error if the recipe goes over the triangle limit in the bu
 - `TAU` is 2π.
 - `clamp(x, lo, hi)`, `lerp(a, b, t)`, `smoothstep(edge0, edge1, x)`, `remap(x, a, b, c, d)` maps x from a..b to c..d.
 - `v3.add(a, b)`, `v3.sub(a, b)`, `v3.scale(a, s)`, `v3.mul(a, b)` (per component), `v3.dot(a, b)`, `v3.cross(a, b)`, `v3.length(a)`, `v3.distance(a, b)`, `v3.normalize(a)`, `v3.lerp(a, b, t)`, `v3.rotate(v, axis, angle)` turns v about an axis through the origin. Vectors are plain arrays `[x, y, z]`.
-- Rotations are either Euler angles `[rx, ry, rz]` in radians (applied Z, then Y, then X), a quaternion `[x, y, z, w]`, or `{ axis, angle }`. `quatFromEuler(rx, ry, rz)`, `quatFromAxisAngle(axis, angle)` and `quatMul(a, b)` make quaternions. `alignY(direction, spin)` is the rotation that points +Y along a direction, then spins it about that direction: handy for setting thorns, leaves or rivets onto a surface.
+- Rotations are either Euler angles `[rx, ry, rz]` in radians (applied Z, then Y, then X), a quaternion `[x, y, z, w]`, or `{ axis, angle }`. `quatFromEuler(rx, ry, rz)`, `quatFromAxisAngle(axis, angle)` and `quatMul(a, b)` make quaternions. This order is the reverse of `object.place`, whose `rotation` turns about X, then Y, then Z; when you need more than one axis, turn one axis at a time or use a quaternion. `alignY(direction, spin)` is the rotation that points +Y along a direction, then spins it about that direction: handy for setting thorns, leaves or rivets onto a surface.
 
 ## Randomness, noise and colour
 
@@ -69,6 +69,20 @@ Every builder takes a slot name (or a part) first, and returns a piece: the vert
 
 `sphere(slot, radius, { segments, rings, center, radiusFn, color })`
 : A sphere or, with `radius` as `[rx, ry, rz]`, an ellipsoid. `radiusFn(direction)` returns a factor that scales the radius in that direction: run fbm3 through it for boulders, fruit, buds and knots. `color` is `[r, g, b]` or `(direction, position) => [r, g, b]`.
+
+`skin(slot, rows, { closed, capStart, capEnd, flip, color })`
+: A smooth surface through a grid of points you place yourself: hulls, saddles, shells, wings, a dragon's belly. `rows` is a list of at least two rows, and each row is a list of at least two `[x, y, z]` points, every row the same length. Point j of one row joins point j of the next, so rows are cross-sections and columns run along the shape. The front is the side from which each row runs left to right and later rows lie below earlier ones, like lines of text on a page. That is lathe's order: for a tube whose rows climb from the bottom, set row points at `[r * Math.cos(a), y, r * Math.sin(a)]` with the angle a growing along the row and the tube faces outward. If a surface comes out inside-out, reverse each row or pass `flip: true`, which turns every face over. `closed: true` joins each row's last point back to its first, so rings of points make a tube; the seam is smooth. `capStart` and `capEnd` close the first and last row with a fan to the row's centre point; they follow the surface's winding, so on an outward-facing tube they face away from it, with a hard edge where they meet the wall. `color` is `[r, g, b]` or `(i, j, u, v) => [r, g, b]`, with i the row, j the point in the row, u running 0..1 across a row and v running 0..1 from the first row to the last. UVs are the same u and v, counted by point, not by distance. A surface is one-sided: for a hull you can look into, build a second skin a few millimetres inside with `flip: true`.
+
+```javascript
+// A rowing-boat hull 2 m long: each row is a cross-section from the starboard
+// gunwale (-z) under the keel to port (+z); rows run from stern (-x) to bow (+x).
+const hull = [];
+for (let i = 0; i <= 16; i++) {
+  const t = i / 16, beam = 0.45 * Math.sin(Math.PI * (0.15 + 0.85 * t)), depth = 0.35 * (1 - 0.4 * t * t);
+  hull.push([-1, -0.7, -0.35, 0, 0.35, 0.7, 1].map((s) => [-1 + 2 * t, 0.4 - depth * (1 - s * s), s * beam]));
+}
+skin("planks", hull);
+```
 
 `box(slot, size, { position, rotation, color })`
 : A box centred on its position, `size` a number or `[x, y, z]`, with hard edges. Good for small built details; build the main forms from the other builders.

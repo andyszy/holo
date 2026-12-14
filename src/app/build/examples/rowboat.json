@@ -1,0 +1,410 @@
+{
+  "agent": {
+    "model": "<your model's name>"
+  },
+  "calls": [
+    {
+      "hook": "mesh.fromRecipe",
+      "id": "rowboat",
+      "language": "js",
+      "source": "// A clinker-built rowboat, 3.8 m long, 1.5 m wide and 0.85 m tall, pulled up on\n// the sand with its oars shipped inside and its painter (bow rope) on the ground.\n// Slots: paint (outer hull), inner, timber, rope, metal. The bow points +z.\n// Everything is drawn for a 3.4 m boat and scaled by SCALE at the end.\nconst SCALE = 1.12;\nconst r = rng(\"rowboat\");\nconst L = 1.7, T = 0.026, TM = 1.35;\nconst sTM = Math.sin(TM), cTM = 1 - Math.cos(TM);\nconst hb = (u) => (u >= 0 ? Math.max(0.012, 0.64 * Math.pow(1 - Math.pow(u, 2.4), 0.62)) : lerp(0.64, 0.4, Math.pow(-u, 2.0)));\nconst keel = (u) => (u >= 0 ? 0.04 * u * u + 0.3 * Math.pow(u, 5) : 0.07 * u * u);\nconst sheer = (u) => 0.52 + (u >= 0 ? 0.23 * Math.pow(u, 2.2) : 0.12 * Math.pow(-u, 2.2));\n\nfunction secPt(u, s, side, lap, inner) {\n  const h = hb(u), k0 = keel(u), sh = sheer(u), th = s * TM;\n  let x = (h * Math.sin(th)) / sTM;\n  let y = k0 + ((sh - k0) * (1 - Math.cos(th))) / cTM;\n  if (inner) { x = Math.max(0, x - T * Math.sin(th)); y += T * Math.cos(th); }\n  else if (lap > 0) { x += lap * Math.sin(th); y -= lap * Math.cos(th); }\n  return [side * x, y, u * L];\n}\nfunction innerHalfWidth(u, y) {\n  let lo = 0, hi = 1;\n  for (let it = 0; it < 30; it++) { const mid = (lo + hi) / 2; if (secPt(u, mid, 1, 0, true)[1] < y) lo = mid; else hi = mid; }\n  return secPt(u, lo, 1, 0, true)[0];\n}\n\nconst N = 64;\nconst us = Array.from({ length: N + 1 }, (_, i) => Math.sin((i / N - 0.5) * Math.PI));\nconst FS = [0, 0.2, 0.55, 0.85, 1];\nconst rowsOuter = [];\nfor (let k = 0; k < 5; k++) for (const f of FS) rowsOuter.push({ s: (k + f) / 5, k, f });\nconst rowsInner = Array.from({ length: 25 }, (_, i) => ({ s: i / 24, k: Math.min(4, Math.floor(i / 5)), f: 0 }));\n\nconst redP = rgb(\"#7c2a1c\"), antifoul = rgb(\"#3b1d17\"), blue = rgb(\"#2d6585\"), blueD = rgb(\"#245474\"), cream = rgb(\"#e6dcbc\"), creamD = rgb(\"#cfc39c\");\nconst innerCream = rgb(\"#c9b484\"), bilge = rgb(\"#4a3a26\");\nfunction outerColor(k, p) {\n  const n = fbm3(p[0] * 6, p[1] * 6, p[2] * 3, { seed: 12, octaves: 3 });\n  let c = k < 2 ? mixColor(antifoul, redP, k) : k < 4 ? mixColor(blue, blueD, 0.5 + 0.5 * n) : mixColor(cream, creamD, 0.5 + 0.5 * n);\n  c = mixColor(c, rgb(\"#8a7a52\"), 0.18 * smoothstep(0.1, 0.8, n)); // salt and scuffs\n  return c;\n}\nfunction innerColor(p) {\n  const n = fbm3(p[0] * 5, p[1] * 5, p[2] * 4, { seed: 5, octaves: 3 });\n  return mixColor(mixColor(bilge, innerCream, smoothstep(0.02, 0.3, p[1] - keel(p[2] / L))), creamD, 0.3 + 0.3 * n);\n}\n\nfunction surf(slot, rows, inner) {\n  const m = part(slot);\n  const cols = [];\n  for (let j = rows.length - 1; j >= 0; j--) cols.push({ side: -1, row: rows[j] });\n  for (let j = 1; j < rows.length; j++) cols.push({ side: 1, row: rows[j] });\n  const idx = [], pos = [];\n  for (let i = 0; i <= N; i++) {\n    const ir = [], pr = [];\n    for (const c of cols) {\n      const lap = !inner && c.row.k > 0 ? 0.016 * (1 - c.row.f) : 0;\n      const p = secPt(us[i], c.row.s, c.side, lap, inner);\n      ir.push(m.vertex(p, null, null, inner ? innerColor(p) : outerColor(c.row.k, p)));\n      pr.push(p);\n    }\n    idx.push(ir); pos.push(pr);\n  }\n  const j0 = Math.floor(cols.length * 0.75), i0 = N / 2;\n  const pa = pos[i0][j0], pb = pos[i0 + 1][j0], pc = pos[i0 + 1][j0 + 1];\n  const n = v3.cross(v3.sub(pb, pa), v3.sub(pc, pa));\n  const ref = [pa[0], pa[1] - 0.3, 0];\n  let flip = v3.dot(n, ref) < 0;\n  if (inner) flip = !flip;\n  for (let i = 0; i < N; i++) for (let j = 0; j < cols.length - 1; j++) {\n    const a = idx[i][j], b = idx[i + 1][j], c = idx[i + 1][j + 1], d = idx[i][j + 1];\n    if (!flip) { m.tri(a, b, c); m.tri(a, c, d); } else { m.tri(a, c, b); m.tri(a, d, c); }\n  }\n  // transom\n  const pts = pos[0].map((p) => (inner ? [p[0], p[1], p[2] + T] : p));\n  const cen = [0, sheer(-1) + (inner ? 0.006 : 0), -L + (inner ? T : 0)];\n  const ci = m.vertex(cen, null, null, inner ? innerCream : cream);\n  const vi = pts.map((p) => m.vertex(p, null, null, inner ? innerColor(p) : outerColor(3, p)));\n  const want = inner ? [0, 0, 1] : [0, 0, -1];\n  for (let j = 0; j < pts.length - 1; j++) {\n    const nn = v3.cross(v3.sub(pts[j], cen), v3.sub(pts[j + 1], cen));\n    if (v3.dot(nn, want) >= 0) m.tri(ci, vi[j], vi[j + 1]); else m.tri(ci, vi[j + 1], vi[j]);\n  }\n}\nsurf(\"paint\", rowsOuter, false);\nsurf(\"inner\", rowsInner, true);\n\n// Gunwale rails, keel, and stem.\nfor (const side of [-1, 1]) {\n  sweep(\"timber\", us.map((u) => [side * Math.max(0, hb(u) - 0.012), sheer(u) + 0.002, u * L]), { radius: 0.021, sides: 6 });\n}\nconst kp = us.filter((u) => u < 0.985).map((u) => [0, keel(u) - 0.01, u * L]);\nkp.push([0, 0.34, 1.7], [0, 0.5, 1.715], [0, 0.64, 1.722], [0, 0.77, 1.73]);\nsweep(\"timber\", kp, { radius: (t) => 0.034 - 0.008 * t, sides: 7 });\n// Stern post cap on the transom edge.\nsweep(\"timber\", [[-0.4, sheer(-1) + 0.004, -L], [0, sheer(-1) + 0.004, -L - 0.004], [0.4, sheer(-1) + 0.004, -L]], { radius: 0.02, sides: 6 });\n\n// Ribs (steam-bent frames) every 0.2 m along the inner hull.\nfor (let q = -0.82; q <= 0.84; q += 0.12) {\n  const u = q, pts = [];\n  for (let side of [-1, 1]) {\n    const ss = []; for (let i = 0; i <= 14; i++) ss.push(i / 14);\n    const arr = ss.map((s) => { const p = secPt(u, s, side, 0, true); const th = s * TM; return [p[0] - side * 0.012 * Math.sin(th), p[1] + 0.012 * Math.cos(th), p[2]]; });\n    if (side < 0) arr.reverse();\n    pts.push(...(side < 0 ? arr : arr.slice(1)));\n  }\n  sweep(\"timber\", pts, { radius: 0.0125, sides: 5, cap: true });\n}\n\n// Thwart risers and thwarts.\nfor (const side of [-1, 1]) {\n  const path = []; for (let q = -0.5; q <= 0.62; q += 0.04) path.push([side * (innerHalfWidth(q, 0.3) - 0.006), 0.3, q * L]);\n  sweep(\"timber\", path, { radius: 0.016, sides: 5 });\n}\nconst thwartZ = [0.95, 0.25, -0.5];\nfor (const zc of thwartZ) {\n  const w = innerHalfWidth(zc / L, 0.34) + 0.012;\n  const poly = [];\n  for (let i = 0; i <= 8; i++) { const x = -w + (2 * w * i) / 8; poly.push([x, zc - 0.075 - 0.008 * (1 - Math.pow(x / w, 2))]); }\n  for (let i = 8; i >= 0; i--) { const x = -w + (2 * w * i) / 8; poly.push([x, zc + 0.075 + 0.008 * (1 - Math.pow(x / w, 2))]); }\n  extrudePolygon(\"timber\", poly, { bottom: 0.305, height: 0.032 });\n}\n\n// Rowlocks: a wooden pad, an iron pin and a horn, on each side.\nconst rz = 0.1;\nfor (const side of [-1, 1]) {\n  const u = rz / L, x = side * (hb(u) - 0.02), top = sheer(u) + 0.02;\n  extrudePolygon(\"timber\", [[x - 0.03, rz - 0.07], [x + 0.03, rz - 0.07], [x + 0.03, rz + 0.07], [x - 0.03, rz + 0.07]], { bottom: top - 0.045, height: 0.045, taper: 0.9 });\n  sweep(\"metal\", [[x, top - 0.01, rz], [x, top + 0.08, rz]], { radius: 0.009, sides: 8 });\n  const ring = []; for (let i = 0; i <= 16; i++) { const a = (i / 16) * TAU; ring.push([x, top + 0.1 + 0.03 * Math.sin(a), rz + 0.03 * Math.cos(a)]); }\n  sweep(\"metal\", ring, { radius: 0.0065, sides: 6, cap: false });\n}\n\n// Oars, laid inside along the thwarts, blades forward. Built along +z, handle at -z.\nfunction oar(m) {\n  sweep(m, [[0, 0, -1.05], [0, 0, -0.8]], { radius: 0.0215, sides: 10 });\n  sweep(m, [[0, 0, -0.8], [0, 0, -0.1], [0, 0, 0.55], [0, 0, 0.95]], { radius: (t) => lerp(0.0225, 0.0105, t * t), sides: 10 });\n  const blade = extrudePolygon(m, [[-0.02, 0.5], [-0.05, 0.62], [-0.062, 0.82], [-0.056, 0.98], [-0.036, 1.07], [0, 1.09], [0.036, 1.07], [0.056, 0.98], [0.062, 0.82], [0.05, 0.62], [0.02, 0.5]], { bottom: -0.0065, height: 0.013 });\n  blade.displace((p) => 0.004 * noise3(p[0] * 20, p[2] * 20, 1, 3));\n}\nconst oarsP = [\n  { position: [-0.27, 0.358, -0.02], rotation: [-0.045, 0.045, 0] },\n  { position: [0.25, 0.356, -0.06], rotation: [-0.03, -0.075, 0.06] },\n];\ninstance(\"timber\", oar, oarsP);\n// Cord wrapped round each oar where it would sit in the lock (rope slot).\ninstance(\"rope\", (m) => sweep(m, [[0, 0, -0.04], [0, 0, 0.14]], { radius: 0.0285, sides: 10 }), oarsP.map((o) => ({ position: o.position, rotation: o.rotation, scale: 1 })));\n\n// Bow ring and painter (the rope) lying on the ground in a loose S.\n{\n  const ring = []; for (let i = 0; i <= 18; i++) { const a = (i / 18) * TAU; ring.push([0, 0.5 + 0.035 * Math.cos(a), 1.752 + 0.035 * Math.sin(a)]); }\n  sweep(\"metal\", ring, { radius: 0.007, sides: 6, cap: false });\n  const path = spline([[0, 0.5, 1.78], [0.01, 0.38, 1.9], [0.06, 0.17, 2.0], [0.2, 0.035, 2.06], [0.5, 0.016, 1.98], [0.74, 0.016, 1.78], [0.82, 0.016, 1.56], [0.7, 0.016, 1.36], [0.56, 0.016, 1.22]], 70);\n  const strands = 3;\n  for (let s = 0; s < strands; s++) {\n    const pp = path.map((c, i) => {\n      const prev = path[Math.max(0, i - 1)], next = path[Math.min(path.length - 1, i + 1)];\n      const tan = v3.normalize(v3.sub(next, prev)); const ref = Math.abs(tan[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];\n      const sd = v3.normalize(v3.cross(tan, ref)), up = v3.cross(sd, tan);\n      const a = (s / strands) * TAU + i * 0.55;\n      return v3.add(c, v3.add(v3.scale(sd, 0.0075 * Math.cos(a)), v3.scale(up, 0.0075 * Math.sin(a))));\n    });\n    sweep(\"rope\", pp, { radius: 0.0072, sides: 6 });\n  }\n}\n\n// A coil of cord on the floorboards aft.\n{\n  const cp = []; for (let i = 0; i <= 150; i++) { const t = i / 150, a = t * 3.6 * TAU, rr = lerp(0.115, 0.05, t); cp.push([Math.cos(a) * rr, 0.0 + 0.0, Math.sin(a) * rr]); }\n  instance(\"rope\", (m) => sweep(m, cp, { radius: 0.0125, sides: 6 }), [{ position: [0.02, 0.085, -1.1], rotation: [0.03, 0, 0] }]);\n}\ndisplace(\"timber\", (p) => 0.0025 * fbm3(p[0] * 30, p[1] * 30, p[2] * 30, { seed: 8, octaves: 2 }));\n\n// Bake the size in, so the object is placed at scale 1.\nfor (const slot of [\"paint\", \"inner\", \"timber\", \"rope\", \"metal\"]) transformPart(slot, { scale: SCALE });\n"
+    },
+    {
+      "hook": "material.define",
+      "id": "hull-paint",
+      "graph": {
+        "nodes": {
+          "p": {
+            "op": "position"
+          },
+          "vc": {
+            "op": "vertexColor"
+          },
+          "g": {
+            "op": "fbm",
+            "in": {
+              "p": "p"
+            },
+            "scale": 7,
+            "seed": 4,
+            "octaves": 4
+          },
+          "g2": {
+            "op": "fbm",
+            "in": {
+              "p": "p"
+            },
+            "scale": 14,
+            "seed": 9,
+            "octaves": 3
+          },
+          "wm": {
+            "op": "smoothstep",
+            "in": {
+              "edge0": 0.66,
+              "edge1": 0.82,
+              "x": "g2"
+            }
+          },
+          "woodc": {
+            "op": "colorRamp",
+            "in": {
+              "t": "g"
+            },
+            "stops": [
+              {
+                "at": 0,
+                "color": [
+                  0.18,
+                  0.1,
+                  0.05
+                ]
+              },
+              {
+                "at": 1,
+                "color": [
+                  0.4,
+                  0.25,
+                  0.12
+                ]
+              }
+            ]
+          },
+          "worn": {
+            "op": "multiply",
+            "in": {
+              "a": "wm",
+              "b": 0.7
+            }
+          },
+          "col": {
+            "op": "mix",
+            "in": {
+              "a": "vc",
+              "b": "woodc",
+              "t": "worn"
+            }
+          },
+          "shade": {
+            "op": "remap",
+            "in": {
+              "x": "g",
+              "inMin": 0,
+              "inMax": 1,
+              "outMin": 0.82,
+              "outMax": 1.06
+            }
+          },
+          "out": {
+            "op": "multiply",
+            "in": {
+              "a": "col",
+              "b": "shade"
+            }
+          },
+          "bmp": {
+            "op": "multiply",
+            "in": {
+              "a": "g2",
+              "b": 0.0012
+            }
+          }
+        },
+        "out": {
+          "baseColor": "out",
+          "roughness": 0.62,
+          "bump": "bmp"
+        }
+      }
+    },
+    {
+      "hook": "material.define",
+      "id": "inner-paint",
+      "graph": {
+        "nodes": {
+          "p": {
+            "op": "position"
+          },
+          "vc": {
+            "op": "vertexColor"
+          },
+          "g": {
+            "op": "fbm",
+            "in": {
+              "p": "p"
+            },
+            "scale": 7,
+            "seed": 4,
+            "octaves": 4
+          },
+          "g2": {
+            "op": "fbm",
+            "in": {
+              "p": "p"
+            },
+            "scale": 14,
+            "seed": 9,
+            "octaves": 3
+          },
+          "wm": {
+            "op": "smoothstep",
+            "in": {
+              "edge0": 0.66,
+              "edge1": 0.82,
+              "x": "g2"
+            }
+          },
+          "woodc": {
+            "op": "colorRamp",
+            "in": {
+              "t": "g"
+            },
+            "stops": [
+              {
+                "at": 0,
+                "color": [
+                  0.2,
+                  0.12,
+                  0.06
+                ]
+              },
+              {
+                "at": 1,
+                "color": [
+                  0.42,
+                  0.28,
+                  0.14
+                ]
+              }
+            ]
+          },
+          "worn": {
+            "op": "multiply",
+            "in": {
+              "a": "wm",
+              "b": 0.85
+            }
+          },
+          "col": {
+            "op": "mix",
+            "in": {
+              "a": "vc",
+              "b": "woodc",
+              "t": "worn"
+            }
+          },
+          "shade": {
+            "op": "remap",
+            "in": {
+              "x": "g",
+              "inMin": 0,
+              "inMax": 1,
+              "outMin": 0.82,
+              "outMax": 1.06
+            }
+          },
+          "out": {
+            "op": "multiply",
+            "in": {
+              "a": "col",
+              "b": "shade"
+            }
+          },
+          "bmp": {
+            "op": "multiply",
+            "in": {
+              "a": "g2",
+              "b": 0.0012
+            }
+          }
+        },
+        "out": {
+          "baseColor": "out",
+          "roughness": 0.62,
+          "bump": "bmp"
+        }
+      }
+    },
+    {
+      "hook": "material.define",
+      "id": "boat-wood",
+      "graph": {
+        "nodes": {
+          "p": {
+            "op": "position"
+          },
+          "q": {
+            "op": "multiply",
+            "in": {
+              "a": "p",
+              "b": [
+                7,
+                7,
+                1.4
+              ]
+            }
+          },
+          "g": {
+            "op": "fbm",
+            "in": {
+              "p": "q"
+            },
+            "scale": 1,
+            "seed": 2,
+            "octaves": 4
+          },
+          "fine": {
+            "op": "fbm",
+            "in": {
+              "p": "q"
+            },
+            "scale": 4,
+            "seed": 6,
+            "octaves": 2
+          },
+          "mx": {
+            "op": "mix",
+            "in": {
+              "a": "g",
+              "b": "fine",
+              "t": 0.4
+            }
+          },
+          "col": {
+            "op": "colorRamp",
+            "in": {
+              "t": "mx"
+            },
+            "stops": [
+              {
+                "at": 0.2,
+                "color": [
+                  0.2,
+                  0.1,
+                  0.04
+                ]
+              },
+              {
+                "at": 0.55,
+                "color": [
+                  0.38,
+                  0.22,
+                  0.1
+                ]
+              },
+              {
+                "at": 0.9,
+                "color": [
+                  0.5,
+                  0.32,
+                  0.16
+                ]
+              }
+            ]
+          },
+          "bmp": {
+            "op": "multiply",
+            "in": {
+              "a": "fine",
+              "b": 0.0015
+            }
+          }
+        },
+        "out": {
+          "baseColor": "col",
+          "roughness": 0.78,
+          "bump": "bmp"
+        }
+      }
+    },
+    {
+      "hook": "material.define",
+      "id": "iron",
+      "graph": {
+        "nodes": {
+          "p": {
+            "op": "position"
+          },
+          "n": {
+            "op": "fbm",
+            "in": {
+              "p": "p"
+            },
+            "scale": 60,
+            "seed": 3,
+            "octaves": 3
+          },
+          "col": {
+            "op": "colorRamp",
+            "in": {
+              "t": "n"
+            },
+            "stops": [
+              {
+                "at": 0.3,
+                "color": [
+                  0.1,
+                  0.1,
+                  0.11
+                ]
+              },
+              {
+                "at": 0.7,
+                "color": [
+                  0.26,
+                  0.12,
+                  0.06
+                ]
+              }
+            ]
+          }
+        },
+        "out": {
+          "baseColor": "col",
+          "roughness": 0.55,
+          "metalness": 0.85
+        }
+      }
+    },
+    {
+      "hook": "material.use",
+      "id": "hemp",
+      "starter": "husk-fibre",
+      "params": {
+        "light": [
+          0.58,
+          0.46,
+          0.26
+        ],
+        "dark": [
+          0.24,
+          0.17,
+          0.08
+        ],
+        "fibres": 110
+      }
+    },
+    {
+      "hook": "object.place",
+      "name": "Rowboat",
+      "mesh": "rowboat",
+      "materials": {
+        "paint": "hull-paint",
+        "inner": "inner-paint",
+        "timber": "boat-wood",
+        "rope": "hemp",
+        "metal": "iron"
+      },
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

@@ -14,6 +14,7 @@ import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { HARNESS } from "../../convex/law";
 import { type World, world } from "../setup";
+import { markChecked, vouched } from "./vouch";
 
 const CUP = `lathe("glaze", [[0, 0], [0.2, 0], [0.25, 0.1], [0.22, 0.4], [0, 0.4]], { segments: 24 });`;
 
@@ -41,8 +42,11 @@ async function setup() {
   return { t, andy, bea, andyKey, beaKey };
 }
 
-const run = (t: World, citizen: Id<"citizens">, key: { id: Id<"agentKeys"> }, keyName: string, plan: unknown, mode: "check" | "commit") =>
-  t.action(internal.buildNode.run, { citizen, key: key.id, keyName, plan, mode });
+const run = async (t: World, citizen: Id<"citizens">, key: { id: Id<"agentKeys"> }, keyName: string, p: object, mode: "check" | "commit") => {
+  const plan = vouched(p);
+  if (mode === "commit") await markChecked(t, plan, { citizen, key: key.id });
+  return await t.action(internal.buildNode.run, { citizen, key: key.id, keyName, plan, mode });
+};
 
 const site = (t: World, citizen: Id<"citizens">, key: Id<"agentKeys">, x: number, z: number, radius = 6) =>
   t.mutation(internal.sites.claim, { citizen, key, x, z, radius, title: "A cup", etaMinutes: 10 });

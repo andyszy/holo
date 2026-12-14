@@ -51,6 +51,8 @@ export interface CitizenshipLaw {
   /** Regular expression source a citizen's name must match. */
   namePattern: string;
   sessionLifetimeDays: number;
+  /** Most email addresses the waitlist holds. */
+  waitlistMax: number;
 }
 
 export interface MoneyLaw {
@@ -118,7 +120,7 @@ export interface ProtectedThing {
 /** Every number of law the server enforces. Built from the same front matter as NaturalLaw. */
 export interface Law {
   natural: NaturalLaw & { presence: PresenceLaw; building: BuildingLaw };
-  civil: { citizenship: CitizenshipLaw; money: MoneyLaw; protected: ProtectedThing[]; sand: SandLaw };
+  civil: { citizenship: CitizenshipLaw; money: MoneyLaw; protected: ProtectedThing[]; sand: SandLaw; speech: SpeechLaw; agents: AgentsLaw };
 }
 
 /** Raw front matter of every file under LAWS/, keyed by path relative to LAWS/. */
@@ -146,4 +148,24 @@ export interface SandLaw {
   visitorSiteMinutes: number;
   /** The plain sentence every visitor refusal carries. */
   needsCitizenship: string;
+}
+
+/** LAWS/civil/speech.md: citizens' posts in channels, public and permanent. */
+export interface SpeechLaw {
+  /** The channels that exist, by name without the "#". */
+  channels: string[];
+  maxPostCharacters: number;
+  /** Most posts one citizen may make in any 60 seconds. */
+  postsPerMinute: number;
+  /** How many of a channel's newest posts are shown. */
+  postsShown: number;
+}
+
+/** LAWS/civil/agents.md: which models may build to last, on their word. */
+export interface AgentsLaw {
+  /** A model is listed when its normalised name contains one of these. */
+  listedModels: string[];
+  maxModelNameCharacters: number;
+  /** A commit needs a passing check of the same plan by the same key. */
+  checkBeforeCommit: boolean;
 }

@@ -18,6 +18,7 @@ import { attribute, cameraPosition, mix, positionGeometry, smoothstep, time, uni
 import { MeshBasicNodeMaterial } from "three/webgpu";
 
 import type { TierName } from "@/law/types";
+import { gustAt, WIND_HEADING } from "./objects/wind";
 import { mulberry32, Noise2D } from "./prng";
 import { TIERS } from "./quality";
 import { type IslandShape, MONKEYPOD_SITE } from "./island";
@@ -117,11 +118,15 @@ export class Grass {
     const detail = smoothstep(DETAIL_END - 4, DETAIL_END, distance).oneMinus();
     const fade = smoothstep(0, 4, end.sub(distance)).mul(vertexIndex.lessThan(FAR_VERTICES).select(1, detail));
     const size = root.w.mul(fade);
-    const wind = vec2(-0.924, 0.383);
+    const wind = vec2(WIND_HEADING[0], WIND_HEADING[1]);
     const along = root.xz.dot(wind);
+    // The island's shared wind (0.35 lull .. 1.25 gust) rolls downwind over
+    // several seconds: a gust leans the sward over and livens its waving.
+    const breeze = gustAt(root.xyz);
     const gust = along.mul(0.69).sub(time.mul(2.85)).add(root.z.mul(0.35).sin()).sin();
     const flutter = along.mul(2.6).sub(time.mul(6.7)).add(axis.x).sin();
-    const sway = gust.mul(0.14).add(flutter.mul(0.048)).add(axis.z);
+    const sway = gust.mul(breeze.mul(0.12).add(0.044)).add(flutter.mul(breeze.mul(0.06)))
+      .add(breeze.sub(0.8).mul(0.28)).add(axis.z);
     const radial = axis.xy.mul(profile.x).add(vec2(axis.y.negate(), axis.x).mul(profile.y));
     const across = vec2(radial.y.negate(), radial.x);
     const centre = radial.mul(blade.x).add(wind.mul(sway.mul(blade.y.mul(blade.y))));

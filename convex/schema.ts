@@ -48,6 +48,39 @@ export default defineSchema({
     reason: v.string(),
   }).index("by_target", ["target"]),
 
+  /**
+   * Posts in channels (LAWS/civil/speech.md), a view of `chat.posted` events,
+   * written only by its apply in kinds.ts. The author's name is copied in
+   * because names never change, so reading a channel needs no lookups.
+   */
+  chatPosts: defineTable({
+    reality: vReality,
+    channel: v.string(),
+    event: v.id("events"),
+    author: v.id("citizens"),
+    by: v.string(),
+    at: v.number(),
+    text: v.string(),
+    /** The takedown's reason, set when a `takedown` event names this post. The post's own event is untouched. */
+    takenDown: v.optional(v.string()),
+  })
+    .index("by_event", ["event"])
+    .index("by_reality_channel_at", ["reality", "channel", "at"])
+    .index("by_author_at", ["author", "at"]),
+
+  /**
+   * The waitlist (LAWS/civil/citizenship.md): an email address and when it was
+   * left, nothing else. Kept out of the log on purpose: the law promises to
+   * delete an address when its owner asks, which the append-only log could
+   * never do. Only internal functions read it; no public function returns an address.
+   */
+  waitlist: defineTable({
+    email: v.string(),
+    at: v.number(),
+  })
+    .index("by_email", ["email"])
+    .index("by_at", ["at"]),
+
   /** Citizens: permanent id and name. Inserted only from a `citizen.founded` event. */
   citizens: defineTable({
     name: v.string(),
@@ -189,6 +222,8 @@ export default defineSchema({
     scale: v.optional(v.number()),
     instances: v.optional(v.any()),
     plaque: v.optional(v.any()),
+    /** The model its agent said built it (LAWS/civil/agents.md), normalised. On its word. */
+    model: v.optional(v.string()),
   })
     .index("by_reality", ["reality"])
     .index("by_created_by", ["createdBy"])
@@ -201,6 +236,8 @@ export default defineSchema({
     hash: v.string(),
     createdAt: v.number(),
     revokedAt: v.optional(v.number()),
+    /** When the key last took a request slot (convex/limits.ts `begin`), so its citizen can tell a live key from a forgotten one. */
+    lastUsedAt: v.optional(v.number()),
   })
     .index("by_hash", ["hash"])
     .index("by_citizen", ["citizen"]),
@@ -256,7 +293,11 @@ export default defineSchema({
     objects: v.any(),
     removals: v.array(v.string()),
     files: v.array(v.id("_storage")),
-  }).index("by_citizen", ["citizen"]),
+    /** Hash of the checked plan's canonical JSON: a commit needs a passing check of the same plan (LAWS/civil/agents.md). */
+    planHash: v.optional(v.string()),
+  })
+    .index("by_citizen", ["citizen"])
+    .index("by_plan_hash", ["planHash"]),
 
   /**
    * Visitor keys (LAWS/civil/sand.md): random, kept only as a keyed hash,
@@ -286,6 +327,8 @@ export default defineSchema({
     scale: v.number(),
     mesh: vObjectMesh,
     materials: v.any(),
+    /** The model its agent named, if it named one (LAWS/civil/agents.md). */
+    model: v.optional(v.string()),
     createdAt: v.number(),
     expiresAt: v.number(),
   }).index("by_reality", ["reality"]),

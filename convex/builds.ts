@@ -111,6 +111,7 @@ export const land = internalMutation({
     calls: v.any(),
     meshes: v.any(),
     materials: v.any(),
+    agent: v.optional(v.object({ model: v.string(), harness: v.optional(v.string()) })),
   },
   handler: async (ctx, args): Promise<{ ok: true; event: Id<"events">; seq: number; objects: string[] } | { ok: false; refusals: Refusal[] }> => {
     const calls = args.calls as HookCall[];
@@ -168,6 +169,7 @@ export const land = internalMutation({
       objects,
       removals: result.removals,
       renderedTriangles: result.renderedTriangles,
+      ...(args.agent ? { agent: args.agent } : {}),
     };
     const appended = await appendEvent(ctx, {
       reality: "main",
@@ -195,6 +197,7 @@ export const saveDraft = internalMutation({
     objects: vResolved,
     removals: v.array(v.string()),
     files: v.array(v.id("_storage")),
+    planHash: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const now = Date.now();
@@ -202,6 +205,19 @@ export const saveDraft = internalMutation({
     const id = await ctx.db.insert("drafts", { ...args, createdAt: now, expiresAt });
     await ctx.scheduler.runAt(expiresAt, internal.builds.dropDraft, { id });
     return { id, expiresAt };
+  },
+});
+
+/** True when the same key has a live draft (a passing check) of the plan with this hash (LAWS/civil/agents.md). */
+export const checkedBefore = internalQuery({
+  args: { planHash: v.string(), citizen: v.optional(v.id("citizens")), key: v.optional(v.id("agentKeys")), visitorKey: v.optional(v.id("visitorKeys")) },
+  handler: async (ctx, { planHash, citizen, key, visitorKey }) => {
+    const now = Date.now();
+    for (const d of await ctx.db.query("drafts").withIndex("by_plan_hash", (q) => q.eq("planHash", planHash)).take(50)) {
+      if (d.expiresAt <= now) continue;
+      if (visitorKey ? d.visitorKey === visitorKey : d.citizen === citizen && d.key === key && !d.visitorKey) return true;
+    }
+    return false;
   },
 });
 
@@ -304,6 +320,7 @@ export const near = internalQuery({
         instances: o.instances ? (o.instances as unknown[]).length : 1,
         size: o.mesh ? o.mesh.max.map((m, i) => (m - o.mesh!.min[i]!) * (o.scale ?? 1)) : null,
         triangles: o.mesh?.triangles ?? null,
+        model: o.model ?? null,
         createdBy: o.createdBy as string | null,
         sand: false,
         expiresAt: null as number | null,
@@ -322,6 +339,7 @@ export const near = internalQuery({
         instances: 1,
         size: o.mesh.max.map((m, i) => (m - o.mesh.min[i]!) * o.scale),
         triangles: o.mesh.triangles,
+        model: o.model ?? null,
         createdBy: null,
         sand: true,
         expiresAt: o.expiresAt,

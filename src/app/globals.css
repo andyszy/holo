@@ -42,3 +42,311 @@ body {
   padding: 24px;
   text-align: center;
 }
+
+/*
+ * Chrome: the few controls that sit over the world. Clear glass with a bright
+ * rim and a soft shadow, nothing frosted behind it. An element with the
+ * `data-glass` attribute is one the renderer's glass pass draws
+ * (src/world/glass.ts); while that pass is on, the root carries
+ * data-glass-pass="on" and the CSS stand-in below steps aside.
+ */
+:root {
+  --holo-font: var(--font-hanken), "Hanken Grotesk", system-ui, -apple-system, sans-serif;
+  --glass-fill: linear-gradient(165deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.04) 38%, rgba(255, 255, 255, 0.02) 62%, rgba(255, 255, 255, 0.09) 100%), rgba(10, 14, 20, 0.22);
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.glass {
+  box-sizing: border-box;
+  min-height: 40px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--glass-fill);
+  box-shadow: var(--glass-rim);
+  color: #fff;
+  text-shadow: 0 0 1px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.35);
+  font: 600 15px/1 var(--holo-font);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.glass,
+a.glass {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.glass-round {
+  width: 40px;
+  height: 40px;
+}
+
+.glass-pill {
+  height: 40px;
+  padding: 0 16px 0 12px;
+}
+
+.glass:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+:root[data-glass-pass="on"] .glass[data-glass] {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Drawer */
+/*
+ * The solid reading drawer on the left (src/app/ui/drawer). Its colours come
+ * from the theme as --d-* custom properties set on .drawer-root; this block
+ * holds only what inline styles cannot do: the phone sheet, hover and focus
+ * states, scrollbars and placeholders.
+ */
+.drawer-root {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 25;
+  display: flex;
+  box-sizing: border-box;
+  border-radius: 0 22px 22px 0;
+  overflow: hidden;
+  background: var(--d-side);
+  color: var(--d-ink);
+  font: 400 15px/1.55 var(--holo-font);
+  text-shadow: none;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.drawer-root *,
+.drawer-root *::before,
+.drawer-root *::after {
+  box-sizing: border-box;
+}
+
+.drawer-nav {
+  display: flex;
+  flex-direction: column;
+}
+
+.drawer-nav,
+.drawer-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--d-ink) 22%, transparent) transparent;
+}
+
+.drawer-root button,
+.drawer-root a,
+.drawer-root input,
+.drawer-root textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.drawer-root :focus-visible {
+  outline: 2px solid var(--d-accent);
+  outline-offset: 2px;
+}
+
+/* Backgrounds live here, not inline, so hover can change them. */
+.drawer-row,
+.drawer-btn,
+.drawer-lawrow {
+  background: transparent;
+}
+
+.drawer-btn-solid {
+  background: var(--d-accent);
+}
+
+.drawer-row[aria-current="page"] {
+  background: var(--d-wash);
+}
+
+.drawer-btn:disabled,
+.drawer-link:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.drawer-field::placeholder {
+  color: var(--d-muted);
+  opacity: 1;
+}
+
+.drawer-back,
+.drawer-grabber {
+  display: none;
+}
+
+@media (hover: hover) {
+  .drawer-row:hover:not([aria-current="page"]) {
+    background: color-mix(in srgb, var(--d-wash) 60%, transparent);
+  }
+  .drawer-btn:hover:not(:disabled) {
+    background: var(--d-wash);
+  }
+  .drawer-btn-solid:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--d-accent) 86%, var(--d-ink));
+  }
+  .drawer-link:hover:not(:disabled) {
+    text-decoration-thickness: 2px;
+  }
+  .drawer-lawrow:hover {
+    background: color-mix(in srgb, var(--d-wash) 55%, transparent);
+  }
+}
+
+/* Phone: a solid sheet over the lower 62% of the screen, the sky still in view. */
+@media (max-width: 700px) {
+  .drawer-root {
+    top: auto;
+    right: 0;
+    height: 62vh;
+    height: 62dvh;
+    flex-direction: column;
+    border-radius: 22px 22px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .drawer-root[data-page="1"] {
+    background: var(--d-paper);
+  }
+  .drawer-root[data-page="1"] .drawer-nav {
+    display: none;
+  }
+  .drawer-nav,
+  .drawer-page {
+    width: 100% !important;
+    flex: 1 1 auto;
+    min-height: 0;
+    border-right: 0 !important;
+  }
+  .drawer-back {
+    display: inline-flex;
+  }
+  .drawer-grabber {
+    display: block;
+  }
+  .drawer-field {
+    font-size: 16px !important;
+  }
+}
+
+/* Chrome */
+.chrome-move {
+  transition: transform 160ms ease-out, opacity 160ms ease-out;
+}
+
+.chrome-in {
+  animation: chrome-in 140ms ease-out;
+}
+
+@keyframes chrome-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+/* A toast: in over 150 ms, held, out over the last 150 ms of its six seconds. */
+.chrome-toast {
+  animation: chrome-toast 6s linear both;
+}
+
+@keyframes chrome-toast {
+  0% {
+    opacity: 0;
+  }
+  2.5% {
+    opacity: 1;
+  }
+  97.5% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.chrome-chip {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: none;
+  color: #fff;
+  text-shadow: inherit;
+  font: 600 13.5px/1 var(--holo-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chrome-chip[aria-pressed="true"] {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.9);
+  color: #101722;
+  text-shadow: none;
+}
+
+.chrome-chip:focus-visible,
+.chrome-field:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.chrome-field {
+  flex: 1 1 160px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: #fff;
+  text-shadow: inherit;
+  font: 500 14.5px/1 var(--holo-font);
+}
+
+.chrome-field:focus {
+  outline: none;
+}
+
+.chrome-field::placeholder {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.chrome-field:disabled {
+  cursor: not-allowed;
+}
+
+.chrome-range {
+  width: 100%;
+  min-width: 120px;
+  margin: 6px 0;
+  accent-color: #fff;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chrome-move {
+    transition: none;
+  }
+  .chrome-in {
+    animation: none;
+  }
+  .chrome-toast {
+    animation: none;
+  }
+}

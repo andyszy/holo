@@ -1,0 +1,127 @@
+"use client";
+
+import { type CSSProperties, useEffect, useRef, useState } from "react";
+
+import { postChat } from "@/net";
+import { FONT, plainError, unfocus } from "../kit";
+
+const VISITOR_NOTE = "Citizens post; visitors read. Holo is by invite only.";
+
+/**
+ * The composer bar: where a message goes (the chips) and what it says. Only
+ * #general takes posts for now; the steward and the built-in agent come later.
+ */
+export default function Composer({
+  citizen,
+  style,
+  measure,
+  onPosted,
+  onClose,
+}: {
+  citizen: boolean;
+  /** Where the bar stands; the page works it out around the drawer and the buttons. */
+  style: CSSProperties;
+  measure(el: HTMLElement | null): void;
+  onPosted(): void;
+  onClose(): void;
+}) {
+  const [text, setText] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
+
+  async function send() {
+    const message = text.trim();
+    if (!citizen || sending || message === "") return;
+    setSending(true);
+    setNote(null);
+    try {
+      await postChat("general", message);
+      setText("");
+      onPosted();
+    } catch (e) {
+      setNote(plainError(e));
+    } finally {
+      setSending(false);
+      // After the drawer has opened (it takes the focus when it mounts), so the next message can be typed straight away.
+      window.requestAnimationFrame(() => field.current?.focus());
+    }
+  }
+
+  const shown = citizen ? note : VISITOR_NOTE;
+
+  return (
+    <div ref={measure} style={{ ...style, width: "min(520px, calc(100vw - 32px))" }} className="chrome-move">
+      {shown && (
+        <div role="status" className="glass chrome-in" data-glass="" style={{ position: "absolute", left: "50%", bottom: "calc(100% + 8px)", transform: "translateX(-50%)", minHeight: 32, maxWidth: "100%", padding: "7px 14px", font: `600 13.5px/1.35 ${FONT}`, textAlign: "center", boxSizing: "border-box", width: "max-content" }}>
+          {shown}
+        </div>
+      )}
+      <div className="glass" data-glass="" role="group" aria-label="Write a message" style={{ minHeight: 48, borderRadius: 24, padding: 8, justifyContent: "flex-start", flexWrap: "wrap", gap: 6 }}>
+        <button
+          type="button"
+          className="chrome-chip"
+          onClick={(e) => {
+            unfocus(e);
+            setNote("The steward takes office later.");
+          }}
+        >
+          Steward
+        </button>
+        <button
+          type="button"
+          className="chrome-chip"
+          aria-pressed="true"
+          onClick={(e) => {
+            unfocus(e);
+            if (citizen) setNote(null);
+            field.current?.focus();
+          }}
+        >
+          #general
+        </button>
+        <button
+          type="button"
+          className="chrome-chip"
+          onClick={(e) => {
+            unfocus(e);
+            setNote("The built-in agent opens later.");
+          }}
+        >
+          Built-in agent
+        </button>
+        <input
+          ref={field}
+          className="chrome-field"
+          type="text"
+          aria-label="Write to #general"
+          placeholder="Write to #general…"
+          enterKeyHint="send"
+          autoComplete="off"
+          disabled={!citizen}
+          value={text}
+          onChange={(e) => {
+            setText(e.currentTarget.value);
+            if (note) setNote(null);
+          }}
+          onKeyDown={(e) => {
+            // Handled here, so the page's own Enter and Esc never see these presses.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              e.stopPropagation();
+              void send();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              onClose();
+            }
+          }}
+        />
+      </div>
+    </div>
+  );
+}

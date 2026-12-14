@@ -41,6 +41,8 @@ const MAX_LOG_CHARS = 200;
 const MAX_SOURCE_CHARS = 200_000;
 // QuickJS runs on the host stack, so keep its own cap well under what Node leaves free.
 const STACK_BYTES = 128 * 1024;
+/** What goes before the recipe's first character (see runJsRecipe). */
+const RECIPE_OPEN = "(function () {";
 
 let modulePromise: Promise<QuickJSWASMModule> | null = null;
 function loadQuickJS(): Promise<QuickJSWASMModule> {
@@ -103,7 +105,10 @@ export async function runJsRecipe(source: string, limits: JsRecipeLimits): Promi
     handles.push(pack);
     evalOrThrow(ctx, "delete globalThis.__holoPack;", "kit.js");
 
-    const run = ctx.evalCode(source, "recipe.js");
+    // The recipe runs inside a function, so its own const, let, var and function
+    // names shadow the kit's (a recipe may declare its own TAU or lerp). The
+    // opening shares the recipe's first line, so error line numbers stay right.
+    const run = ctx.evalCode(`${RECIPE_OPEN}${source}\n})();`, "recipe.js");
     if (run.error) {
       const message = describeError(ctx, run.error, timeMs, memoryMb, started);
       run.error.dispose();
@@ -221,7 +226,9 @@ function describeError(ctx: QuickJSContext, handle: QuickJSHandle, timeMs: numbe
   if (/stack overflow/i.test(message)) return "stopped: the recipe nested function calls too deeply (it ran out of stack)";
   if (message.startsWith("stopped:")) return message;
   const line = /recipe\.js:(\d+)(?::(\d+))?/.exec(stack) ?? /recipe\.js:(\d+)(?::(\d+))?/.exec(message);
-  const where = line ? ` (line ${line[1]}${line[2] ? `, column ${line[2]}` : ""} of the recipe)` : "";
+  // Line 1 starts after the function opening the recipe is wrapped in.
+  const column = line?.[2] ? Number(line[1]) === 1 ? Math.max(1, Number(line[2]) - RECIPE_OPEN.length) : Number(line[2]) : null;
+  const where = line ? ` (line ${line[1]}${column ? `, column ${column}` : ""} of the recipe)` : "";
   const prefix = name && name !== "Error" ? `${name}: ` : "";
   return `${prefix}${message}${where}`;
 }

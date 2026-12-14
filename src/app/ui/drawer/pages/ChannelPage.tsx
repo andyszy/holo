@@ -1,0 +1,155 @@
+"use client";
+
+import Link from "next/link";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { type ChatPost, type Me, postChat, watchChat } from "@/net";
+import { FONT, plainError, whenPosted } from "../../kit";
+import { maxPostCharacters } from "../laws";
+import { Button, C, Empty, ErrorLine, PageHead, Panel, pillLink, small } from "../parts";
+import { useNow } from "../useNow";
+
+function Composer() {
+  const max = maxPostCharacters();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const length = [...text].length;
+  const over = length > max;
+  const rows = Math.min(4, Math.max(1, text.split("\n").length + Math.floor(length / 52)));
+
+  async function send() {
+    if (busy || !text.trim() || over) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await postChat("general", text);
+      setText("");
+    } catch (e) {
+      setError(plainError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void send();
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send();
+      }}
+    >
+      <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+        <textarea
+          className="drawer-field"
+          aria-label="Write to #general"
+          placeholder="Write to #general…"
+          rows={rows}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            resize: "none",
+            padding: "8px 12px",
+            borderRadius: 14,
+            border: `1px solid color-mix(in srgb, ${C.ink} 26%, transparent)`,
+            background: C.paper,
+            color: C.ink,
+            font: `400 15px/1.45 ${FONT}`,
+          }}
+        />
+        <Button primary type="submit" disabled={busy || !text.trim() || over}>
+          {busy ? "Posting…" : "Post"}
+        </Button>
+      </div>
+      {max - length <= 80 ? (
+        <p aria-live="polite" style={{ ...small, marginTop: 6, color: over ? C.warn : C.muted, fontVariantNumeric: "tabular-nums" }}>
+          {length} of {max} characters
+        </p>
+      ) : null}
+      {error ? <ErrorLine>{error}</ErrorLine> : null}
+    </form>
+  );
+}
+
+export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
+  const now = useNow(60_000);
+  const [posts, setPosts] = useState<ChatPost[] | undefined>(undefined);
+  const list = useRef<HTMLDivElement>(null);
+  /** Whether the reader is at the newest post; scrolling up lets go. */
+  const stuck = useRef(true);
+
+  useEffect(() => watchChat("general", setPosts), []);
+
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (el && stuck.current) el.scrollTop = el.scrollHeight;
+  }, [posts]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+      <div style={{ padding: "22px 28px 0", flex: "none" }}>
+        {back}
+        <PageHead kicker="Channel · public · permanent" title="#general" />
+        <Panel role="note" style={{ fontSize: 13.5, color: C.ink, marginBottom: 4 }}>
+          Anyone can read this, visitors included, and it stays in the world&apos;s record for good. Posts can&apos;t be deleted, only taken down with a public note.
+        </Panel>
+      </div>
+
+      <div
+        ref={list}
+        className="drawer-scroll"
+        aria-label="Posts in #general"
+        role="log"
+        tabIndex={0}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }}
+        style={{ flex: "1 1 auto", minHeight: 0, padding: "14px 28px 12px" }}
+      >
+        {posts === undefined ? null : posts.length === 0 ? (
+          <Empty>Nobody has posted yet.</Empty>
+        ) : (
+          <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {posts.map((p) => (
+              <li key={p.id} style={{ margin: "0 0 14px" }}>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                  <span style={{ font: `700 14px/1.4 ${FONT}`, color: C.ink }}>{p.by}</span>
+                  <span style={{ font: `500 12.5px/1.4 ${FONT}`, color: C.muted }}>{whenPosted(p.at, now)}</span>
+                </div>
+                {p.takenDown !== null ? (
+                  <p style={{ margin: "2px 0 0", font: `italic 400 14.5px/1.55 ${FONT}`, color: C.muted }}>Taken down: {p.takenDown}</p>
+                ) : (
+                  <p style={{ margin: "2px 0 0", font: `400 15px/1.55 ${FONT}`, color: C.ink, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{p.text}</p>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+
+      <div style={{ flex: "none", padding: "12px 28px 18px", borderTop: `1px solid ${C.rule}`, background: C.paper }}>
+        {me ? (
+          <Composer />
+        ) : (
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>Citizens post; visitors read. Holo is by invite only.</p>
+            <Link href="/claim" className="drawer-btn" style={pillLink}>
+              Enter invite code
+            </Link>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

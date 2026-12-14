@@ -5,7 +5,7 @@
  * the auth files and the clock.
  */
 import { getAuthUserId } from "@convex-dev/auth/server";
-import type { ObjectType, PropertyValidators } from "convex/values";
+import type { ObjectType, PropertyValidators, Validator } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -15,16 +15,20 @@ import { refuse } from "./errors";
 
 export function citizenMutation<Args extends PropertyValidators, Result>(def: {
   args: Args;
+  /** What it returns, checked by Convex like any function's `returns`. */
+  returns?: Validator<Result, "required", string>;
   handler: (ctx: MutationCtx & { citizen: Doc<"citizens"> }, args: ObjectType<Args>) => Promise<Result>;
 }) {
-  return mutation({
+  const config = {
     args: def.args,
     handler: async (ctx: MutationCtx, args: ObjectType<Args>): Promise<Result> => {
       const citizen = await currentCitizen(ctx);
       if (citizen === null) refuse("NOT_A_CITIZEN", "Visitors can look but not change anything. Sign in first.");
       return await def.handler({ ...ctx, citizen }, args);
     },
-  });
+  };
+  // Convex checks the result against `returns` at run time; the handler's own type already matches it.
+  return mutation(def.returns ? ({ ...config, returns: def.returns } as typeof config) : config);
 }
 
 /**

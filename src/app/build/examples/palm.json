@@ -1,0 +1,314 @@
+{
+  "agent": {
+    "model": "<your model's name>"
+  },
+  "calls": [
+    {
+      "hook": "mesh.fromRecipe",
+      "id": "coconut-palm",
+      "language": "sculta",
+      "source": "# A coconut palm (Cocos nucifera), about 16 m tall, leaning with the trade winds.\n# Z is up. The trunk is drawn for a 6 m palm and stretched by S, so it grows\n# taller without growing thicker; DZ lifts every crown part to the new trunk top.\n# C makes the fronds longer, to suit the taller tree. NR is the number of leaf\n# scar rings on the trunk, NP the leaflets on each side of a frond, LW their width.\n# Slots: trunk, frond, frond_old (slot \"frond-old\"), rachis, husk, coconut.\n# The mat() colours are tints: the world's materials multiply them by their own.\nunits(\"m\")\nD=pi/180\nS=2.25\nDZ=6*(S-1)\nNR=60\nC=1.4\nNP=25\nLW=0.054*1.1\ndef wave(i)=sin(i*78.213+3.7)*438.11%1\ndef wob(i)=2*wave(i)-1\ndef tx(z)=0.308*z-0.296*sin(1.04*z)+0.04*(1-cos(2*z))\ndef ty(z)=0.14*z-0.13*sin(1.08*z)+0.17*(1-cos(1.31*z))\nX=S*tx(6)\nY=S*ty(6)\ndef radius(z)=0.203-0.012*z+0.18/pow(1+2.7*max(0,S*z),2)+0.009*sin(3*z)+0.042*pow(z/6,12)\ndef ringz(g,q)=(g+0.157*sin(g*2.4)+0.097*sin(g)+(0.127+0.045*sin(g))*q)*6.164/NR-0.09\nrings=[(ringz(i//4,i%4),0.0065*cos(2.23*(i%4)+0.42*sin(i//4))+0.006*sin((i//4)*1.72)) for i in range(4*NR)]\nbole=revolve([(radius(z)+b,S*z) for (z,b) in rings],segs=16)\n | deform(\"curve\",axis=z,path=[(S*tx(t),S*ty(t),S*t) for t in [-0.09+6.112*i/32 for i in range(33)]])\n | smooth(40) | mat(\"trunk\",color=(1,0.93,0.82),roughness=0.94)\n | vcolor(low=(0.66,0.61,0.55),high=(1,0.99,0.95))\n\n# Successive leaves rotate around the heart. Constant curvature in elevation.\ndef az(k)=k*137.51+38+9*wob(k)\ndef start(k)=D*(84-4.25*k+8*wob(k+34))\ndef bend(k)=D*(27+58*sin(k*0.136)+30*k/20+10*wob(k+55))\ndef span(k)=C*(2.52+1.46*sin(k*0.155)+0.22*wob(68+k))\ndef rib(k,a,b,l,c,h,v)=sweep([(0.049*cos(j*pi/3),0.041*sin(j*pi/3)) for j in range(6)],[(X+l*(sin(a)-sin(a-b*t))*c-(v*t*t+0.09*sin(pi*t))*h,Y+l*(sin(a)-sin(a-b*t))*h+(v*t*t+0.09*sin(pi*t))*c,DZ+6.21-0.026*k+l*(cos(a-b*t)-cos(a))) for t in steps],scale_end=0.085) | smooth(72) | mat(\"rachis\",color=(0.69,0.69,0.27),roughness=0.74) | vcolor(low=(0.64,0.47,0.21),high=(1,1,0.85))\nsteps=[j/16 for j in range(17)]\nlive=[(k,start(k),bend(k),span(k),az(k),0.51*wob(2*k+8)+0.26*cos(az(k)*D)) for k in range(0,18)]\ndead=[(k,start(k)-D*(31-12*(k-18)),bend(k)-0.18,span(k)*(0.89+0.08*(k-18)),az(k)-8,0.42*wob(2*k+8)) for k in range(18,20)]\nleaves=live+dead\n[inst(rib(k,a,b,L/b,cos(e*D),sin(e*D),v),at=[(0,0,0)],name=\"rib\"+k) for (k,a,b,L,e,v) in leaves]\n\n# Each pinna bends progressively away from its supporting axis.\n\ndef strip(s,d)=sheet([[(0.57*u+LW*w*(1.02-pow(u,2.6)),s*(0.78*u-0.255*u*u),-d*u*u+0.11*u+0.069*w*u*(1-u)) for w in [-1,1]] for u in [0,0.45,1]],t=0.0016) | smooth(60)\ndef green(k,s)=strip(s,0.24+0.024*k+0.075*wob(k)) | mat(\"frond\",color=(1,1,1),roughness=0.61,double_sided=true) | vcolor(low=(0.58-0.025*k,0.81-0.017*k,0.61),high=(1-0.031*k,1-0.019*k,0.76),axis=x)\ndef dry(k,s)=strip(s,0.53) | mat(\"frond_old\",color=(1,1,1),roughness=0.88,double_sided=true) | vcolor(low=(0.55,0.62,0.37),high=(1,0.77,0.45),axis=x)\ndef stations(s)=[(0.126+0.829/(NP-1)*(i+0.26*s+0.27*wob(i+s)),i) for i in range(NP)]\nleft=stations(-1)\nright=stations(1)\ndef fan(k,a,b,l,c,h,v,e,s,p,ts)=inst(p,at=[(X+l*(sin(a)-sin(a-b*t))*c-(v*t*t+0.09*sin(pi*t))*h,Y+l*(sin(a)-sin(a-b*t))*h+(v*t*t+0.09*sin(pi*t))*c,DZ+6.21-0.026*k+l*(cos(a-b*t)-cos(a))) for (t,i) in ts],rot=[(17*sin(k+t*5.2)+s*(18-1.4*k+13*sin(i*23+k+s)),(t*b-a)/D,e+5*sin(i*14+k)) for (t,i) in ts],scale=[(q,q*min(1,0.51+0.13*k),q*(1+0.14*sin(i*17+k))) for (q,i) in [(l*b*0.275*(0.44+0.67*sin(pi*pow(t,1.22))-0.24*t)*(1-0.33*max(0,k-17)*pow(0.5+0.5*sin(43*i+k+s),4)+0.13*sin(i*34+k+s)+0.068*cos(i*1.27+s+k)),i) for (t,i) in ts]],name=\"pinna\"+k+\"_\"+s)\n[fan(k,a,b,L/b,cos(e*D),sin(e*D),v,e,-1,green(k,-1),left) for (k,a,b,L,e,v) in live]\n[fan(k,a,b,L/b,cos(e*D),sin(e*D),v,e,1,green(k,1),right) for (k,a,b,L,e,v) in live]\n[fan(k,a,b,L/b,cos(e*D),sin(e*D),v,e,-1,dry(k,-1),left) for (k,a,b,L,e,v) in dead]\n[fan(k,a,b,L/b,cos(e*D),sin(e*D),v,e,1,dry(k,1),right) for (k,a,b,L,e,v) in dead]\ndef fibre(m)=m | mat(\"husk\",color=(1,1,1),roughness=0.96) | vcolor(low=(0.46,0.38,0.31),high=(1,0.94,0.8))\nheart=fibre(icosphere(1,subdiv=2) | scale(0.268,0.27,0.55) | move(X,Y,DZ+5.87))\n_boot=fibre(sweep([(-0.115,0),(-0.09,-0.052),(0,-0.073),(0.095,-0.046),(0.115,0),(0,-0.03)],[(0.115,0,0),(0.2,0,0.105),(0.32,0,0.18)],scale_end=0.61))\ninst(_boot,at=[(X,Y,DZ+5.26+0.033*i) for i in range(23)],rot=[(0,12*wob(i),az(i)) for i in range(23)],scale=[(1+0.19*wob(i+4),1,1) for i in range(23)],name=\"boots\")\nlance=sweep([(0.04,0),(0,0.069),(-0.04,0),(0,-0.069)],[(X,Y,DZ+6),(X-0.15,Y,DZ+7.36),(X-0.72,Y+0.19,DZ+8.76)],scale_end=0.04) | mat(\"frond\",color=(1,1,1),roughness=0.61,double_sided=true)\ndef fruit(h)=revolve([(0.019,-0.178),(0.102,-0.112),(0.131,-0.018),(0.113,0.093),(0.058,0.15)],segs=10) | smooth(53) | mat(\"coconut\",color=(0.89,0.74,0.27),roughness=0.69) | vcolor(low=(0.66,0.34+0.25*h,0.39),high=(1-0.48*h,0.92,0.59))\n# Adventitious roots emerging from the swollen foot\n_root=sweep([(0.044*cos(j*pi/3),0.05*sin(j*pi/3)) for j in range(6)],[(0.12,0,0.26),(0.27,0.01,0.115),(0.36,0,0.056),(0.435,-0.022,-0.012),(0.47,-0.043,-0.078)],scale_end=0.36) | smooth(69) | mat(\"trunk\",color=(1,0.93,0.82),roughness=0.94) | vcolor(low=(0.43,0.31,0.21),high=(0.64,0.56,0.49))\ninst(_root,at=[(0,0,0) for i in range(19)],rot=[(0,0,i*360/19+4*sin(i*13)) for i in range(19)],scale=[(0.96+0.14*sin(17*i),1,0.91+0.29*cos(i*15)) for i in range(19)],name=\"roots\")\n_tow=fibre(sweep([(-0.021,0),(0,0.009),(0.018,0)],[(0.17,0,0),(0.274,0,-0.086),(0.302,0.019,-0.186),(0.29,0.053,-0.37)],scale_end=0.12))\ninst(_tow,at=[(X,Y,DZ+5.45+0.22*sin(i*11)) for i in range(43)],rot=[(7*sin(i*5),8*cos(i*13),137.51*i) for i in range(43)],scale=[(1+0.15*sin(i*8),1,0.9+0.42*sin(i*7)) for i in range(43)],name=\"coir\")\ndef bunch(i)=i*119-76\ndef nut(i,j)=(X+(0.433+0.075*sin(j*2))*cos(D*(bunch(i)+j*34)),Y+(0.433+0.075*sin(j*2))*sin(D*(bunch(i)+j*34)),DZ+5.46+0.09*i-0.12*cos(2*j+i))\ndef branch(i,j)=fibre(sweep([(0.03,0),(0,0.03),(-0.03,0),(0,-0.03)],[(X,Y,DZ+5.95),(X+0.33*cos(D*bunch(i)),Y+0.33*sin(D*bunch(i)),DZ+5.91),nut(i,j)],scale_end=0.45))\n[[inst(branch(i,j),at=[(0,0,0)],name=\"stem\"+i+\"_\"+j) for j in range(-1,2)] for i in range(3)]\n[inst(fruit(i/2),at=[nut(i,j) for j in range(-1,2)],rot=[(14*wob(j+i),-24,bunch(i)+j*34) for j in range(-1,2)],scale=[(f,f,f) for f in [1-0.1*i+0.13*wob(i+j) for j in range(-1,2)]],name=\"fruit\"+i) for i in range(3)]\n"
+    },
+    {
+      "hook": "material.use",
+      "id": "palm-bark",
+      "starter": "bark",
+      "params": {
+        "light": [
+          0.5,
+          0.44,
+          0.36
+        ],
+        "dark": [
+          0.17,
+          0.14,
+          0.11
+        ],
+        "ridges": 7,
+        "seed": 12
+      }
+    },
+    {
+      "hook": "material.use",
+      "id": "palm-leaf",
+      "starter": "foliage-wind",
+      "params": {
+        "base": [
+          0.08,
+          0.2,
+          0.035
+        ],
+        "tip": [
+          0.2,
+          0.38,
+          0.07
+        ],
+        "sway": 0.15,
+        "translucency": 0.6,
+        "seed": 31
+      }
+    },
+    {
+      "hook": "material.use",
+      "id": "dry-leaf",
+      "starter": "foliage-wind",
+      "params": {
+        "base": [
+          0.32,
+          0.21,
+          0.07
+        ],
+        "tip": [
+          0.5,
+          0.36,
+          0.13
+        ],
+        "sway": 0.15,
+        "translucency": 0.45,
+        "seed": 31
+      }
+    },
+    {
+      "hook": "material.define",
+      "id": "rachis",
+      "graph": {
+        "nodes": {
+          "vc": {
+            "op": "vertexColor"
+          },
+          "pos": {
+            "op": "position"
+          },
+          "f": {
+            "op": "fbm",
+            "in": {
+              "p": "pos"
+            },
+            "scale": 14,
+            "seed": 5,
+            "octaves": 3
+          },
+          "shade": {
+            "op": "remap",
+            "in": {
+              "x": "f",
+              "inMin": 0,
+              "inMax": 1,
+              "outMin": 0.8,
+              "outMax": 1.05
+            }
+          },
+          "col": {
+            "op": "multiply",
+            "in": {
+              "a": "vc",
+              "b": [
+                0.8,
+                0.85,
+                0.7
+              ]
+            }
+          },
+          "cols": {
+            "op": "multiply",
+            "in": {
+              "a": "col",
+              "b": "shade"
+            }
+          },
+          "h": {
+            "op": "heightFraction"
+          },
+          "t": {
+            "op": "time"
+          },
+          "w": {
+            "op": "wind"
+          },
+          "ws": {
+            "op": "worldPosition"
+          },
+          "phase": {
+            "op": "dot",
+            "in": {
+              "a": "ws",
+              "b": [
+                0.35,
+                0,
+                0.27
+              ]
+            }
+          },
+          "tt": {
+            "op": "add",
+            "in": {
+              "a": "t",
+              "b": "phase"
+            }
+          },
+          "tt2": {
+            "op": "multiply",
+            "in": {
+              "a": "tt",
+              "b": 1.7
+            }
+          },
+          "wave": {
+            "op": "sin",
+            "in": {
+              "x": "tt2"
+            }
+          },
+          "gust": {
+            "op": "remap",
+            "in": {
+              "x": "wave",
+              "inMin": -1,
+              "inMax": 1,
+              "outMin": 0.35,
+              "outMax": 1
+            }
+          },
+          "hh": {
+            "op": "power",
+            "in": {
+              "x": "h",
+              "exponent": 2
+            }
+          },
+          "amt": {
+            "op": "multiply",
+            "in": {
+              "a": "hh",
+              "b": "gust"
+            }
+          },
+          "amt2": {
+            "op": "multiply",
+            "in": {
+              "a": "amt",
+              "b": 0.01875
+            }
+          },
+          "disp": {
+            "op": "multiply",
+            "in": {
+              "a": "w",
+              "b": "amt2"
+            }
+          }
+        },
+        "out": {
+          "baseColor": "cols",
+          "roughness": 0.7,
+          "displacement": "disp",
+          "displacementLimit": 0.15
+        }
+      }
+    },
+    {
+      "hook": "material.use",
+      "id": "coir",
+      "starter": "husk-fibre",
+      "params": {
+        "light": [
+          0.48,
+          0.33,
+          0.18
+        ],
+        "dark": [
+          0.15,
+          0.09,
+          0.045
+        ],
+        "fibres": 70
+      }
+    },
+    {
+      "hook": "material.define",
+      "id": "green-coconut",
+      "graph": {
+        "nodes": {
+          "vc": {
+            "op": "vertexColor"
+          },
+          "pos": {
+            "op": "position"
+          },
+          "f": {
+            "op": "fbm",
+            "in": {
+              "p": "pos"
+            },
+            "scale": 18,
+            "seed": 9,
+            "octaves": 3
+          },
+          "shade": {
+            "op": "remap",
+            "in": {
+              "x": "f",
+              "inMin": 0,
+              "inMax": 1,
+              "outMin": 0.78,
+              "outMax": 1.08
+            }
+          },
+          "col": {
+            "op": "multiply",
+            "in": {
+              "a": "vc",
+              "b": [
+                0.75,
+                0.95,
+                0.8
+              ]
+            }
+          },
+          "cols": {
+            "op": "multiply",
+            "in": {
+              "a": "col",
+              "b": "shade"
+            }
+          },
+          "b": {
+            "op": "multiply",
+            "in": {
+              "a": "f",
+              "b": 0.0015
+            }
+          }
+        },
+        "out": {
+          "baseColor": "cols",
+          "roughness": 0.45,
+          "bump": "b"
+        }
+      }
+    },
+    {
+      "hook": "object.place",
+      "name": "Coconut palm",
+      "mesh": "coconut-palm",
+      "materials": {
+        "trunk": "palm-bark",
+        "frond": "palm-leaf",
+        "frond-old": "dry-leaf",
+        "rachis": "rachis",
+        "husk": "coir",
+        "coconut": "green-coconut"
+      },
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

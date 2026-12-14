@@ -13,6 +13,7 @@ import {
   strideFor,
   swashPhase,
 } from "@/world/sound";
+import { RUSH, swashPhase as swashPhaseOfWater } from "@/world/ocean/swash";
 
 const EYE = 1.65;
 
@@ -96,6 +97,11 @@ test("every level stays within 0..1", () => {
 test("breaks follow the renderer's eight-second swash", () => {
   const shape = { crash: 0, rush: 0, draw: 0 };
   for (const t of [0, 3.3, 7.9]) expect(swashPhase(8, 68, t)).toBeCloseTo(swashPhase(8, 68, t + 8), 6);
+  // The sound hears the water's own phase: the edge rushes up (pi..2pi) for under a third of the cycle.
+  let rushing = 0;
+  for (let t = 0; t < 8; t += 0.01) if (Math.sin(swashPhase(8, 68, t)) < 0) rushing++;
+  expect(rushing / 800).toBeCloseTo(RUSH, 2);
+  expect(swashPhase(8, 68, 2)).toBe(swashPhaseOfWater(8, 68, 2));
   // The crash belongs to the trough, the run-up to the rising edge, the backwash to the falling one.
   expect(breakShape(Math.PI + 0.35, shape).crash).toBeCloseTo(1, 6);
   expect(breakShape(0.2, shape).crash).toBe(0);

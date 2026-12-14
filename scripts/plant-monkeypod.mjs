@@ -50,6 +50,8 @@ if (!centre || !keeper || !Number.isFinite(radius)) throw new Error("Could not r
 const [x, z] = [Number(centre[1]), Number(centre[2])];
 
 const plan = JSON.parse(readFileSync(path.join(dir, "plan.json"), "utf8"));
+// The agent's word (LAWS/civil/agents.md): GPT-6.3 Astra, running in Codex, built the tree.
+plan.agent = { model: "gpt-6-3-astra", harness: "codex" };
 for (const c of plan.calls) {
   if (typeof c.sourceFile === "string") {
     c.source = readFileSync(path.join(dir, c.sourceFile), "utf8");

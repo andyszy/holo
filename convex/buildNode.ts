@@ -31,6 +31,10 @@ import { type MeasuredMesh, checkPlacements } from "../src/hooks/placement";
 import { type HookCall, type Refusal, type Vec3, checkPlanShape, lawKey } from "../src/hooks/plan";
 import { checkSandCalls, checkSandObjects } from "../src/hooks/sand";
 import { groundHeight } from "../src/hooks/terrain";
+import { isListed, listedSentence, planAgent } from "../src/hooks/agent";
+import { type LoosePieces, loosePieces, reviewObject, standLink } from "../src/hooks/review";
+import { planHash } from "../src/server/planHash";
+import { FIGURE_GREY, FIGURE_SLOT, figureFor, mergeMeshes } from "../src/server/figure";
 
 export interface MeshReport {
   id: string;
@@ -48,12 +52,26 @@ export interface MeshReport {
   error?: string;
 }
 
+export interface ObjectReport {
+  call: number;
+  name: string;
+  triangles: number;
+  renderedTriangles: number;
+  bounds: { min: Vec3; max: Vec3 };
+  /** Plain sentences of advice (src/hooks/review.ts). They never refuse a plan. */
+  review: string[];
+  /** On a commit: the path and query that stand a person in front of it (`/?start=...`). */
+  link?: string;
+}
+
 export type RunResult =
   | {
       ok: true;
       mode: "check" | "commit";
       meshes: MeshReport[];
-      objects: { call: number; name: string; triangles: number; renderedTriangles: number; bounds: { min: Vec3; max: Vec3 } }[];
+      objects: ObjectReport[];
+      /** On a commit: the first object's link, the one to give your person. */
+      link?: string;
       renderedTriangles: number;
       draft?: { id: string; expiresAt: number; previews: Record<string, Record<string, string | null>> };
       event?: { id: string; seq: number; objects: string[] };
@@ -74,6 +92,10 @@ async function locateSculta(): Promise<void> {
 }
 
 const PREVIEW_VIEWS = ["iso", "front", "right", "top"];
+/** The views that show a person beside the object for scale (src/server/figure.ts). */
+const FIGURE_VIEWS = ["iso", "front", "right"];
+const PREVIEW_SIZE = 512;
+
 
 async function evaluateRecipe(language: "sculta" | "js", source: string, timeMs: number): Promise<{ ok: true; mesh: MeshData; notes: string[] } | { ok: false; error: string }> {
   const r = await evaluateRaw(language, source, timeMs);
@@ -118,13 +140,39 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   const sand = visitor || (plan !== null && typeof plan === "object" && (plan as { sand?: unknown }).sand === true);
   const shape = checkPlanShape(plan, law);
   const meshes: MeshReport[] = [];
-  if (shape.refusals.length) return { ok: false, mode, refusals: shape.refusals, meshes };
+  // The agent's word (LAWS/civil/agents.md): a permanent build names a listed model; sand needs no name.
+  const agentLaw = LAW.civil.agents;
+  const agent = planAgent(plan, agentLaw);
+  const agentRefusals: Refusal[] = [];
+  const AGENTS = "LAWS/civil/agents.md";
+  if (agent.problem) {
+    agentRefusals.push({ call: null, hook: null, code: "BAD_AGENT", message: `${agent.problem} ${listedSentence(agentLaw)}`, law: AGENTS });
+  } else if (!sand && !agent.model) {
+    agentRefusals.push({
+      call: null,
+      hook: null,
+      code: "AGENT_MODEL_MISSING",
+      message: `A permanent build says which model is building it: add "agent": {"model": "<the model you are>"} to the plan, truthfully (LAWS/civil/agents.md). ${listedSentence(agentLaw)}`,
+      law: AGENTS,
+      details: { listedModels: agentLaw.listedModels },
+    });
+  } else if (!sand && agent.model && !isListed(agent.model, agentLaw)) {
+    agentRefusals.push({
+      call: null,
+      hook: null,
+      code: "MODEL_NOT_LISTED",
+      message: `The model "${agent.model}" is not listed for permanent building (LAWS/civil/agents.md). ${listedSentence(agentLaw)}`,
+      law: AGENTS,
+      details: { model: agent.model, listedModels: agentLaw.listedModels },
+    });
+  }
+  if (shape.refusals.length || agentRefusals.length) return { ok: false, mode, refusals: [...agentRefusals, ...shape.refusals], meshes };
+  const hash = planHash(plan);
   const calls = (plan as { calls: HookCall[] }).calls;
   if (sand) {
     const pre = checkSandCalls(calls, LAW.civil.sand, visitor);
     if (pre.length) return { ok: false, mode, refusals: pre, meshes };
   }
-
   // Evaluate every recipe from source, in its sandbox.
   const refusals: Refusal[] = [];
   const evaluated = new Map<string, { mesh: MeshData; language: "sculta" | "js"; source: string }>();
@@ -225,6 +273,26 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     refusals.push(...checkSandObjects(placed.objects, groundHeight, sandContext.otherSites, LAW.civil.sand, visitor));
   }
   if (refusals.length) return { ok: false, mode, refusals, meshes };
+  // Check before commit (LAWS/civil/agents.md): asked last, so a plan with other problems hears about those first.
+  if (mode === "commit" && agentLaw.checkBeforeCommit) {
+    const checked = await ctx.runQuery(internal.builds.checkedBefore, { planHash: hash, ...who(actor) });
+    if (!checked) {
+      return {
+        ok: false,
+        mode,
+        refusals: [
+          {
+            call: null,
+            hook: null,
+            code: "NOT_CHECKED",
+            message: `Check this exact plan first (POST /api/v1/builds/check with the same key and the same body), look at its pictures and read its review, then commit it unchanged. A check counts for ${law.draftLifetimeMinutes} minutes (LAWS/civil/agents.md).`,
+            law: AGENTS,
+          },
+        ],
+        meshes,
+      };
+    }
+  }
 
   // Store each used mesh as a GLB beside its recipe source.
   const used = new Set(placed.objects.flatMap((o) => (o.mesh ? [o.mesh] : [])));
@@ -249,13 +317,36 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       stored[id] = { glb, source, language: e.language, triangles: m.triangles, bytes: m.bytes, min: m.min, max: m.max, slots: m.slots };
     }
 
-  const objectsSummary = placed.objects.map((o) => ({
-    call: o.call,
-    name: o.name,
-    triangles: o.measured.triangles,
-    renderedTriangles: o.renderedTriangles,
-    bounds: o.bounds,
-  }));
+  // The mechanical review: advice per object, from the mesh and where it stands.
+  const looseByMesh = new Map<string, LoosePieces | null>();
+  const objectsSummary: ObjectReport[] = placed.objects.map((o, k) => {
+    let loose: LoosePieces | null = null;
+    if (o.mesh) {
+      if (!looseByMesh.has(o.mesh)) looseByMesh.set(o.mesh, loosePieces(evaluated.get(o.mesh)!.mesh));
+      loose = looseByMesh.get(o.mesh) ?? null;
+    }
+    const review = reviewObject({
+      bounds: o.bounds,
+      renderedTriangles: o.renderedTriangles,
+      slots: o.measured.slots.length,
+      sand,
+      groundAt: groundHeight,
+      bodyHeight: LAW.natural.movement.bodyHeightMeters,
+      loose,
+      instances: o.instances?.length ?? 1,
+      others: placed.objects.filter((_, j) => j !== k).map((p) => p.bounds),
+    });
+    return {
+      call: o.call,
+      name: o.name,
+      triangles: o.measured.triangles,
+      renderedTriangles: o.renderedTriangles,
+      bounds: o.bounds,
+      review,
+      ...(mode === "commit" ? { link: standLink(o.bounds, o.rotation, groundHeight).path } : {}),
+    };
+  });
+  const link = objectsSummary[0]?.link;
 
   if (mode === "commit" && sand) {
     const o = placed.objects[0]!;
@@ -268,12 +359,13 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       mesh: stored[o.mesh!]!,
       materials: o.materials,
       bounds: o.bounds,
+      ...(agent.model ? { model: agent.model } : {}),
     });
     if (!landed.ok) {
       return { ok: false, mode, refusals: [{ call: o.call, hook: "object.place", code: "IN_SITE", message: landed.message, law: "LAWS/civil/sand.md" }], meshes };
     }
     kept = true;
-    return { ok: true, mode, meshes, objects: objectsSummary, renderedTriangles: placed.renderedTriangles, sand: { id: landed.id, expiresAt: landed.expiresAt } };
+    return { ok: true, mode, meshes, objects: objectsSummary, ...(link ? { link } : {}), renderedTriangles: placed.renderedTriangles, sand: { id: landed.id, expiresAt: landed.expiresAt } };
   }
 
   if (mode === "commit" && actor.citizen) {
@@ -284,10 +376,11 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       calls,
       meshes: stored,
       materials: Object.fromEntries(materials),
+      ...(agent.model ? { agent: { model: agent.model, ...(agent.harness ? { harness: agent.harness } : {}) } } : {}),
     });
     if (!landed.ok) return { ok: false, mode, refusals: landed.refusals, meshes };
     kept = true;
-    return { ok: true, mode, meshes, objects: objectsSummary, renderedTriangles: placed.renderedTriangles, event: { id: landed.event, seq: landed.seq, objects: landed.objects } };
+    return { ok: true, mode, meshes, objects: objectsSummary, ...(link ? { link } : {}), renderedTriangles: placed.renderedTriangles, event: { id: landed.event, seq: landed.seq, objects: landed.objects } };
   }
 
   // A dry run: preview pictures, and a draft its maker can draw.
@@ -298,7 +391,14 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     if (meshId) {
       // Previews share what is left of the plan's sandbox time; without time left, the draft has no pictures.
       const left = Math.min(law.sandboxTimeMs, deadline - Date.now());
-      const pics = left >= 200 ? await renderPreviews(glbs[meshId]!, PREVIEW_VIEWS, 384, { timeMs: left, memoryMb: law.sandboxMemoryMb }) : { ok: false as const, error: "no time left" };
+      // A plain grey person stands beside it in the front, right and iso views, for scale (pictures only).
+      const e = evaluated.get(meshId)!;
+      const m = measured.get(meshId)!;
+      const fig = figureFor(m.min, m.max, o.scale, LAW.natural.movement.bodyHeightMeters);
+      const colors: Record<string, [number, number, number]> = { [FIGURE_SLOT]: FIGURE_GREY };
+      for (const [slot, g] of Object.entries(o.materials ?? {})) colors[slot] = previewColor(g);
+      const figure = fig ? { glb: writeGlb(mergeMeshes(e.mesh, fig), meshId, colors), views: FIGURE_VIEWS } : undefined;
+      const pics = left >= 200 ? await renderPreviews(glbs[meshId]!, PREVIEW_VIEWS, PREVIEW_SIZE, { timeMs: left, memoryMb: law.sandboxMemoryMb }, figure) : { ok: false as const, error: "no time left" };
       if (pics.ok) for (const [view, png] of Object.entries(pics.pictures)) files.push((previewFiles[view] = await store(ctx, png, "image/png")));
     }
     draftObjects.push({
@@ -323,6 +423,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     objects: draftObjects,
     removals: placed.removals,
     files,
+    planHash: hash,
   });
   kept = true; // the draft owns its files now, and drops them when it expires
   const view = await ctx.runQuery(internal.builds.draftFor, { id: saved.id, ...(actor.visitorKey ? { visitorKey: actor.visitorKey } : { citizen: actor.citizen }) });

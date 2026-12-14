@@ -8,6 +8,7 @@ import type { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
 import { dayPhase, moonDirection, sunDirection } from "./clock";
+import { Glass } from "./glass";
 import { Grass } from "./grass";
 import { Ground, Scatter } from "./scatter";
 import { Island } from "./island";
@@ -41,6 +42,8 @@ export class World {
   private readonly immersion = new Underwater();
   readonly director: SkyDirector;
   readonly sky: Sky;
+  /** Liquid glass under the interface's chrome (src/world/glass.ts); off until the owner turns it on. */
+  readonly glass = new Glass();
 
   private readonly renderer: WebGPURenderer;
   private readonly law: NaturalLaw;
@@ -110,14 +113,19 @@ export class World {
   private readonly shadowLast = new Vector3();
   private shadowFresh = false;
 
-  seek(t: number): void {
-    this.time = t;
+  /**
+   * `t` places the sun, moon and sky. `motion` drives everything that moves on
+   * its own (sea, grass, clouds); it is `t` unless the time of day is being
+   * held while the world keeps moving.
+   */
+  seek(t: number, motion: number = t): void {
+    this.time = motion;
     const day = this.law.time.dayLengthSeconds;
     const phase = dayPhase(t, day);
     sunDirection(t, day, this.sun);
     moonDirection(t, day, this.moon);
 
-    setShaderTime(t);
+    setShaderTime(motion);
     this.director.update(this.sun, this.moon, phase);
     // Keep the lights a fixed distance from the island, pointing at its middle.
     if (!this.director.lab) {
@@ -149,7 +157,7 @@ export class World {
     const body = this.director.lab ? Math.min(1.2, this.director.skyLum * 2.2) : 0.03 + 0.97 * daylight;
     this.water.waterColor.value.setRGB(0.02, 0.1, 0.12).multiplyScalar(body);
     this.water.fogColor.value.copy(this.sky.ambient.color);
-    this.water.seek(t);
+    this.water.seek(motion);
   }
 
   /** Bench only: hide named parts ("grass", "scatter", "island", "water", "sky") to time what they cost. */
@@ -225,6 +233,8 @@ export class World {
     const fillI = fill.intensity;
     key.intensity = keyI * (1 - 0.7 * underwater);
     fill.intensity = fillI * (1 - 0.55 * underwater);
+    // The glass draws in the renderer's output pass, not in the scene.
+    if (this.glass.isEnabled) this.glass.attach(this.renderer);
     this.renderer.render(this.scene, camera);
     key.intensity = keyI;
     fill.intensity = fillI;
@@ -241,5 +251,6 @@ export class World {
     this.island.dispose();
     this.water.dispose();
     this.director.dispose();
+    this.glass.dispose();
   }
 }

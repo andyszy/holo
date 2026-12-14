@@ -6,7 +6,7 @@
 import yaml from "js-yaml";
 
 import { tryTokenSplit } from "./money";
-import type { BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, ProtectedThing, SandLaw, TierName } from "./types";
+import type { AgentsLaw, BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, ProtectedThing, SandLaw, SpeechLaw, TierName } from "./types";
 
 const TIER_NAMES: readonly TierName[] = ["high", "medium", "low"];
 
@@ -128,6 +128,7 @@ export function lawFrom(files: LawFiles): Law {
     foundingCitizenName: str(c, "founding_citizen_name", "civil/citizenship.md"),
     namePattern: str(c, "name_pattern", "civil/citizenship.md"),
     sessionLifetimeDays: num(c, "session_lifetime_days", "civil/citizenship.md", true),
+    waitlistMax: num(c, "waitlist_max", "civil/citizenship.md", true),
   };
   if (!new RegExp(citizenship.namePattern).test(citizenship.foundingCitizenName)) {
     throw new Error("LAWS/civil/citizenship.md: the founding citizen's name must match the name pattern");
@@ -214,6 +215,29 @@ export function lawFrom(files: LawFiles): Law {
     needsCitizenship: str(sd, "needs_citizenship", sf),
   };
 
+  const spf = "civil/speech.md";
+  const sp = fileData(files, spf);
+  if (!Array.isArray(sp.channels) || sp.channels.length === 0 || !sp.channels.every((c) => typeof c === "string" && /^[a-z][a-z0-9-]*$/.test(c))) {
+    throw new Error(`LAWS/${spf}: "channels" must be a list of lowercase channel names`);
+  }
+  const speech: SpeechLaw = {
+    channels: sp.channels as string[],
+    maxPostCharacters: num(sp, "max_post_characters", spf, true),
+    postsPerMinute: num(sp, "posts_per_minute", spf, true),
+    postsShown: num(sp, "posts_shown", spf, true),
+  };
+
+  const af = "civil/agents.md";
+  const ag = fileData(files, af);
+  if (!Array.isArray(ag.listed_models) || ag.listed_models.length === 0 || !ag.listed_models.every((m) => typeof m === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(m))) {
+    throw new Error(`LAWS/${af}: "listed_models" must be a list of model names in lower case with hyphens`);
+  }
+  const agents: AgentsLaw = {
+    listedModels: ag.listed_models as string[],
+    maxModelNameCharacters: num(ag, "max_model_name_characters", af, true),
+    checkBeforeCommit: bool(ag, "check_before_commit", af),
+  };
+
   return {
     natural: { ...naturalLawFrom(files), presence, building },
     civil: {
@@ -221,6 +245,8 @@ export function lawFrom(files: LawFiles): Law {
       money: moneyLawFrom(mo),
       protected: protectedThings,
       sand,
+      speech,
+      agents,
     },
   };
 }

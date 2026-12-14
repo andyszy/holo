@@ -12,6 +12,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { LAW } from "../../convex/law";
 import { groundHeight } from "../../src/hooks/terrain";
 import { type World, world } from "../setup";
+import { markChecked } from "./vouch";
 
 const BEACH: [number, number] = [0, -60];
 const PLAIN = LAW.civil.sand.needsCitizenship;
@@ -42,6 +43,7 @@ describe("visitors", () => {
   test("a visitor key commits a legal sand build; it is not an event, carries no author, and shows as sand", async () => {
     const t = world();
     const { id } = await visitorKey(t);
+    await markChecked(t, sandPlan(), { visitorKey: id });
     const r = await t.action(internal.buildNode.run, { visitorKey: id, plan: sandPlan(), mode: "commit" });
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.sand?.expiresAt).toBeGreaterThan(Date.now() + 11 * 3_600_000);
@@ -123,6 +125,7 @@ describe("sand washes away", () => {
     try {
       const t = world();
       const { id } = await visitorKey(t);
+      await markChecked(t, sandPlan(), { visitorKey: id });
       const r = await t.action(internal.buildNode.run, { visitorKey: id, plan: sandPlan(), mode: "commit" });
       expect(r.ok).toBe(true);
       expect(await t.run((ctx) => ctx.db.query("sandBuilds").collect())).toHaveLength(1);
@@ -156,7 +159,9 @@ describe("sand washes away", () => {
 test("a citizen builds sand under the same limits, also without an event", async () => {
   const t = world();
   const andy = await t.run((ctx) => ctx.db.insert("citizens", { name: "andy", role: "citizen", foundedAt: Date.now() }));
-  const ok = await t.action(internal.buildNode.run, { citizen: andy, plan: { ...sandPlan(BEACH, { starter: "dry-sand" }), sand: true }, mode: "commit" });
+  const dry = { ...sandPlan(BEACH, { starter: "dry-sand" }), sand: true };
+  await markChecked(t, dry, { citizen: andy });
+  const ok = await t.action(internal.buildNode.run, { citizen: andy, plan: dry, mode: "commit" });
   expect(ok.ok).toBe(true);
   const tooBig = await t.action(internal.buildNode.run, {
     citizen: andy,

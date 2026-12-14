@@ -60,7 +60,7 @@ export const list = query({
     const me = await currentCitizen(ctx);
     if (!me) return [];
     const rows = await ctx.db.query("agentKeys").withIndex("by_citizen", (q) => q.eq("citizen", me._id)).collect();
-    return rows.map((k) => ({ id: k._id, name: k.name, createdAt: k.createdAt, revokedAt: k.revokedAt ?? null }));
+    return rows.map((k) => ({ id: k._id, name: k.name, createdAt: k.createdAt, revokedAt: k.revokedAt ?? null, lastUsedAt: k.lastUsedAt ?? null }));
   },
 });
 

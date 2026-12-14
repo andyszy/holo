@@ -3,6 +3,7 @@ open_sign_up: false
 founding_citizen_name: andy
 name_pattern: "^[a-z][a-z0-9-]{1,23}$"
 session_lifetime_days: 365
+waitlist_max: 5000
 ---
 
 # Citizenship
@@ -13,4 +14,8 @@ A citizen's name is permanent. Once taken it belongs to that citizen for good: i
 
 A citizen who signs in stays signed in on that browser for up to 365 days.
 
-Anyone who has not signed in is a visitor. A visitor can see everything public and the world's clock, and can change nothing. The world keeps no record of visitors.
+Anyone who has not signed in is a visitor. A visitor can see everything public and the world's clock, and can change nothing. The world keeps no record of visitors, except an email address a visitor chooses to leave on the waitlist.
+
+## The waitlist
+
+A visitor who wants to become a citizen may leave an email address on the waitlist. The world keeps that address and the time it was left, and nothing else about the visitor. The address is used only to send an invite. Only the sovereign can see it, and it is deleted when its owner asks. The waitlist holds at most 5,000 addresses.

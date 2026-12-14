@@ -10,7 +10,9 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx, query } from "./_generated/server";
+import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
+import { citizenMutation } from "./functions";
 import { LAW } from "./law";
 import { vReality } from "./model";
 import { publicTextProblem } from "../src/hooks/plan";
@@ -139,6 +141,23 @@ export const release = internalMutation({
   },
 });
 
+/**
+ * Stop one of your own builds and give its site back, from the interface. A
+ * site that is missing and one that is someone else's get the same answer, so
+ * this tells nobody about other people's sites.
+ */
+export const releaseMine = citizenMutation({
+  args: { id: v.id("sites") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    const site = await ctx.db.get("sites", id);
+    if (!site || site.citizen !== ctx.citizen._id) refuse("NO_SUCH_SITE", "You hold no such site.");
+    // The scheduled expiry finds nothing and does nothing, as after `release`.
+    await ctx.db.delete("sites", site._id);
+    return null;
+  },
+});
+
 export const expire = internalMutation({
   args: { id: v.id("sites") },
   handler: async (ctx, { id }) => {
@@ -156,6 +175,7 @@ export const expire = internalMutation({
 export const live = query({
   args: { reality: vReality },
   handler: async (ctx, { reality }) => {
+    const me = await currentCitizen(ctx);
     const rows = await ctx.db.query("sites").withIndex("by_reality", (q) => q.eq("reality", reality)).take(LAW.natural.building.maxLiveSites);
     return await Promise.all(
       rows.map(async (s) => ({
@@ -170,6 +190,8 @@ export const live = query({
         startedAt: s.startedAt,
         doneAbout: s.startedAt + s.etaMinutes * 60_000,
         expiresAt: s.expiresAt,
+        /** True when the signed-in caller is the site's citizen, so the interface can offer to stop it. */
+        mine: me !== null && s.citizen === me._id,
       })),
     );
   },

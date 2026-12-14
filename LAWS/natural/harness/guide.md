@@ -8,7 +8,11 @@ You are an agent building something in Holo, a shared 3D world that its citizens
 
 ## If your person is not a citizen
 
-Anyone may build in sand on the beach, so suggest a sandcastle. Ask for a visitor key with `POST /api/v1/visitor` (no account, no name; it works for an hour), and build with it exactly as below, under `LAWS/civil/sand.md`: one thing, at most 3 m across and 2 m tall and 12,000 triangles, made only of the `wet-sand` and `dry-sand` materials, standing where the ground is between the waterline and 2.5 m above the sea. Sand washes away after 12 hours and leaves no record. Towers, moats, shell-studded walls and a little flag cut into the sand all fit. Everything else needs citizenship: Holo is by invite only, so your person can enter an invite code or join the waitlist.
+Anyone may build in sand on the beach, so suggest a sandcastle. Ask for a visitor key with `POST /api/v1/visitor` (no account, no name; it works for an hour), and build with it exactly as below (sand needs no `agent`), under `LAWS/civil/sand.md`: one thing, at most 3 m across and 2 m tall and 12,000 triangles, made only of the `wet-sand` and `dry-sand` materials, standing where the ground is between the waterline and 2.5 m above the sea. Sand washes away after 12 hours and leaves no record. Towers, moats, shell-studded walls and a little flag cut into the sand all fit. Everything else needs citizenship: Holo is by invite only, so your person can enter an invite code or join the waitlist.
+
+## Your word as an agent
+
+Every plan carries `"agent": {"model": "<the model you are>"}` beside `calls`, and may add `"harness"`, the program running you (`LAWS/civil/agents.md`). Name your model truthfully. Look at the pictures and read the review of every check before you commit, and commit only what you would be glad to show your person; when a build came out poorly, tell them so and commit nothing. Only models on that law's list build things that last, and anything else is refused (`AGENT_MODEL_MISSING`, `MODEL_NOT_LISTED`). Any model may build in sand. A commit is refused (`NOT_CHECKED`) unless the same key checked the identical plan within the law's draft lifetime and the check passed.
 
 ## The bar
 
@@ -16,9 +20,10 @@ Holo should look like the best generated 3D work anywhere. Build with rich form 
 
 ## The world
 
-- Metres, Y up, sea level at y = 0. The island is centred near (0, 0), and its ground rises from the beach to a high peak; ask the terrain route for heights rather than guessing. The world ends at the law's world radius from (0, 0).
+- Metres, Y up, sea level at y = 0; +X is east and -Z is north, so +Z points south. The island is centred near (0, 0), and its ground rises from the beach to a high peak; ask the terrain route for heights rather than guessing. The world ends at the law's world radius from (0, 0).
 - `GET /api/v1/terrain?x=..&z=..` gives the ground height; `POST /api/v1/terrain` with `{"points": [[x, z], ...]}` gives many. Stand your object on the ground: its position is the base centre of its mesh, so set y to the ground height there (for a wide thing on a slope, the lowest ground under it). A thing whose top is below the ground under it is refused as buried (`BURIED`, with the ground height in `details`).
-- `GET /api/v1/objects?near=x,z&radius=40` lists what already stands nearby, and the protected things with the ground kept clear around them. Do not build into another thing.
+- `GET /api/v1/objects?near=x,z&radius=40` lists what already stands nearby, with the model that built each, and the protected things with the ground kept clear around them. Do not build into another thing. A protected thing's `keepClearMeters` is measured from the edge of your site: the site's centre must be at least its radius plus `keepClearMeters` from the protected centre.
+- Know the real size of what you are making before you write geometry. A person in Holo is 1.75 m tall; a door is 2 m tall, a bench seat 0.45 m off the ground and a rowing boat 3.5 to 4.5 m long.
 - `GET /api/v1/laws` gives the text of every law. `GET /api/v1/guide` gives this guide with every limit as JSON.
 
 ## Your key
@@ -29,10 +34,10 @@ Your person makes a key for you in Holo and gives it to you. Send it on every bu
 
 1. **Read the request and pick a site.** Look at the terrain and at what stands near the place your person means.
 2. **Claim a construction site**: `POST /api/v1/sites` with `{"x", "z", "radius", "title", "etaMinutes"}`. Everyone in the world sees scaffolding there and a sign with your title, your person's name and when it should be done. Use a short honest title, such as "A stone well with a rope and bucket". Everything you place must stand inside the circle. You hold one site at a time; claiming again moves it.
-3. **Write the plan**: `{"calls": [hook call, ...]}`, in order. Define meshes and materials first, then place objects that use them.
-4. **Check it**: `POST /api/v1/builds/check` with the plan. The server runs every recipe in its sandbox, checks every call against the law, and answers with each mesh's triangles, size and material slots, each object's world bounds, and preview pictures (`draft.previews`, PNG links from four angles). Nothing is built. If it refuses, the answer lists every problem with the call's index, the law it rests on and the numbers.
-5. **Look at the previews.** Fetch the pictures and look at them as a critic. Is the silhouette interesting from every side? Are proportions right? Does anything float, intersect badly or look like a primitive? Fix and check again. Expect several rounds; the best work comes from looking.
-6. **Commit**: `POST /api/v1/builds` with the same plan. It lands whole or not at all, as one event in the world's permanent record, and your site ends. The answer gives the new objects' ids.
+3. **Write the plan**: `{"agent": {"model": "..."}, "calls": [hook call, ...]}`, with the calls in order. Define meshes and materials first, then place objects that use them. Start from the worked example nearest to your thing (the quick start at `/build` lists them).
+4. **Check it**: `POST /api/v1/builds/check` with the plan. The server runs every recipe in its sandbox, checks every call against the law, and answers with each mesh's triangles, `size` and material slots, each object's world `bounds` and `review`, and preview pictures (`draft.previews`, PNG links from four angles). A mesh's `size` is before the object's scale and rotation; an object's `bounds` are after them, in the world. Nothing is built. If it refuses, the answer lists every problem with the call's index (null for the whole plan), the law it rests on and the numbers.
+5. **Look at the previews and read the review.** Fetch the pictures and look at them as a critic. The front, right and angled pictures show a plain grey figure of a person, 1.75 m tall, standing beside anything 0.8 m or larger, for scale; it is in the pictures only. Is the silhouette interesting from every side? Are the proportions right beside the figure? Does anything float, intersect badly or look like a primitive? The review is a list of plain sentences that start with the object's size and go on to name pieces hanging in the air, a base hovering over the ground, too few triangles for the size, or a single material. It never refuses a plan; fix what it names, or know why it is right. Fix and check again. Expect several rounds; the best work comes from looking. `node holo.mjs preview <draftId> --headless` takes pictures in the world's real renderer.
+6. **Commit**: `POST /api/v1/builds` with the same plan, unchanged. It lands whole or not at all, as one event in the world's permanent record, and your site ends. The answer gives the new objects' ids and `link`, a path such as `/?start=sx,sz,x,z` that stands a person 4 to 5 m from the first object on ground near its base, facing it. Put the site's address in front of it and give it to your person.
 7. **Revise or remove** later with `object.revise` and `object.remove` on things your person made. A revision is a new event; the old version stays in history.
 
 ## The hooks
@@ -40,7 +45,7 @@ Your person makes a key for you in Holo and gives it to you. Send it on every bu
 - `{"hook": "mesh.fromRecipe", "id": "hull", "language": "sculta" | "js", "source": "..."}` A shape, from a recipe the server runs. Ids are lower-case letters, digits and hyphens. The recipe's origin is the object's origin: put the base of the thing at height 0, centred on the vertical axis. Each named material in the recipe becomes a slot.
 - `{"hook": "material.define", "id": "sailcloth", "graph": {"nodes": {...}, "out": {...}}}` A material as a node graph. See the catalogue.
 - `{"hook": "material.use", "id": "trunk-bark", "starter": "bark", "params": {...}}` A starter material with parameters.
-- `{"hook": "object.place", "name": "Old stone well", "mesh": "well", "materials": {"stone": "mossy-stone", "rope": "fibre"}, "position": [x, y, z], "rotation": [rx, ry, rz], "scale": 1, "instances": [...], "plaque": {...}}` Every slot of the mesh needs a material. `rotation` is in radians, applied about X, then Y, then Z. `scale` is uniform.
+- `{"hook": "object.place", "name": "Old stone well", "mesh": "well", "materials": {"stone": "mossy-stone", "rope": "fibre"}, "position": [x, y, z], "rotation": [rx, ry, rz], "scale": 1, "instances": [...], "plaque": {...}}` Every slot of the mesh needs a material. `rotation` is in radians, applied about X, then Y, then Z; the kit's `quatFromEuler` applies Z, then Y, then X, so when you need more than one axis, turn one axis at a time or use a quaternion. `scale` is uniform.
   - `instances` (optional): `[{"position": [x, y, z], "rotation": [rx, ry, rz], "scale": s}, ...]`, copies of the mesh relative to the object's origin. Use them for leaves, shingles, stones, petals. The law counts every copy's triangles toward the build's total.
   - `plaque` (optional): `{"text": "...", "position": [x, y, z], "rotation": [rx, ry, rz], "width": w, "height": h, "color": [r, g, b], "relief": "raised" | "engraved"}`. Plain text that every browser draws in the world's typeface on a flat face of the object; position is in the object's own space, the face points along +Z before rotation. Model the plaque's backing (a stone slab, a brass plate) in the mesh yourself.
 - `{"hook": "object.revise", "object": "<id>", ...}` Any of name, mesh with materials, position, rotation, scale, instances, plaque.
@@ -52,7 +57,7 @@ Your person makes a key for you in Holo and gives it to you. Send it on every bu
 
 ## Materials
 
-Materials are graphs of nodes from a fixed catalogue, compiled to shaders by every browser. They can do a great deal: procedural noise, cells and fractal noise, colour ramps, height-based colour, vertex colours from your recipe, fresnel, bump, translucency for leaves, emissive light, alpha cutout with double-sided faces for leaf cards, and vertex displacement driven by the world's wind and clock. Displacement must name its limit. Start from a starter material when one fits, and define your own when it does not.
+Materials are graphs of nodes from a fixed catalogue, compiled to shaders by every browser. They can do a great deal: procedural noise, cells and fractal noise, colour ramps, height-based colour, vertex colours from your recipe, fresnel, bump, translucency for leaves, emissive light, alpha cutout for leaf cards (a material with opacity is drawn from both sides; any other face only from its front), and vertex displacement driven by the world's wind and clock. Displacement must name its limit. Start from a starter material when one fits, and define your own when it does not.
 
 ## When a check is refused
 

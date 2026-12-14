@@ -7,13 +7,20 @@
  * URL parameters:
  *   ?webgl=1     force the WebGL2 backend
  *   ?tier=NAME   lock the quality tier (high, medium, low)
- *   ?t=SECONDS   freeze the world clock at this time, in seconds of world time:
+ *   ?t=SECONDS   hold the time of day at this time, in seconds of world time:
  *                the day is law.time.dayLengthSeconds long and starts at
  *                midnight, so with a 1800 s day 900 is noon (0.42 is midnight).
+ *                The sun and sky stay put; the sea, grass and clouds keep moving.
  *   ?t=NAME      the same, by name: night, morning, noon, sunset
+ *   ?still=1     with ?t=, hold everything still as well (for comparing pictures)
  *   ?bench=1     no render loop; expose window.__holo for scripted frames
  *   ?stats=1     show the backend, quality level, pixel ratio and frame rate
  *                in a corner, to see what a phone or an old laptop is getting
+ *   ?glass=0     leave the renderer's glass under the chrome off (the CSS
+ *                stand-in shows). On the bench, ?glass=1 turns it on over a
+ *                fixed set of panes like the interface's, to time it.
+ *   ?glasstint=0 the glass never darkens over a bright scene (for proving the
+ *                middle of a pane is the world behind it)
  *
  * Sound starts with the first click or key press, because browsers allow none
  * before that. The bench and build previews stay silent.
@@ -24,24 +31,50 @@ import { WebGPURenderer } from "three/webgpu";
 import type { NaturalLaw } from "@/law/types";
 import { startClockSync, worldTime as serverWorldTime } from "@/net";
 import { dayPhase } from "@/world/clock";
-import { IslandSound, type SoundFrame } from "@/world/sound";
+import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } from "@/world/sound";
+
+export type { InterfaceSound, SoundLevels };
 import { Walker } from "@/world/walker";
 import { QualityController, TIERS, assertTiersMatchLaw, isTierName, pixelRatioFor, startingTier } from "@/world/quality";
 import { attachTouch } from "@/world/touch";
+import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
 
 /** The page's hold on the world's sound. */
 export interface HoloSound {
   setMuted(muted: boolean): void;
+  setLevels(levels: SoundLevels): void;
+  /** Play one of the interface's sounds, if sound is running. */
+  play(sound: InterfaceSound): void;
   /** Calls back now, and again whenever sound starts or stops playing. Returns the way to stop listening. */
   onRunning(callback: (running: boolean) => void): () => void;
+}
+
+/** What the interface may ask of the walker's view. */
+export interface HoloView {
+  /**
+   * Where a point in the world falls on the screen, in CSS pixels from the top
+   * left, and how far it is from the eye in metres. Null when it is behind the
+   * eye or off the screen.
+   */
+  project(x: number, y: number, z: number): { x: number; y: number; distance: number } | null;
+  /** The height of the ground at (x, z), in metres above the sea. */
+  groundHeight(x: number, z: number): number;
+  /** Stand at (x, z) facing (faceX, faceZ): "Go to the site". */
+  standAt(x: number, z: number, faceX: number, faceZ: number): void;
+  /** The day's phase by the world's clock: 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset. */
+  dayPhase(): number;
+  /** Give the keyboard back to the walker (after a menu or the drawer closes). */
+  focus(): void;
 }
 
 export interface HoloHandle {
   stop: () => void;
   backend: string;
   bench: boolean;
+  /** Null on the bench and the preview route. */
+  view: HoloView | null;
   /** Null on the bench and in build previews, which make no sound. */
   sound: HoloSound | null;
 }
@@ -184,17 +217,22 @@ export async function startHolo(
   const worldTime = () => (frozenTime !== null && Number.isFinite(frozenTime) ? frozenTime : serverWorldTime());
   // Objects layer: placed objects, construction sites, drafts (src/world/objects/hookup.ts).
   const objects = attachObjects({ world, camera, params, now: worldTime(), preview: options.preview });
+  const pinned = frozenTime !== null && Number.isFinite(frozenTime);
+  const still = params.get("still") === "1" || objects.preview;
+  const started = performance.now();
 
   let stopped = false;
   let benchApi: HoloBench | undefined;
   let stopSound = () => {};
   let stopTouch = () => {};
   let stopStats = () => {};
+  let stopGlass = () => {};
   const cleanup = () => {
     stopped = true;
     stopSound();
     stopTouch();
     stopStats();
+    stopGlass();
     stopClockSync();
     objects.dispose(); // objects layer
     window.removeEventListener("resize", resize);
@@ -206,9 +244,20 @@ export async function startHolo(
     if (window.__holo === benchApi) delete window.__holo;
   };
 
+  // The glass under the chrome (src/world/glass.ts). It draws on the backends
+  // it was checked on, at the high and medium tiers, on a computer, and never
+  // in build previews. The bench draws it only when asked, over fixed panes.
+  const glassParam = params.get("glass");
+  const glassBackend = GLASS_BACKENDS.has(backendName);
+  if (params.get("glasstint") === "0") world.glass.tint.value = 0;
+
   if (bench) {
+    if (glassParam === "1" && glassBackend) {
+      world.glass.setPanes(benchPanes(container.clientWidth, container.clientHeight), container.clientWidth, container.clientHeight);
+      world.glass.setEnabled(true);
+    }
     benchApi = installBench(renderer, world, camera, walker, backendName, controller.tier);
-    return { stop: cleanup, backend: backendName, bench, sound: null };
+    return { stop: cleanup, backend: backendName, bench, sound: null, view: null };
   }
 
   if (!objects.preview) {
@@ -217,6 +266,37 @@ export async function startHolo(
   }
   const stats = params.get("stats") === "1" ? statsReadout(container) : null;
   if (stats) stopStats = () => stats.element.remove();
+
+  const glassAllowed = glassBackend && !handheld && !objects.preview && glassParam !== "0";
+  const glassWanted = () => glassAllowed && (controller.tier === "high" || controller.tier === "medium");
+  const root = document.documentElement;
+  // The page's CSS takes its stand-in away only while the glass is drawing:
+  // the flag goes on after the first frame drawn with glass, and off in the
+  // same frame the glass stops.
+  const showGlassFlag = (on: boolean) => {
+    if (on) root.dataset.glassPass = "on";
+    else delete root.dataset.glassPass;
+  };
+  const panes: GlassPane[] = [];
+  let pendingDraw = false;
+  const draw = () => {
+    pendingDraw = false;
+    if (world.glass.isEnabled) world.glass.setPanes(readPanes(renderer.domElement, panes), container.clientWidth, container.clientHeight);
+    world.render(camera);
+    if (world.glass.drawing && root.dataset.glassPass !== "on") showGlassFlag(true);
+  };
+  // With the glass on, a frame is drawn once this frame's layout is done: a
+  // ResizeObserver reports a newly observed element after every animation
+  // frame callback has run and layout is clean, before paint. So the panes
+  // follow chrome moved by later callbacks (the site labels) in the same
+  // frame, and reading their boxes forces no extra layout.
+  const afterLayout = new ResizeObserver(() => {
+    if (pendingDraw) draw();
+  });
+  stopGlass = () => {
+    afterLayout.disconnect();
+    showGlassFlag(false);
+  };
 
   // Sound: built now, started by the first click or key press.
   const sound = objects.preview ? null : new IslandSound({ groundHeight: (x, z) => world.groundHeight(x, z), seed: WORLD_SEED });
@@ -238,6 +318,8 @@ export async function startHolo(
   }
   const soundHandle: HoloSound | null = sound && {
     setMuted: (muted) => sound.setMuted(muted),
+    setLevels: (levels) => sound.setLevels(levels),
+    play: (name) => sound.play(name),
     onRunning: (callback) => {
       soundListeners.add(callback);
       callback(soundRunning);
@@ -248,16 +330,32 @@ export async function startHolo(
   let last: number | null = null;
   await renderer.setAnimationLoop((now: number) => {
     if (stopped) return;
+    // Last frame's after-layout report never came (it should not happen): draw it now.
+    if (pendingDraw) draw();
     const dt = last === null ? 1 / 60 : (now - last) / 1000;
     last = now;
     const scaleWas = controller.scale;
     const changed = controller.sample(dt * 1000, dt);
     if (changed || controller.scale !== scaleWas) world.setQuality(TIERS[controller.tier], pixelRatio());
-    stats?.frame(dt, `${backendName} · ${controller.tier} · ${renderer.getPixelRatio().toFixed(2)}x`);
+    const glassOn = glassWanted();
+    if (glassOn !== world.glass.isEnabled) {
+      world.glass.setEnabled(glassOn);
+      if (!glassOn) showGlassFlag(false);
+    }
+    stats?.frame(dt, `${backendName} · ${controller.tier} · ${renderer.getPixelRatio().toFixed(2)}x${glassOn ? " · glass" : ""}`);
     if (!objects.preview) walker.update(dt); // objects: preview owns the camera
     const t = worldTime();
-    world.seek(t);
-    world.render(camera);
+    // A held time of day still lets the sea, grass and clouds move, unless the
+    // address asks for a still picture or this is a build preview.
+    if (pinned && !still) world.seek(t, t + (now - started) / 1000);
+    else world.seek(t);
+    if (glassOn) {
+      pendingDraw = true;
+      afterLayout.unobserve(renderer.domElement);
+      afterLayout.observe(renderer.domElement);
+    } else {
+      world.render(camera);
+    }
     if (sound) {
       const f = soundFrame;
       f.time = t;
@@ -278,8 +376,32 @@ export async function startHolo(
     }
   });
 
-  return { stop: cleanup, backend: backendName, bench, sound: soundHandle };
+  const projected = new Vector3();
+  const view: HoloView | null = objects.preview
+    ? null
+    : {
+        project(x, y, z) {
+          projected.set(x, y, z);
+          const distance = projected.distanceTo(camera.position);
+          projected.project(camera);
+          if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) return null;
+          return {
+            x: (projected.x * 0.5 + 0.5) * container.clientWidth,
+            y: (0.5 - projected.y * 0.5) * container.clientHeight,
+            distance,
+          };
+        },
+        groundHeight: (x, z) => world.groundHeight(x, z),
+        standAt: (x, z, faceX, faceZ) => walker.standAt(x, z, faceX, faceZ),
+        dayPhase: () => dayPhase(worldTime(), law.time.dayLengthSeconds),
+        focus: () => renderer.domElement.focus({ preventScroll: true }),
+      };
+
+  return { stop: cleanup, backend: backendName, bench, sound: soundHandle, view };
 }
+
+/** Backends the glass pass was checked on (see src/world/glass.ts). */
+const GLASS_BACKENDS = new Set(["WebGPU", "WebGL2"]);
 
 /** Degrees of view from top to bottom on a screen wider than it is tall. */
 const FIELD_OF_VIEW = 55;

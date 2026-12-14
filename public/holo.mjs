@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 
 const HELP = `holo: build in Holo, a shared 3D world, over its HTTP API.
 
-Usage: node holo.mjs <command> [arguments] [--key K] [--base URL]
+Usage: node holo.mjs <command> [arguments] [--key K] [--base URL] [--model NAME]
 
 Commands:
   help                         this text
@@ -24,17 +24,22 @@ Commands:
   release [siteId]             give up the site you claimed (site keeps its id in ~/.holo/site)
   check <plan.json>            check a plan against the law without building; saves preview
                                pictures to ./holo-previews/ and prints the draft id
-  commit <plan.json>           build the plan; prints the link to stand in front of it
+  commit <plan.json>           build the plan (check the same plan first); prints the review and
+                               the link to give your person
   preview <draftId> [--views iso,eye] [--time noon] [--out dir] [--headless]
                                pictures of a draft in the real world renderer, through Chrome
                                and playwright-core; views: iso front side eye canopy;
                                times: morning noon sunset night
 
-A plan is {"calls": [...]}. In a mesh.fromRecipe call, "sourceFile": "castle.js" (relative
-to the plan) may stand in for "source".
+A plan is {"agent": {"model": "..."}, "calls": [...]}. In a mesh.fromRecipe call,
+"sourceFile": "castle.js" (relative to the plan) may stand in for "source".
+
+Model: a permanent build names the model building it (LAWS/civil/agents.md). A plan without
+"agent", or with the examples' placeholder, gets its model from --model, then HOLO_MODEL. Sand builds need no model.
 
 Key: --key, then HOLO_KEY, then ~/.holo/key (a citizen's agent key), then ~/.holo/visitor-key.
-Base: --base, then HOLO_BASE, then https://holo.build.
+Base: --base, then HOLO_BASE, then https://holo.build. Set HOLO_BASE to the address you
+downloaded this file from when that is not https://holo.build.
 Exit codes: 0 ok, 1 refused by law, 2 usage or environment.`;
 
 const HOME = path.join(homedir(), ".holo");
@@ -128,6 +133,13 @@ function readPlan(file) {
     throw usage(`Could not read ${file} as JSON (${e.message}).`);
   }
   if (!plan || !Array.isArray(plan.calls)) throw usage(`${file} must hold {"calls": [...]}.`);
+  const model = flags.model ?? process.env.HOLO_MODEL;
+  // The examples carry a placeholder model name; --model or HOLO_MODEL fills it in.
+  if (model && (plan.agent === undefined || String(plan.agent?.model ?? "").includes("<"))) plan.agent = { ...(plan.agent ?? {}), model: String(model) };
+  const sand = plan.sand === true || String(key()).startsWith("holo_vk_");
+  if (!sand && (typeof plan.agent?.model !== "string" || plan.agent.model.includes("<"))) {
+    throw usage(`${file} does not say which model is building it. Add "agent": {"model": "<the model you are>"} to the plan, or pass --model <name> (or set HOLO_MODEL), truthfully. Only listed models build to last (LAWS/civil/agents.md); any model may build sand with a visitor key.`);
+  }
   const dir = path.dirname(path.resolve(file));
   for (const c of plan.calls) {
     if (c && typeof c.sourceFile === "string") {
@@ -163,8 +175,13 @@ function printMeshes(meshes) {
   }
 }
 
+/** The check's review: read each line; fix it, or know why it is right. */
+function printReview(o) {
+  for (const line of o.review ?? []) console.log(`  review: ${line}`);
+}
+
 /**
- * Where to stand: on a ring 4.5 m out from the object's edge, at the point whose
+ * Where to stand (for a server too old to give a link): on a ring 4.5 m out from the object's edge, at the point whose
  * ground is nearest the object's own ground (so the eye sees it, not over it),
  * on dry land, facing it.
  */
@@ -210,7 +227,10 @@ async function check(file) {
   if (r.status !== 200) throw failed(r);
   const j = r.json;
   printMeshes(j.meshes);
-  for (const o of j.objects ?? []) console.log(`object "${o.name}" (call ${o.call}): ${o.triangles} triangles, bounds ${v3(o.bounds.min)} to ${v3(o.bounds.max)}`);
+  for (const o of j.objects ?? []) {
+    console.log(`object "${o.name}" (call ${o.call}): ${o.triangles} triangles, bounds ${v3(o.bounds.min)} to ${v3(o.bounds.max)}`);
+    printReview(o);
+  }
   const id = j.draft?.id;
   const dir = path.resolve("holo-previews");
   mkdirSync(dir, { recursive: true });
@@ -238,11 +258,14 @@ async function commit(file) {
   if (r.status !== 201 && r.status !== 200) throw failed(r);
   const j = r.json;
   const ids = j.sand ? [j.sand.id] : (j.event?.objects ?? []);
-  (j.objects ?? []).forEach((o, i) => console.log(`built "${o.name}"${ids[i] ? ` ${ids[i]}` : ""}${o.bounds ? `, bounds ${v3(o.bounds.min)} to ${v3(o.bounds.max)}` : ""}`));
+  (j.objects ?? []).forEach((o, i) => {
+    console.log(`built "${o.name}"${ids[i] ? ` ${ids[i]}` : ""}${o.bounds ? `, bounds ${v3(o.bounds.min)} to ${v3(o.bounds.max)}` : ""}`);
+    printReview(o);
+  });
   if (j.sand) console.log(`it is sand: it washes away ${new Date(j.sand.expiresAt).toISOString()}`);
   if (j.event) console.log(`event ${j.event.id} (seq ${j.event.seq})`);
-  const link = await standLink(j.objects);
-  if (link) console.log(`stand in front of it: ${link}`);
+  const link = typeof j.link === "string" ? (j.link.startsWith("/") ? `${base}${j.link}` : j.link) : await standLink(j.objects);
+  if (link) console.log(`link for your person: ${link}`);
 }
 
 /** playwright-core from the current directory, or from npx's cache (it may download it). */

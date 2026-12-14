@@ -66,6 +66,9 @@ export const begin = internalMutation({
       };
     }
     await record(ctx, holder, mode, 1, windowMs);
+    // An agent key's holder is its id; note the use so its citizen sees when the key last worked.
+    const keyId = visitor ? null : ctx.db.normalizeId("agentKeys", holder);
+    if (keyId) await ctx.db.patch("agentKeys", keyId, { lastUsedAt: now });
     const flight = await ctx.db.insert("keyUse", { holder, kind: "flight", at: now, expiresAt: now + lockMs, n: 1 });
     return { ok: true, flight };
   },

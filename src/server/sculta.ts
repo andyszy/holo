@@ -55,18 +55,30 @@ const { parentPort, workerData } = require("node:worker_threads");
     const engine = await loadSculta();
     const s = engine.createSession();
     if (workerData.op === "eval") {
+      const started = Date.now();
       const obs = s.eval(workerData.source, { strict: false });
+      const took = Date.now() - started;
       if (!obs.ok) { parentPort.postMessage({ ok: false, error: obs.text.slice(0, 2000) }); return; }
       if (Object.keys(obs.parts).length === 0) { parentPort.postMessage({ ok: false, error: "The recipe made no named parts. Assign each shape to a name, e.g. trunk = cyl(...)." }); return; }
       let lint = "";
-      try { const l = s.lint(); lint = l.critique || (l.clean ? "" : l.text); } catch (e) {}
+      // Lint (the contact graph) costs about ten times the evaluation; run it only when that fits the time left.
+      if (took * 12 < workerData.timeMs - took - 500) {
+        try { const l = s.lint(); lint = l.critique || (l.clean ? "" : l.text); } catch (e) {}
+      } else lint = "Sculta's lint (its check for parts that float or pass through each other) was skipped: the recipe left too little time for it.";
       const glb = s.exportSceneBytes("glb");
       parentPort.postMessage({ ok: true, glb, text: obs.text.slice(0, 3000), warnings: obs.warnings.slice(0, 20), lint: String(lint).slice(0, 1500) });
     } else {
       s.insertAsset("m.glb", workerData.glb);
       s.eval('m = load("m.glb")', { strict: false });
       const pictures = {};
-      for (const view of workerData.views) pictures[view] = s.exportViewPngBytes({ scene: true, view, size: workerData.size, labels: false });
+      const figureViews = workerData.figureGlb ? workerData.figureViews : [];
+      for (const view of workerData.views) if (!figureViews.includes(view)) pictures[view] = s.exportViewPngBytes({ scene: true, view, size: workerData.size, labels: false });
+      if (figureViews.length) {
+        const f = engine.createSession();
+        f.insertAsset("m.glb", workerData.figureGlb);
+        f.eval('m = load("m.glb")', { strict: false });
+        for (const view of workerData.views) if (figureViews.includes(view)) pictures[view] = f.exportViewPngBytes({ scene: true, view, size: workerData.size, labels: false });
+      }
       parentPort.postMessage({ ok: true, pictures });
     }
   } catch (e) {
@@ -130,19 +142,26 @@ export type ScultaResult = { ok: true; glb: Uint8Array; text: string; warnings: 
 
 /** Evaluate a Sculta-Pipe recipe and export every named part as one GLB (Y-up metres). */
 export async function runScultaRecipe(source: string, caps: Caps): Promise<ScultaResult> {
-  const r = await runWorker<ScultaResult>({ op: "eval", source }, caps);
+  const r = await runWorker<ScultaResult>({ op: "eval", source, timeMs: caps.timeMs }, caps);
   if (r.ok) return { ...r, glb: new Uint8Array(r.glb) };
   return r;
 }
 
-/** Render preview pictures of a GLB (Sculta's software renderer). Views: iso, front, right, top, ... */
+/**
+ * Render preview pictures of a GLB (Sculta's software renderer). Views: iso, front, right, top, ...
+ * With `figure`, the views it names are drawn from its GLB instead (the same mesh with a person beside it for scale).
+ */
 export async function renderPreviews(
   glb: Uint8Array,
   views: string[],
   size: number,
   caps: Caps,
+  figure?: { glb: Uint8Array; views: string[] },
 ): Promise<{ ok: true; pictures: Record<string, Uint8Array> } | { ok: false; error: string }> {
-  const r = await runWorker<{ ok: true; pictures: Record<string, Uint8Array> }>({ op: "render", glb, views, size }, caps);
+  const r = await runWorker<{ ok: true; pictures: Record<string, Uint8Array> }>(
+    { op: "render", glb, views, size, ...(figure ? { figureGlb: figure.glb, figureViews: figure.views } : {}) },
+    caps,
+  );
   if (!r.ok) return r;
   const pictures: Record<string, Uint8Array> = {};
   for (const [k, v] of Object.entries(r.pictures)) pictures[k] = new Uint8Array(v);

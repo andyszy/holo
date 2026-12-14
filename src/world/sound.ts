@@ -14,6 +14,7 @@
  * The level maths lives in pure exported functions so it can be tested without
  * audio. Nothing here reads the wall clock or unseeded randomness.
  */
+import { swashPhase } from "./ocean/swash";
 import { mulberry32 } from "./prng";
 
 export interface SoundFrame {
@@ -35,6 +36,22 @@ export interface SoundFrame {
   /** 0 above the surface .. 1 fully under it. */
   underwater: number;
 }
+
+/** The sound's four sliders, each 0 to 1. `all` scales the other three. */
+export interface SoundLevels {
+  all: number;
+  /** The sea, the wind, leaves, crickets and the water over your head. */
+  ambience: number;
+  footsteps: number;
+  /** The interface's own small sounds. */
+  interface: number;
+}
+
+/** The interface's sounds: chrome opening, the drawer sliding, a build landing. */
+export type InterfaceSound = "tick" | "slide" | "chime";
+
+/** Peak gains of the interface's sounds, before the master's headroom. Faint on purpose. */
+const UI_GAIN = { tick: 0.1, slide: 0.12, chime: 0.16 };
 
 export interface SoundOptions {
   groundHeight: (x: number, z: number) => number;
@@ -78,15 +95,12 @@ export function gustAt(x: number, z: number, t: number): number {
 }
 
 /**
- * Phase of the shore swash at (x, z), radians in [0, 2pi). The same wave as
- * `swash` in water.ts: an eight-second cycle whose crest sweeps along the
- * coast. The water's edge is lowest at pi and highest at 0.
+ * Phase of the shore swash at (x, z), radians in [0, 2pi): the renderer's own
+ * wave (ocean/swash.ts), an eight-second cycle whose crest sweeps along the
+ * coast. The water's edge is lowest at pi and highest at 0; it rushes up the
+ * sand on (pi, 2pi), quickly, and drains on (0, pi), slowly.
  */
-export function swashPhase(x: number, z: number, t: number): number {
-  const p = (((t % 8) + 8) % 8) * (Math.PI / 4) + x * 0.093 - z * 0.061 + Math.sin(z * 0.23) * 0.48;
-  const tau = Math.PI * 2;
-  return ((p % tau) + tau) % tau;
-}
+export { swashPhase };
 
 export interface BreakShape {
   /** 0..1, the wave tumbling over (the renderer's breaker, strongest near pi). */
@@ -361,6 +375,14 @@ export class IslandSound {
   private grit!: StepChain;
   private soft!: StepChain;
   private thud!: GainNode;
+  private ambience!: GainNode;
+  /** The roar and the splash, which are heard through the water and skip the air filter. */
+  private ambienceWet!: GainNode;
+  private steps!: GainNode;
+  private ui!: GainNode;
+  private noise: AudioBuffer | null = null;
+  /** The sliders' levels, kept from before the graph is built. */
+  private readonly wanted: SoundLevels = { all: 1, ambience: 1, footsteps: 1, interface: 1 };
 
   private readonly levels = emptyLevels();
   private readonly shape: BreakShape = { crash: 0, rush: 0, draw: 0 };
@@ -417,6 +439,75 @@ export class IslandSound {
     this.muted = muted;
     if (!this.built || !this.ctx) return;
     this.fade.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.075);
+  }
+
+  /** Set the four sliders, each 0 to 1. `all` scales the other three. */
+  setLevels(levels: SoundLevels): void {
+    const unit = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1);
+    this.wanted.all = unit(levels.all);
+    this.wanted.ambience = unit(levels.ambience);
+    this.wanted.footsteps = unit(levels.footsteps);
+    this.wanted.interface = unit(levels.interface);
+    if (!this.built || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    // A slider is linear under the hand; squaring it makes the middle sound like half.
+    const ease = (v: number) => v * v;
+    this.master.gain.setTargetAtTime(MASTER * ease(this.wanted.all), now, 0.05);
+    this.ambience.gain.setTargetAtTime(ease(this.wanted.ambience), now, 0.05);
+    this.ambienceWet.gain.setTargetAtTime(ease(this.wanted.ambience), now, 0.05);
+    this.steps.gain.setTargetAtTime(ease(this.wanted.footsteps), now, 0.05);
+    this.ui.gain.setTargetAtTime(ease(this.wanted.interface), now, 0.05);
+  }
+
+  /**
+   * One of the interface's sounds, kept faint: a short glassy tick when chrome
+   * opens, a soft slide for the drawer, one warm chime when a build lands.
+   * Silent until sound is running.
+   */
+  play(sound: InterfaceSound): void {
+    const ctx = this.ctx;
+    if (!this.built || !ctx || !this.running) return;
+    const t = ctx.currentTime + 0.005;
+    const tone = (frequency: number, peak: number, seconds: number, glideTo?: number) => {
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(frequency, t);
+      if (glideTo) osc.frequency.exponentialRampToValueAtTime(glideTo, t + seconds);
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(peak, t + 0.004);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+      osc.connect(env).connect(this.ui);
+      osc.start(t);
+      osc.stop(t + seconds + 0.05);
+      osc.onended = () => env.disconnect();
+    };
+    if (sound === "tick") {
+      tone(2350, UI_GAIN.tick, 0.07, 1900);
+      tone(4700, UI_GAIN.tick * 0.35, 0.04);
+    } else if (sound === "chime") {
+      // A fifth and its octave over the root, each a little later and quieter.
+      tone(523.25, UI_GAIN.chime, 1.6);
+      tone(783.99, UI_GAIN.chime * 0.6, 1.3);
+      tone(1046.5, UI_GAIN.chime * 0.35, 1.0);
+    } else if (this.noise) {
+      // The slide: a breath of noise whose pitch rises as the drawer comes out.
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      const band = ctx.createBiquadFilter();
+      band.type = "bandpass";
+      band.Q.value = 1.2;
+      band.frequency.setValueAtTime(500, t);
+      band.frequency.exponentialRampToValueAtTime(1700, t + 0.2);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(UI_GAIN.slide, t + 0.05);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      src.connect(band).connect(env).connect(this.ui);
+      src.start(t, 0.3);
+      src.stop(t + 0.3);
+      src.onended = () => env.disconnect();
+    }
   }
 
   /**
@@ -517,7 +608,19 @@ export class IslandSound {
     this.airFilter = filter("lowpass", 20000, 0.5);
     this.airGain = gain(1);
     this.airFilter.connect(this.airGain).connect(this.master);
-    const air = this.airFilter;
+    // The sliders: the island's own sounds on one bus, footsteps on another,
+    // and the interface's on a third that skips the air and the water.
+    this.ambience = gain(1);
+    this.ambienceWet = gain(1);
+    this.steps = gain(1);
+    this.ui = gain(1);
+    this.ambience.connect(this.airFilter);
+    this.ambienceWet.connect(this.master);
+    this.steps.connect(this.airFilter);
+    this.ui.connect(this.master);
+    this.noise = whiteBuf;
+    const air = this.ambience;
+    const feet = this.steps;
 
     // Surf bed: brown noise, low and continuous, panned toward the shore.
     this.bedFilter = filter("lowpass", 420, 0.5);
@@ -580,22 +683,23 @@ export class IslandSound {
 
     // Under water: a low muffled roar, outside the air filter.
     this.roarGain = gain(0);
-    loop(brownBuf, 3.7, 0.6).connect(filter("lowpass", 220, 0.5)).connect(this.roarGain).connect(this.master);
+    loop(brownBuf, 3.7, 0.6).connect(filter("lowpass", 220, 0.5)).connect(this.roarGain).connect(this.ambienceWet);
 
     // The splash at the surface, also outside the air filter.
     this.splashFilter = filter("bandpass", 1500, 0.8);
     this.splashGain = gain(0);
-    loop(whiteBuf, 2.5).connect(this.splashFilter).connect(this.splashGain).connect(this.master);
+    loop(whiteBuf, 2.5).connect(this.splashFilter).connect(this.splashGain).connect(this.ambienceWet);
 
     // Footsteps: a gritty chain and a smooth one, each a filter and an envelope.
     this.grit = { filter: filter("bandpass", 1800, 0.7), gain: gain(0) };
-    loop(gritBuf, 0).connect(this.grit.filter).connect(this.grit.gain).connect(air);
+    loop(gritBuf, 0).connect(this.grit.filter).connect(this.grit.gain).connect(feet);
     this.soft = { filter: filter("bandpass", 3000, 0.7), gain: gain(0) };
-    loop(whiteBuf, 0.8).connect(this.soft.filter).connect(this.soft.gain).connect(air);
+    loop(whiteBuf, 0.8).connect(this.soft.filter).connect(this.soft.gain).connect(feet);
     this.thud = gain(0);
-    loop(brownBuf, 4.4).connect(filter("lowpass", 140, 0.7)).connect(this.thud).connect(air);
+    loop(brownBuf, 4.4).connect(filter("lowpass", 140, 0.7)).connect(this.thud).connect(feet);
 
     this.built = true;
+    this.setLevels(this.wanted);
   }
 
   /** Sample one ring of ground heights and update the nearest shore. */

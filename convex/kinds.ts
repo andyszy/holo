@@ -51,6 +51,8 @@ export interface BuildPayload {
   objects: BuiltObject[];
   removals: string[];
   renderedTriangles: number;
+  /** The agent's word (LAWS/civil/agents.md): the model it named, normalised, and its harness. Absent on older events. */
+  agent?: { model: string; harness?: string };
 }
 
 interface KindRule {
@@ -179,6 +181,12 @@ export const KINDS: Record<string, KindRule> = {
         .withIndex("by_created_by", (q) => q.eq("createdBy", target))
         .take(100);
       for (const o of made) if (!o.hiddenBy) await ctx.db.patch("objects", o._id, { hiddenBy: event._id });
+      // A post taken down keeps its place in the channel and shows the reason in place of its words.
+      const post = await ctx.db
+        .query("chatPosts")
+        .withIndex("by_event", (q) => q.eq("event", target))
+        .first();
+      if (post) await ctx.db.patch("chatPosts", post._id, { takenDown: p.reason });
       return null;
     },
   },
@@ -256,6 +264,9 @@ export const KINDS: Record<string, KindRule> = {
       const p = obj(draft.payload) as unknown as BuildPayload;
       if (!Array.isArray(p.objects) || !Array.isArray(p.removals)) refuse("BAD_PAYLOAD", "A build lists objects and removals.");
       if (p.objects.length + p.removals.length === 0) refuse("BAD_PAYLOAD", "A build changes something.");
+      if (p.agent !== undefined && (typeof p.agent !== "object" || p.agent === null || typeof p.agent.model !== "string" || p.agent.model.length > LAW.civil.agents.maxModelNameCharacters)) {
+        refuse("BAD_PAYLOAD", "A build's agent names its model as text.");
+      }
       const touched = [...p.removals, ...p.objects.filter((o) => o.kind === "revise").map((o) => o.object as string)];
       for (const raw of touched) {
         const id = typeof raw === "string" ? ctx.db.normalizeId("objects", raw) : null;
@@ -290,6 +301,7 @@ export const KINDS: Record<string, KindRule> = {
           scale: o.scale,
           instances: o.instances ?? undefined,
           plaque: o.plaque ?? undefined,
+          ...(p.agent ? { model: p.agent.model } : {}),
         };
         const position = { x: o.position[0], y: o.position[1], z: o.position[2] };
         if (o.kind === "place") {
@@ -620,7 +632,60 @@ export const KINDS: Record<string, KindRule> = {
       return null;
     },
   },
+
+  /**
+   * A citizen's post in a channel (LAWS/civil/speech.md). Public and
+   * permanent: it cannot be edited or deleted, only taken down by the steward.
+   */
+  "chat.posted": {
+    law: "LAWS/civil/speech.md",
+    authors: { citizens: true, system: [] },
+    visibility: "public",
+    async check(ctx, draft) {
+      const law = LAW.civil.speech;
+      const p = obj(draft.payload);
+      if (typeof p.channel !== "string" || !law.channels.includes(p.channel)) refuse("NO_SUCH_CHANNEL", "There is no such channel.");
+      postProblem(p.text);
+      if (draft.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only citizens post.");
+      const author = draft.author.id;
+      const recent = await ctx.db
+        .query("chatPosts")
+        .withIndex("by_author_at", (q) => q.eq("author", author).gt("at", Date.now() - 60_000))
+        .take(law.postsPerMinute);
+      if (recent.length >= law.postsPerMinute) {
+        refuse("SLOW_DOWN", `A citizen may post at most ${law.postsPerMinute} times a minute. Wait a moment, then post again.`);
+      }
+    },
+    async apply(ctx, event) {
+      if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only citizens post.");
+      const p = event.payload as { channel: string; text: string };
+      const citizen = await ctx.db.get("citizens", event.author.id);
+      await ctx.db.insert("chatPosts", {
+        reality: event.reality,
+        channel: p.channel,
+        event: event._id,
+        author: event.author.id,
+        by: citizen?.name ?? "",
+        at: event.at,
+        text: p.text,
+      });
+      return null;
+    },
+  },
 };
+
+// Control characters, except the newline a post may break lines with.
+const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;
+
+/** Refuses a post's text unless it is plain text the law of speech allows. Expects it trimmed. */
+function postProblem(text: unknown): void {
+  const max = LAW.civil.speech.maxPostCharacters;
+  if (typeof text !== "string" || text.trim().length === 0) refuse("EMPTY_POST", "A post needs some words.");
+  if (text !== text.trim()) refuse("BAD_PAYLOAD", "A post's text is trimmed before it is written.");
+  // Count characters as people do, so an emoji counts once.
+  if ([...text].length > max) refuse("POST_TOO_LONG", `A post can be at most ${max} characters.`);
+  if (CONTROL.test(text)) refuse("BAD_CHARACTERS", "A post is plain text: letters, numbers, punctuation, spaces and line breaks.");
+}
 
 type StripeIds = { eventId: string; subscriptionId?: string | null; paymentIntentId?: string | null; chargeId?: string | null };
 type DuesPayload = { citizen: string; mode: MoneyMode; stripeAt: number; stripe: StripeIds & { subscriptionId: string } };

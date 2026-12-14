@@ -12,6 +12,7 @@ import type * as agents from "../agents.js";
 import type * as auth from "../auth.js";
 import type * as buildNode from "../buildNode.js";
 import type * as builds from "../builds.js";
+import type * as chat from "../chat.js";
 import type * as citizens from "../citizens.js";
 import type * as claim from "../claim.js";
 import type * as clock from "../clock.js";
@@ -33,6 +34,7 @@ import type * as secrets from "../secrets.js";
 import type * as sites from "../sites.js";
 import type * as stripe from "../stripe.js";
 import type * as tokens from "../tokens.js";
+import type * as waitlist from "../waitlist.js";
 import type * as world from "../world.js";
 
 import type {
@@ -46,6 +48,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   buildNode: typeof buildNode;
   builds: typeof builds;
+  chat: typeof chat;
   citizens: typeof citizens;
   claim: typeof claim;
   clock: typeof clock;
@@ -67,6 +70,7 @@ declare const fullApi: ApiFromModules<{
   sites: typeof sites;
   stripe: typeof stripe;
   tokens: typeof tokens;
+  waitlist: typeof waitlist;
   world: typeof world;
 }>;
 

@@ -13,6 +13,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { LAW } from "../../convex/law";
 import { groundHeight } from "../../src/hooks/terrain";
 import { type World, world } from "../setup";
+import { markChecked, vouched } from "./vouch";
 
 const CUP = `lathe("glaze", [[0, 0], [0.2, 0], [0.25, 0.1], [0.22, 0.4], [0, 0.4]], { segments: 24 });`;
 const ANDY_PLAQUE = LAW.civil.protected[0]!.plaque;
@@ -42,8 +43,11 @@ const plan = (...objects: object[]) => ({
   calls: [{ hook: "mesh.fromRecipe", id: "cup", language: "js", source: CUP }, { hook: "material.use", id: "g", starter: "glass" }, ...objects],
 });
 
-const run = (t: World, who: { citizen: Id<"citizens">; key: { id: Id<"agentKeys"> }; keyName: string }, p: unknown, mode: "check" | "commit") =>
-  t.action(internal.buildNode.run, { citizen: who.citizen, key: who.key.id, keyName: who.keyName, plan: p, mode });
+const run = async (t: World, who: { citizen: Id<"citizens">; key: { id: Id<"agentKeys"> }; keyName: string }, p: object, mode: "check" | "commit") => {
+  const plan = vouched(p);
+  if (mode === "commit") await markChecked(t, plan, { citizen: who.citizen, key: who.key.id });
+  return await t.action(internal.buildNode.run, { citizen: who.citizen, key: who.key.id, keyName: who.keyName, plan, mode });
+};
 
 describe("whole or nothing, and no files left behind", () => {
   test("a refusal thrown inside appendEvent drops every file the plan stored", async () => {

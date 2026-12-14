@@ -56,3 +56,13 @@ export const whoAmI = query({
     return me ? { id: me._id, name: me.name, role: me.role, foundedAt: me.foundedAt } : null;
   },
 });
+
+/**
+ * How many citizens there are. Anyone may read it. The read is bounded; citizens
+ * are few until sign-up opens, and a counter replaces this before they are many.
+ */
+export const population = query({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => (await ctx.db.query("citizens").take(10_000)).length,
+});

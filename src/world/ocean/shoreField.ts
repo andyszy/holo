@@ -72,6 +72,34 @@ export function shoreField(heightAt: (x: number, z: number) => number, half: num
   return field;
 }
 
+/**
+ * The island mesh's own surface: its height grid of `segments` cells,
+ * interpolated across the same two triangles per cell (split from +X,-Z to
+ * -X,+Z) that island.ts draws. Sampling this rather than the smooth shape keeps
+ * the sea's idea of depth on the drawn sand, so surf lines up with the edge.
+ */
+export function meshHeight(heightAt: (x: number, z: number) => number, half: number, segments: number) {
+  const row = segments + 1;
+  const step = 2 * half / segments;
+  const heights = new Float32Array(row * row);
+  for (let j = 0; j < row; j++) {
+    for (let i = 0; i < row; i++) heights[j * row + i] = heightAt(i * step - half, j * step - half);
+  }
+  return (x: number, z: number) => {
+    const fx = Math.min(segments - 1e-6, Math.max(0, (x + half) / step));
+    const fz = Math.min(segments - 1e-6, Math.max(0, (z + half) / step));
+    const i = Math.floor(fx);
+    const j = Math.floor(fz);
+    const u = fx - i;
+    const v = fz - j;
+    const a = heights[j * row + i]!;
+    const b = heights[j * row + i + 1]!;
+    const c = heights[(j + 1) * row + i]!;
+    const d = heights[(j + 1) * row + i + 1]!;
+    return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
+  };
+}
+
 /** Match the island's triangles exactly so a transparent film can drain over
  * the sand without hovering, including on the coarsest terrain grid. */
 export function wetBeach(heightAt: (x: number, z: number) => number, half: number, segments: number) {
@@ -87,7 +115,7 @@ export function wetBeach(heightAt: (x: number, z: number) => number, half: numbe
   function triangle(a: number, b: number, c: number) {
     const lo = Math.min(heights[a]!, heights[b]!, heights[c]!);
     const hi = Math.max(heights[a]!, heights[b]!, heights[c]!);
-    if (lo > 0.15 || hi < -0.1) return;
+    if (lo > 0.2 || hi < -0.15) return;
     for (const k of [a, b, c]) {
       vertices.push((k % row) * step - half, heights[k]!, Math.floor(k / row) * step - half);
     }

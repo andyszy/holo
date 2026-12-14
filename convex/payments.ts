@@ -127,6 +127,21 @@ export const account = query({
   },
 });
 
+/**
+ * The treasury and the reserve, for anyone to read: the money is public
+ * (LAWS/civil/money.md). Only this deployment's books; with no Stripe key,
+ * payments are closed and both read zero.
+ */
+export const books = query({
+  args: {},
+  returns: v.object({ open: v.boolean(), treasuryCents: v.number(), reserveCents: v.number() }),
+  handler: async (ctx) => {
+    const mode = currentMode();
+    if (mode === null) return { open: false, treasuryCents: 0, reserveCents: 0 };
+    return { open: true, treasuryCents: await balance(ctx, "treasury", mode), reserveCents: await balance(ctx, "reserve", mode) };
+  },
+});
+
 // ---------------------------------------------------------------------------
 // Starting a payment
 
