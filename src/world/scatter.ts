@@ -200,8 +200,8 @@ export class Scatter {
         boulder: { high: 7, medium: 7, low: 7 },
         log: { high: 6, medium: 6, low: 6 },
         rock: { high: 64, medium: 44, low: 22 },
-        beach: { high: 420, medium: 260, low: 110 },
-        shell: { high: 200, medium: 120, low: 50 },
+        beach: { high: 1000, medium: 560, low: 200 },
+        shell: { high: 320, medium: 180, low: 70 },
       }[kind];
       const geometry =
         kind === "log"
@@ -215,7 +215,7 @@ export class Scatter {
       const sphere = geometry.boundingSphere!;
       const extent = sphere.center.length() + sphere.radius;
       const spots: Spot[] = [];
-      for (let trial = 0; trial < 40000 && spots.length < counts.high; trial++) {
+      for (let trial = 0; trial < 90000 && spots.length < counts.high; trial++) {
         const x = (rand() - 0.5) * 166,
           z = (rand() - 0.5) * 166;
         const h = shape.heightAt(x, z);

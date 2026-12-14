@@ -265,8 +265,9 @@ function buildMaterial(): MeshStandardNodeMaterial {
   const feather = pixel.mul(5).clamp(0.014, 0.055);
   const fleck = smoothstep(radius.sub(feather), radius.add(feather), distance)
     .oneMinus().mul(resolve(0.022));
-  const stone = fleck.mul(step(id, 0.15));
-  const shell = fleck.mul(step(0.88, id));
+  // Grit-sized flecks only: the real stones and shells are 3D (scatter.ts).
+  const stone = fleck.mul(step(id, 0.07)).mul(0.6);
+  const shell = fleck.mul(step(0.95, id)).mul(0.5);
 
   // The upper swash line follows local hollows. Damp colour lingers above
   // the smooth film, and both fade back to pale sand under the water.
@@ -288,8 +289,9 @@ function buildMaterial(): MeshStandardNodeMaterial {
   const sandTone = mottling.mul(0.11).add(dune.mul(0.058)).add(ripple.mul(0.082))
     .add(tufts.mul(0.08)).add(clods.mul(0.15)).add(fines).add(1).max(0.32);
   const base = mix(color(0xd5c9ac), beach, smoothstep(-0.75, -0.25, h)).mul(sandTone);
-  const shellColor = mix(color(0xfffaf0), color(0xe49e8e), smoothstep(0.954, 0.975, id));
-  const ground = mix(mix(base, color(0x484547), stone), shellColor, shell);
+  const shellColor = mix(color(0xf6ecdc), color(0xd9b3a0), smoothstep(0.965, 0.985, id));
+  const grit2 = mix(color(0x6a645c), color(0x9a8f80), id.mul(53).fract());
+  const ground = mix(mix(base, grit2, stone), shellColor, shell);
   const sandHeight = dune.mul(0.013).add(ripple.mul(0.0021))
     .add(clods.mul(0.0009).add(grit.mul(0.00048)).add(grain.mul(0.00013)).mul(drySand))
     .add(stone.add(shell).mul(0.0018));

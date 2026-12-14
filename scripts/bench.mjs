@@ -56,6 +56,7 @@ const EYE_SHOTS = [
   ["eye-swash", 0.47, { kind: "swash" }],
   ["underwater", 0.52, { kind: "underwater" }],
   ["arrival", 0.4, { kind: "arrival" }],
+  ["close-stones", 0.44, { kind: "close" }],
 ];
 // BENCH_TIERS=1 also times the medium and low tiers on WebGPU (no screenshots).
 const TIER_RUNS = process.env.BENCH_TIERS === "1";
@@ -148,6 +149,11 @@ async function runBackend(name, query, withShots = true) {
             } else if (cam.kind === "underwater") {
               const [x, z] = along(120 * deg, -1.9);
               c = [x, -0.75, z, x * 0.4, 0.6, z * 0.4];
+            } else if (cam.kind === "close") {
+              // Crouched at the swash line, looking down at the stones a metre away.
+              const [x, z] = along(100 * deg, 0.3);
+              const [tx, tz] = along(100 * deg, 0.05);
+              c = [x - 0.4, g(x - 0.4, z) + 0.9, z, tx, g(tx, tz), tz];
             } else if (cam.kind === "sunset") {
               const [x, z] = along(185 * deg, 0.35);
               c = [x, g(x, z) + EYE, z, x - 1000, 12, z - 60];
