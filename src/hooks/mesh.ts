@@ -39,7 +39,51 @@ export interface MeshStats {
   slots: { slot: string; triangles: number }[];
 }
 
+/**
+ * The one check every recipe language's mesh passes before anything measures
+ * it: finite numbers, matching array lengths, indices that point at real
+ * vertices, groups that cover every triangle, and some size. Returns a plain
+ * sentence for the agent, or null when the mesh is sound.
+ */
+export function meshProblem(mesh: MeshData): string | null {
+  const p = mesh.positions;
+  const n = p.length / 3;
+  if (!Number.isInteger(n)) return "The mesh's positions are not whole x, y, z triples.";
+  if (mesh.indices.length === 0 || n === 0) return "The mesh has no triangles.";
+  if (mesh.indices.length % 3 !== 0) return "The mesh's indices are not whole triangles.";
+  if (mesh.normals.length !== p.length) return "The mesh has a different number of normals and positions.";
+  if (mesh.uvs && mesh.uvs.length !== n * 2) return "The mesh has a different number of uvs and positions.";
+  if (mesh.colors && mesh.colors.length !== n * 3) return "The mesh has a different number of colours and positions.";
+  const finite = (a: Float32Array | null) => {
+    if (!a) return true;
+    for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false;
+    return true;
+  };
+  if (!finite(p)) return "The mesh has a vertex position that is not a finite number (too large, or a division by zero); keep every coordinate a finite number of metres.";
+  if (!finite(mesh.normals) || !finite(mesh.uvs) || !finite(mesh.colors)) return "The mesh has a normal, uv or colour that is not a finite number.";
+  for (let i = 0; i < mesh.indices.length; i++) if (!(mesh.indices[i]! < n)) return "The mesh has a triangle that points at a vertex that does not exist.";
+  let next = 0;
+  for (const g of mesh.groups) {
+    if (g.start !== next || !(g.count > 0) || g.count % 3 !== 0) return "The mesh's material slots do not cover its triangles in order.";
+    next += g.count;
+  }
+  if (next !== mesh.indices.length) return "The mesh's material slots do not cover every triangle.";
+  let area = 0;
+  for (let t = 0; t < mesh.indices.length && area === 0; t += 3) {
+    const a = mesh.indices[t]! * 3, b = mesh.indices[t + 1]! * 3, c = mesh.indices[t + 2]! * 3;
+    const ux = p[b]! - p[a]!, uy = p[b + 1]! - p[a + 1]!, uz = p[b + 2]! - p[a + 2]!;
+    const vx = p[c]! - p[a]!, vy = p[c + 1]! - p[a + 1]!, vz = p[c + 2]! - p[a + 2]!;
+    const cross = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    if (Number.isFinite(cross)) area += cross;
+  }
+  if (!(area > 0)) return "Every triangle of the mesh has no area; give the shape some size.";
+  return null;
+}
+
+/** Measure a mesh. Throws with a plain sentence if the mesh is not sound (see meshProblem). */
 export function meshStats(mesh: MeshData): MeshStats {
+  const problem = meshProblem(mesh);
+  if (problem) throw new Error(problem);
   const p = mesh.positions;
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -50,10 +94,7 @@ export function meshStats(mesh: MeshData): MeshStats {
       if (value > max[k]!) max[k] = value;
     }
   }
-  if (p.length === 0) {
-    min.fill(0);
-    max.fill(0);
-  }
+  if (![...min, ...max].every(Number.isFinite)) throw new Error("The mesh's bounds are not finite numbers.");
   return {
     vertices: p.length / 3,
     triangles: mesh.indices.length / 3,

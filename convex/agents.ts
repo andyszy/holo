@@ -14,12 +14,16 @@ import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { LAW } from "./law";
 import { keyedHash, randomSecret } from "./secrets";
+import { publicTextProblem } from "../src/hooks/plan";
 
 const PURPOSE = "agent-key";
 
 async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string): Promise<{ id: Id<"agentKeys">; key: string }> {
   const clean = name.trim();
   if (clean.length < 1 || clean.length > 60) refuse("BAD_NAME", "Name the key in 1 to 60 characters, e.g. \"Claude Code on my laptop\".");
+  // A key's name is shown in the record of what it built, so it follows the plaque rules.
+  const problem = publicTextProblem(clean, LAW.natural.building, "A key's name");
+  if (problem) refuse("BAD_NAME", problem);
   const live = (await ctx.db.query("agentKeys").withIndex("by_citizen", (q) => q.eq("citizen", citizen._id)).collect()).filter((k) => !k.revokedAt);
   const max = LAW.natural.building.maxAgentKeysPerCitizen;
   if (live.length >= max) refuse("TOO_MANY_KEYS", `You hold ${live.length} keys; the law allows ${max}. Revoke one first.`);

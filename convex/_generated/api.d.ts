@@ -21,6 +21,7 @@ import type * as guide from "../guide.js";
 import type * as http from "../http.js";
 import type * as kinds from "../kinds.js";
 import type * as law from "../law.js";
+import type * as limits from "../limits.js";
 import type * as ledger from "../ledger.js";
 import type * as ledgerKinds from "../ledgerKinds.js";
 import type * as log from "../log.js";
@@ -51,6 +52,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   kinds: typeof kinds;
   law: typeof law;
+  limits: typeof limits;
   ledger: typeof ledger;
   ledgerKinds: typeof ledgerKinds;
   log: typeof log;

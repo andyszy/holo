@@ -13,7 +13,9 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { Worker } from "node:worker_threads";
+import { Worker, type WorkerOptions } from "node:worker_threads";
+
+import { plainError } from "./plainError";
 
 let scultaUrl: string | null = null;
 
@@ -33,15 +35,15 @@ function resolveSculta(): string {
     () => createRequire(import.meta.url).resolve("sculta-3d"),
     () => createRequire(path.join(process.cwd(), "index.js")).resolve("sculta-3d"),
   ];
-  const errors: string[] = [];
   for (const t of tries) {
     try {
       return (scultaUrl = pathToFileURL(t()).href);
-    } catch (e) {
-      errors.push(String(e).slice(0, 200));
+    } catch {
+      /* try the next way */
     }
   }
-  throw new Error(`The Sculta engine is not installed on this server (${errors.join("; ")}).`);
+  // No paths in the message: it can reach an agent.
+  throw new Error("The Sculta engine is not installed on this server.");
 }
 
 // Runs inside the worker. CommonJS (eval: true), so it loads Sculta with import().
@@ -73,19 +75,38 @@ const { parentPort, workerData } = require("node:worker_threads");
 })();
 `;
 
-interface Caps {
+export interface Caps {
   timeMs: number;
   memoryMb: number;
+}
+
+/**
+ * How a recipe worker starts: an empty environment (no server secrets such as
+ * HOLO_CLAIM_SECRET), no inherited Node flags, no stdin, and the law's heap cap.
+ */
+export function workerOptions(workerData: Record<string, unknown>, caps: Caps): WorkerOptions {
+  return {
+    eval: true,
+    workerData,
+    env: {},
+    execArgv: [],
+    argv: [],
+    stdin: false,
+    resourceLimits: { maxOldGenerationSizeMb: caps.memoryMb, maxYoungGenerationSizeMb: 32 },
+  };
 }
 
 function runWorker<T>(data: Record<string, unknown>, caps: Caps): Promise<T | { ok: false; error: string }> {
   return new Promise((resolve) => {
     let done = false;
-    const worker = new Worker(WORKER, {
-      eval: true,
-      workerData: { ...data, url: resolveSculta() },
-      resourceLimits: { maxOldGenerationSizeMb: caps.memoryMb, maxYoungGenerationSizeMb: 32 },
-    });
+    let url: string;
+    try {
+      url = resolveSculta();
+    } catch (e) {
+      resolve({ ok: false, error: plainError(e) });
+      return;
+    }
+    const worker = new Worker(WORKER, workerOptions({ ...data, url }, caps));
     const finish = (value: T | { ok: false; error: string }) => {
       if (done) return;
       done = true;
@@ -94,9 +115,12 @@ function runWorker<T>(data: Record<string, unknown>, caps: Caps): Promise<T | { 
       resolve(value);
     };
     const timer = setTimeout(() => finish({ ok: false, error: `stopped: the recipe ran longer than ${caps.timeMs} ms` }), caps.timeMs);
-    worker.on("message", (m: T) => finish(m));
+    worker.on("message", (m: T) => {
+      const r = m as { ok?: boolean; error?: unknown };
+      finish(r && r.ok === false ? ({ ok: false, error: plainError(r.error) } as T) : m);
+    });
     worker.on("error", (e: Error) =>
-      finish({ ok: false, error: /memory|heap/i.test(e.message) ? `stopped: the recipe used more than ${caps.memoryMb} MB` : `The recipe engine failed: ${e.message}` }),
+      finish({ ok: false, error: /memory|heap/i.test(e.message) ? `stopped: the recipe used more than ${caps.memoryMb} MB` : plainError(e) }),
     );
     worker.on("exit", (code) => finish({ ok: false, error: `The recipe engine stopped (exit ${code}).` }));
   });

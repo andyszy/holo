@@ -114,11 +114,31 @@ export default defineSchema({
     etaMinutes: v.number(),
     startedAt: v.number(),
     expiresAt: v.number(),
+    /** A keeper's site for a protected thing (LAWS/civil/protected.md): its id. */
+    protected: v.optional(v.string()),
   })
     .index("by_reality", ["reality"])
+    .index("by_reality_expires", ["reality", "expiresAt"])
     .index("by_key", ["key"])
     .index("by_visitor_key", ["visitorKey"])
     .index("by_citizen", ["citizen"]),
+
+  /**
+   * How much each key (or citizen) has asked for lately, for the per-key limits
+   * in LAWS/natural/building.md and LAWS/civil/sand.md. Bookkeeping, not the
+   * record: `holder` is an agent key, visitor key or citizen id, never who a
+   * visitor is. "flight" rows mark a request in flight; rows expire.
+   */
+  keyUse: defineTable({
+    holder: v.string(),
+    kind: v.union(v.literal("flight"), v.literal("check"), v.literal("commit"), v.literal("objects")),
+    at: v.number(),
+    expiresAt: v.number(),
+    /** How many (objects placed); 1 otherwise. */
+    n: v.number(),
+  })
+    .index("by_holder_kind_at", ["holder", "kind", "at"])
+    .index("by_expires", ["expiresAt"]),
 
   /** Checked plans kept briefly so their maker can look at them. Ephemeral; owner only. */
   drafts: defineTable({

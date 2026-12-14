@@ -26,6 +26,30 @@ function fail(status: number, code: string, message: string, law?: string, detai
   return json({ error: { code, message, law: law ?? null, details: details ?? null } }, status);
 }
 
+/** 429: too much, too fast. Retry-After says when to try again, in seconds. */
+function tooMany(code: string, message: string, law: string, retryAfterSeconds: number): Response {
+  const res = fail(429, code, message, law, { retryAfterSeconds });
+  res.headers.set("retry-after", String(retryAfterSeconds));
+  return res;
+}
+
+/** The id the per-key limits count against: the agent key, or the visitor key. */
+const holderOf = (a: Agent) => (a.visitor ? (a.visitorKey as string) : (a.keyId as string));
+
+/** Run `work` holding the key's one in-flight slot, counted as a check or a commit. */
+async function limited(ctx: ActionCtx, agent: Agent, mode: "check" | "commit", work: () => Promise<Response>): Promise<Response> {
+  const slot = await ctx.runMutation(internal.limits.begin, { holder: holderOf(agent), mode, visitor: agent.visitor });
+  if (!slot.ok) {
+    const plain = LAW.civil.sand.needsCitizenship;
+    return tooMany(slot.code, agent.visitor ? `${slot.message} (${plain}.)` : slot.message, slot.law, slot.retryAfterSeconds);
+  }
+  try {
+    return await work();
+  } finally {
+    await ctx.runMutation(internal.limits.end, { flight: slot.flight });
+  }
+}
+
 type Agent =
   | { visitor: false; keyId: Id<"agentKeys">; keyName: string; citizen: Id<"citizens">; citizenName: string }
   | { visitor: true; visitorKey: Id<"visitorKeys"> };
@@ -64,7 +88,9 @@ function refused(e: unknown, agent?: Agent): Response {
     let message = d.message ?? "Refused.";
     const plain = LAW.civil.sand.needsCitizenship;
     if (agent?.visitor && !message.includes(plain)) message = `${message} (${plain}.)`;
-    return fail(d.code === "SLOW_DOWN" ? 429 : 422, d.code ?? "REFUSED", message, agent?.visitor ? "LAWS/civil/sand.md" : undefined);
+    if (d.code === "SLOW_DOWN") return tooMany(d.code, message, "LAWS/civil/sand.md#visitor_keys_per_minute", 60 - Math.floor((Date.now() / 1000) % 60));
+    if (d.code === "SITES_FULL") return tooMany(d.code, message, agent?.visitor ? "LAWS/civil/sand.md#max_visitor_sites" : "LAWS/natural/building.md#max_live_sites", 30);
+    return fail(422, d.code ?? "REFUSED", message, agent?.visitor ? "LAWS/civil/sand.md" : undefined);
   }
   throw e;
 }
@@ -123,6 +149,7 @@ route("/api/v1/sites", "POST", async (ctx, req) => {
   if (agent instanceof Response) return agent;
   const b = await body(req);
   if (b instanceof Response) return b;
+  return await limited(ctx, agent, "check", async () => {
   try {
     const site = await ctx.runMutation(internal.sites.claim, {
       ...whoOf(agent),
@@ -136,6 +163,7 @@ route("/api/v1/sites", "POST", async (ctx, req) => {
   } catch (e) {
     return refused(e, agent);
   }
+  });
 });
 
 http.route({
@@ -159,6 +187,7 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
   if (agent instanceof Response) return agent;
   const b = await body(req);
   if (b instanceof Response) return b;
+  return await limited(ctx, agent, mode, async () => {
   const result = await ctx.runAction(
     internal.buildNode.run,
     agent.visitor ? { visitorKey: agent.visitorKey, plan: b, mode } : { citizen: agent.citizen, key: agent.keyId, keyName: agent.keyName, plan: b, mode },
@@ -178,6 +207,7 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
     );
   }
   return json(result, mode === "commit" ? 201 : 200);
+  });
 }
 
 route("/api/v1/visitor", "POST", async (ctx) => {

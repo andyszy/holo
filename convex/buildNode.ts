@@ -14,7 +14,7 @@
  * Recipes are always evaluated here from their source; a mesh is never taken
  * from the caller.
  */
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -24,7 +24,8 @@ import type { ObjectMesh } from "./model";
 import { writeGlb, readGlb } from "../src/server/glb";
 import { runJsRecipe } from "../src/server/jsRecipe";
 import { renderPreviews, runScultaRecipe, setScultaLocation } from "../src/server/sculta";
-import { type MeshData, meshStats } from "../src/hooks/mesh";
+import { type MeshData, meshProblem, meshStats } from "../src/hooks/mesh";
+import { plainError } from "../src/server/plainError";
 import { type MaterialGraph, previewColor } from "../src/hooks/materials";
 import { type MeasuredMesh, checkPlacements } from "../src/hooks/placement";
 import { type HookCall, type Refusal, type Vec3, checkPlanShape, lawKey } from "../src/hooks/plan";
@@ -74,23 +75,31 @@ async function locateSculta(): Promise<void> {
 
 const PREVIEW_VIEWS = ["iso", "front", "right", "top"];
 
-async function evaluateRecipe(language: "sculta" | "js", source: string): Promise<{ ok: true; mesh: MeshData; notes: string[] } | { ok: false; error: string }> {
+async function evaluateRecipe(language: "sculta" | "js", source: string, timeMs: number): Promise<{ ok: true; mesh: MeshData; notes: string[] } | { ok: false; error: string }> {
+  const r = await evaluateRaw(language, source, timeMs);
+  if (!r.ok) return r;
+  // One check for every recipe language: finite numbers, real indices, some size.
+  const problem = meshProblem(r.mesh);
+  return problem ? { ok: false, error: problem } : r;
+}
+
+async function evaluateRaw(language: "sculta" | "js", source: string, timeMs: number): Promise<{ ok: true; mesh: MeshData; notes: string[] } | { ok: false; error: string }> {
   const law = LAW.natural.building;
   if (language === "js") {
     const r = await runJsRecipe(source, {
-      timeMs: law.sandboxTimeMs,
+      timeMs,
       memoryBytes: law.sandboxMemoryMb * 1024 * 1024,
       maxTriangles: law.maxTrianglesPerObject,
       maxVertices: law.maxTrianglesPerObject * 3,
     });
     return r.ok ? { ok: true, mesh: r.mesh, notes: r.log } : { ok: false, error: r.log.length ? `${r.error}\nlog: ${r.log.join("\n")}` : r.error };
   }
-  const r = await runScultaRecipe(source, { timeMs: law.sandboxTimeMs, memoryMb: law.sandboxMemoryMb });
+  const r = await runScultaRecipe(source, { timeMs, memoryMb: law.sandboxMemoryMb });
   if (!r.ok) return r;
   try {
     return { ok: true, mesh: readGlb(r.glb), notes: [r.text, ...r.warnings, ...(r.lint ? [r.lint] : [])].filter(Boolean) };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: plainError(e, "The recipe engine returned a mesh the world cannot read.") };
   }
 }
 
@@ -120,14 +129,36 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   const refusals: Refusal[] = [];
   const evaluated = new Map<string, { mesh: MeshData; language: "sculta" | "js"; source: string }>();
   const measured = new Map<string, MeasuredMesh>();
+  // One time budget for all of a plan's recipes together (LAWS/natural/building.md#plan_sandbox_time_ms).
+  const deadline = Date.now() + law.planSandboxTimeMs;
   for (const [id, recipe] of shape.recipes) {
-    const r = await evaluateRecipe(recipe.language, recipe.source);
+    const left = deadline - Date.now();
+    if (left < 50) {
+      meshes.push({ id, language: recipe.language, ok: false, error: "not run: the plan's recipes used up their time together" });
+      refusals.push({
+        call: recipe.call,
+        hook: "mesh.fromRecipe",
+        code: "PLAN_TIME",
+        message: `The plan's recipes may run for ${law.planSandboxTimeMs} ms together; mesh "${id}" had no time left. Make the recipes faster or send fewer.`,
+        law: lawKey("plan_sandbox_time_ms"),
+        details: { limitMs: law.planSandboxTimeMs },
+      });
+      continue;
+    }
+    const r = await evaluateRecipe(recipe.language, recipe.source, Math.min(law.sandboxTimeMs, left));
     if (!r.ok) {
       meshes.push({ id, language: recipe.language, ok: false, error: r.error });
       refusals.push({ call: recipe.call, hook: "mesh.fromRecipe", code: "RECIPE_FAILED", message: `Mesh "${id}": ${r.error}` });
       continue;
     }
-    const stats = meshStats(r.mesh);
+    let stats: ReturnType<typeof meshStats>;
+    try {
+      stats = meshStats(r.mesh);
+    } catch (e) {
+      meshes.push({ id, language: recipe.language, ok: false, error: plainError(e) });
+      refusals.push({ call: recipe.call, hook: "mesh.fromRecipe", code: "BAD_MESH", message: `Mesh "${id}": ${plainError(e)}` });
+      continue;
+    }
     const glb = writeGlb(r.mesh, id);
     const report: MeshReport = {
       id,
@@ -186,6 +217,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     handlesTaken: new Set(context.handlesTaken),
     worldRadius: LAW.natural.movement.worldRadiusMeters,
     law,
+    groundAt: groundHeight,
   });
   refusals.push(...placed.refusals);
   if (sand && placed.refusals.length === 0) {
@@ -199,6 +231,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   const files: Id<"_storage">[] = [];
   const stored: Record<string, ObjectMesh> = {};
   const glbs: Record<string, Uint8Array> = {};
+  // From here on, any failure (a refusal thrown inside appendEvent, a document over the size limit, a crash)
+  // drops every file this plan stored before it rethrows or refuses.
+  let kept = false;
   try {
     for (const id of used) {
       const e = evaluated.get(id)!;
@@ -213,10 +248,6 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       files.push(glb, source);
       stored[id] = { glb, source, language: e.language, triangles: m.triangles, bytes: m.bytes, min: m.min, max: m.max, slots: m.slots };
     }
-  } catch (err) {
-    await ctx.runMutation(internal.builds.dropFiles, { files });
-    throw err;
-  }
 
   const objectsSummary = placed.objects.map((o) => ({
     call: o.call,
@@ -236,11 +267,12 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       scale: o.scale,
       mesh: stored[o.mesh!]!,
       materials: o.materials,
+      bounds: o.bounds,
     });
     if (!landed.ok) {
-      await ctx.runMutation(internal.builds.dropFiles, { files });
       return { ok: false, mode, refusals: [{ call: o.call, hook: "object.place", code: "IN_SITE", message: landed.message, law: "LAWS/civil/sand.md" }], meshes };
     }
+    kept = true;
     return { ok: true, mode, meshes, objects: objectsSummary, renderedTriangles: placed.renderedTriangles, sand: { id: landed.id, expiresAt: landed.expiresAt } };
   }
 
@@ -253,10 +285,8 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       meshes: stored,
       materials: Object.fromEntries(materials),
     });
-    if (!landed.ok) {
-      await ctx.runMutation(internal.builds.dropFiles, { files });
-      return { ok: false, mode, refusals: landed.refusals, meshes };
-    }
+    if (!landed.ok) return { ok: false, mode, refusals: landed.refusals, meshes };
+    kept = true;
     return { ok: true, mode, meshes, objects: objectsSummary, renderedTriangles: placed.renderedTriangles, event: { id: landed.event, seq: landed.seq, objects: landed.objects } };
   }
 
@@ -266,7 +296,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     const meshId = o.mesh;
     const previewFiles: Record<string, Id<"_storage">> = {};
     if (meshId) {
-      const pics = await renderPreviews(glbs[meshId]!, PREVIEW_VIEWS, 384, { timeMs: law.sandboxTimeMs, memoryMb: law.sandboxMemoryMb });
+      // Previews share what is left of the plan's sandbox time; without time left, the draft has no pictures.
+      const left = Math.min(law.sandboxTimeMs, deadline - Date.now());
+      const pics = left >= 200 ? await renderPreviews(glbs[meshId]!, PREVIEW_VIEWS, 384, { timeMs: left, memoryMb: law.sandboxMemoryMb }) : { ok: false as const, error: "no time left" };
       if (pics.ok) for (const [view, png] of Object.entries(pics.pictures)) files.push((previewFiles[view] = await store(ctx, png, "image/png")));
     }
     draftObjects.push({
@@ -292,6 +324,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     removals: placed.removals,
     files,
   });
+  kept = true; // the draft owns its files now, and drops them when it expires
   const view = await ctx.runQuery(internal.builds.draftFor, { id: saved.id, ...(actor.visitorKey ? { visitorKey: actor.visitorKey } : { citizen: actor.citizen }) });
   const previews: Record<string, Record<string, string | null>> = {};
   view?.objects.forEach((o, k) => (previews[`${k}:${o.name}`] = o.previews));
@@ -303,6 +336,15 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     renderedTriangles: placed.renderedTriangles,
     draft: { id: saved.id, expiresAt: saved.expiresAt, previews },
   };
+  } catch (err) {
+    if (err instanceof ConvexError) {
+      const d = err.data as { code?: string; message?: string };
+      return { ok: false, mode, refusals: [{ call: null, hook: null, code: d.code ?? "REFUSED", message: d.message ?? "The world refused this plan.", law: "LAWS/natural/building.md" }], meshes };
+    }
+    throw err;
+  } finally {
+    if (!kept && files.length) await ctx.runMutation(internal.builds.dropFiles, { files }).catch(() => undefined);
+  }
 }
 
 function who(actor: Actor): { citizen?: Id<"citizens">; key?: Id<"agentKeys">; visitorKey?: Id<"visitorKeys"> } {

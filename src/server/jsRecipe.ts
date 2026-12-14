@@ -23,6 +23,7 @@ import {
 
 import type { MeshData, MeshGroup } from "../hooks/mesh";
 import { JS_KIT_SOURCE } from "./jsKit";
+import { plainError } from "./plainError";
 
 export interface JsRecipeLimits {
   timeMs: number;
@@ -144,7 +145,7 @@ export async function runJsRecipe(source: string, limits: JsRecipeLimits): Promi
     }
     // Something went wrong in the sandbox itself: start the next run on a fresh module.
     modulePromise = null;
-    return { ok: false, error: `the sandbox failed: ${text}`, log };
+    return { ok: false, error: plainError(`the sandbox failed: ${text}`, "the sandbox failed on this recipe; simplify it or try again"), log };
   } finally {
     for (const h of handles.reverse()) {
       try {

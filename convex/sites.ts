@@ -13,6 +13,8 @@ import { internalMutation, type MutationCtx, query } from "./_generated/server";
 import { refuse } from "./errors";
 import { LAW } from "./law";
 import { vReality } from "./model";
+import { publicTextProblem } from "../src/hooks/plan";
+import { groundHeight } from "../src/hooks/terrain";
 
 const BUILDING = "LAWS/natural/building.md";
 
@@ -22,34 +24,71 @@ export async function claimSite(
   args: { citizen?: Id<"citizens">; key?: Id<"agentKeys">; visitorKey?: Id<"visitorKeys">; x: number; z: number; radius: number; title: string; etaMinutes: number },
 ): Promise<{ id: Id<"sites">; expiresAt: number }> {
   const law = LAW.natural.building;
+  const sand = LAW.civil.sand;
   const { x, z, etaMinutes } = args;
-  // A visitor's site is for one sand build, so it is small (LAWS/civil/sand.md).
-  const maxRadius = args.citizen ? law.maxSiteRadiusMeters : LAW.civil.sand.maxAcrossMeters;
+  const visitor = !args.citizen;
   const radius = args.radius;
   const title = args.title.trim();
   if (![x, z, radius, etaMinutes].every(Number.isFinite)) refuse("BAD_SITE", "x, z, radius and etaMinutes are numbers.");
-  if (radius <= 0 || radius > maxRadius) {
+  if (title.length < 1 || title.length > law.maxSiteTitleCharacters) refuse("BAD_TITLE", `A site's title is 1 to ${law.maxSiteTitleCharacters} characters.`);
+  const titleProblem = publicTextProblem(title, law, "A site's title");
+  if (titleProblem) refuse("BAD_TITLE", titleProblem);
+  if (!(etaMinutes > 0 && etaMinutes <= law.maxSiteMinutes)) refuse("BAD_ETA", `etaMinutes is more than 0 and at most ${law.maxSiteMinutes} (${BUILDING}#max_site_minutes).`);
+  if (!(Math.hypot(x, z) + radius <= LAW.natural.movement.worldRadiusMeters)) refuse("OUT_OF_BOUNDS", "The site reaches past the edge of the world.");
+
+  // A keeper's site for a protected thing: centred within its circle, at most its keep-clear radius,
+  // and only while the thing does not stand yet (LAWS/civil/protected.md).
+  let keeperFor: (typeof LAW.civil.protected)[number] | undefined;
+  if (args.citizen) {
+    const me = await ctx.db.get("citizens", args.citizen);
+    keeperFor = LAW.civil.protected.find((p) => p.keeper === me?.name && Math.hypot(x - p.center[0], z - p.center[1]) <= p.keepClearMeters);
+    if (keeperFor) {
+      const thing = keeperFor;
+      if (await ctx.db.query("objects").withIndex("by_handle", (q) => q.eq("handle", thing.id)).first()) {
+        refuse("PROTECTED_AREA", `${thing.title} already stands; nothing more is built within ${thing.keepClearMeters} m of it (LAWS/civil/protected.md).`);
+      }
+      if (!(radius > 0 && radius <= thing.keepClearMeters)) refuse("SITE_TOO_BIG", `The keeper's site for ${thing.title} has a radius of at most ${thing.keepClearMeters} m (LAWS/civil/protected.md).`);
+    }
+  }
+  const maxRadius = visitor ? sand.maxAcrossMeters : law.maxSiteRadiusMeters;
+  if (!keeperFor && !(radius > 0 && radius <= maxRadius)) {
     refuse(
       "SITE_TOO_BIG",
-      args.citizen
-        ? `A site's radius is more than 0 and at most ${law.maxSiteRadiusMeters} m (${BUILDING}#max_site_radius_meters).`
-        : `A visitor's site is at most ${maxRadius} m across in radius (LAWS/civil/sand.md). ${LAW.civil.sand.needsCitizenship}.`,
+      visitor
+        ? `A visitor's site is at most ${maxRadius} m across in radius (LAWS/civil/sand.md). ${sand.needsCitizenship}.`
+        : `A site's radius is more than 0 and at most ${law.maxSiteRadiusMeters} m (${BUILDING}#max_site_radius_meters).`,
     );
   }
-  if (title.length < 1 || title.length > law.maxSiteTitleCharacters) refuse("BAD_TITLE", `A site's title is 1 to ${law.maxSiteTitleCharacters} characters.`);
-  if (etaMinutes <= 0 || etaMinutes > law.maxSiteMinutes) refuse("BAD_ETA", `etaMinutes is more than 0 and at most ${law.maxSiteMinutes} (${BUILDING}#max_site_minutes).`);
-  if (Math.hypot(x, z) + radius > LAW.natural.movement.worldRadiusMeters) refuse("OUT_OF_BOUNDS", "The site reaches past the edge of the world.");
   for (const p of LAW.civil.protected) {
+    if (p === keeperFor) continue;
     if (Math.hypot(x - p.center[0], z - p.center[1]) < radius + p.keepClearMeters) {
       refuse("PROTECTED_AREA", `The site overlaps the ${p.keepClearMeters} m kept clear around ${p.title} (LAWS/civil/protected.md).`);
     }
   }
+  // A visitor's site is on the beach, by the sand law's own height band, at its middle and all around.
+  if (visitor) {
+    const samples: [number, number][] = [[x, z]];
+    for (const ring of [0.5, 1]) for (let k = 0; k < 16; k++) samples.push([x + Math.cos((k * Math.PI) / 8) * radius * ring, z + Math.sin((k * Math.PI) / 8) * radius * ring]);
+    const grounds = samples.map(([a, b]) => groundHeight(a, b));
+    const low = Math.min(...grounds), high = Math.max(...grounds);
+    if (!(low >= sand.waterlineMeters && high <= sand.beachHighestMeters)) {
+      refuse("NOT_BEACH", `A visitor's site is on the beach: the ground across it runs from ${low.toFixed(2)} to ${high.toFixed(2)} m, and must stay between ${sand.waterlineMeters} and ${sand.beachHighestMeters} m (LAWS/civil/sand.md#beach_highest_meters). Find a spot with GET /api/v1/terrain.`);
+    }
+  }
+
+  // Every live site, exactly: the law caps how many stand, so this read is bounded.
   const now = Date.now();
-  const all = await ctx.db.query("sites").withIndex("by_reality", (q) => q.eq("reality", "main")).take(500);
-  for (const s of all) {
-    if (s.expiresAt <= now) continue;
-    if (args.key && s.key === args.key) continue;
-    if (args.visitorKey && s.visitorKey === args.visitorKey) continue;
+  const live = await ctx.db
+    .query("sites")
+    .withIndex("by_reality_expires", (q) => q.eq("reality", "main").gt("expiresAt", now))
+    .take(law.maxLiveSites + 1);
+  const isMine = (s: (typeof live)[number]) => (args.key && s.key === args.key) || (args.visitorKey && s.visitorKey === args.visitorKey);
+  const others = live.filter((s) => !isMine(s));
+  if (others.length >= law.maxLiveSites) refuse("SITES_FULL", `${law.maxLiveSites} construction sites stand at once already, the most the law allows (${BUILDING}#max_live_sites). Try again shortly, when one ends.`);
+  if (visitor && others.filter((s) => s.visitorKey).length >= sand.maxVisitorSites) {
+    refuse("SITES_FULL", `${sand.maxVisitorSites} visitor sites stand on the beach already, the most the law allows (LAWS/civil/sand.md#max_visitor_sites). Try again shortly, when one ends.`);
+  }
+  for (const s of others) {
     if (Math.hypot(x - s.x, z - s.z) < radius + s.radius) refuse("SITE_OVERLAP", `The site overlaps "${s.title}", another live construction site (${s.radius} m around ${s.x.toFixed(1)}, ${s.z.toFixed(1)}).`);
   }
   const mine = args.key
@@ -58,7 +97,8 @@ export async function claimSite(
       ? await ctx.db.query("sites").withIndex("by_visitor_key", (q) => q.eq("visitorKey", args.visitorKey)).collect()
       : [];
   for (const s of mine) await ctx.db.delete("sites", s._id);
-  const expiresAt = now + Math.min(etaMinutes * 1.5, law.maxSiteMinutes) * 60_000;
+  const lasts = Math.min(etaMinutes * 1.5, law.maxSiteMinutes, visitor ? sand.visitorSiteMinutes : Infinity);
+  const expiresAt = now + lasts * 60_000;
   const id = await ctx.db.insert("sites", {
     reality: "main",
     ...(args.citizen ? { citizen: args.citizen } : {}),
@@ -71,6 +111,7 @@ export async function claimSite(
     etaMinutes,
     startedAt: now,
     expiresAt,
+    ...(keeperFor ? { protected: keeperFor.id } : {}),
   });
   await ctx.scheduler.runAt(expiresAt, internal.sites.expire, { id });
   return { id, expiresAt };
@@ -115,7 +156,7 @@ export const expire = internalMutation({
 export const live = query({
   args: { reality: vReality },
   handler: async (ctx, { reality }) => {
-    const rows = await ctx.db.query("sites").withIndex("by_reality", (q) => q.eq("reality", reality)).take(500);
+    const rows = await ctx.db.query("sites").withIndex("by_reality", (q) => q.eq("reality", reality)).take(LAW.natural.building.maxLiveSites);
     return await Promise.all(
       rows.map(async (s) => ({
         id: s._id,

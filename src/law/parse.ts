@@ -158,6 +158,15 @@ export function lawFrom(files: LawFiles): Law {
     maxPlaqueCharacters: num(b, "max_plaque_characters", bf, true),
     plaqueCharacters: str(b, "plaque_characters", bf),
     maxAgentKeysPerCitizen: num(b, "max_agent_keys_per_citizen", bf, true),
+    maxRecipesPerPlan: num(b, "max_recipes_per_plan", bf, true),
+    planSandboxTimeMs: num(b, "plan_sandbox_time_ms", bf, true),
+    maxPlanPayloadBytes: num(b, "max_plan_payload_bytes", bf, true),
+    plaqueMarginMeters: num(b, "plaque_margin_meters", bf, true),
+    checksPerMinute: num(b, "checks_per_minute", bf, true),
+    commitsPerHour: num(b, "commits_per_hour", bf, true),
+    requestLockSeconds: num(b, "request_lock_seconds", bf, true),
+    maxObjectsPerCitizenPerDay: num(b, "max_objects_per_citizen_per_day", bf, true),
+    maxLiveSites: num(b, "max_live_sites", bf, true),
   };
   new RegExp(building.plaqueCharacters);
 
@@ -195,6 +204,12 @@ export function lawFrom(files: LawFiles): Law {
     maxSandBuilds: num(sd, "max_sand_builds", sf, true),
     visitorKeyMinutes: num(sd, "visitor_key_minutes", sf, true),
     visitorKeysPerMinute: num(sd, "visitor_keys_per_minute", sf, true),
+    maxRecipesPerBuild: num(sd, "max_recipes_per_build", sf, true),
+    restToleranceMeters: num(sd, "rest_tolerance_meters", sf, true),
+    visitorChecksPerMinute: num(sd, "visitor_checks_per_minute", sf, true),
+    visitorCommitsPerHour: num(sd, "visitor_commits_per_hour", sf, true),
+    maxVisitorSites: num(sd, "max_visitor_sites", sf, true),
+    visitorSiteMinutes: num(sd, "visitor_site_minutes", sf, true),
     needsCitizenship: str(sd, "needs_citizenship", sf),
   };
 

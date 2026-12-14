@@ -13,11 +13,13 @@ import { internalMutation, internalQuery, type QueryCtx, query } from "./_genera
 import { currentCitizen } from "./citizens";
 import type { BuildPayload, BuiltObject } from "./kinds";
 import { LAW } from "./law";
+import { record, usedSince } from "./limits";
 import { appendEvent } from "./log";
 import type { ObjectMesh } from "./model";
 import type { MaterialGraph } from "../src/hooks/materials";
 import type { HookCall, Refusal, Vec3 } from "../src/hooks/plan";
 import { type ExistingObject, type MeasuredMesh, type ResolvedObject, checkPlacements } from "../src/hooks/placement";
+import { groundHeight } from "../src/hooks/terrain";
 
 function measuredOf(mesh: ObjectMesh): MeasuredMesh {
   return { triangles: mesh.triangles, bytes: mesh.bytes, min: mesh.min as Vec3, max: mesh.max as Vec3, slots: mesh.slots };
@@ -56,7 +58,10 @@ async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"age
   const siteRow = key
     ? await ctx.db.query("sites").withIndex("by_key", (q) => q.eq("key", key)).first()
     : await ctx.db.query("sites").withIndex("by_citizen", (q) => q.eq("citizen", citizen)).first();
-  const site = siteRow && siteRow.expiresAt > Date.now() ? { id: siteRow._id, x: siteRow.x, z: siteRow.z, radius: siteRow.radius, title: siteRow.title } : null;
+  const site =
+    siteRow && siteRow.expiresAt > Date.now()
+      ? { id: siteRow._id, x: siteRow.x, z: siteRow.z, radius: siteRow.radius, title: siteRow.title, ...(siteRow.protected ? { protectedId: siteRow.protected } : {}) }
+      : null;
   return { authorName: me?.name ?? "", existing, handlesTaken, site };
 }
 
@@ -88,6 +93,7 @@ function placementInput(
     handlesTaken: new Set(context.handlesTaken),
     worldRadius: LAW.natural.movement.worldRadiusMeters,
     law: LAW.natural.building,
+    groundAt: groundHeight,
   };
 }
 
@@ -109,11 +115,39 @@ export const land = internalMutation({
   handler: async (ctx, args): Promise<{ ok: true; event: Id<"events">; seq: number; objects: string[] } | { ok: false; refusals: Refusal[] }> => {
     const calls = args.calls as HookCall[];
     const meshes = args.meshes as Record<string, ObjectMesh>;
+    const law = LAW.natural.building;
+    // The key may have been revoked (or the citizen gone) since the plan was checked: look again, here.
+    if (args.key) {
+      const key = await ctx.db.get("agentKeys", args.key);
+      if (!key || key.revokedAt || key.citizen !== args.citizen) {
+        return { ok: false, refusals: [{ call: null, hook: null, code: "BAD_KEY", message: "That key has been revoked or is unknown, so it can build nothing.", law: "LAWS/natural/building.md" }] };
+      }
+    }
     const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
     const context = await worldContext(ctx, args.citizen, args.key, objectIds);
     const measured = Object.fromEntries(Object.entries(meshes).map(([id, m]) => [id, measuredOf(m)]));
     const result = checkPlacements(placementInput(calls, measured, args.materials as Record<string, MaterialGraph>, context, true));
     if (result.refusals.length) return { ok: false, refusals: result.refusals };
+    const placing = result.objects.filter((o) => o.kind === "place").length;
+    if (placing > 0) {
+      const day = 86_400_000;
+      const used = (await usedSince(ctx, args.citizen, "objects", Date.now() - day, law.maxObjectsPerCitizenPerDay + 1)).reduce((n, row) => n + row.n, 0);
+      if (used + placing > law.maxObjectsPerCitizenPerDay) {
+        return {
+          ok: false,
+          refusals: [
+            {
+              call: null,
+              hook: null,
+              code: "DAILY_LIMIT",
+              message: `You have placed ${used} things in the last day; the law allows ${law.maxObjectsPerCitizenPerDay} a day, and this plan places ${placing} more. Try again tomorrow, or revise what you have.`,
+              law: "LAWS/natural/building.md#max_objects_per_citizen_per_day",
+              details: { placed: used, placing, limit: law.maxObjectsPerCitizenPerDay },
+            },
+          ],
+        };
+      }
+    }
 
     const objects: BuiltObject[] = result.objects.map((o: ResolvedObject) => ({
       kind: o.kind,
@@ -143,6 +177,7 @@ export const land = internalMutation({
       visibility: "public",
     });
     if (context.site) await ctx.db.delete("sites", context.site.id);
+    if (placing > 0) await record(ctx, args.citizen, "objects", placing, 86_400_000);
     const made = await ctx.db
       .query("objects")
       .withIndex("by_created_by", (q) => q.eq("createdBy", appended.id))

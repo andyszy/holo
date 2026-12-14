@@ -166,8 +166,9 @@ describe("rights", () => {
   });
 
   test("protected things: no building in the keep-clear circle, no site over it, and no one changes it", async () => {
-    const { t, andy, andyKey } = await setup();
-    await expect(site(t, andy, andyKey.id, 12, 40)).rejects.toThrow(/PROTECTED_AREA/);
+    const { t, andy, bea, beaKey } = await setup();
+    // bea is not the keeper (andy is, LAWS/civil/protected.md), so she may not claim over it.
+    await expect(site(t, bea, beaKey.id, 12, 40)).rejects.toThrow(/PROTECTED_AREA/);
     const tree = await t.run(async (ctx) => {
       const ev = await ctx.db.insert("events", {
         reality: "main",

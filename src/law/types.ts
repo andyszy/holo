@@ -86,6 +86,19 @@ export interface BuildingLaw {
   /** Regular expression source a plaque's text must match. */
   plaqueCharacters: string;
   maxAgentKeysPerCitizen: number;
+  maxRecipesPerPlan: number;
+  /** Sandbox time all of a plan's recipes may use together, ms. */
+  planSandboxTimeMs: number;
+  /** Most bytes the record of a plan (its resolved objects, as JSON) may take. */
+  maxPlanPayloadBytes: number;
+  /** How far a plaque's face may stand outside its mesh's box, metres. */
+  plaqueMarginMeters: number;
+  checksPerMinute: number;
+  commitsPerHour: number;
+  /** How long a request in flight holds its key at most, seconds. */
+  requestLockSeconds: number;
+  maxObjectsPerCitizenPerDay: number;
+  maxLiveSites: number;
 }
 
 export interface ProtectedThing {
@@ -122,6 +135,13 @@ export interface SandLaw {
   maxSandBuilds: number;
   visitorKeyMinutes: number;
   visitorKeysPerMinute: number;
+  maxRecipesPerBuild: number;
+  /** How far a sand build's base may be from the ground under it, metres. */
+  restToleranceMeters: number;
+  visitorChecksPerMinute: number;
+  visitorCommitsPerHour: number;
+  maxVisitorSites: number;
+  visitorSiteMinutes: number;
   /** The plain sentence every visitor refusal carries. */
   needsCitizenship: string;
 }

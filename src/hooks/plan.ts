@@ -90,6 +90,26 @@ const ID = /^[a-z][a-z0-9-]{0,47}$/;
 const SLOT = /^[a-z][a-z0-9-]{0,31}$/;
 const byteLength = (s: string) => new TextEncoder().encode(s).length;
 
+const LOOKS_LIKE_LINK = /(:\/\/|www\.|\/\/|@[A-Za-z0-9_]|\b[a-z0-9-]+\.(com|net|org|io|ai|co|app|dev|xyz|me|ly|gg|so|to|sh|link|site|online|info|biz|us|uk|tv|build)\b)/i;
+
+/**
+ * A title or name everyone will see (site titles, object names, handles, key
+ * names): the plaque character set from law, and, when `shown` is true, no web
+ * address or @-mention. Returns a plain sentence, or null when it is fine.
+ */
+export function publicTextProblem(text: string, law: BuildingLaw, what: string, shown = true): string | null {
+  if (!new RegExp(law.plaqueCharacters).test(text)) {
+    return `${what} may hold letters, digits, spaces and ordinary punctuation only (no control, direction or other special characters) (${lawKey("plaque_characters")}).`;
+  }
+  if (shown && LOOKS_LIKE_LINK.test(text)) return `${what} is shown to everyone, so it may not hold a web address or an @-mention.`;
+  return null;
+}
+
+/** JSON size of a value in bytes, as the record would store it. */
+export function jsonBytes(v: unknown): number {
+  return v === undefined ? 0 : byteLength(JSON.stringify(v));
+}
+
 function isVec3(v: unknown): v is Vec3 {
   return Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === "number" && Number.isFinite(x));
 }
@@ -184,13 +204,21 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
         if (call.hook === "object.place") {
           objects++;
           if (typeof call.name !== "string" || call.name.trim() === "" || call.name.length > 80) r("BAD_NAME", "An object's name is 1 to 80 characters.");
+          else {
+            const problem = publicTextProblem(call.name, law, "An object's name");
+            if (problem) r("BAD_NAME", problem, lawKey("plaque_characters"));
+          }
           if (typeof call.mesh !== "string") r("BAD_REFERENCE", "object.place needs a mesh id.");
           if (!isVec3(call.position)) r("BAD_POSITION", "position is [x, y, z] in world metres.");
           if (call.materials === undefined || call.materials === null || typeof call.materials !== "object") r("BAD_MATERIALS", "materials maps each slot of the mesh to a material id.");
-          if (call.handle !== undefined && typeof call.handle !== "string") r("BAD_HANDLE", "handle is text.");
+          if (call.handle !== undefined && (typeof call.handle !== "string" || !ID.test(call.handle))) r("BAD_HANDLE", "handle is the id of a protected thing: lower-case letters, digits and hyphens.");
         } else {
           if (typeof call.object !== "string") r("BAD_REFERENCE", "object.revise needs the id of an object you made.");
           if (call.name !== undefined && (typeof call.name !== "string" || call.name.trim() === "" || call.name.length > 80)) r("BAD_NAME", "An object's name is 1 to 80 characters.");
+          else if (typeof call.name === "string") {
+            const problem = publicTextProblem(call.name, law, "An object's name");
+            if (problem) r("BAD_NAME", problem, lawKey("plaque_characters"));
+          }
           if (call.position !== undefined && !isVec3(call.position)) r("BAD_POSITION", "position is [x, y, z] in world metres.");
           if (call.materials !== undefined && (call.mesh === undefined || typeof call.materials !== "object")) {
             r("BAD_MATERIALS", "To change materials in a revision, give the mesh too, with a material for each of its slots.");
@@ -240,6 +268,32 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
         r("UNKNOWN_HOOK", `There is no hook "${String(hook)}". Hooks: mesh.fromRecipe, material.define, material.use, object.place, object.revise, object.remove.`);
     }
   });
+  if (recipes.size > law.maxRecipesPerPlan) {
+    refuse(null, null, "TOO_MANY_RECIPES", `The plan has ${recipes.size} recipes; the law allows ${law.maxRecipesPerPlan}.`, lawKey("max_recipes_per_plan"), {
+      recipes: recipes.size,
+      limit: law.maxRecipesPerPlan,
+    });
+  }
+  // Every recipe is run on the world's machines, so a recipe nothing uses is refused before it runs.
+  const usedMeshes = new Set(calls.flatMap((c) => ((c as HookCall)?.hook === "object.place" || (c as HookCall)?.hook === "object.revise" ? [(c as { mesh?: unknown }).mesh] : [])));
+  for (const [id, recipe] of recipes) {
+    if (!usedMeshes.has(id)) {
+      refuse(recipe.call, "mesh.fromRecipe", "UNUSED_RECIPE", `Mesh "${id}" is not used by any object.place or object.revise in the plan; remove it, since every recipe runs on the world's machines.`, lawKey("max_recipes_per_plan"));
+    }
+  }
+  // What the record will hold: each object's materials (one graph per slot), instances, plaque and name.
+  let payload = 0;
+  for (const c of calls as HookCall[]) {
+    if (c?.hook !== "object.place" && c?.hook !== "object.revise") continue;
+    payload += 1024 + jsonBytes(c.instances) + jsonBytes(c.plaque) + jsonBytes(c.name);
+    if (c.materials && typeof c.materials === "object") for (const id of Object.values(c.materials)) payload += jsonBytes(materials.get(id as string)?.graph) + 64;
+  }
+  if (payload > law.maxPlanPayloadBytes) {
+    refuse(null, null, "PLAN_TOO_BIG", `What this plan would leave in the record is about ${payload} bytes; the law allows ${law.maxPlanPayloadBytes}. Share materials, use fewer instances, or split it into two plans.`, lawKey("max_plan_payload_bytes"), {
+      bytes: payload,
+      limit: law.maxPlanPayloadBytes,
+    });
+  }
   if (objects > law.maxObjectsPerPlan) {
     refuse(null, null, "TOO_MANY_OBJECTS", `The plan places ${objects} objects; the law allows ${law.maxObjectsPerPlan}.`, lawKey("max_objects_per_plan"), {
       objects,
@@ -311,6 +365,32 @@ export function worldBounds(min: Vec3, max: Vec3, t: Transform): { min: Vec3; ma
         lo[a] = Math.min(lo[a]!, p[a]!);
         hi[a] = Math.max(hi[a]!, p[a]!);
       }
+    }
+  }
+  return { min: lo, max: hi };
+}
+
+/** The four corners of a plaque's face, in object space. */
+export function plaqueCorners(p: Plaque): Vec3[] {
+  const out: Vec3[] = [];
+  for (const [sx, sy] of [[-1, -1], [-1, 1], [1, -1], [1, 1]] as const) {
+    const c = rotate([(sx * p.width) / 2, (sy * p.height) / 2, 0], p.rotation);
+    out.push([c[0] + p.position[0], c[1] + p.position[1], c[2] + p.position[2]]);
+  }
+  return out;
+}
+
+/** World bounds of object-space points under an object's transform (no instances: a plaque belongs to the object once). */
+export function worldPoints(points: Vec3[], t: Transform): { min: Vec3; max: Vec3 } {
+  const lo: Vec3 = [Infinity, Infinity, Infinity];
+  const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+  const s = t.scale ?? 1;
+  for (const q of points) {
+    let p = rotate([q[0] * s, q[1] * s, q[2] * s], t.rotation);
+    p = [p[0] + t.position[0], p[1] + t.position[1], p[2] + t.position[2]];
+    for (let a = 0; a < 3; a++) {
+      lo[a] = Math.min(lo[a]!, p[a]!);
+      hi[a] = Math.max(hi[a]!, p[a]!);
     }
   }
   return { min: lo, max: hi };

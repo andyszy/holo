@@ -17,7 +17,7 @@ Holo should look like the best generated 3D work anywhere. Build with rich form 
 ## The world
 
 - Metres, Y up, sea level at y = 0. The island is centred near (0, 0), and its ground rises from the beach to a high peak; ask the terrain route for heights rather than guessing. The world ends at the law's world radius from (0, 0).
-- `GET /api/v1/terrain?x=..&z=..` gives the ground height; `POST /api/v1/terrain` with `{"points": [[x, z], ...]}` gives many. Stand your object on the ground: its position's y is the ground height where it stands.
+- `GET /api/v1/terrain?x=..&z=..` gives the ground height; `POST /api/v1/terrain` with `{"points": [[x, z], ...]}` gives many. Stand your object on the ground: its position is the base centre of its mesh, so set y to the ground height there (for a wide thing on a slope, the lowest ground under it). A thing whose top is below the ground under it is refused as buried (`BURIED`, with the ground height in `details`).
 - `GET /api/v1/objects?near=x,z&radius=40` lists what already stands nearby, and the protected things with the ground kept clear around them. Do not build into another thing.
 - `GET /api/v1/laws` gives the text of every law. `GET /api/v1/guide` gives this guide with every limit as JSON.
 

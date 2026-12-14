@@ -54,6 +54,7 @@ const vObject = v.object({
  * removed objects are left out; their record stays in the log. Sand builds
  * on the beach follow, marked `sand: true` with `expiresAt`.
  */
+// TODO(paging): this reads every object in a reality at once; out of scope for the building fixes because the browser's live view (src/world/objects/live.ts) would have to page too. Daily per-citizen caps bound the growth meanwhile.
 export const objects = query({
   args: { reality: vReality },
   returns: v.array(vObject),

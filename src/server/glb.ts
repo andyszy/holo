@@ -5,7 +5,7 @@
  * per material slot); `writeGlb` writes the world's own GLB from a MeshData:
  * one mesh, one primitive per slot, each slot a material named after it.
  */
-import type { MeshData, MeshGroup } from "../hooks/mesh";
+import { type MeshData, type MeshGroup, meshProblem } from "../hooks/mesh";
 
 interface Gltf {
   nodes?: { mesh?: number; children?: number[]; translation?: number[]; rotation?: number[]; scale?: number[]; matrix?: number[] }[];
@@ -135,6 +135,7 @@ export function readGlb(glb: Uint8Array): MeshData {
   const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colors: number[] = [], indices: number[] = [];
   const groups: MeshGroup[] = [];
   for (const [slot, g] of bySlot) {
+    if (g.i.length === 0) continue;
     const offset = positions.length / 3;
     for (const v of g.p) positions.push(v);
     for (const v of g.n) normals.push(v);
@@ -143,7 +144,7 @@ export function readGlb(glb: Uint8Array): MeshData {
     groups.push({ slot, start: indices.length, count: g.i.length });
     for (const k of g.i) indices.push(k + offset);
   }
-  return {
+  const mesh: MeshData = {
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
     uvs: anyUv ? new Float32Array(uvs) : null,
@@ -151,6 +152,9 @@ export function readGlb(glb: Uint8Array): MeshData {
     indices: new Uint32Array(indices),
     groups,
   };
+  const problem = meshProblem(mesh);
+  if (problem) throw new Error(problem);
+  return mesh;
 }
 
 /** Write a MeshData as a GLB. `slotColors` gives each slot's material a preview base colour. */

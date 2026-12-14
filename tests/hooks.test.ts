@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 
 import { LAW } from "../convex/law";
 import { NODES, STARTERS, starterGraph, validateGraph } from "../src/hooks/materials";
-import { type MeasuredMesh, checkPlacements } from "../src/hooks/placement";
+import { type MeasuredMesh, type Site, checkPlacements } from "../src/hooks/placement";
 import { type HookCall, checkPlanShape } from "../src/hooks/plan";
 import { groundHeight, TERRAIN_SEED } from "../src/hooks/terrain";
 import { runScultaRecipe } from "../src/server/sculta";
@@ -66,7 +66,7 @@ const mesh = (triangles: number, size = 1, slots = ["a"]): MeasuredMesh => ({
   slots,
 });
 
-function place(calls: HookCall[], meshes: Record<string, MeasuredMesh>, site = { x: 40, z: 40, radius: 30 }) {
+function place(calls: HookCall[], meshes: Record<string, MeasuredMesh>, site: Site = { x: 40, z: 40, radius: 30 }) {
   return checkPlacements({
     calls,
     meshes: new Map(Object.entries(meshes)),
@@ -120,7 +120,10 @@ describe("every limit refuses when exceeded", () => {
     expect(codes(place([obj({ position: [40, law.lowestBaseMeters - 1, 40] })], { k: mesh(100) }).refusals)).toContain("TOO_LOW");
     expect(codes(place([obj({ position: [80, 1, 40] })], { k: mesh(100) }).refusals)).toContain("OUTSIDE_SITE");
     expect(codes(place([obj({ position: [18, 5, 37] })], { k: mesh(100) }, { x: 18, z: 37, radius: 30 }).refusals)).toContain("PROTECTED_AREA");
-    expect(codes(place([obj({ handle: "monkeypod", position: [8, 4.7, 37] })], { k: mesh(100) }, { x: 8, z: 37, radius: 30 }).refusals)).toEqual([]);
+    // The keeper places the protected thing from the keeper's site for it, carrying its plaque (LAWS/civil/protected.md).
+    const keeperSite = { x: 8, z: 37, radius: 20, protectedId: "monkeypod" };
+    const lawPlaque = { text: LAW.civil.protected[0]!.plaque, position: [0, 0.5, 0.5] as [number, number, number], width: 0.8, height: 0.3 };
+    expect(codes(place([obj({ handle: "monkeypod", position: [8, 4.7, 37], plaque: lawPlaque })], { k: mesh(100) }, keeperSite).refusals)).toEqual([]);
     const many = Array.from({ length: 500 }, (_, i) => ({ position: [(i % 20) * 0.5, 0, Math.floor(i / 20) * 0.5] as [number, number, number] }));
     const big = place([obj({ instances: many })], { k: mesh(law.maxTrianglesPerObject, 0.2) });
     expect(codes(big.refusals)).toContain("TOO_MANY_TRIANGLES");
@@ -128,7 +131,8 @@ describe("every limit refuses when exceeded", () => {
   });
 
   test("the monkeypod fits the law: 22 m tall, 35 m across, a 60k-triangle trunk and 600 leaf clusters of 1,800 triangles", () => {
-    const trunk = obj({ handle: "monkeypod", name: "trunk", position: [8, 4.7, 37] });
+    const plaque = { text: LAW.civil.protected[0]!.plaque, position: [0, 1.2, 1] as [number, number, number], width: 1, height: 0.3 };
+    const trunk = obj({ handle: "monkeypod", name: "trunk", position: [8, 4.7, 37], plaque });
     const clusters = Array.from({ length: 600 }, (_, i) => {
       const a = i * 2.39996, r = 16 * Math.sqrt(((i % 600) + 0.5) / 600);
       return { position: [Math.cos(a) * r, 14 + (i % 7), Math.sin(a) * r] as [number, number, number] };
@@ -136,7 +140,8 @@ describe("every limit refuses when exceeded", () => {
     const result = place(
       [trunk, obj({ handle: "monkeypod", mesh: "leaves", name: "canopy", position: [8, 4.7, 37], instances: clusters })],
       { k: { ...mesh(60_000, 1), min: [-17, 0, -17], max: [17, 20, 17] }, leaves: mesh(1_800, 1.5) },
-      { x: 8, z: 37, radius: 30 },
+      // The keeper's site for it; this test is about the triangle budget, and its trunk box is generous (±17 m), so the circle is too.
+      { x: 8, z: 37, radius: 30, protectedId: "monkeypod" },
     );
     expect(result.refusals).toEqual([]);
     expect(result.renderedTriangles).toBe(60_000 + 600 * 1_800);

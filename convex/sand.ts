@@ -17,6 +17,7 @@ import { refuse } from "./errors";
 import { LAW } from "./law";
 import { vObjectMesh } from "./model";
 import { keyedHash, randomSecret } from "./secrets";
+import { boxMeetsCircle } from "../src/hooks/sand";
 
 const PURPOSE = "visitor-key";
 
@@ -28,7 +29,12 @@ export const issueVisitorKey = internalMutation({
     const now = Date.now();
     const minute = Math.floor(now / 60_000);
     const row = await ctx.db.query("visitorKeyMinutes").withIndex("by_minute", (q) => q.eq("minute", minute)).unique();
-    if (row && row.count >= law.visitorKeysPerMinute) refuse("SLOW_DOWN", `The world hands out at most ${law.visitorKeysPerMinute} visitor keys a minute (LAWS/civil/sand.md). Try again in a minute.`);
+    if (row && row.count >= law.visitorKeysPerMinute) {
+      refuse(
+        "SLOW_DOWN",
+        `The world hands out at most ${law.visitorKeysPerMinute} visitor keys a minute, counted for everyone together because it stores nothing about who asked (LAWS/civil/sand.md#visitor_keys_per_minute). Try again in a minute.`,
+      );
+    }
     if (row) await ctx.db.patch("visitorKeyMinutes", row._id, { count: row.count + 1 });
     else {
       await ctx.db.insert("visitorKeyMinutes", { minute, count: 1 });
@@ -70,8 +76,11 @@ type Builder = { citizen?: Id<"citizens">; key?: Id<"agentKeys">; visitorKey?: I
 
 async function sitesOf(ctx: QueryCtx, who: Builder) {
   const now = Date.now();
-  const all = await ctx.db.query("sites").withIndex("by_reality", (q) => q.eq("reality", "main")).take(500);
-  const live = all.filter((s) => s.expiresAt > now);
+  // Every live site, exactly; the building law caps how many stand, so the read is bounded.
+  const live = await ctx.db
+    .query("sites")
+    .withIndex("by_reality_expires", (q) => q.eq("reality", "main").gt("expiresAt", now))
+    .take(LAW.natural.building.maxLiveSites + 1);
   const mine = (s: (typeof live)[number]) =>
     (who.visitorKey && s.visitorKey === who.visitorKey) || (who.key && s.key === who.key) || (!who.key && !who.visitorKey && who.citizen && s.citizen === who.citizen);
   return { others: live.filter((s) => !mine(s)).map((s) => ({ x: s.x, z: s.z, radius: s.radius, title: s.title })), own: live.filter(mine) };
@@ -95,13 +104,17 @@ export const land = internalMutation({
     scale: v.number(),
     mesh: vObjectMesh,
     materials: v.any(),
+    /** World bounds of the build, as checked (the site test uses them, not the origin). */
+    bounds: v.optional(v.object({ min: v.array(v.number()), max: v.array(v.number()) })),
   },
   handler: async (ctx, args) => {
     const law = LAW.civil.sand;
-    const { others, own } = await sitesOf(ctx, args);
+    const { bounds, ...who } = args;
+    const { others, own } = await sitesOf(ctx, who);
     const [x, y, z] = args.position as [number, number, number];
+    const box = bounds ?? { min: [x, y, z], max: [x, y, z] };
     for (const s of others) {
-      if (Math.hypot(x - s.x, z - s.z) < s.radius) return { ok: false as const, message: `It stands inside "${s.title}", someone else's construction site.` };
+      if (boxMeetsCircle(box.min, box.max, s)) return { ok: false as const, message: `It reaches into "${s.title}", someone else's construction site.` };
     }
     const now = Date.now();
     const standing = await ctx.db.query("sandBuilds").withIndex("by_reality", (q) => q.eq("reality", "main")).order("asc").collect();
