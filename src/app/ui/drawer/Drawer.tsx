@@ -31,7 +31,8 @@ export type DrawerPage =
   | { kind: "clerks" }
   | { kind: "tokens" }
   | { kind: "citizens" }
-  | { kind: "record" };
+  /** The builds in the record, or one build in it (its event id), as the inspector opens it. */
+  | { kind: "record"; event?: string };
 
 export interface DrawerProps {
   open: boolean;
@@ -264,7 +265,7 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
     case "citizens":
       return <CitizensPage />;
     case "record":
-      return <RecordPage me={props.me} />;
+      return <RecordPage me={props.me} event={page.event} onNavigate={props.onNavigate} />;
     case "channel":
       return null;
   }
@@ -272,6 +273,7 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
 
 /** A key for the page, so a new page starts with fresh state and at its top. */
 function pageKey(page: DrawerPage): string {
+  if (page.kind === "record" && page.event) return `record:${page.event}`;
   return page.kind === "build" ? `build:${page.siteId}` : page.kind === "law" ? `law:${page.file}` : page.kind;
 }
 
