@@ -346,7 +346,7 @@ export const LOOKS = { stroll: strollLook, pebble: pebbleLook, coat: coatLook } 
 export type ClassicLookName = keyof typeof LOOKS;
 
 /** Every look: the three plain figures here, and the painted ones (sprout.ts, rambler.ts, islet.ts, drawn by puppet.ts). */
-export const LOOK_NAMES = ["stroll", "pebble", "coat", "sprout", "rambler", "islet"] as const;
+export const LOOK_NAMES = ["stroll", "pebble", "coat", "sprout", "rambler", "islet", "local"] as const;
 export type LookName = (typeof LOOK_NAMES)[number];
 
 export function isLookName(v: unknown): v is LookName {

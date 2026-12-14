@@ -78,6 +78,8 @@ export interface Motion {
   kneeBend?: number;
   /** Elbow bend at rest and as an arm swings forward (looks with forearms). */
   elbowBend?: number;
+  /** Hips turn with the legs and shoulders against them, this far at a walk. */
+  twist?: number;
 }
 
 /** A person's colours (sRGB hex) and choices, all from their name. */
@@ -101,6 +103,10 @@ export interface Outfit {
   garment?: number;
   extra?: number;
   accent3?: number;
+  /** Body build (0..63), for looks whose clothes follow the body; and where the arms and legs hang, if not the look's own. */
+  build?: number;
+  shoulderX?: number;
+  hipX?: number;
 }
 
 export interface PuppetLook {
@@ -129,6 +135,10 @@ export interface PuppetLook {
   swimLift: number;
   /** Middle height of patterned bands on the cloth. */
   bandY: number;
+  /** Skin lit a little from within, so pale skin stays warm under a blue sky (0 none). */
+  skinGlow?: number;
+  /** Top of the tallest hair or hat at height 1, metres: where a name label can sit above. */
+  nameTop?: number;
   dress(name: string): Outfit;
 }
 
@@ -171,7 +181,7 @@ export class PuppetState {
       pack(o.hair),
       pack(o.shoe),
       pack(o.accent2),
-      o.top + o.hairStyle * 16 + o.patternId * 256 + (o.garment ?? 0) * 4096 + (o.extra ?? 0) * 65536,
+      o.top + o.hairStyle * 16 + o.patternId * 256 + (o.garment ?? 0) * 4096 + (o.extra ?? 0) * 65536 + (o.build ?? 0) * 262144,
       pack(o.pattern),
       pack(o.accent3 ?? 0),
     ]);
@@ -197,7 +207,7 @@ class Piece {
   private readonly pal0: InstancedBufferAttribute;
   private readonly pal1: InstancedBufferAttribute;
 
-  constructor(geometry: BufferGeometry, capacity: number, bandY: number) {
+  constructor(geometry: BufferGeometry, capacity: number, bandY: number, skinGlow = 0) {
     const make = () => {
       const a = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
       a.setUsage(DynamicDrawUsage);
@@ -206,7 +216,7 @@ class Piece {
     this.dyn = make();
     this.pal0 = make();
     this.pal1 = make();
-    this.mesh = new InstancedMesh(geometry, puppetMaterial(this.dyn, this.pal0, this.pal1, bandY), capacity);
+    this.mesh = new InstancedMesh(geometry, puppetMaterial(this.dyn, this.pal0, this.pal1, bandY, skinGlow), capacity);
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
@@ -320,7 +330,7 @@ function weave(p: V3): F {
 }
 
 /** The painted figure's material: lit by the world's sun and sky, faded by dithering so figures need no sorting. */
-function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAttribute, pal1A: InstancedBufferAttribute, bandY: number): Material {
+function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAttribute, pal1A: InstancedBufferAttribute, bandY: number, skinGlow: number): Material {
   const m = skyLitMaterial("Person");
   const tag = attribute("tag", "vec4") as unknown as V4;
   const dyn = instancedDynamicBufferAttribute(dynA, "vec4") as unknown as V4;
@@ -334,12 +344,32 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
   const hair = mod(floor(flags.div(16)), 16);
   const pid = mod(floor(flags.div(256)), 16);
   const garment = mod(floor(flags.div(4096)), 16);
-  const extra = floor(flags.div(65536));
+  const extra = mod(floor(flags.div(65536)), 4);
+  const build = floor(flags.div(262144));
+  // Clothes in two halves: garment = upper + 4 * lower, each also by build (kit.ts).
+  const upper = mod(garment, 4);
+  const lower = floor(garment.div(4));
   const vid = tag.y;
   const want = select(
     vid.lessThan(15.5),
     top,
-    select(vid.lessThan(31.5), hair.add(16), select(vid.lessThan(47.5), garment.add(32), top.mul(4).add(extra).add(48))),
+    select(
+      vid.lessThan(31.5),
+      hair.add(16),
+      select(
+        vid.lessThan(47.5),
+        garment.add(32),
+        select(
+          vid.lessThan(127.5),
+          top.mul(4).add(extra).add(48),
+          select(
+            vid.lessThan(143.5),
+            upper.mul(2).add(build).add(128),
+            select(vid.lessThan(159.5), lower.mul(2).add(build).add(144), select(vid.lessThan(183.5), upper.add(176), lower.add(184))),
+          ),
+        ),
+      ),
+    ),
   );
   const show = select(vid.lessThan(-0.5), float(1), step(abs(vid.sub(want)), float(0.5)));
   // A blink swaps the open eyes for closed ones (tag.z 1 open, 2 closed).
@@ -361,7 +391,8 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
     .add(mix(skin, vec3(0.86, 0.25, 0.24), 0.5).mul(is(slot as unknown as F, 8)))
     .add(unpack(pal1.z as unknown as F).mul(is(slot as unknown as F, 9)))
     .add(unpack(float(0xffc93c)).mul(is(slot as unknown as F, 11)))
-    .add(unpack(dyn.w as unknown as F).mul(is(slot as unknown as F, 12)));
+    .add(unpack(dyn.w as unknown as F).mul(is(slot as unknown as F, 12)))
+    .add(mix(skin, vec3(0.86, 0.3, 0.28), 0.22).mul(is(slot as unknown as F, 13)));
 
   const base = varying(colour, "vPuppetBase") as unknown as V3;
   const slotV = varying(slot, "vPuppetSlot") as unknown as F;
@@ -379,7 +410,8 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
   m.roughnessNode = mix(float(0.8), float(0.22), eye);
   m.metalnessNode = float(0);
   // The glint in each eye catches light even in shade.
-  m.emissiveNode = base.mul(is(slotV, 7)).mul(0.5);
+  const glint = base.mul(is(slotV, 7)).mul(0.5);
+  m.emissiveNode = skinGlow > 0 ? glint.add(base.mul(is(slotV, 0).add(is(slotV, 13))).mul(skinGlow)) : glint;
   m.alphaHash = true;
   m.opacityNode = fade;
   return m;
@@ -420,6 +452,7 @@ export class PuppetDrawer {
   private n = 0;
   private nf = 0;
   private readonly root = new Matrix4();
+  private readonly chest = new Matrix4();
   private readonly m = new Matrix4();
   private readonly r = new Matrix4();
   private readonly q = new Quaternion();
@@ -442,7 +475,7 @@ export class PuppetDrawer {
     this.capacity = capacity;
     const L = this.look;
     const piece = (g: BufferGeometry, n: number) => {
-      const p = new Piece(g, n, L.bandY);
+      const p = new Piece(g, n, L.bandY, L.skinGlow ?? 0);
       this.scene.add(p.mesh);
       return p;
     };
@@ -535,14 +568,22 @@ export class PuppetDrawer {
     }
     const n = this.n++;
 
+    // Shoulders turn against the stride, hips with it.
+    const twist = (M.twist ?? 0) * gait * s;
+    if (twist !== 0) this.chest.copy(this.root).multiply(this.r.makeRotationY(-twist));
+    else this.chest.copy(this.root);
+    const shoulderX = o.shoulderX ?? L.shoulder[0];
+    const hipX = o.hipX ?? L.hip[0];
+
     // Torso breathes.
-    this.m.copy(this.root).multiply(this.r.makeScale(1, breathe, 1));
+    this.m.copy(this.chest).multiply(this.r.makeScale(1, breathe, 1));
     this.torso.set(n, this.m, st, fade, 1);
 
     // Head: rides the breath, lags the bounce a touch, tilts and looks about.
     const nod = 0.06 * gait * Math.sin(2 * f.phase + 0.6) - 0.06 * run * f.gait + 0.32 * f.swim;
     const tilt = 0.09 * Math.sin(t * 0.47) * still * (1 - f.swim) - roll * 0.6;
-    this.m.copy(this.root).multiply(this.r.makeTranslation(L.neck[0], L.neck[1] * breathe - 0.012 * gait * stepUp, L.neck[2]));
+    this.m.copy(this.chest).multiply(this.r.makeTranslation(L.neck[0], L.neck[1] * breathe - 0.012 * gait * stepUp, L.neck[2]));
+    if (twist !== 0) this.m.multiply(this.r.makeRotationY(twist * 0.8));
     this.m.multiply(this.r.makeRotationY(st.lookYaw));
     this.m.multiply(this.r.makeRotationZ(tilt));
     this.m.multiply(this.r.makeRotationX(nod));
@@ -556,7 +597,9 @@ export class PuppetDrawer {
       legAngle += f.swim * 0.35 * Math.sin(f.now * 0.009 + lr * Math.PI);
       legAngle += st.air * (lr === 0 ? 0.45 : -0.2);
       const lift = M.legLift * (1 + run) * gait * Math.max(0, c * sign);
-      this.m.copy(this.root).multiply(this.r.makeTranslation(L.hip[0] * sign, L.hip[1] + lift, L.hip[2]));
+      this.m.copy(this.root);
+      if (twist !== 0) this.m.multiply(this.r.makeRotationY(twist * 0.5));
+      this.m.multiply(this.r.makeTranslation(hipX * sign, L.hip[1] + lift, L.hip[2]));
       this.m.multiply(this.r.makeRotationX(legAngle));
       this.legs.set(n * 2 + lr, this.m, st, fade, 1);
       if (this.shins && L.knee) {
@@ -574,7 +617,7 @@ export class PuppetDrawer {
       // Paddling: arms reach forward and pull round in turn.
       armAngle += f.swim * (1.1 + 0.7 * Math.sin(f.now * 0.006 + lr * Math.PI));
       const splay = M.armSplay + M.armsUp * st.air + 0.25 * run * f.gait + 0.15 * f.swim;
-      this.m.copy(this.root).multiply(this.r.makeTranslation(L.shoulder[0] * sign, L.shoulder[1] * breathe, L.shoulder[2]));
+      this.m.copy(this.chest).multiply(this.r.makeTranslation(shoulderX * sign, L.shoulder[1] * breathe, L.shoulder[2]));
       this.m.multiply(this.r.makeRotationZ(splay * sign));
       this.m.multiply(this.r.makeRotationX(armAngle));
       this.arms.set(n * 2 + lr, this.m, st, fade, 1);

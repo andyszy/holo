@@ -48,6 +48,7 @@ import { colorFor } from "./palette";
 import { APPEAR_SECONDS, LEAVE_SECONDS, PRESENCE_TIMEOUT_MS } from "./rates";
 import { PuppetDrawer, type PuppetState } from "./puppet";
 import { isletLook } from "./islet";
+import { localLook } from "./local";
 import { ramblerLook } from "./rambler";
 import { sproutLook } from "./sprout";
 import { Track, type Pose } from "./track";
@@ -180,7 +181,7 @@ function contactShadowMaterial(fade: InstancedBufferAttribute): Material {
 export function createPeople(scene: Scene, options: PeopleOptions): People {
   const lookName: LookName = options.look ?? "coat";
   const look: FigureLook | null = isClassicLook(lookName) ? LOOKS[lookName]() : null;
-  const puppets = look ? null : new PuppetDrawer(scene, lookName === "sprout" ? sproutLook() : lookName === "islet" ? isletLook() : ramblerLook());
+  const puppets = look ? null : new PuppetDrawer(scene, lookName === "sprout" ? sproutLook() : lookName === "islet" ? isletLook() : lookName === "local" ? localLook() : ramblerLook());
   const stride = puppets ? puppets.stride : STRIDE;
   const swimLift = puppets ? puppets.swimLift : SWIM_LIFT;
   const nameHeight = puppets ? puppets.nameHeight : look!.nameHeight;

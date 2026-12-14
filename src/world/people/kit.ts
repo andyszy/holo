@@ -33,12 +33,22 @@ export const SLOT = {
   weave: 10, // accent colour, woven
   sun: 11, // a fixed warm yellow
   accent3: 12,
+  blush: 13, // a quiet flush of the skin
 } as const;
 export type Slot = (typeof SLOT)[keyof typeof SLOT];
 
 export const HAIR_VARIANT = 16;
 export const GARMENT_VARIANT = 32;
 export const TRIM_VARIANT = 48;
+/**
+ * Clothes in halves, for looks whose garment is upper + 4 * lower and whose
+ * clothes follow a body build (0 or 1): UPPER_VARIANT + upper * 2 + build,
+ * LOWER_VARIANT + lower * 2 + build, and the same halves for any build.
+ */
+export const UPPER_VARIANT = 128;
+export const LOWER_VARIANT = 144;
+export const UPPER_ANY = 176;
+export const LOWER_ANY = 184;
 
 /** Strip everything but position and normal, so parts merge. */
 function clean(g: BufferGeometry): BufferGeometry {
@@ -257,8 +267,20 @@ export function shownTriangles(g: BufferGeometry): number {
   const tops = new Map<number, number>();
   let hair = 0;
   let garment = 0;
+  // Clothes in halves: per upper (or lower) choice, its largest build plus its any-build parts.
+  const half = [new Map<number, number>(), new Map<number, number>()];
+  const anyHalf = [new Map<number, number>(), new Map<number, number>()];
   for (const [v, n] of byVariant) {
-    if (v >= TRIM_VARIANT) {
+    if (v >= UPPER_VARIANT) {
+      if (v >= UPPER_ANY) {
+        const lower = v >= LOWER_ANY ? 1 : 0;
+        anyHalf[lower]!.set(v - (lower ? LOWER_ANY : UPPER_ANY), n);
+      } else {
+        const lower = v >= LOWER_VARIANT ? 1 : 0;
+        const k = (v - (lower ? LOWER_VARIANT : UPPER_VARIANT)) >> 1;
+        half[lower]!.set(k, Math.max(half[lower]!.get(k) ?? 0, n));
+      }
+    } else if (v >= TRIM_VARIANT) {
       const t = Math.floor((v - TRIM_VARIANT) / 4);
       tops.set(t, Math.max(tops.get(t) ?? 0, 0));
     } else if (v >= GARMENT_VARIANT) garment = Math.max(garment, n);
@@ -272,5 +294,11 @@ export function shownTriangles(g: BufferGeometry): number {
     for (let e = 1; e < 4; e++) trim = Math.max(trim, byVariant.get(TRIM_VARIANT + t * 4 + e) ?? 0);
     top = Math.max(top, n + trim);
   }
-  return always + top + hair + garment;
+  let halves = 0;
+  for (const h of [0, 1]) {
+    let most = 0;
+    for (let k = 0; k < 8; k++) most = Math.max(most, (half[h]!.get(k) ?? 0) + (anyHalf[h]!.get(k) ?? 0));
+    halves += most;
+  }
+  return always + top + hair + garment + halves;
 }
