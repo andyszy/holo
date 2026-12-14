@@ -57,7 +57,11 @@ export interface PickOptions {
   budget?: number;
 }
 
-/** The most triangles one pick tests. About 4 ms of work on an M-series Mac (tests/pick.test.ts measures it). */
+/**
+ * The most triangles one pick tests. Measured in V8 on an M-series Mac (Dec 2026): 150,000 triangles in
+ * about 1.5 ms once the code is warm, 10 to 15 ms the first times it runs. Real clicks on the dev world
+ * test at most about 4,000.
+ */
 export const PICK_BUDGET = 150_000;
 /** Triangles per run. */
 export const RUN = 64;

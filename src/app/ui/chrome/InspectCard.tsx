@@ -22,10 +22,11 @@ export default function InspectCard({ facts, x, y, onClose, onOpenRecord }: { fa
     setPlace(placeCard(x, y, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight));
   }, [x, y, facts]);
 
-  // The keyboard comes to the card, so Tab reaches its buttons and Esc puts it away.
+  // Once placed (a hidden element cannot take focus), the keyboard comes to the card, so Tab reaches its buttons.
+  const placed = place !== null;
   useLayoutEffect(() => {
-    ref.current?.focus({ preventScroll: true });
-  }, []);
+    if (placed) ref.current?.focus({ preventScroll: true });
+  }, [placed]);
 
   return (
     <div
