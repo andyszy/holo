@@ -58,9 +58,14 @@ export async function claim(code: string): Promise<"ok" | "INVALID_CODE" | "CODE
   const result = await conn.client.mutation(api.claim.claim, { code });
   if (result.status === "error") return result.userError.error;
   await conn.auth.setSession(result.tokens);
+  // Hand the new session to the live connection, so "who am I" updates without a reload.
+  conn.client.setAuth(conn.auth.fetchAccessToken);
   return "ok";
 }
 
 export async function signOut(): Promise<void> {
-  await connect()?.auth.signOut();
+  const conn = connect();
+  if (!conn) return;
+  await conn.auth.signOut();
+  conn.client.setAuth(conn.auth.fetchAccessToken);
 }
