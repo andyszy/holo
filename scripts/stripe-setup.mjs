@@ -8,6 +8,8 @@
  *   - the building-tokens product (id holo_building_tokens)
  *   - the friends-and-family coupon (100% off dues, forever, at most 5 people)
  *     and its promotion code HOLOFRIENDS
+ *   - the customer portal configuration (metadata holo=portal): change the card
+ *     that pays dues, and nothing else
  *   - one webhook endpoint for exactly --webhook-url, listening to the events
  *     convex/payments.ts handles. When it creates the endpoint, it sets
  *     STRIPE_WEBHOOK_SECRET on the named Convex deployment, through stdin,
@@ -177,6 +179,31 @@ if (promo) console.log(`promotion code ${PROMO_CODE} (${promo.id}): exists`);
 else {
   const made = await stripe("POST", "/v1/promotion_codes", { promotion: { type: "coupon", coupon: COUPON }, code: PROMO_CODE });
   console.log(`promotion code ${PROMO_CODE} (${made.id}): created`);
+}
+
+// The customer portal, where a citizen changes the card that pays their dues.
+// Nothing else is switched on there: no invoices, no cancelling, no changing
+// plans, no editing the customer's details. convex/billing.ts finds it by its
+// metadata. Running this again sets an existing one back to these features.
+const portalFeatures = {
+  payment_method_update: { enabled: true },
+  invoice_history: { enabled: false },
+  subscription_cancel: { enabled: false },
+  subscription_update: { enabled: false },
+  customer_update: { enabled: false },
+};
+const portals = await stripe("GET", "/v1/billing_portal/configurations", { active: true, limit: 100 });
+const portal = portals.data.find((c) => c.metadata?.holo === "portal");
+if (portal) {
+  await stripe("POST", `/v1/billing_portal/configurations/${portal.id}`, { features: portalFeatures });
+  console.log(`customer portal configuration ${portal.id}: exists, features set`);
+} else {
+  const made = await stripe("POST", "/v1/billing_portal/configurations", {
+    name: "Holo dues",
+    metadata: { holo: "portal" },
+    features: portalFeatures,
+  });
+  console.log(`customer portal configuration ${made.id}: created`);
 }
 
 // The webhook endpoint for exactly this URL.

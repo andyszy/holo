@@ -37,6 +37,17 @@ export function useViewportWidth(): number {
   );
 }
 
+export function useViewportHeight(): number {
+  return useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("resize", onChange);
+      return () => window.removeEventListener("resize", onChange);
+    },
+    () => window.innerHeight,
+    () => 800,
+  );
+}
+
 /** An element's width, kept current. Pass the setter as the element's `ref`. */
 export function useWidth(): [(el: HTMLElement | null) => void, number] {
   const [el, setEl] = useState<HTMLElement | null>(null);

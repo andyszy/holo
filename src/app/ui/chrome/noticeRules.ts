@@ -1,0 +1,153 @@
+/**
+ * The notices at the top of the screen: plain functions for what they say,
+ * which chat posts raise one, how they stack, and where "Go there" sets a
+ * person down. No React here, so the tests can reach every rule.
+ */
+import type { Channel, ChatPost, WorldObject } from "@/net";
+import { type Vec3, worldBounds } from "@/hooks/plan";
+import { standLink } from "@/hooks/review";
+
+/** A notice stays this long unless it is dismissed first. */
+export const NOTICE_MS = 60_000;
+/** How long a notice takes to fade out at the end of its time; the CSS (`chrome-toast-out`) matches. */
+export const NOTICE_FADE_MS = 150;
+/** The most notices shown at once; a new one past this pushes the oldest out. */
+export const MAX_NOTICES = 4;
+/** A chat notice quotes this many characters of the post's first line at most. */
+export const QUOTE_CHARACTERS = 80;
+
+/** Every channel there is. A new channel added here (and on the server) gets notices too. */
+export const CHANNELS: readonly Channel[] = ["general"];
+
+export type Notice =
+  | { id: number; kind: "site"; text: string; siteId: string }
+  | { id: number; kind: "landed"; text: string; objectId: string }
+  /** `postId` names the post a one-post notice quotes. */
+  | { id: number; kind: "chat"; text: string; channel: Channel; count: number; postId: string | null };
+
+/** The notice's button, besides Dismiss. */
+export function actionLabel(n: Notice): string {
+  switch (n.kind) {
+    case "site":
+      return "Show the site";
+    case "landed":
+      return "Go there";
+    case "chat":
+      return `Open #${n.channel}`;
+  }
+}
+
+/** Add a notice as the newest; past `max`, the oldest leave. The list runs oldest first. */
+export function pushNotice(list: readonly Notice[], notice: Notice, max = MAX_NOTICES): Notice[] {
+  const next = [...list, notice];
+  return next.length > max ? next.slice(next.length - max) : next;
+}
+
+/** The first line of a post with any text, its spaces tidied, cut at a word to about `max` characters. */
+export function firstLine(text: string, max = QUOTE_CHARACTERS): string {
+  const line = (text.split("\n").find((l) => l.trim() !== "") ?? "").replace(/\s+/g, " ").trim();
+  const chars = [...line];
+  if (chars.length <= max) return line;
+  const cut = chars.slice(0, max).join("");
+  const space = cut.lastIndexOf(" ");
+  // Cut at the last space unless that loses more than a quarter of the line.
+  return `${(space > max * 0.75 ? cut.slice(0, space) : cut).replace(/[\s.,;:!?-]+$/, "")}…`;
+}
+
+/**
+ * The posts in a channel's update that should raise a notice: not seen before,
+ * not taken down, and not written by `myName` (citizen names are unique and
+ * never change, and a post keeps its author's name).
+ */
+export function freshPosts(posts: readonly ChatPost[], seen: ReadonlySet<string>, myName: string | null): ChatPost[] {
+  return posts.filter((p) => !seen.has(p.id) && p.takenDown === null && (myName === null || p.by !== myName));
+}
+
+/** A chat notice's words: the author and the post's first line, or a count when there are several. */
+export function chatText(channel: Channel, count: number, first: { by: string; text: string } | null): string {
+  if (count === 1 && first) {
+    const line = firstLine(first.text);
+    return line ? `${first.by} in #${channel}: ${line}` : `${first.by} posted in #${channel}`;
+  }
+  return `${count} new posts in #${channel}`;
+}
+
+/**
+ * A chat notice for `posts` (oldest first) arriving in `channel`. A notice for
+ * the same channel still showing is folded in: the counts add up and the old
+ * one leaves.
+ */
+export function addChat(list: readonly Notice[], id: number, channel: Channel, posts: readonly ChatPost[]): Notice[] {
+  if (posts.length === 0) return [...list];
+  const before = list.find((n): n is Extract<Notice, { kind: "chat" }> => n.kind === "chat" && n.channel === channel);
+  const count = (before?.count ?? 0) + posts.length;
+  const notice: Notice = { id, kind: "chat", channel, count, postId: count === 1 ? posts[0]!.id : null, text: chatText(channel, count, posts[0]!) };
+  return pushNotice(
+    list.filter((n) => n !== before),
+    notice,
+  );
+}
+
+/** Drop a one-post notice whose post has since been taken down. */
+export function withoutTakenDown(list: readonly Notice[], posts: readonly ChatPost[]): Notice[] {
+  const down = new Set(posts.filter((p) => p.takenDown !== null).map((p) => p.id as string));
+  return list.filter((n) => !(n.kind === "chat" && n.postId !== null && down.has(n.postId)));
+}
+
+/** A landed notice's words: the first name, and how many more landed with it. */
+export function landedText(names: readonly string[]): string {
+  const [first, ...rest] = names;
+  return rest.length === 0 ? `${first} has landed` : `${first} and ${rest.length} more have landed`;
+}
+
+/**
+ * Newly seen things grouped by the build that made them (one event can land
+ * several objects), in the order they came. Sand has no event, so each sand
+ * build is its own group.
+ */
+export function groupByBuild<T extends Pick<WorldObject, "id" | "createdBy">>(objects: readonly T[]): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const o of objects) {
+    const key = o.createdBy ?? o.id;
+    const g = groups.get(key);
+    if (g) g.push(o);
+    else groups.set(key, [o]);
+  }
+  return [...groups.values()];
+}
+
+/** An object's box in the world: its mesh's box under its placement, or its position alone when it has no mesh. */
+export function objectBounds(o: Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">): { min: Vec3; max: Vec3 } {
+  const position: Vec3 = [o.position.x, o.position.y, o.position.z];
+  if (!o.mesh) return { min: position, max: position };
+  return worldBounds(o.mesh.min as Vec3, o.mesh.max as Vec3, {
+    position,
+    rotation: o.rotation as Vec3,
+    scale: o.scale,
+    ...(Array.isArray(o.instances) && o.instances.length > 0 ? { instances: o.instances } : {}),
+  });
+}
+
+/**
+ * Where "Go there" sets a person down for an object, and the point they face:
+ * the same spot as the link a build returns (src/hooks/review.ts standLink).
+ * Null when the object's numbers are not finite.
+ */
+export function standPoint(
+  o: Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">,
+  groundAt: (x: number, z: number) => number,
+): { stand: [number, number]; look: [number, number] } | null {
+  const bounds = objectBounds(o);
+  if (![...bounds.min, ...bounds.max].every(Number.isFinite)) return null;
+  const { stand, look } = standLink(bounds, o.rotation as Vec3, groundAt);
+  return [...stand, ...look].every(Number.isFinite) ? { stand, look } : null;
+}
+
+/**
+ * How many notices fit between `top` and the chrome at the bottom (or the
+ * phone's drawer sheet), from a fixed height per notice: at least one, at
+ * most MAX_NOTICES.
+ */
+export function noticesThatFit(available: number, perNotice: number): number {
+  return Math.max(1, Math.min(MAX_NOTICES, Math.floor(available / perNotice)));
+}

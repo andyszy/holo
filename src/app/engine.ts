@@ -36,7 +36,7 @@ import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } f
 export type { InterfaceSound, SoundLevels };
 import { Walker } from "@/world/walker";
 import { QualityController, TIERS, assertTiersMatchLaw, isTierName, pixelRatioFor, startingTier } from "@/world/quality";
-import { attachTouch } from "@/world/touch";
+import { attachTouch, type WorldGesture } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
@@ -65,8 +65,12 @@ export interface HoloView {
   standAt(x: number, z: number, faceX: number, faceZ: number): void;
   /** The day's phase by the world's clock: 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset. */
   dayPhase(): number;
+  /** World time in seconds, as the scene shows it: the server's clock, or the time a `?t=` link fixed. */
+  worldTime(): number;
   /** Give the keyboard back to the walker (after a menu or the drawer closes). */
   focus(): void;
+  /** Hear each mouse click on the world (a press that did not drag) and each mouse drag as it begins. Returns the way to stop. */
+  onWorldGesture(callback: (g: WorldGesture) => void): () => void;
 }
 
 export interface HoloHandle {
@@ -260,9 +264,10 @@ export async function startHolo(
     return { stop: cleanup, backend: backendName, bench, sound: null, view: null };
   }
 
+  const gestureListeners = new Set<(g: WorldGesture) => void>();
   if (!objects.preview) {
-    walker.attach(renderer.domElement); // objects: preview owns the camera
-    stopTouch = attachTouch(container, renderer.domElement, walker);
+    walker.attach(); // objects: preview owns the camera
+    stopTouch = attachTouch(container, renderer.domElement, walker, (g) => gestureListeners.forEach((l) => l(g)));
   }
   const stats = params.get("stats") === "1" ? statsReadout(container) : null;
   if (stats) stopStats = () => stats.element.remove();
@@ -394,7 +399,12 @@ export async function startHolo(
         groundHeight: (x, z) => world.groundHeight(x, z),
         standAt: (x, z, faceX, faceZ) => walker.standAt(x, z, faceX, faceZ),
         dayPhase: () => dayPhase(worldTime(), law.time.dayLengthSeconds),
+        worldTime: () => worldTime(),
         focus: () => renderer.domElement.focus({ preventScroll: true }),
+        onWorldGesture(callback) {
+          gestureListeners.add(callback);
+          return () => gestureListeners.delete(callback);
+        },
       };
 
   return { stop: cleanup, backend: backendName, bench, sound: soundHandle, view };

@@ -27,7 +27,9 @@ export default defineSchema({
   })
     .index("by_reality_seq", ["reality", "seq"])
     .index("by_reality_visibility_seq", ["reality", "visibility", "seq"])
-    .index("by_kind", ["reality", "kind", "seq"]),
+    .index("by_kind", ["reality", "kind", "seq"])
+    /** Events of one kind that name a citizen in their payload (money, invites): a citizen's own dues and refunds. */
+    .index("by_kind_citizen", ["reality", "kind", "payload.citizen"]),
 
   /** One row per reality: the clock and the log's head. Written only by appendEvent. */
   clock: defineTable({

@@ -44,7 +44,7 @@ try {
 
   step("The account page opens Stripe's Checkout for the $5 pack and for dues");
   await visit(page, `${BASE}/account`);
-  await page.getByRole("button", { name: "Buy $5" }).click();
+  await page.getByRole("button", { name: "Add $5" }).click();
   console.log(`tokens checkout: ${await checkoutSummary(page)}`);
   await page.screenshot({ path: `${shots}-checkout-tokens.png` });
   await visit(page, `${BASE}/account`);

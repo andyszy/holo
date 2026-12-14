@@ -13,7 +13,7 @@
  *   `livemode` disagrees with the key is refused.
  *
  * Nothing here pays anyone. The only Stripe objects it creates are customers
- * and Checkout Sessions.
+ * and Checkout Sessions (convex/billing.ts adds customer portal sessions).
  */
 import { ConvexError, type Infer, v } from "convex/values";
 
@@ -219,7 +219,7 @@ async function customer(
 }
 
 /** Stripe subscription statuses that mean a citizen already has dues running or starting. */
-const LIVE_SUBSCRIPTION = ["active", "trialing", "past_due", "incomplete", "unpaid"];
+export const LIVE_SUBSCRIPTION = ["active", "trialing", "past_due", "incomplete", "unpaid"];
 
 /** How long a dues Checkout page holds the way for one tab. */
 const HOLD_MS = 10 * 60 * 1000;

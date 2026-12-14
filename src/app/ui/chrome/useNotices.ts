@@ -1,0 +1,102 @@
+"use client";
+
+/**
+ * The notices' state: what raises one (a site claimed, a build landed, a chat
+ * post from someone else), how long each stays, and what its button does.
+ * Everything here runs on a server update or a press, never once a frame.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { type Channel, type Me, type WorldObject, watchChat, watchObjects } from "@/net";
+import type { HoloSound } from "../../engine";
+import { addChat, CHANNELS, freshPosts, groupByBuild, withoutTakenDown, landedText, type Notice, pushNotice } from "./noticeRules";
+
+export interface Notices {
+  notices: Notice[];
+  /** Add a site's notice (the site watcher lives in HoloView, which also draws the sites). */
+  addSite(text: string, siteId: string): void;
+  dismiss(id: number): void;
+  /** The object a landed notice names, if it is still in the world. */
+  objectNow(id: string): WorldObject | undefined;
+}
+
+/**
+ * @param shownChannel the channel the drawer is showing now, if any: its posts raise no notice, and its
+ *   notices leave when the drawer opens on it.
+ */
+export function useNotices(sound: { current: HoloSound | null }, me: Me | undefined, shownChannel: Channel | null): Notices {
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const nextId = useRef(1);
+  const myName = useRef<string | null>(null);
+  const shown = useRef<Channel | null>(null);
+  const objects = useRef(new Map<string, WorldObject>());
+
+  useEffect(() => {
+    myName.current = me ? me.name : null;
+  }, [me]);
+
+  useEffect(() => {
+    shown.current = shownChannel;
+  }, [shownChannel]);
+  // The drawer opening on a channel answers that channel's notices: they leave (adjusted while rendering).
+  const [answered, setAnswered] = useState<Channel | null>(null);
+  if (answered !== shownChannel) {
+    setAnswered(shownChannel);
+    if (shownChannel && notices.some((n) => n.kind === "chat" && n.channel === shownChannel)) {
+      setNotices(notices.filter((n) => !(n.kind === "chat" && n.channel === shownChannel)));
+    }
+  }
+
+  const addSite = useCallback((text: string, siteId: string) => {
+    const id = nextId.current++;
+    setNotices((q) => pushNotice(q, { id, kind: "site", text, siteId }));
+  }, []);
+
+  const dismiss = useCallback((id: number) => setNotices((q) => q.filter((n) => n.id !== id)), []);
+  const objectNow = useCallback((id: string) => objects.current.get(id), []);
+
+  // Built things landing after the page opened: one notice per build.
+  useEffect(() => {
+    let seen: Set<string> | null = null;
+    return watchObjects((rows) => {
+      objects.current = new Map(rows.map((o) => [o.id, o]));
+      if (seen) {
+        const known = seen;
+        // Only public things: signing in makes citizens-only things visible, and they did not just land.
+        const fresh = rows.filter((o) => !known.has(o.id) && o.visibility === "public" && o.name);
+        const groups = groupByBuild(fresh);
+        if (groups.length > 0) {
+          const added = groups.map((g): Notice => ({ id: nextId.current++, kind: "landed", objectId: g[0]!.id, text: landedText(g.map((o) => o.name!)) }));
+          setNotices((q) => added.reduce((list, n) => pushNotice(list, n), q));
+          sound.current?.play("chime");
+        }
+      }
+      seen = new Set([...(seen ?? []), ...rows.map((o) => o.id)]);
+    });
+  }, [sound]);
+
+  // Chat posts from someone else, after the page opened. No sound: the chime belongs to things landing.
+  useEffect(() => {
+    const stops = CHANNELS.map((channel) => {
+      let seen: Set<string> | null = null;
+      return watchChat(channel, (posts) => {
+        if (seen) {
+          const fresh = freshPosts(posts, seen, myName.current);
+          if (fresh.length > 0 && shown.current !== channel) {
+            const id = nextId.current++;
+            setNotices((q) => addChat(q, id, channel, fresh));
+          }
+        }
+        // A post taken down after its notice went up: the notice quoting it leaves.
+        if (posts.some((p) => p.takenDown !== null)) setNotices((q) => {
+          const kept = withoutTakenDown(q, posts);
+          return kept.length === q.length ? q : kept;
+        });
+        seen = new Set([...(seen ?? []), ...posts.map((p) => p.id)]);
+      });
+    });
+    return () => stops.forEach((s) => s());
+  }, []);
+
+  return { notices, addSite, dismiss, objectNow };
+}

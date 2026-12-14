@@ -1,9 +1,10 @@
 /**
  * First-person walker: everyone walks, runs, jumps and swims. Nobody flies.
  *
- * Pointer-lock mouse look; WASD to walk, Shift to run, Space to jump. The
- * arrow keys walk too: up and down go forward and back, left and right turn,
- * so the island can be crossed with the keyboard alone. Feet
+ * WASD to walk, Shift to run, Space to jump. The arrow keys walk too: up and
+ * down go forward and back, left and right turn, so the island can be crossed
+ * with the keyboard alone. Looking around is a drag on the world, with a finger
+ * or the mouse (touch.ts calls lookBy); the mouse is never captured. Feet
  * follow the island's ground under gravity. Where the water is deeper than the
  * law's swim depth, the walker swims: eyes just above the surface, bobbing
  * gently, at swimming speed. Every number comes from LAWS/natural/movement.md.
@@ -145,7 +146,7 @@ export class Walker {
     this.padRight = Math.max(-1, Math.min(1, right));
   }
 
-  /** Touch: turn and tilt the head by a drag, in radians. */
+  /** Turn and tilt the head by a drag (finger or mouse, from touch.ts), in radians. */
   lookBy(yaw: number, pitch: number): void {
     this.yaw += yaw;
     this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch + pitch));
@@ -157,19 +158,8 @@ export class Walker {
     this.jumpQueued = true;
   }
 
-  attach(element: HTMLElement): void {
-    const onClick = (e: MouseEvent) => {
-      // A finger looks by dragging (touch.ts), and phones have no pointer lock to ask for.
-      if ((e as PointerEvent).pointerType === "touch" || !element.requestPointerLock) return;
-      if (document.pointerLockElement !== element) void element.requestPointerLock();
-    };
-    const onMouseMove = (e: MouseEvent) => {
-      if (document.pointerLockElement !== element) return;
-      this.yaw -= e.movementX * 0.0022;
-      this.pitch -= e.movementY * 0.0022;
-      this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
-      this.applyRotation();
-    };
+  /** Listen for the walking keys. */
+  attach(): void {
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
       if (!(KEYS as readonly string[]).includes(e.code)) return;
       // Typing in a field, or a shortcut such as Cmd+Left, is not walking.
@@ -183,14 +173,10 @@ export class Walker {
     const onDown = onKey(true);
     const onUp = onKey(false);
     const onBlur = () => this.held.clear();
-    element.addEventListener("click", onClick);
-    document.addEventListener("mousemove", onMouseMove);
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
     window.addEventListener("blur", onBlur);
     this.detach = () => {
-      element.removeEventListener("click", onClick);
-      document.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("keydown", onDown);
       window.removeEventListener("keyup", onUp);
       window.removeEventListener("blur", onBlur);

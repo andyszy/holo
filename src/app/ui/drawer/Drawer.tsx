@@ -6,20 +6,22 @@
  * sheet over the lower part of the screen showing the navigation or a page.
  * The parent owns which page is open, the theme, and the Esc and Tab keys.
  */
+import Link from "next/link";
 import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 
 import type { HoloView } from "../../engine";
-import { type Me, type Site, watchPopulation } from "@/net";
-import { type DrawerTheme, FONT, Icon } from "../kit";
+import { type Account, type Me, type Site, watchAccount } from "@/net";
+import { type DrawerTheme, FONT, Icon, usdFromMicros } from "../kit";
 import { type LawEntry, laws } from "./laws";
+import BillingPage from "./pages/BillingPage";
 import BuildPage from "./pages/BuildPage";
 import ChannelPage from "./pages/ChannelPage";
 import CitizensPage from "./pages/CitizensPage";
 import ClerksPage from "./pages/ClerksPage";
 import { LawPage, LawsPage } from "./pages/LawPages";
+import ProfilePage from "./pages/ProfilePage";
 import RecordPage from "./pages/RecordPage";
 import StewardPage from "./pages/StewardPage";
-import TokensPage from "./pages/TokensPage";
 import { C, NAV_WIDTH, PAGE_WIDTH, TextButton, rim, themeVars } from "./parts";
 
 export type DrawerPage =
@@ -29,7 +31,8 @@ export type DrawerPage =
   | { kind: "law"; file: string }
   | { kind: "laws" }
   | { kind: "clerks" }
-  | { kind: "tokens" }
+  | { kind: "profile" }
+  | { kind: "billing" }
   | { kind: "citizens" }
   | { kind: "record" };
 
@@ -46,8 +49,8 @@ export interface DrawerProps {
   view: HoloView | null;
   /** Chosen by the parent when the drawer opens. */
   theme: DrawerTheme;
-  /** Opens the chrome's "Build something" dialog. */
-  onOpenBuild(): void;
+  /** Opens the chrome's "Build something" dialog, on its waitlist form for a visitor who asks to join. */
+  onOpenBuild(waitlist?: boolean): void;
 }
 
 /** Two pages are the same row in the navigation. */
@@ -58,12 +61,13 @@ function samePage(a: DrawerPage | null, b: DrawerPage): boolean {
   return true;
 }
 
-function NavRow({ children, current, onClick, icon, title }: { children: ReactNode; current: boolean; onClick(): void; icon?: ReactNode; title?: string }) {
+function NavRow({ children, current, onClick, icon, title, label }: { children: ReactNode; current: boolean; onClick(): void; icon?: ReactNode; title?: string; label?: string }) {
   return (
     <button
       type="button"
       className="drawer-row"
       aria-current={current ? "page" : undefined}
+      aria-label={label}
       title={title}
       onClick={onClick}
       style={{
@@ -109,10 +113,10 @@ const tableIcon = (
     <path d="M4 5.5h16v13H4v-13ZM4 10h16M10 10v8.5" />
   </Icon>
 );
-const keyIcon = (
+const personIcon = (
   <Icon size={ICON}>
-    <circle cx="8" cy="15.5" r="3.5" />
-    <path d="M10.6 13 19 4.5M15.5 8l2.5 2.5" />
+    <circle cx="12" cy="8.5" r="3.5" />
+    <path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" />
   </Icon>
 );
 
@@ -136,14 +140,62 @@ function NavSection({ children }: { children: ReactNode }) {
   return <h2 style={{ margin: 0, padding: "16px 10px 4px", font: `700 11px/1.4 ${FONT}`, letterSpacing: "0.07em", textTransform: "uppercase", color: C.muted }}>{children}</h2>;
 }
 
-function Population() {
-  const [population, setPopulation] = useState<number | null>(null);
-  useEffect(() => watchPopulation(setPopulation), []);
-  return population === null ? null : (
-    <>
-      <span aria-hidden> · </span>
-      <span style={{ color: C.muted, fontWeight: 500 }}>Population: {population.toLocaleString("en-US")}</span>
-    </>
+/**
+ * The row fixed at the foot of the navigation, as an account row sits at the
+ * foot of a sidebar: the citizen's name, which opens Profile, and their
+ * balance, which opens Billing. A visitor gets the way to an invite code and
+ * the waitlist.
+ */
+function AccountRow({ page, onNavigate, onOpenBuild, me }: Pick<DrawerProps, "page" | "onNavigate" | "onOpenBuild" | "me">) {
+  const [account, setAccount] = useState<Account | undefined>(undefined);
+  useEffect(() => (me ? watchAccount(setAccount) : undefined), [me]);
+  const shown = me ? account : undefined;
+  return (
+    <div className="drawer-account" style={{ flex: "none", display: "flex", alignItems: "center", gap: 6, padding: "8px 12px 12px", borderTop: `1px solid ${C.rule}`, background: C.side }}>
+      {me ? (
+        <>
+          <NavRow icon={personIcon} current={samePage(page, { kind: "profile" })} onClick={() => onNavigate({ kind: "profile" })} label="Profile">
+            <span style={rowText}>{me.name}</span>
+          </NavRow>
+          {shown && shown.open ? (
+            <button
+              type="button"
+              className="drawer-row"
+              aria-current={samePage(page, { kind: "billing" }) ? "page" : undefined}
+              aria-label={`Billing: balance ${usdFromMicros(shown.balanceMicros)}`}
+              onClick={() => onNavigate({ kind: "billing" })}
+              style={{ flex: "none", minHeight: 32, padding: "5px 10px", border: 0, borderRadius: 9, color: C.ink, font: `650 14px/1.35 ${FONT}`, fontVariantNumeric: "tabular-nums", cursor: "pointer" }}
+            >
+              {usdFromMicros(shown.balanceMicros)}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="drawer-row"
+              aria-current={samePage(page, { kind: "billing" }) ? "page" : undefined}
+              onClick={() => onNavigate({ kind: "billing" })}
+              style={{ flex: "none", minHeight: 32, padding: "5px 10px", border: 0, borderRadius: 9, color: C.ink, font: `600 14px/1.35 ${FONT}`, cursor: "pointer" }}
+            >
+              Billing
+            </button>
+          )}
+        </>
+      ) : (
+        <div style={{ flex: 1, minWidth: 0, padding: "2px 10px", font: `400 13px/1.5 ${FONT}`, color: C.muted }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 9, font: `600 14px/1.35 ${FONT}`, color: C.ink, marginBottom: 2 }}>
+            <span aria-hidden style={{ display: "flex", color: C.muted }}>
+              {personIcon}
+            </span>
+            Visitor
+          </span>
+          Holo is by invite only.{" "}
+          <Link href="/claim" className="drawer-link" style={{ color: C.accent, fontWeight: 600, textDecoration: "underline", textUnderlineOffset: 3 }}>
+            Enter invite code
+          </Link>{" "}
+          or <TextButton onClick={() => onOpenBuild(true)}>join the waitlist</TextButton>.
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -157,76 +209,71 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
         </NavRow>
       ));
   return (
-    <nav aria-label="Holo" className="drawer-nav" style={{ width: NAV_WIDTH, flex: "none", padding: "16px 12px 14px", background: C.side, borderRight: page ? `1px solid ${C.rule}` : 0 }}>
-      <div style={{ display: "flex", alignItems: "center", padding: "0 4px 2px 10px", minHeight: 32 }}>
-        <span style={{ flex: 1, font: `700 16px/1.2 ${FONT}`, color: C.ink }}>Holo</span>
-        <button
-          ref={closeRef}
-          type="button"
-          className="drawer-btn"
-          aria-label="Close"
-          onClick={onClose}
-          style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 30, height: 30, padding: 0, border: 0, borderRadius: 8, color: C.ink, cursor: "pointer" }}
-        >
-          <Icon size={18}>
-            <path d="M6 6l12 12M18 6 6 18" />
-          </Icon>
-        </button>
+    <nav aria-label="Holo" className="drawer-nav" style={{ width: NAV_WIDTH, overflowY: "hidden", background: C.side, borderRight: page ? `1px solid ${C.rule}` : 0 }}>
+      <div className="drawer-scroll" style={{ flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column", padding: "16px 12px 14px" }}>
+        <div style={{ display: "flex", alignItems: "center", padding: "0 4px 2px 10px", minHeight: 32 }}>
+          <span style={{ flex: 1, font: `700 16px/1.2 ${FONT}`, color: C.ink }}>Holo</span>
+          <button
+            ref={closeRef}
+            type="button"
+            className="drawer-btn"
+            aria-label="Close"
+            onClick={onClose}
+            style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 30, height: 30, padding: 0, border: 0, borderRadius: 8, color: C.ink, cursor: "pointer" }}
+          >
+            <Icon size={18}>
+              <path d="M6 6l12 12M18 6 6 18" />
+            </Icon>
+          </button>
+        </div>
+
+        <NavSection>Builds</NavSection>
+        {sites.length === 0 ? (
+          <p style={{ margin: 0, padding: "4px 10px", font: `400 13px/1.45 ${FONT}`, color: C.muted }}>
+            Nothing is being built right now.{" "}
+            <TextButton onClick={() => onOpenBuild()}>Build something</TextButton>
+          </p>
+        ) : (
+          sites.map((s) => (
+            <NavRow key={s.id} current={samePage(page, { kind: "build", siteId: s.id })} onClick={() => onNavigate({ kind: "build", siteId: s.id })} title={s.title}>
+              <span aria-hidden style={{ width: 8, height: 8, borderRadius: "50%", flex: "none", background: "#2fb866", boxShadow: "0 0 0 3px rgba(47,184,102,.22)" }} />
+              <span style={rowText}>{s.title}</span>
+            </NavRow>
+          ))
+        )}
+
+        <NavRow icon={pageIcon} current={samePage(page, { kind: "record" })} onClick={() => onNavigate({ kind: "record" })}>
+          <span style={rowText}>Builds in the record</span>
+        </NavRow>
+
+        <NavSection>Steward</NavSection>
+        <NavRow icon={chatIcon} current={samePage(page, { kind: "steward" })} onClick={() => onNavigate({ kind: "steward" })}>
+          <span style={rowText}>The steward</span>
+        </NavRow>
+
+        <NavSection>Channels</NavSection>
+        <NavRow icon={chatIcon} current={samePage(page, { kind: "channel", channel: "general" })} onClick={() => onNavigate({ kind: "channel", channel: "general" })}>
+          <span style={rowText}>#general</span>
+        </NavRow>
+
+        <NavSection>Holo code of laws</NavSection>
+        {lawRows("charter")}
+        <p style={{ margin: 0, padding: "0 10px 2px 35px", font: `400 11.5px/1.35 ${FONT}`, color: C.muted }}>Only the sovereign changes it.</p>
+        <NavGroup>Natural law</NavGroup>
+        {lawRows("natural")}
+        <NavGroup>Civil law</NavGroup>
+        {lawRows("civil")}
+
+        <NavSection>Holo</NavSection>
+        <NavRow icon={tableIcon} current={samePage(page, { kind: "clerks" })} onClick={() => onNavigate({ kind: "clerks" })}>
+          <span style={rowText}>The steward&apos;s clerks</span>
+        </NavRow>
+        <NavRow icon={peopleIcon} current={samePage(page, { kind: "citizens" })} onClick={() => onNavigate({ kind: "citizens" })}>
+          <span style={rowText}>Citizens</span>
+        </NavRow>
+
       </div>
-
-      <NavSection>Builds</NavSection>
-      {sites.length === 0 ? (
-        <p style={{ margin: 0, padding: "4px 10px", font: `400 13px/1.45 ${FONT}`, color: C.muted }}>
-          Nothing is being built right now.{" "}
-          <TextButton onClick={onOpenBuild}>Build something</TextButton>
-        </p>
-      ) : (
-        sites.map((s) => (
-          <NavRow key={s.id} current={samePage(page, { kind: "build", siteId: s.id })} onClick={() => onNavigate({ kind: "build", siteId: s.id })} title={s.title}>
-            <span aria-hidden style={{ width: 8, height: 8, borderRadius: "50%", flex: "none", background: "#2fb866", boxShadow: "0 0 0 3px rgba(47,184,102,.22)" }} />
-            <span style={rowText}>{s.title}</span>
-          </NavRow>
-        ))
-      )}
-
-      <NavRow icon={pageIcon} current={samePage(page, { kind: "record" })} onClick={() => onNavigate({ kind: "record" })}>
-        <span style={rowText}>Builds in the record</span>
-      </NavRow>
-
-      <NavSection>Steward</NavSection>
-      <NavRow icon={chatIcon} current={samePage(page, { kind: "steward" })} onClick={() => onNavigate({ kind: "steward" })}>
-        <span style={rowText}>The steward</span>
-      </NavRow>
-
-      <NavSection>Channels</NavSection>
-      <NavRow icon={chatIcon} current={samePage(page, { kind: "channel", channel: "general" })} onClick={() => onNavigate({ kind: "channel", channel: "general" })}>
-        <span style={rowText}>#general</span>
-      </NavRow>
-
-      <NavSection>Holo code of laws</NavSection>
-      {lawRows("charter")}
-      <p style={{ margin: 0, padding: "0 10px 2px 35px", font: `400 11.5px/1.35 ${FONT}`, color: C.muted }}>Only the sovereign changes it.</p>
-      <NavGroup>Natural law</NavGroup>
-      {lawRows("natural")}
-      <NavGroup>Civil law</NavGroup>
-      {lawRows("civil")}
-
-      <NavSection>Holo</NavSection>
-      <NavRow icon={tableIcon} current={samePage(page, { kind: "clerks" })} onClick={() => onNavigate({ kind: "clerks" })}>
-        <span style={rowText}>The steward&apos;s clerks</span>
-      </NavRow>
-      <NavRow icon={keyIcon} current={samePage(page, { kind: "tokens" })} onClick={() => onNavigate({ kind: "tokens" })}>
-        <span style={rowText}>Tokens and keys</span>
-      </NavRow>
-      <NavRow icon={peopleIcon} current={samePage(page, { kind: "citizens" })} onClick={() => onNavigate({ kind: "citizens" })}>
-        <span style={rowText}>Citizens</span>
-      </NavRow>
-
-      <div style={{ flex: 1, minHeight: 16 }} />
-      <p style={{ margin: 0, padding: "10px 10px 0", borderTop: `1px solid ${C.rule}`, font: `600 12.5px/1.45 ${FONT}`, color: C.ink }}>
-        {me ? me.name : "Visitor"}
-        <Population />
-      </p>
+      <AccountRow page={page} onNavigate={onNavigate} onOpenBuild={onOpenBuild} me={me} />
     </nav>
   );
 }
@@ -259,8 +306,10 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
       return <LawPage file={page.file} />;
     case "clerks":
       return <ClerksPage />;
-    case "tokens":
-      return <TokensPage me={props.me} />;
+    case "profile":
+      return <ProfilePage me={props.me} onSignedOut={() => props.onNavigate(null)} />;
+    case "billing":
+      return <BillingPage me={props.me} />;
     case "citizens":
       return <CitizensPage />;
     case "record":
@@ -310,7 +359,7 @@ function OpenDrawer(props: DrawerProps) {
       <div className="drawer-grabber" aria-hidden style={{ flex: "none", width: 40, height: 5, borderRadius: 3, margin: "8px auto 2px", background: `color-mix(in srgb, ${C.ink} 22%, transparent)` }} />
       <Nav page={page} onNavigate={onNavigate} onClose={props.onClose} onOpenBuild={props.onOpenBuild} me={props.me} sites={props.sites} closeRef={closeRef} />
       {page ? (
-        <section aria-label="Page" className="drawer-page" style={{ width: PAGE_WIDTH, flex: "none", display: "flex", flexDirection: "column", minHeight: 0, background: C.paper }}>
+        <section aria-label="Page" className="drawer-page" style={{ width: PAGE_WIDTH, display: "flex", flexDirection: "column", minHeight: 0, background: C.paper }}>
           {page.kind === "channel" ? (
             <ChannelPage key="channel" me={props.me} back={back} />
           ) : (

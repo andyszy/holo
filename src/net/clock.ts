@@ -65,3 +65,22 @@ export function worldTime(): number {
 export function clockStatus(): { synced: boolean; offsetMs: number; roundTripMs: number } {
   return { synced, offsetMs, roundTripMs: bestRttMs };
 }
+
+/** The clock's law and the world's first event, for the day's number. */
+export interface WorldClock {
+  dayLengthSeconds: number;
+  /** World seconds of the main reality's first event; null before there is one. */
+  genesisSeconds: number | null;
+}
+
+/** The main reality's day length and first event, live. Null while unknown or with no server. */
+export function watchWorldClock(callback: (clock: WorldClock | null) => void): () => void {
+  const conn = connect();
+  if (!conn) {
+    callback(null);
+    return () => {};
+  }
+  return conn.client.onUpdate(api.clock.state, { reality: "main" }, (s) =>
+    callback({ dayLengthSeconds: s.dayLengthSeconds, genesisSeconds: s.genesisAt === null ? null : s.genesisAt / 1000 }),
+  );
+}

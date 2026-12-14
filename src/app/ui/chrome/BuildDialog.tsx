@@ -4,9 +4,11 @@ import Link from "next/link";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { joinWaitlist, type WaitlistResult } from "@/net";
+import { holdsMyKey, myAgentKey } from "@/net/myKey";
 import { LAW } from "../../../../convex/law";
 import { FONT, MONO } from "../kit";
-import { populationLine } from "./AccountPanel";
+import { INVITE_ONLY } from "./AccountPanel";
+import { buildPrompt, maskKey } from "./buildPrompt";
 import { panel, Z_DIALOG } from "./style";
 
 const WAITLIST_SAYS: Record<WaitlistResult, string> = {
@@ -44,25 +46,33 @@ const link = {
   whiteSpace: "nowrap",
 } as const;
 
+/** Where the citizen's key stands while the panel is open. */
+type KeyState = { s: "getting" } | { s: "making" } | { s: "ready"; key: string } | { s: "full" } | { s: "error"; message: string };
+
 /**
- * "Build something": the one line to paste to your own agent. A visitor also
- * gets the way in (an invite code) and the waitlist.
+ * "Build something": the one line to paste to your own agent. A citizen's line
+ * carries their agent key, made the first time and kept in this browser. A
+ * visitor's line builds in sand, and a visitor also gets the way in (an invite
+ * code) and the waitlist.
  */
 export default function BuildDialog({
-  citizen,
-  population,
+  citizenId,
   waitlist: startOnWaitlist,
-  onMakeKey,
+  onOpenKeys,
   onClose,
 }: {
-  citizen: boolean;
-  population: number | null;
+  /** The signed-in citizen's id, or null for a visitor. */
+  citizenId: string | null;
   /** Open with the waitlist form showing (from the account menu). */
   waitlist: boolean;
-  onMakeKey(): void;
+  /** Open the Profile page, where keys are listed and turned off. */
+  onOpenKeys(): void;
   onClose(): void;
 }) {
+  const citizen = citizenId !== null;
   const [host] = useState(() => window.location.host);
+  const [keyState, setKeyState] = useState<KeyState>(() => (citizenId !== null && !holdsMyKey(citizenId) ? { s: "making" } : { s: "getting" }));
+  const [attempt, setAttempt] = useState(0);
   const [copied, setCopied] = useState(false);
   const [waitlist, setWaitlist] = useState(startOnWaitlist && !citizen);
   const [email, setEmail] = useState("");
@@ -73,11 +83,33 @@ export default function BuildDialog({
   const emailField = useRef<HTMLInputElement>(null);
   const line = useRef<HTMLDivElement>(null);
 
-  const prompt = `Read ${host}/build and make me ${citizen ? "a bench under the monkeypod" : "a sandcastle on the beach"}.`;
+  const key = keyState.s === "ready" ? keyState.key : null;
+  // What Copy puts on the clipboard, and what the box shows: the same line with the key masked.
+  const prompt = citizen ? (key === null ? null : buildPrompt(host, key)) : buildPrompt(host, null);
+  const shown = citizen ? (key === null ? null : buildPrompt(host, maskKey(key))) : prompt;
+
+  useEffect(() => {
+    if (citizenId === null) return;
+    let live = true;
+    void myAgentKey(citizenId).then((r) => {
+      if (!live) return;
+      setKeyState(r.ok ? { s: "ready", key: r.key } : r.full ? { s: "full" } : { s: "error", message: r.message });
+    });
+    return () => {
+      live = false;
+    };
+  }, [citizenId, attempt]);
 
   useEffect(() => {
     (startOnWaitlist && !citizen ? emailField.current : copyButton.current)?.focus();
   }, [startOnWaitlist, citizen]);
+
+  // Copy is disabled until the key is ready; give it the keyboard then, unless something else has it.
+  useEffect(() => {
+    if (key === null) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) copyButton.current?.focus();
+  }, [key]);
 
   useEffect(() => {
     if (!copied) return;
@@ -86,11 +118,12 @@ export default function BuildDialog({
   }, [copied]);
 
   async function copy() {
+    if (prompt === null) return;
     try {
       await navigator.clipboard.writeText(prompt);
       setCopied(true);
     } catch {
-      // No clipboard here: select the line so it can be copied by hand.
+      // No clipboard here: select the line so it can be copied by hand (onCopy puts the whole key in).
       const el = line.current;
       const selection = window.getSelection();
       if (!el || !selection) return;
@@ -153,22 +186,59 @@ export default function BuildDialog({
         <h2 id="chrome-build-title" style={{ margin: "0 0 6px", font: `700 20px/1.25 ${FONT}` }}>
           Build something
         </h2>
-        <p style={{ margin: 0 }}>Point your own agent at Holo and tell it what to make:</p>
+        <p style={{ margin: 0 }}>Copy this to your own agent, such as Claude Code or Codex:</p>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, padding: "8px 8px 8px 12px", borderRadius: 10, background: "rgba(255,255,255,0.08)" }}>
-          <div ref={line} style={{ flex: 1, font: `500 13.5px/1.45 ${MONO}`, userSelect: "all", overflowWrap: "anywhere" }}>
-            {prompt}
+          <div
+            ref={line}
+            data-build-prompt=""
+            onCopy={(e) => {
+              // Copying the masked line by hand still gives the agent the whole key.
+              if (prompt === null) return;
+              e.preventDefault();
+              e.clipboardData.setData("text/plain", prompt);
+            }}
+            style={{ flex: 1, font: `500 13.5px/1.45 ${MONO}`, userSelect: shown === null ? "none" : "all", overflowWrap: "anywhere", ...(shown === null ? quiet : null) }}
+          >
+            {shown ?? (keyState.s === "getting" ? "Getting your key…" : keyState.s === "making" ? "Making your key…" : "No key yet.")}
           </div>
-          <button ref={copyButton} type="button" style={button} onClick={() => void copy()}>
+          <button ref={copyButton} type="button" style={{ ...button, opacity: prompt === null ? 0.6 : 1 }} disabled={prompt === null} onClick={() => void copy()}>
             {copied ? "Copied" : "Copy"}
           </button>
         </div>
         {citizen ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 12 }}>
-            <p style={{ margin: 0, flex: 1, fontSize: 14 }}>Your agent needs one of your keys to build as you.</p>
-            <button type="button" style={button} onClick={onMakeKey}>
-              Make a key
-            </button>
-          </div>
+          keyState.s === "full" ? (
+            <p role="alert" style={{ margin: "12px 0 0", fontSize: 14 }}>
+              You have {LAW.natural.building.maxAgentKeysPerCitizen} keys already, which is the most anyone may hold. Turn one off under{" "}
+              <button type="button" style={link} onClick={onOpenKeys}>
+                Profile
+              </button>{" "}
+              to make room for this one.
+            </p>
+          ) : keyState.s === "error" ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 12 }}>
+              <p role="alert" style={{ margin: 0, flex: 1, fontSize: 14 }}>
+                {keyState.message}
+              </p>
+              <button
+                type="button"
+                style={button}
+                onClick={() => {
+                  setKeyState(citizenId !== null && holdsMyKey(citizenId) ? { s: "getting" } : { s: "making" });
+                  setAttempt((n) => n + 1);
+                }}
+              >
+                Try again
+              </button>
+            </div>
+          ) : (
+            <p style={{ ...quiet, margin: "10px 0 0", fontSize: 13.5 }}>
+              The key in this line lets your agent build as you. You can turn it off any time under{" "}
+              <button type="button" style={{ ...link, font: `600 13.5px/1.4 ${FONT}`, color: "rgba(255,255,255,0.9)" }} onClick={onOpenKeys}>
+                Profile
+              </button>
+              .
+            </p>
+          )
         ) : (
           <p style={{ margin: "12px 0 0", fontSize: 14 }}>
             Anyone can build in sand, and the sea takes it back after {LAW.civil.sand.lifetimeHours} hours. Citizens build to last.
@@ -226,7 +296,7 @@ export default function BuildDialog({
               )
             ) : (
               <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px 14px" }}>
-                <span style={{ flex: 1, whiteSpace: "nowrap" }}>{populationLine(population)}</span>
+                <span style={{ flex: 1, whiteSpace: "nowrap" }}>{INVITE_ONLY}</span>
                 <Link href="/claim" style={link}>
                   Enter invite code
                 </Link>

@@ -59,7 +59,8 @@ export async function postTreasury(
   const before = await balance(ctx, "treasury", entry.mode);
   const after = inflow ? before + entry.amountCents : before - entry.amountCents;
   // Money Stripe took back is recorded even when the treasury cannot cover it: the books show the debt.
-  if (after < 0 && entry.kind !== "reversal") refuse("INSUFFICIENT_FUNDS", "The treasury does not hold that much.");
+  // Money coming in is never refused: after a debt, a payment brings the treasury back toward zero.
+  if (!inflow && after < 0 && entry.kind !== "reversal") refuse("INSUFFICIENT_FUNDS", "The treasury does not hold that much.");
   await ctx.db.insert("treasury", { reality: "main", ...entry, balanceAfterCents: after });
 }
 

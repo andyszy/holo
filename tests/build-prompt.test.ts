@@ -1,0 +1,47 @@
+/**
+ * The line "Build something" gives a person to paste to their agent: the
+ * citizen's carries the whole key, the screen shows it masked, and a visitor's
+ * builds in sand with no key.
+ */
+import { describe, expect, it } from "vitest";
+
+import { buildPrompt, maskKey } from "@/app/ui/chrome/buildPrompt";
+import { quickStart } from "../src/app/build/quickstart";
+
+const KEY = "holo_ak_0123456789abcdefWXYZ";
+
+describe("the build prompt", () => {
+  it("puts the whole key in the citizen's line", () => {
+    expect(buildPrompt("holo.build", KEY)).toBe(`Read holo.build/build. My Holo key is ${KEY}. Let's build something based on what you know about me.`);
+  });
+
+  it("gives a visitor a line with no key, for sand", () => {
+    const line = buildPrompt("localhost:4317", null);
+    expect(line).toBe("Read localhost:4317/build. Let's build something in sand based on what you know about me.");
+    expect(line).not.toContain("holo_");
+  });
+
+  it("masks all but the key's last four characters", () => {
+    expect(maskKey(KEY)).toBe("holo_ak_••••WXYZ");
+    const shown = buildPrompt("holo.build", maskKey(KEY));
+    expect(shown).not.toContain("0123456789abcdef");
+    expect(shown).toContain("holo_ak_••••WXYZ");
+  });
+});
+
+describe("the quick start", () => {
+  const text = quickStart("https://holo.build");
+
+  it("tells the agent to keep a key from its person to itself", () => {
+    expect(text).toContain("never write it back in a reply, in a file you share or in a URL");
+  });
+
+  it("tells the agent to suggest and ask when the choice is left to it", () => {
+    expect(text).toContain("based on what you know about them, suggest before you build");
+    expect(text).toContain("ask which one they want");
+  });
+
+  it("no longer names a bench under the monkeypod", () => {
+    expect(text).not.toContain("bench under the monkeypod");
+  });
+});

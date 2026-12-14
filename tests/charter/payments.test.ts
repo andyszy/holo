@@ -286,8 +286,8 @@ test("static: nothing in convex/ pays a citizen, refunds, or lowers a ledger for
     // Holo records refunds Stripe reports; nothing here starts one.
     expect(code, file).not.toMatch(/\b(payouts?|refunds?\.create|create_?refunds?)\b/i);
   }
-  // Every POST this server makes to Stripe goes to an allowed path: customers and checkout pages.
-  expect([...STRIPE_POST_PATHS]).toEqual(["/v1/customers", "/v1/checkout/sessions"]);
+  // Every POST this server makes to Stripe goes to an allowed path: customers, checkout pages and portal sessions.
+  expect([...STRIPE_POST_PATHS]).toEqual(["/v1/customers", "/v1/checkout/sessions", "/v1/billing_portal/sessions"]);
   for (const { file, code } of serverSources()) {
     for (const m of code.matchAll(/stripeRequest(?:<[^>]*>)?\(\s*"POST",\s*("[^"]*"|`[^`]*`|[^,]+),/g)) {
       expect(STRIPE_POST_PATHS as readonly string[], file).toContain(JSON.parse(m[1]!));

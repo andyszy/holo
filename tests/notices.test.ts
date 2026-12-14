@@ -1,0 +1,152 @@
+/**
+ * The notices' plain rules (src/app/ui/chrome/noticeRules.ts): what they say,
+ * which chat posts raise one, how they stack, and where "Go there" stands a person.
+ */
+import { describe, expect, it } from "vitest";
+
+import type { ChatPost, WorldObject } from "@/net";
+import {
+  actionLabel,
+  addChat,
+  chatText,
+  firstLine,
+  freshPosts,
+  groupByBuild,
+  landedText,
+  MAX_NOTICES,
+  type Notice,
+  noticesThatFit,
+  objectBounds,
+  pushNotice,
+  standPoint,
+  withoutTakenDown,
+} from "@/app/ui/chrome/noticeRules";
+import { standLink } from "@/hooks/review";
+
+const post = (id: string, by: string, text: string, takenDown: string | null = null): ChatPost =>
+  ({ id, at: 0, by, text, takenDown, downAt: null, downBy: null }) as unknown as ChatPost;
+
+type Placed = Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">;
+const cube = (x: number, z: number, size = 2): Placed =>
+  ({
+    position: { x, y: 1, z },
+    mesh: { triangles: 12, bytes: 0, min: [-size / 2, 0, -size / 2], max: [size / 2, size, size / 2], slots: ["a"], language: "js" },
+    rotation: [0, 0, 0],
+    scale: 1,
+    instances: null,
+  }) as unknown as Placed;
+
+describe("firstLine", () => {
+  it("takes the first line with text and tidies its spaces", () => {
+    expect(firstLine("\n\n  hello   there \nsecond line")).toBe("hello there");
+  });
+  it("keeps a line of 80 characters whole", () => {
+    const line = "a".repeat(80);
+    expect(firstLine(line)).toBe(line);
+  });
+  it("cuts a long line at a word and ends it with an ellipsis", () => {
+    const text = "The tide came in over the reef this morning and the whole beach was full of tiny silver fish jumping";
+    const cut = firstLine(text);
+    expect(cut.endsWith("…")).toBe(true);
+    expect([...cut].length).toBeLessThanOrEqual(81);
+    expect(text.startsWith(cut.slice(0, -1))).toBe(true);
+    expect(cut.slice(0, -1)).not.toMatch(/\s$/);
+  });
+  it("cuts a long word in the middle when there is no space to cut at", () => {
+    expect(firstLine("x".repeat(200))).toBe(`${"x".repeat(80)}…`);
+  });
+  it("counts characters, not UTF-16 units", () => {
+    expect(firstLine("🌊".repeat(80))).toBe("🌊".repeat(80));
+  });
+});
+
+describe("freshPosts", () => {
+  const seen = new Set(["p1"]);
+  it("leaves out posts already seen, posts taken down and your own", () => {
+    const posts = [post("p1", "Ana", "old"), post("p2", "Ana", "new"), post("p3", "Me", "mine"), post("p4", "Bo", "gone", "spam")];
+    expect(freshPosts(posts, seen, "Me").map((p) => p.id)).toEqual(["p2"]);
+  });
+  it("counts every new post for a visitor, who has no posts of their own", () => {
+    expect(freshPosts([post("p2", "Ana", "a"), post("p3", "Me", "b")], seen, null).map((p) => p.id)).toEqual(["p2", "p3"]);
+  });
+});
+
+describe("chat notices", () => {
+  it("quote the author, the channel and the first line", () => {
+    expect(chatText("general", 1, { by: "Ana", text: "Hello\nworld" })).toBe("Ana in #general: Hello");
+  });
+  it("collapse several posts into a count", () => {
+    const list = addChat([], 1, "general", [post("a", "Ana", "1"), post("b", "Bo", "2"), post("c", "Ana", "3")]);
+    expect(list).toHaveLength(1);
+    expect(list[0]!.text).toBe("3 new posts in #general");
+    expect(actionLabel(list[0]!)).toBe("Open #general");
+  });
+  it("fold a later post into the channel's notice still showing", () => {
+    const one = addChat([], 1, "general", [post("a", "Ana", "hi")]);
+    const two = addChat(one, 2, "general", [post("b", "Bo", "hey")]);
+    expect(two).toEqual([{ id: 2, kind: "chat", channel: "general", count: 2, postId: null, text: "2 new posts in #general" }]);
+  });
+  it("leave when the one post they quote is taken down", () => {
+    const list = addChat([], 1, "general", [post("a", "Ana", "hi")]);
+    expect(withoutTakenDown(list, [post("a", "Ana", "", "spam")])).toEqual([]);
+    expect(withoutTakenDown(list, [post("a", "Ana", "hi")])).toEqual(list);
+  });
+});
+
+describe("the stack", () => {
+  it("keeps at most four, and the oldest leave first", () => {
+    let list: Notice[] = [];
+    for (let id = 1; id <= 6; id++) list = pushNotice(list, { id, kind: "site", text: `s${id}`, siteId: `s${id}` });
+    expect(list.map((n) => n.id)).toEqual([3, 4, 5, 6]);
+    expect(list).toHaveLength(MAX_NOTICES);
+  });
+  it("shows at least one and at most four, by the room there is", () => {
+    expect(noticesThatFit(30, 60)).toBe(1);
+    expect(noticesThatFit(200, 96)).toBe(2);
+    expect(noticesThatFit(2000, 60)).toBe(4);
+  });
+});
+
+describe("landed notices", () => {
+  it("name the first thing and count the rest", () => {
+    expect(landedText(["Lava Rock Cairn"])).toBe("Lava Rock Cairn has landed");
+    expect(landedText(["Lava Rock Cairn", "Torch", "Torch"])).toBe("Lava Rock Cairn and 2 more have landed");
+  });
+  it("group the things one build landed, sand builds each alone", () => {
+    const rows = [
+      { id: "a", createdBy: "e1" },
+      { id: "s", createdBy: null },
+      { id: "b", createdBy: "e1" },
+      { id: "c", createdBy: "e2" },
+    ] as unknown as Pick<WorldObject, "id" | "createdBy">[];
+    expect(groupByBuild(rows).map((g) => g.map((o) => o.id))).toEqual([["a", "b"], ["s"], ["c"]]);
+  });
+});
+
+describe("standPoint", () => {
+  const flat = () => 1;
+  it("stands where the build's own link stands, facing the middle of the thing", () => {
+    const o = cube(10, -4);
+    const spot = standPoint(o, flat)!;
+    const link = standLink(objectBounds(o), [0, 0, 0], flat);
+    expect(spot).toEqual({ stand: link.stand, look: link.look });
+    expect(spot.look).toEqual([10, -4]);
+    // 4.5 m beyond the edge of a 2 m cube, on the side its +z faces.
+    expect(spot.stand[0]).toBeCloseTo(10);
+    expect(spot.stand[1]).toBeCloseTo(-4 + 1 + 4.5);
+  });
+  it("takes the object's scale and turn into its box", () => {
+    const o = { ...cube(0, 0), scale: 3, rotation: [0, Math.PI / 4, 0] } as unknown as Placed;
+    const b = objectBounds(o);
+    expect(b.max[1]).toBeCloseTo(1 + 6);
+    expect(b.max[0]).toBeCloseTo(3 * Math.SQRT2);
+  });
+  it("stands beside a thing with no mesh by its position", () => {
+    const o = { ...cube(5, 5), mesh: null } as unknown as Placed;
+    expect(standPoint(o, flat)!.look).toEqual([5, 5]);
+  });
+  it("gives nothing for numbers that are not finite", () => {
+    const o = { ...cube(0, 0), position: { x: NaN, y: 0, z: 0 } } as unknown as Placed;
+    expect(standPoint(o, flat)).toBeNull();
+  });
+});

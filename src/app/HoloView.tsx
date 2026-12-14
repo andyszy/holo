@@ -4,18 +4,22 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import type { NaturalLaw } from "@/law/types";
-import { type Account, type Me, type Site, watchAccount, watchMe, watchObjects, watchPopulation, watchSites } from "@/net";
+import { type Account, type Me, type Site, watchAccount, watchMe, watchPopulation, watchSites } from "@/net";
 import type { HoloSound, HoloView as WorldView } from "./engine";
 import AccountPanel from "./ui/chrome/AccountPanel";
 import BuildDialog from "./ui/chrome/BuildDialog";
 import Composer from "./ui/chrome/Composer";
-import { PersonIcon, SidebarIcon, SoundIcon } from "./ui/chrome/icons";
+import DrawerPill from "./ui/chrome/DrawerPill";
+import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
-import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportWidth, useWidth } from "./ui/chrome/placement";
+import { type Notice, noticesThatFit, standPoint } from "./ui/chrome/noticeRules";
+import Notices, { Veil, VEIL_MS } from "./ui/chrome/Notices";
+import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
+import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportHeight, useViewportWidth, useWidth } from "./ui/chrome/placement";
 import SiteLabels from "./ui/chrome/SiteLabels";
 import { asFractions, FULL, type Levels, loadLevels, MUTE_KEY, saveLevels } from "./ui/chrome/sound";
 import { EDGE, GAP, safe, typing, Z_CHROME } from "./ui/chrome/style";
-import Toasts, { type Toast } from "./ui/chrome/Toasts";
+import { useNotices } from "./ui/chrome/useNotices";
 import type { DrawerPage } from "./ui/drawer/Drawer";
 import { aboutMinutes, type DrawerTheme, LIGHT, themeFor, unfocus, usdFromMicros } from "./ui/kit";
 
@@ -24,11 +28,20 @@ const Drawer = dynamic(() => import("./ui/drawer/Drawer"), { ssr: false });
 
 /** The composer bar's place on a phone: above the walking pad and the jump button. */
 const PHONE_COMPOSER_BOTTOM = 150;
-/** "Build something" on a phone, at the top, clear of the pad. */
+/** The top row on a phone, where the drawer's pill sits; the notices start below it. */
 const PHONE_CTA_TOP = 14;
 const CTA_HEIGHT = 44;
 /** How far a low piece rises when it has to stand above the button row. */
 const RISE = 40 + 12;
+/** Room kept free under the notices for the chrome at the bottom: the button row, a raised pill and its gap. */
+const NOTICE_FLOOR = EDGE + 40 + RISE + 40 + GAP;
+/** On a phone the composer stands this high, with the walking pad beside it. */
+const PHONE_NOTICE_FLOOR = PHONE_COMPOSER_BOTTOM + 48 + GAP;
+/** The phone's drawer sheet covers this share of the screen's height (globals.css). */
+const PHONE_SHEET = 0.62;
+/** A guess at one notice's height with the gap under it: one line on a computer, up to three on a phone. */
+const NOTICE_HEIGHT = 60;
+const PHONE_NOTICE_HEIGHT = 96;
 
 interface DrawerState {
   open: boolean;
@@ -63,7 +76,6 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   const [sites, setSites] = useState<Site[]>([]);
   /** "Now" for dropping expired sites, from the subscription and a five-second tick. */
   const [now, setNow] = useState(0);
-  const [toasts, setToasts] = useState<Toast[]>([]);
 
   /** Which glass panel is open above the buttons; one at a time. */
   const [panel, setPanel] = useState<"help" | "account" | null>(null);
@@ -74,17 +86,11 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
 
   const phone = useMedia(PHONE_QUERY);
   const viewport = useViewportWidth();
+  const viewportHeight = useViewportHeight();
   const [measureRow, rowWidth] = useWidth();
-  const [measureCta, ctaWidth] = useWidth();
+  const [measureLeft, leftWidth] = useWidth();
   const [measureComposer, composerWidth] = useWidth();
   const cta = useRef<HTMLButtonElement | null>(null);
-  const ctaRef = useCallback(
-    (el: HTMLButtonElement | null) => {
-      cta.current = el;
-      measureCta(el);
-    },
-    [measureCta],
-  );
   /** The Build dialog was opened from the keyboard, so the keyboard goes back to its button. */
   const ctaByKeyboard = useRef(false);
 
@@ -137,8 +143,10 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   useEffect(() => watchAccount(setAccount), []);
   useEffect(() => watchPopulation(setPopulation), []);
 
-  // Live sites, and a toast for each one claimed after the page opened.
-  const toastId = useRef(1);
+  const shownChannel = drawer.open && drawer.page?.kind === "channel" ? drawer.page.channel : null;
+  const { notices, addSite, dismiss, objectNow } = useNotices(sound, me, shownChannel);
+
+  // Live sites, and a notice for each one claimed after the page opened.
   const seenSites = useRef<Set<string> | null>(null);
   useEffect(
     () =>
@@ -149,34 +157,11 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
         const seen = seenSites.current;
         if (seen) {
           const fresh = rows.filter((s) => !seen.has(s.id) && s.expiresAt > t);
-          if (fresh.length > 0) {
-            const added = fresh.map((s) => ({ id: toastId.current++, siteId: s.id, text: sitesToast(s, t) }));
-            setToasts((q) => [...q, ...added]);
-          }
+          for (const s of fresh) addSite(sitesToast(s, t), s.id);
         }
         seenSites.current = new Set([...(seen ?? []), ...rows.map((s) => s.id)]);
       }),
-    [],
-  );
-
-  // Built things landing after the page opened.
-  const seenObjects = useRef<Set<string> | null>(null);
-  useEffect(
-    () =>
-      watchObjects((rows) => {
-        const seen = seenObjects.current;
-        if (seen) {
-          // Only public things: signing in makes citizens-only things visible, and they did not just land.
-          const fresh = rows.filter((o) => !seen.has(o.id) && o.visibility === "public" && o.name);
-          if (fresh.length > 0) {
-            const added = fresh.map((o) => ({ id: toastId.current++, text: `${o.name} has landed` }));
-            setToasts((q) => [...q, ...added]);
-            sound.current?.play("chime");
-          }
-        }
-        seenObjects.current = new Set([...(seen ?? []), ...rows.map((o) => o.id)]);
-      }),
-    [],
+    [addSite],
   );
 
   useEffect(() => {
@@ -185,7 +170,6 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   }, []);
 
   const liveSites = useMemo(() => sites.filter((s) => s.expiresAt > now), [sites, now]);
-  const toastDone = useCallback((id: number) => setToasts((q) => q.filter((t) => t.id !== id)), []);
 
   const toggleSound = useCallback(() => {
     const next = !mutedNow.current;
@@ -211,7 +195,6 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
 
   const openDrawer = useCallback(
     (page: DrawerPage | null) => {
-      document.exitPointerLock?.();
       setPanel(null);
       if (drawer.open) {
         setDrawer({ ...drawer, page });
@@ -223,11 +206,36 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
     [drawer, view],
   );
 
+  // "Go there": the world dims, the person is set down beside the thing facing it, and the world comes back.
+  const [veil, setVeil] = useState(false);
+  const veilTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(veilTimer.current), []);
+  const actOnNotice = useCallback(
+    (n: Notice) => {
+      dismiss(n.id);
+      if (n.kind === "site") openDrawer({ kind: "build", siteId: n.siteId });
+      else if (n.kind === "chat") openDrawer({ kind: "channel", channel: n.channel });
+      else {
+        // Taken down or gone since it landed: nothing to go to.
+        const o = objectNow(n.objectId);
+        const spot = o && view ? standPoint(o, view.groundHeight) : null;
+        if (!spot || !view) return;
+        window.clearTimeout(veilTimer.current);
+        setVeil(true);
+        veilTimer.current = window.setTimeout(() => {
+          view.standAt(spot.stand[0], spot.stand[1], spot.look[0], spot.look[1]);
+          view.focus();
+          setVeil(false);
+        }, VEIL_MS);
+      }
+    },
+    [dismiss, objectNow, openDrawer, view],
+  );
+
   const closeDrawer = useCallback(() => setDrawer((d) => ({ ...d, open: false, page: null })), []);
   const navigate = useCallback((page: DrawerPage | null) => setDrawer((d) => ({ ...d, page })), []);
 
   const openBuild = useCallback((waitlist: boolean) => {
-    document.exitPointerLock?.();
     setPanel(null);
     sound.current?.play("tick");
     setBuild({ waitlist });
@@ -243,7 +251,6 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   }, []);
 
   const openComposer = useCallback(() => {
-    document.exitPointerLock?.();
     setComposer(true);
   }, []);
 
@@ -256,7 +263,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   }, [anyOpen, view]);
 
   // A press on the world beside the open drawer closes it, and that press does nothing else:
-  // the click after it does not take the mouse to look around.
+  // the world click it makes (onWorldClick below) shows no tip.
   const closingPress = useRef(false);
   useEffect(() => {
     const world = ref.current;
@@ -271,22 +278,46 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   useEffect(() => {
     const world = ref.current;
     if (!world) return;
-    const onClick = (e: MouseEvent) => {
-      if (!closingPress.current) return;
-      closingPress.current = false;
-      e.stopPropagation();
-    };
-    // A press that turned into a drag ends with no click: forget it once the click, if any, has gone by.
+    // Forget the closing press once its release has gone by (the world click, if any, comes during the release).
     const onUp = () => window.setTimeout(() => (closingPress.current = false), 0);
-    world.addEventListener("click", onClick, true);
     world.addEventListener("pointerup", onUp, true);
-    return () => {
-      world.removeEventListener("click", onClick, true);
-      world.removeEventListener("pointerup", onUp, true);
-    };
+    return () => world.removeEventListener("pointerup", onUp, true);
   }, []);
 
-  // Keys: ? M Tab Enter Esc, and the mouse taken to look around.
+  // A mouse click on the world (a press that did not drag). Today it only shows how to get about; this is where a
+  // click will come to mean something, such as looking at a built thing.
+  const [tip, setTip] = useState<TipAt | null>(null);
+  const tipId = useRef(0);
+  const menusOpen = useRef(false);
+  useEffect(() => {
+    menusOpen.current = panel !== null || build !== null;
+  }, [panel, build]);
+  const onWorldClick = useCallback((x: number, y: number) => {
+    // The press that closed the drawer, or one that puts a menu away, does nothing else.
+    if (closingPress.current || menusOpen.current) {
+      closingPress.current = false;
+      setPanel(null);
+      setBuild(null);
+      return;
+    }
+    setTip({ id: ++tipId.current, x, y });
+  }, []);
+  const tipDone = useCallback(() => setTip(null), []);
+  useEffect(
+    () =>
+      view?.onWorldGesture((g) => {
+        if (g.kind === "click") onWorldClick(g.x, g.y);
+        else {
+          // Dragging to look around puts the menus and the tip away.
+          setTip(null);
+          setPanel(null);
+          setBuild(null);
+        }
+      }),
+    [view, onWorldClick],
+  );
+
+  // Keys: ? M Tab Enter Esc, and a walking key puts the tip away.
   useEffect(() => {
     if (!ready) return;
     /** The keyboard is not inside a menu, the drawer or a field: it belongs to the world. */
@@ -295,6 +326,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       return !a || a === document.body || a === document.documentElement || (ref.current?.contains(a) ?? false);
     };
     const onKey = (e: KeyboardEvent) => {
+      if (WALKING_KEYS.has(e.code)) setTip(null);
       if (e.key === "Escape") {
         if (build) closeBuild();
         else if (panel) setPanel(null);
@@ -320,36 +352,30 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
         else openComposer();
       }
     };
-    // Taking the mouse to look around puts the menus away.
-    const onLock = () => {
-      if (!document.pointerLockElement) return;
-      setPanel(null);
-      setBuild(null);
-    };
     window.addEventListener("keydown", onKey);
-    document.addEventListener("pointerlockchange", onLock);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerlockchange", onLock);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, [ready, build, panel, composer, drawer, closeBuild, closeDrawer, navigate, openDrawer, openComposer, togglePanel, toggleSound]);
 
-  // Where the centred pieces stand: in the world still visible beside the drawer, clear of the button row.
+  // Where the centred pieces stand: in the world still visible beside the drawer, clear of the button rows.
   const drawerWidth = !phone && drawer.open ? (drawer.page ? DRAWER_PAGE_WIDTH : DRAWER_NAV_WIDTH) : 0;
+  /** A finger is the pointer or the screen is narrow: the walking pad has the bottom left, so the account joins the top row. */
+  const accountOnTop = phone || touch;
+  const leftTaken = drawerWidth || (!accountOnTop && leftWidth ? EDGE + leftWidth + GAP : 0);
   const low = (width: number, phoneBottom: number): CSSProperties => {
     if (phone) return { position: "fixed", left: 0, bottom: safe.bottom(phoneBottom), transform: `translateX(${viewport / 2}px) translateX(-50%)`, zIndex: Z_CHROME };
-    const { center, raised } = placeLow(viewport, drawerWidth, rowWidth, width);
+    const { center, raised } = placeLow(viewport, leftTaken, rowWidth, width);
     return { position: "fixed", left: 0, bottom: safe.bottom(EDGE), transform: `translate(${center}px, ${raised ? -RISE : 0}px) translateX(-50%)`, zIndex: Z_CHROME };
   };
-  const ctaStyle: CSSProperties = phone
-    ? { position: "fixed", left: 0, top: safe.top(PHONE_CTA_TOP), transform: `translateX(${viewport / 2}px) translateX(-50%)`, zIndex: Z_CHROME }
-    : low(ctaWidth, EDGE);
+  const noticeTop = phone ? PHONE_CTA_TOP + CTA_HEIGHT + GAP : EDGE;
+  const noticeRoom = viewportHeight - noticeTop - (phone ? (drawer.open ? viewportHeight * PHONE_SHEET + GAP : PHONE_NOTICE_FLOOR) : NOTICE_FLOOR);
+  const noticeLimit = noticesThatFit(noticeRoom, phone ? PHONE_NOTICE_HEIGHT : NOTICE_HEIGHT);
   const toastWidth = phone ? viewport - 32 : Math.min(640, viewport - drawerWidth - 2 * (drawer.open ? EDGE : EDGE + 40 + GAP));
   const toastStyle: CSSProperties = {
     position: "fixed",
     left: 0,
-    top: safe.top(phone ? PHONE_CTA_TOP + CTA_HEIGHT + GAP : EDGE),
+    top: safe.top(noticeTop),
     width: Math.max(0, toastWidth),
+    maxHeight: Math.max(0, noticeRoom),
     transform: `translateX(${phone ? viewport / 2 : (drawerWidth + viewport) / 2}px) translateX(-50%)`,
     zIndex: Z_CHROME,
   };
@@ -358,10 +384,17 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   const silent = muted || !playing;
   const soundLabel = muted ? "Turn sound on" : playing ? "Turn sound off" : "Sound starts with your first click or key press";
   const hideDrawerButton = drawer.open && !phone;
+  /** How wide the drawer's pill may grow: on a phone, the top row less the account button; elsewhere, up to the notices. */
+  const closedToastWidth = Math.min(640, viewport - 2 * (EDGE + 40 + GAP));
+  const pillRoom = (phone ? viewport - 2 * EDGE : (viewport - closedToastWidth) / 2 - GAP - EDGE) - (accountOnTop ? 40 + GAP : 0);
+  const openProfile = () => (me ? openDrawer({ kind: "profile" }) : togglePanel("account"));
+  const personLabel = me ? `${me.name}: profile` : "Visitor";
 
   return (
     <>
       <div ref={ref} className="holo-root" />
+      <Veil on={veil} />
+      {tip && <WorldTip key={tip.id} at={tip} onDone={tipDone} />}
       {ready && view && <SiteLabels sites={liveSites} view={view} />}
       {ready && drawer.loaded && (
         <Drawer
@@ -373,46 +406,93 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
           sites={liveSites}
           view={view}
           theme={drawer.theme}
-          onOpenBuild={() => openBuild(false)}
+          onOpenBuild={(waitlist) => openBuild(waitlist ?? false)}
         />
       )}
       {ready && (
         <>
-          <button
-            type="button"
-            className="glass glass-round chrome-move"
-            data-glass=""
-            aria-label="Open the drawer"
-            aria-expanded={drawer.open}
-            tabIndex={hideDrawerButton ? -1 : undefined}
-            style={{ position: "fixed", left: safe.left(EDGE), top: safe.top(phone ? PHONE_CTA_TOP + 2 : EDGE), zIndex: Z_CHROME, opacity: hideDrawerButton ? 0 : 1, pointerEvents: hideDrawerButton ? "none" : "auto" }}
-            onClick={(e) => {
-              unfocus(e);
-              if (drawer.open) closeDrawer();
-              else openDrawer(null);
-            }}
-          >
-            <SidebarIcon />
-          </button>
-
-          {!composer && (
-            <button
-              ref={ctaRef}
-              type="button"
-              className="glass glass-pill chrome-move"
-              data-glass=""
-              aria-haspopup="dialog"
-              aria-expanded={build !== null}
-              style={{ ...ctaStyle, height: CTA_HEIGHT, padding: "0 22px", fontSize: 16, whiteSpace: "nowrap" }}
-              onClick={(e) => {
-                ctaByKeyboard.current = e.detail === 0;
-                if (e.detail !== 0) unfocus(e);
-                if (build) closeBuild();
-                else openBuild(false);
+          <div style={{ position: "fixed", left: safe.left(EDGE), top: safe.top(phone ? PHONE_CTA_TOP + 2 : EDGE), zIndex: Z_CHROME, display: "flex", gap: GAP }}>
+            <DrawerPill
+              population={population}
+              worldTime={view ? view.worldTime : null}
+              room={pillRoom}
+              expanded={drawer.open}
+              hidden={hideDrawerButton}
+              style={{}}
+              onClick={() => {
+                if (drawer.open) closeDrawer();
+                else openDrawer(null);
               }}
+            />
+            {accountOnTop && (
+              <button
+                type="button"
+                className="glass glass-round chrome-move"
+                data-glass=""
+                aria-label={personLabel}
+                aria-haspopup={me ? undefined : "dialog"}
+                aria-expanded={me ? undefined : panel === "account"}
+                tabIndex={hideDrawerButton ? -1 : undefined}
+                style={{ opacity: hideDrawerButton ? 0 : 1, pointerEvents: hideDrawerButton ? "none" : "auto" }}
+                onClick={(e) => {
+                  unfocus(e);
+                  openProfile();
+                }}
+              >
+                <PersonIcon />
+              </button>
+            )}
+          </div>
+
+          {!accountOnTop && (
+            <div
+              ref={measureLeft}
+              style={{
+                position: "fixed",
+                left: safe.left(EDGE),
+                bottom: safe.bottom(EDGE),
+                display: "flex",
+                gap: GAP,
+                alignItems: "center",
+                zIndex: Z_CHROME,
+                opacity: hideDrawerButton ? 0 : 1,
+                pointerEvents: hideDrawerButton ? "none" : "auto",
+              }}
+              className="chrome-move"
             >
-              Build something
-            </button>
+              <button
+                type="button"
+                className="glass glass-pill"
+                data-glass=""
+                aria-label={personLabel}
+                aria-haspopup={me ? undefined : "dialog"}
+                aria-expanded={me ? undefined : panel === "account"}
+                tabIndex={hideDrawerButton ? -1 : undefined}
+                onClick={(e) => {
+                  unfocus(e);
+                  openProfile();
+                }}
+              >
+                <PersonIcon />
+                {me ? me.name : "Visitor"}
+              </button>
+              {me && account && account.open && (
+                <button
+                  type="button"
+                  className="glass glass-pill"
+                  data-glass=""
+                  aria-label={`Building balance ${usdFromMicros(account.balanceMicros)}: billing`}
+                  tabIndex={hideDrawerButton ? -1 : undefined}
+                  style={{ padding: "0 16px", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}
+                  onClick={(e) => {
+                    unfocus(e);
+                    openDrawer({ kind: "billing" });
+                  }}
+                >
+                  {usdFromMicros(account.balanceMicros)}
+                </button>
+              )}
+            </div>
           )}
 
           {composer && (
@@ -425,39 +505,40 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
             />
           )}
 
-          <Toasts toast={toasts[0] ?? null} style={toastStyle} onDone={toastDone} onOpenSite={(siteId) => openDrawer({ kind: "build", siteId })} />
+          <Notices notices={notices} limit={noticeLimit} style={toastStyle} onAct={actOnNotice} onDone={dismiss} />
 
           <div ref={measureRow} style={{ position: "fixed", right: safe.right(EDGE), bottom: safe.bottom(EDGE), display: "flex", gap: GAP, alignItems: "center", zIndex: Z_CHROME }}>
-            {/* A phone's row has the walking pad beside it; the balance is in the drawer there. */}
-            {account && account.open && !phone && (
-              <button
-                type="button"
-                className="glass glass-pill"
-                data-glass=""
-                aria-label={`Building balance ${usdFromMicros(account.balanceMicros)}: tokens and keys`}
-                style={{ padding: "0 16px", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}
-                onClick={(e) => {
-                  unfocus(e);
-                  openDrawer({ kind: "tokens" });
-                }}
-              >
-                {usdFromMicros(account.balanceMicros)}
-              </button>
-            )}
+            {/* On a phone the walking pad is beside this row, so Build and Legislate show their icons alone. */}
+            <button
+              ref={cta}
+              type="button"
+              className={phone ? "glass glass-round" : "glass glass-pill"}
+              data-glass=""
+              aria-label={phone ? "Build" : undefined}
+              aria-haspopup="dialog"
+              aria-expanded={build !== null}
+              onClick={(e) => {
+                ctaByKeyboard.current = e.detail === 0;
+                if (e.detail !== 0) unfocus(e);
+                if (build) closeBuild();
+                else openBuild(false);
+              }}
+            >
+              <BuildIcon />
+              {!phone && "Build"}
+            </button>
             <button
               type="button"
               className={phone ? "glass glass-round" : "glass glass-pill"}
               data-glass=""
-              aria-label={phone ? (me ? me.name : "Visitor") : undefined}
-              aria-haspopup="dialog"
-              aria-expanded={panel === "account"}
+              aria-label={phone ? "Legislate" : undefined}
               onClick={(e) => {
                 unfocus(e);
-                togglePanel("account");
+                openDrawer({ kind: "steward" });
               }}
             >
-              <PersonIcon />
-              {!phone && (me ? me.name : "Visitor")}
+              <LegislateIcon />
+              {!phone && "Legislate"}
             </button>
             <button
               type="button"
@@ -490,26 +571,26 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
             </button>
           </div>
 
-          {panel === "account" && (
+          {panel === "account" && !me && (
             <AccountPanel
-              me={me}
-              population={population}
-              onTokens={() => openDrawer({ kind: "tokens" })}
+              place={
+                accountOnTop
+                  ? { left: safe.left(EDGE), right: "auto", top: safe.top((phone ? PHONE_CTA_TOP + 2 : EDGE) + 40 + 12), bottom: "auto" }
+                  : { left: safe.left(EDGE), right: "auto" }
+              }
               onWaitlist={() => openBuild(true)}
-              onClose={() => setPanel(null)}
             />
           )}
           {panel === "help" && <KeysPanel touch={touch} levels={levels} onLevels={changeLevels} />}
 
           {build && (
             <BuildDialog
-              citizen={citizen}
-              population={population}
+              citizenId={me ? me.id : null}
               waitlist={build.waitlist}
-              onMakeKey={() => {
+              onOpenKeys={() => {
                 setBuild(null);
                 ctaByKeyboard.current = false;
-                openDrawer({ kind: "tokens" });
+                openDrawer({ kind: "profile" });
               }}
               onClose={closeBuild}
             />

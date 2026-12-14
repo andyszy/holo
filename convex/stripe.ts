@@ -6,8 +6,9 @@
  * and there is no fallback from one to the other: with no key, or a key of
  * neither kind, payments are simply not open.
  *
- * The only things this server ever asks Stripe to create are customers and
- * Checkout Sessions (STRIPE_POST_PATHS). Nothing here can move money out.
+ * The only things this server ever asks Stripe to create are customers,
+ * Checkout Sessions and customer portal sessions (STRIPE_POST_PATHS). Nothing
+ * here can move money out.
  */
 
 export type StripeMode = "live" | "sandbox";
@@ -20,8 +21,12 @@ export const DUES_LOOKUP_KEY = "holo_dues_monthly";
 /** The building-tokens product, created with this fixed id by scripts/stripe-setup.mjs. */
 export const TOKENS_PRODUCT_ID = "holo_building_tokens";
 
-/** Every path this server may POST to. Creating customers and checkout pages only. */
-export const STRIPE_POST_PATHS = ["/v1/customers", "/v1/checkout/sessions"] as const;
+/**
+ * Every path this server may POST to: creating customers, checkout pages, and
+ * a session on Stripe's customer portal, where a citizen changes the card that
+ * pays their dues (convex/billing.ts).
+ */
+export const STRIPE_POST_PATHS = ["/v1/customers", "/v1/checkout/sessions", "/v1/billing_portal/sessions"] as const;
 
 /** live or sandbox, from a key's prefix; null for anything else. */
 export function keyMode(key: string | undefined | null): StripeMode | null {

@@ -49,3 +49,40 @@ export const HOURS = {
   noon: 0.5,
   dusk: 0.742,
 } as const;
+
+/** What the drawer's pill shows of the world's clock: the day's number and the time, to the ten minutes below. */
+export interface WorldDay {
+  /** Day 1 is the day of the world's first event. Null while that is unknown, or for a time before it. */
+  day: number | null;
+  /** 0 to 23, by the world's clock: noon when the sun is highest. */
+  hour: number;
+  /** 0, 10, 20, 30, 40 or 50: rounded down to the ten. */
+  minute: number;
+}
+
+/**
+ * The day's number and the time of day at world time `t` (seconds), for a
+ * world whose first event was at `genesisSeconds` (null while unknown).
+ * Each midnight starts the next day (LAWS/natural/time.md).
+ */
+export function worldDay(t: number, genesisSeconds: number | null, dayLengthSeconds: number): WorldDay {
+  const minutes = Math.floor(dayPhase(t, dayLengthSeconds) * 24 * 60 + 1e-9) % (24 * 60);
+  let day: number | null = null;
+  if (genesisSeconds !== null && Number.isFinite(genesisSeconds)) {
+    const n = Math.floor(t / dayLengthSeconds) - Math.floor(genesisSeconds / dayLengthSeconds) + 1;
+    day = n >= 1 ? n : null;
+  }
+  return { day, hour: Math.floor(minutes / 60), minute: Math.floor((minutes % 60) / 10) * 10 };
+}
+
+/** "3:40 pm", "12:00 am" for midnight, "12:00 pm" for noon. */
+export function clockLabel({ hour, minute }: Pick<WorldDay, "hour" | "minute">): string {
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "am" : "pm"}`;
+}
+
+/** World seconds until the label next changes: the next ten-minute mark of the world's clock. */
+export function secondsToNextTen(t: number, dayLengthSeconds: number): number {
+  const ten = dayLengthSeconds / 144;
+  const next = (Math.floor(t / ten) + 1) * ten;
+  return next - t;
+}

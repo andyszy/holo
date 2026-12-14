@@ -225,6 +225,22 @@ test("a refund before spending takes the credit back; the reserve is untouched a
   expect(event.payload).toMatchObject({ citizen: andy.id, for: "tokens", reason: "refund", reversedCents: 500, clawbackMicros: 3_846_153, shortfallMicros: 0 });
 });
 
+test("after a refund leaves the treasury in debt, the next payment is still recorded", async () => {
+  const t = world();
+  const andy = await signedInAndy(t);
+  const purchase = tokens(andy.id, 5);
+  await deliver(t, purchase);
+  await deliver(t, refunded(purchase.data.object.payment_intent, 500));
+  expect(await deliver(t, tokens(andy.id, 5))).toBe("recorded tokens.purchased");
+  const b = await books(t);
+  expect(b.treasury.map((r) => [r.kind, r.amountCents, r.balanceAfterCents])).toEqual([
+    ["surcharge", 65, 65],
+    ["reversal", 500, -435],
+    ["surcharge", 65, -370],
+  ]);
+  expect(b.balances.map((r) => r.micros)).toEqual([3_846_153]);
+});
+
 test("a refund after the credit was spent takes what is left and records the shortfall", async () => {
   const t = world();
   const andy = await signedInAndy(t);
@@ -290,9 +306,9 @@ test("payment.reversed can be appended by no public or citizen-callable function
     ).rejects.toThrow(/NOT_PERMITTED/);
   }
   // Only the webhook's internal path names the stripe author; only payments.ts appends the kind
-  // (kinds.ts defines it, tokens.ts checks for it before taking credit back).
+  // (kinds.ts defines it, tokens.ts checks for it before taking credit back, billing.ts lists it for its citizen).
   for (const { file, code } of serverSources()) {
-    if (code.includes('"payment.reversed"')) expect(["kinds.ts", "payments.ts", "tokens.ts"]).toContain(file);
+    if (code.includes('"payment.reversed"')) expect(["billing.ts", "kinds.ts", "payments.ts", "tokens.ts"]).toContain(file);
     if (/kind:\s*"payment\.reversed"/.test(code)) expect(file).toBe("payments.ts");
     if (/name:\s*"stripe"/.test(code)) expect(file).toBe("payments.ts");
   }

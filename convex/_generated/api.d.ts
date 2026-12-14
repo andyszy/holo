@@ -10,6 +10,7 @@
 
 import type * as agents from "../agents.js";
 import type * as auth from "../auth.js";
+import type * as billing from "../billing.js";
 import type * as buildNode from "../buildNode.js";
 import type * as builds from "../builds.js";
 import type * as chat from "../chat.js";
@@ -50,6 +51,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   agents: typeof agents;
   auth: typeof auth;
+  billing: typeof billing;
   buildNode: typeof buildNode;
   builds: typeof builds;
   chat: typeof chat;

@@ -260,24 +260,29 @@ a.glass {
   }
 }
 
-/* A toast: in over 150 ms, held, out over the last 150 ms of its six seconds. */
+/* A notice: in over 150 ms; out over 150 ms at the end of its minute, or gone at once when dismissed. */
 .chrome-toast {
-  animation: chrome-toast 6s linear both;
+  animation: chrome-in 150ms ease-out;
 }
 
-@keyframes chrome-toast {
-  0% {
+.chrome-toast-out {
+  animation: chrome-out 150ms ease-in both;
+}
+
+@keyframes chrome-out {
+  to {
     opacity: 0;
   }
-  2.5% {
-    opacity: 1;
-  }
-  97.5% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
+}
+
+/* The world dims and comes back while "Go there" sets the person down (src/app/ui/chrome/Notices.tsx). */
+.chrome-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  background: #000;
+  pointer-events: none;
+  transition: opacity 330ms ease-in-out;
 }
 
 .chrome-chip {
@@ -346,7 +351,8 @@ a.glass {
   .chrome-in {
     animation: none;
   }
-  .chrome-toast {
+  .chrome-toast,
+  .chrome-toast-out {
     animation: none;
   }
 }

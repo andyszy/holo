@@ -4,7 +4,7 @@ import { cornerPanel } from "./style";
 import { type Levels, SLIDERS } from "./sound";
 
 const KEYS: [string, string][] = [
-  ["Click", "Look around with the mouse"],
+  ["Drag", "Look around"],
   ["W A S D", "Walk"],
   ["Arrow keys", "Walk with up and down, turn with left and right"],
   ["Shift", "Run (hold while walking)"],
@@ -13,7 +13,7 @@ const KEYS: [string, string][] = [
   ["Enter", "Write to #general"],
   ["Tab", "Open the drawer"],
   ["M", "Sound on or off"],
-  ["Esc", "Let go of the mouse, close a menu"],
+  ["Esc", "Close a menu"],
   ["?", "Show or hide this list"],
 ];
 

@@ -1,11 +1,13 @@
 /**
- * Touch-screen controls: a walking pad at the bottom left, look by dragging
- * anywhere else on the world, and a jump button at the bottom right.
+ * Pointer controls on the world: a walking pad at the bottom left and a jump
+ * button at the bottom right for touch screens, and look by dragging on the
+ * world for every pointer (a finger, a pen, or the mouse's left button).
  *
- * Plain DOM and pointer events. Only touch and pen pointers are handled; the
- * mouse keeps its pointer-lock path in walker.ts. The pad and button stay
- * hidden until the first touch, so a touch-screen laptop driven by mouse and
- * keys never sees them. A phone or tablet shows them from the start.
+ * Plain DOM and pointer events. The pad and button stay hidden until the
+ * first touch, so a touch-screen laptop driven by mouse and keys never sees
+ * them. A phone or tablet shows them from the start. A mouse press on the
+ * world that hardly moves is a click, not a drag: it turns nothing and is
+ * passed on to `onGesture`, which also hears when a mouse drag begins.
  */
 
 export interface TouchTarget {
@@ -23,8 +25,20 @@ const KNOB_SIZE = 52;
 const PAD_REACH = 30;
 /** The share of the radius that does nothing, so a resting thumb stands still. */
 const DEAD_ZONE = 0.12;
-/** Radians of turn per CSS pixel of drag. */
+/** Radians of turn per CSS pixel of drag, for a finger or pen. */
 const LOOK_RATE = 0.0045;
+/** The same for the mouse: a little slower, since a mouse drags across a wider screen and more precisely. */
+const MOUSE_LOOK_RATE = 0.003;
+/** A mouse press that moves less than this (CSS pixels) is a click; past it, the press is a drag. */
+const CLICK_SLOP = 4;
+
+/** What a mouse did on the world: clicked (without dragging) at a point, or began a drag. */
+export interface WorldGesture {
+  kind: "click" | "drag";
+  /** Where, in CSS pixels from the window's top left. */
+  x: number;
+  y: number;
+}
 const JUMP_SIZE = 48;
 
 /**
@@ -70,7 +84,7 @@ function isTouch(e: PointerEvent): boolean {
  * Returns the way to remove them. Does nothing visible until the first touch,
  * so a laptop with a touch screen that is driven by mouse and keys never sees it.
  */
-export function attachTouch(container: HTMLElement, canvas: HTMLElement, target: TouchTarget): () => void {
+export function attachTouch(container: HTMLElement, canvas: HTMLElement, target: TouchTarget, onGesture: (g: WorldGesture) => void = () => {}): () => void {
   const radius = PAD_SIZE / 2;
   const hitSize = PAD_SIZE + PAD_REACH * 2;
 
@@ -207,31 +221,54 @@ export function attachTouch(container: HTMLElement, canvas: HTMLElement, target:
     if (e.pointerId === padPointer) releasePad();
   };
 
-  // Looking: one drag at a time on the world turns the head.
+  // Looking: one drag at a time on the world turns the head. A mouse turns it only once the press has
+  // moved past CLICK_SLOP, so a click leaves the view where it was.
   let lookPointer: number | null = null;
+  let mouse = false;
+  let dragging = false;
+  let startX = 0;
+  let startY = 0;
   let lastX = 0;
   let lastY = 0;
   const releaseLook = () => {
     if (lookPointer === null) return;
     const id = lookPointer;
     lookPointer = null;
+    if (mouse) canvas.style.cursor = "";
     if (canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture(id);
   };
   const onLookDown = (e: PointerEvent) => {
-    if (!isTouch(e) || lookPointer !== null) return;
+    if (lookPointer !== null) return;
+    const isMouse = e.pointerType === "mouse";
+    if (!isTouch(e) && !(isMouse && e.button === 0)) return;
     lookPointer = e.pointerId;
-    lastX = e.clientX;
-    lastY = e.clientY;
+    mouse = isMouse;
+    dragging = !isMouse;
+    startX = lastX = e.clientX;
+    startY = lastY = e.clientY;
     canvas.setPointerCapture(e.pointerId);
   };
   const onLookMove = (e: PointerEvent) => {
     if (e.pointerId !== lookPointer) return;
+    if (!dragging) {
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) < CLICK_SLOP) return;
+      dragging = true;
+      canvas.style.cursor = "grabbing";
+      onGesture({ kind: "drag", x: e.clientX, y: e.clientY });
+    }
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
     lastX = e.clientX;
     lastY = e.clientY;
-    // Drag right turns right (yaw falls, as with the mouse); drag up looks up.
-    if (dx !== 0 || dy !== 0) target.lookBy(-dx * LOOK_RATE, -dy * LOOK_RATE);
+    const rate = mouse ? MOUSE_LOOK_RATE : LOOK_RATE;
+    // Drag right turns right (yaw falls); drag up looks up.
+    if (dx !== 0 || dy !== 0) target.lookBy(-dx * rate, -dy * rate);
+  };
+  const onLookUp = (e: PointerEvent) => {
+    if (e.pointerId !== lookPointer) return;
+    const click = mouse && !dragging;
+    releaseLook();
+    if (click) onGesture({ kind: "click", x: e.clientX, y: e.clientY });
   };
   const onLookEnd = (e: PointerEvent) => {
     if (e.pointerId === lookPointer) releaseLook();
@@ -276,7 +313,7 @@ export function attachTouch(container: HTMLElement, canvas: HTMLElement, target:
   padHit.addEventListener("touchmove", stopGesture, { passive: false });
   canvas.addEventListener("pointerdown", onLookDown);
   canvas.addEventListener("pointermove", onLookMove);
-  canvas.addEventListener("pointerup", onLookEnd);
+  canvas.addEventListener("pointerup", onLookUp);
   canvas.addEventListener("pointercancel", onLookEnd);
   canvas.addEventListener("lostpointercapture", onLookEnd);
   canvas.addEventListener("touchmove", stopGesture, { passive: false });
@@ -302,7 +339,7 @@ export function attachTouch(container: HTMLElement, canvas: HTMLElement, target:
     padHit.removeEventListener("touchmove", stopGesture);
     canvas.removeEventListener("pointerdown", onLookDown);
     canvas.removeEventListener("pointermove", onLookMove);
-    canvas.removeEventListener("pointerup", onLookEnd);
+    canvas.removeEventListener("pointerup", onLookUp);
     canvas.removeEventListener("pointercancel", onLookEnd);
     canvas.removeEventListener("lostpointercapture", onLookEnd);
     canvas.removeEventListener("touchmove", stopGesture);

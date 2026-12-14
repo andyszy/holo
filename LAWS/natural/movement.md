@@ -19,6 +19,8 @@ Everyone in the world moves as a person does. You walk at 1.6 meters a second an
 
 A person stands 1.75 meters tall and sees from 1.65 meters up. Where the water is deeper than 1.3 meters, you swim, at 1.2 meters a second. You can swim out as far as 400 meters from the middle of the island, and no further.
 
+A person can ask to be set down beside something: a build that has just landed, or a place a link names. They arrive standing on the ground a few steps back from it, facing it, and walk on from there.
+
 A visitor who has not signed in moves the same way, but no one sees them and they can touch nothing.
 
 No one dives deeper than 20 meters below the sea, and no one stands higher than 150 meters above it, which is above the top of anything that can be built.

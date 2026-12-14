@@ -1,9 +1,10 @@
 /** What the scene and the pages use from the server. */
-export { startDuesCheckout, startTokenCheckout, watchAccount } from "./account";
-export type { Account } from "./account";
+export { readPaymentMethod, startCardPortal, startDuesCheckout, startTokenCheckout, watchAccount, watchTransactions } from "./account";
+export type { Account, PaymentMethod, TransactionRow, Transactions } from "./account";
 export { joinWaitlist, mintKey, postChat, releaseSite, revokeKey, watchBooks, watchChat, watchKeys, watchPopulation } from "./civic";
 export type { AgentKey, Books, Channel, ChatPost, WaitlistResult } from "./civic";
-export { clockStatus, startClockSync, worldTime } from "./clock";
+export { clockStatus, startClockSync, watchWorldClock, worldTime } from "./clock";
+export type { WorldClock } from "./clock";
 export { connect } from "./connection";
 export { cancelInvite, identifyCode, makeInvite, redeemInvite, watchCitizens, watchInvites } from "./invites";
 export type { Citizen, CodeKind, Invite, Invites, RedeemError } from "./invites";

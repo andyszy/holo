@@ -8,6 +8,7 @@ import type { FunctionReturnType } from "convex/server";
 
 import { api } from "../../convex/_generated/api";
 import { connect } from "./connection";
+import { forgetMyKeys } from "./myKey";
 
 export type Me = FunctionReturnType<typeof api.citizens.whoAmI>;
 export type WorldObject = FunctionReturnType<typeof api.world.objects>[number];
@@ -68,6 +69,8 @@ export async function claim(code: string): Promise<"ok" | "INVALID_CODE" | "CODE
 export async function signOut(): Promise<void> {
   const conn = connect();
   if (!conn) return;
+  // The panel's stored agent key goes with the session.
+  forgetMyKeys();
   await conn.auth.signOut();
   conn.client.setAuth(conn.auth.fetchAccessToken);
 }

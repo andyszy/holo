@@ -1,122 +1,22 @@
 "use client";
 
+/**
+ * The citizen's profile: their name and when they became a citizen, the phone
+ * number they sign in with, the keys their agents build with, their invites,
+ * and signing out of this browser. Money is on the Billing page.
+ */
 import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
-import { type Account, type AgentKey, type Me, mintKey, revokeKey, startDuesCheckout, startTokenCheckout, watchAccount, watchKeys } from "@/net";
-import { FONT, MONO, plainError, shortDate, usdFromCents, usdFromMicros, whenPosted } from "../../kit";
+import { type AgentKey, type Me, type MyPhone, mintKey, revokeKey, signOut, watchKeys, watchMyPhone, watchTextsOn } from "@/net";
+import { FONT, MONO, plainError, shortDate, whenPosted } from "../../kit";
 import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, TextButton, body, pillLink, small, table, td, th } from "../parts";
 import { useNow } from "../useNow";
 import Invites from "./Invites";
 import Phone from "./Phone";
 
-/** As the account page words them. */
-const ENTRY_LABEL = {
-  purchase: "Bought building tokens",
-  grant: "A gift of building credit",
-  draw: "A build",
-  reversal: "Taken back after a refund or dispute",
-} as const;
-
 function day(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
-}
-
-function Money({ account }: { account: NonNullable<Account> }) {
-  const now = useNow(60_000);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function pay(label: string, start: () => Promise<void>) {
-    setError(null);
-    setBusy(label);
-    try {
-      await start();
-    } catch (e) {
-      setError(plainError(e));
-      setBusy(null);
-    }
-  }
-
-  const { dues } = account;
-  const duesPaid = dues.paidThrough !== null && dues.paidThrough > now && dues.lapsedAt === null;
-  const surchargePct = Math.round(account.tokenSurcharge * 100);
-
-  return (
-    <>
-      {!account.open ? (
-        <Panel role="status" style={{ marginBottom: 16 }}>
-          Payments are not open yet.
-        </Panel>
-      ) : account.mode === "sandbox" ? (
-        <Panel style={{ marginBottom: 16 }}>Test mode: these payments use Stripe&apos;s sandbox, and no real money moves.</Panel>
-      ) : null}
-
-      <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-        <span style={{ font: `700 32px/1.1 ${FONT}`, fontVariantNumeric: "tabular-nums", color: C.ink }}>{usdFromMicros(account.balanceMicros)}</span>
-        <span style={{ ...small }}>for the built-in agent</span>
-      </div>
-      <p style={{ ...small, marginTop: 10 }}>
-        This is how much the AI models that build for you can charge before you need more. It is counted in dollars of what the model provider charges. A pack costs that
-        amount plus a {surchargePct}% surcharge, which goes to the world&apos;s treasury and reserve.
-      </p>
-      {account.open ? (
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
-          {account.packsUsd.map((p) => (
-            <Button key={p} disabled={busy !== null} onClick={() => void pay(`pack-${p}`, () => startTokenCheckout(p))}>
-              {busy === `pack-${p}` ? "Opening Stripe…" : `Add $${p}`}
-            </Button>
-          ))}
-        </div>
-      ) : null}
-      <p style={{ ...small, marginTop: 12 }}>The built-in agent opens later. Until then, building runs on your own agent and costs nothing here.</p>
-
-      <Section>Dues</Section>
-      <p style={{ ...body, fontSize: 14.5, marginBottom: 0 }}>
-        Dues are {usdFromCents(dues.usdPerMonth * 100)} a month.{" "}
-        {duesPaid ? `Yours are paid through ${day(dues.paidThrough!)}.` : dues.lapsedAt !== null ? `Your dues lapsed on ${day(dues.lapsedAt)}.` : "You haven't paid dues yet."}
-      </p>
-      {!duesPaid && account.open ? (
-        <>
-          <div style={{ marginTop: 12 }}>
-            <Button disabled={busy !== null} onClick={() => void pay("dues", startDuesCheckout)}>
-              {busy === "dues" ? "Opening Stripe…" : "Pay dues"}
-            </Button>
-          </div>
-          <p style={{ ...small, marginTop: 8 }}>Have a friends-and-family code? Enter it on Stripe&apos;s page.</p>
-        </>
-      ) : null}
-
-      {error ? <ErrorLine>{error}</ErrorLine> : null}
-
-      <Invites />
-
-      <Section>Recent</Section>
-      {account.recent.length === 0 ? (
-        <Empty>Nothing yet.</Empty>
-      ) : (
-        <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-          {account.recent.map((e) => (
-            <li key={`${e.at}-${e.kind}-${e.micros}`} style={{ display: "flex", gap: 12, alignItems: "baseline", padding: "8px 0", borderTop: `1px solid ${C.rule}`, fontSize: 14 }}>
-              <span style={{ flex: 1 }}>{ENTRY_LABEL[e.kind]}</span>
-              <span style={{ color: C.muted, fontSize: 13, whiteSpace: "nowrap" }}>{day(e.at)}</span>
-              <span style={{ fontVariantNumeric: "tabular-nums", minWidth: 64, textAlign: "right" }}>
-                {e.micros > 0 ? "+" : "−"}
-                {usdFromMicros(Math.abs(e.micros))}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {account.setAsideCount ? (
-        <Panel role="status" style={{ marginTop: 14 }}>
-          {account.setAsideCount === 1 ? "One payment arrived" : `${account.setAsideCount} payments arrived`} that could not be recorded. They are set aside: see
-          payments:setAsideEvents.
-        </Panel>
-      ) : null}
-    </>
-  );
 }
 
 function Keys() {
@@ -299,28 +199,54 @@ function Keys() {
   );
 }
 
-export default function TokensPage({ me }: { me: Me }) {
-  const [account, setAccount] = useState<Account | undefined>(undefined);
-  useEffect(() => (me ? watchAccount(setAccount) : undefined), [me]);
+/** What signing in again takes: a text to the citizen's phone if they have one set and this world can text, else a new code. */
+export function signInAgainLine(phoneSet: boolean, textsOn: boolean): string {
+  return phoneSet && textsOn ? "You can sign in again with a code texted to your phone." : "Signing in again takes a new code.";
+}
 
+function SignOut({ onSignedOut }: { onSignedOut(): void }) {
+  const [phone, setPhone] = useState<MyPhone | undefined>(undefined);
+  const [textsOn, setTextsOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => watchMyPhone(setPhone), []);
+  useEffect(() => watchTextsOn(setTextsOn), []);
+  return (
+    <>
+      <Section>This browser</Section>
+      <Button
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void signOut().then(onSignedOut, () => setBusy(false));
+        }}
+      >
+        Sign out of this browser
+      </Button>
+      <p style={{ ...small, marginTop: 8 }}>{signInAgainLine(phone?.set === true, textsOn)}</p>
+    </>
+  );
+}
+
+export default function ProfilePage({ me, onSignedOut }: { me: Me; onSignedOut(): void }) {
   if (!me) {
     return (
       <>
-        <PageHead kicker="Holo" title="Tokens and keys" />
-        <p style={body}>Tokens and keys belong to citizens. Holo is by invite only.</p>
+        <PageHead kicker="Holo" title="Profile" />
+        <p style={body}>Profiles belong to citizens. Holo is by invite only.</p>
         <Link href="/claim" className="drawer-btn" style={{ ...pillLink, marginTop: 6 }}>
           Enter invite code
         </Link>
       </>
     );
   }
-
   return (
     <>
-      <PageHead kicker={`${me.name} · citizen since ${shortDate(me.foundedAt)}`} title="Tokens and keys" />
-      {account === undefined ? null : account === null ? <Empty>Your account could not be read. Try again in a moment.</Empty> : <Money account={account} />}
+      <PageHead kicker="Profile" title={me.name} />
+      <p style={{ ...body, color: C.muted, marginTop: -8 }}>Citizen since {day(me.foundedAt)}</p>
       <Phone />
       <Keys />
+      <Invites />
+      <SignOut onSignedOut={onSignedOut} />
     </>
   );
 }

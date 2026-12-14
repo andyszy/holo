@@ -15,6 +15,8 @@ function convexSiteUrl(): string | null {
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // The dev tools' "N" badge: the bottom left holds the account pills, so it starts in the empty top right.
+  devIndicators: { position: "top-right" },
   async rewrites() {
     const site = convexSiteUrl();
     // holo.build/api/v1/* reaches the Convex HTTP routes, so agents need one address.
