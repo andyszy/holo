@@ -10,6 +10,7 @@ const KEYS: [string, string][] = [
   ["Shift", "Run (hold while walking)"],
   ["Space", "Jump"],
   ["Deep water", "You swim; the same keys steer"],
+  ["V", "See yourself from behind, or through your own eyes again (the button beside the speaker does the same)"],
   ["Enter", "Write to #general"],
   ["Tab", "Open the drawer"],
   ["M", "Sound on or off"],
@@ -24,6 +25,7 @@ const TOUCH: [string, string][] = [
   ["Arrow button", "Jump"],
   ["Deep water", "You swim; the pad still steers"],
   ["Speaker", "Sound on or off"],
+  ["Button beside the speaker", "See yourself from behind, or through your own eyes again"],
 ];
 
 const label = { font: "700 11.5px/1 var(--holo-font)", letterSpacing: "0.06em", textTransform: "uppercase", color: "rgba(255,255,255,0.78)" } as const;

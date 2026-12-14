@@ -1,0 +1,248 @@
+/**
+ * Where the eye is: your own eyes (first person) or behind and a little above
+ * your own figure (third person). The walker moves you exactly as before; this
+ * only places the camera after it, once a frame, in the world's loop.
+ *
+ *   const view = new ViewRig(camera, walker, ground, "first");
+ *   ...every frame, after walker.update(dt): view.update(dt);
+ *   view.setMode("third");     // eases there
+ *   view.heading;              // the way your figure faces: what presence sends
+ *   view.own;                  // your figure, for People.ts (own.ts)
+ *
+ * In third person the walker's yaw and pitch are the camera's orbit around
+ * your head, so a drag swings the camera round you and W walks away from it.
+ * Your figure keeps its own heading: standing still it does not turn with
+ * the camera, so you can look at your own face; walking, it turns smoothly to
+ * face the way it goes, and the camera eases back in behind (unless you are
+ * dragging). The camera is pulled in toward your head when the ground would
+ * come between them, and rises to stay above the sea.
+ *
+ * HARDEN LATER: the camera passes through what citizens have built. The
+ * objects layer keeps a box round each build, but a box round a tree holds
+ * its whole canopy, so pulling in against boxes would yank the camera in
+ * under every built tree. A fair test needs the line from head to camera
+ * tested against the builds' meshes (pick.ts can), at a rate that fits the
+ * frame budget.
+ */
+import { Euler, Quaternion, Vector3, type PerspectiveCamera } from "three";
+
+import type { OwnBody } from "@/world/people/own";
+import type { Walker } from "@/world/walker";
+import {
+  AIM_ABOVE,
+  DEFAULT_PITCH,
+  PITCH_MAX,
+  PITCH_MIN,
+  PIVOT_HEIGHT,
+  SEA_CLEARANCE,
+  SWIM_PIVOT_LIFT,
+  backDirection,
+  clearDistance,
+  clampPitch,
+  ease,
+  easeAngle,
+  followWeight,
+  frameDistance,
+  headingOf,
+  pitchOverFloor,
+  wrapAngle,
+} from "./orbit";
+import type { ViewMode } from "./viewChoice";
+
+/** Seconds a switch between the views takes. */
+const SWITCH_SECONDS = 0.55;
+/** Your figure turns toward the way it walks at this rate (per second). */
+const TURN_RATE = 9;
+/** The camera swings back behind you at this rate: most of the way in about a second. */
+const FOLLOW_RATE = 2.6;
+/** After a drag, the camera stays where it was put this long before it follows again. */
+const DRAG_HOLD_SECONDS = 1.2;
+/** Faster than this (metres a second, across the ground) counts as walking. */
+const WALKING_SPEED = 0.35;
+/** A step longer than this in one frame is a jump to a new place ("Go to the site"). */
+const TELEPORT_METRES = 3;
+/** The camera comes in toward the head this fast (blocked) and goes back out this fast (clear). */
+const IN_RATE = 22;
+const OUT_RATE = 2.5;
+/** Your figure fades out when the camera is pulled this close to the head. */
+const FADE_NEAR = 0.95;
+const FADE_FAR = 1.35;
+
+export class ViewRig {
+  mode: ViewMode;
+  /** The way your figure faces. In first person, the way you look. */
+  heading: number;
+  readonly own: OwnBody;
+  /** The camera's distance from the head now, after pull-in (third person). */
+  distance = 0;
+  private fpPitch: number;
+  private tpPitch = DEFAULT_PITCH;
+  private blend = 1;
+  private readonly fromPos = new Vector3();
+  private readonly fromQuat = new Quaternion();
+  private readonly toPos = new Vector3();
+  private readonly toQuat = new Quaternion();
+  private readonly aim = new Vector3();
+  private readonly back = { x: 0, y: 0, z: 0 };
+  private readonly up = new Vector3(0, 1, 0);
+  private readonly lastFeet = new Vector3();
+  private pivotY = 0;
+  private swim = 0;
+  private sinceDrag = Infinity;
+  private started = false;
+  private readonly look = new Vector3();
+  private readonly eye = new Vector3();
+  private readonly euler = new Euler(0, 0, 0, "YXZ");
+
+  constructor(
+    private readonly camera: PerspectiveCamera,
+    private readonly walker: Walker,
+    private readonly ground: (x: number, z: number) => number,
+    mode: ViewMode = "first",
+  ) {
+    this.mode = "first";
+    this.heading = walker.yaw;
+    this.fpPitch = walker.pitch;
+    this.own = { name: "", x: 0, y: 0, z: 0, heading: walker.yaw, visible: 0 };
+    if (mode === "third") this.setMode("third", true);
+  }
+
+  /** Switch views; the camera eases there unless `instant`. */
+  setMode(mode: ViewMode, instant = false): void {
+    if (mode === this.mode) return;
+    const w = this.walker;
+    this.fromPos.copy(this.camera.position);
+    this.fromQuat.copy(this.camera.quaternion);
+    this.blend = instant ? 1 : 0;
+    if (mode === "third") {
+      this.fpPitch = w.pitch;
+      w.pitchMin = PITCH_MIN;
+      w.pitchMax = PITCH_MAX;
+      w.pitch = clampPitch(this.tpPitch);
+      this.heading = w.yaw;
+      this.distance = this.frameDistance();
+      this.pivotY = w.feet.y + PIVOT_HEIGHT;
+    } else {
+      this.tpPitch = w.pitch;
+      w.pitchMin = -Math.PI / 2 + 0.01;
+      w.pitchMax = Math.PI / 2 - 0.01;
+      w.pitch = this.fpPitch;
+    }
+    this.mode = mode;
+    if (instant) this.own.visible = mode === "third" ? 1 : 0;
+  }
+
+  /** A drag has just turned the view: hold the camera where it is put for a moment. */
+  noteLook(): void {
+    this.sinceDrag = 0;
+  }
+
+  /** The distance that frames a person at this camera's field of view. */
+  frameDistance(): number {
+    return frameDistance(this.camera.fov);
+  }
+
+  /** Advance by `dt` seconds and place the camera. Call after walker.update(dt). */
+  update(dt: number): void {
+    const w = this.walker;
+    const feet = w.feet;
+    this.sinceDrag += dt;
+    if (!this.started) {
+      this.started = true;
+      this.lastFeet.copy(feet);
+      this.pivotY = feet.y + PIVOT_HEIGHT;
+    }
+    const dx = feet.x - this.lastFeet.x;
+    const dz = feet.z - this.lastFeet.z;
+    const step = Math.hypot(dx, dz);
+    this.lastFeet.copy(feet);
+    const teleported = step > TELEPORT_METRES;
+    this.swim = ease(this.swim, w.swimming ? 1 : 0, dt, 4);
+
+    if (this.mode === "first") {
+      this.heading = w.yaw;
+    } else if (teleported) {
+      // Set down somewhere new, facing the way the walker was turned.
+      this.heading = w.yaw;
+      this.pivotY = feet.y + PIVOT_HEIGHT + SWIM_PIVOT_LIFT * this.swim;
+    } else if (dt > 0 && step / dt > WALKING_SPEED) {
+      const walk = headingOf(dx, dz);
+      this.heading = wrapAngle(easeAngle(this.heading, walk, dt, TURN_RATE));
+      // Walking away from the camera, it swings back in behind, unless you are dragging.
+      if (this.sinceDrag > DRAG_HOLD_SECONDS) w.yaw = easeAngle(w.yaw, walk, dt, FOLLOW_RATE * followWeight(w.yaw, walk));
+    }
+
+    const own = this.own;
+    own.x = feet.x;
+    own.y = feet.y;
+    own.z = feet.z;
+    own.heading = this.heading;
+
+    if (this.mode === "third") {
+      this.pivotY = teleported ? this.pivotY : ease(this.pivotY, feet.y + PIVOT_HEIGHT + SWIM_PIVOT_LIFT * this.swim, dt, 14);
+      const want = this.frameDistance();
+      const allowed = this.allowedDistance(want);
+      this.distance = teleported ? allowed : Math.min(want, ease(this.distance, allowed, dt, allowed < this.distance ? IN_RATE : OUT_RATE));
+      // Never deeper into the hill than a hard stop just short of it.
+      this.distance = Math.min(this.distance, this.allowedDistance(want, 0.06));
+    }
+    const near = this.mode === "third" ? Math.min(1, Math.max(0, (this.distance - FADE_NEAR) / (FADE_FAR - FADE_NEAR))) : 0;
+    own.visible = ease(own.visible, near, dt, 9);
+    if (own.visible < 0.01 && near === 0) own.visible = 0;
+
+    this.blend = Math.min(1, this.blend + dt / SWITCH_SECONDS);
+    // walker.update has just put the camera at the eye.
+    if (this.mode === "first") this.eye.copy(this.camera.position);
+    this.place();
+  }
+
+  /** Put the camera where the view says, now (also after a drag between frames, so a tap picks along the right ray). */
+  place(): void {
+    if (this.mode === "first" && this.blend >= 1) return; // the walker has put the eye in place
+    if (this.mode === "third") this.orbitPose(this.toPos, this.toQuat);
+    else {
+      // The walker's own eye, as it placed it.
+      this.toPos.copy(this.eye);
+      this.toQuat.setFromEuler(this.euler.set(this.walker.pitch, this.walker.yaw, 0));
+    }
+    if (this.blend >= 1) {
+      this.camera.position.copy(this.toPos);
+      this.camera.quaternion.copy(this.toQuat);
+    } else {
+      const b = this.blend;
+      const e = b * b * (3 - 2 * b);
+      this.camera.position.lerpVectors(this.fromPos, this.toPos, e);
+      this.camera.quaternion.slerpQuaternions(this.fromQuat, this.toQuat, e);
+    }
+    this.camera.updateMatrixWorld();
+  }
+
+  /** How far back the camera may stand for the current orbit, before easing. */
+  private allowedDistance(want: number, clearance?: number): number {
+    const w = this.walker;
+    const pitch = pitchOverFloor(w.pitch, this.pivotY, want, SEA_CLEARANCE);
+    const b = backDirection(w.yaw, pitch, this.back);
+    return clearDistance(w.feet.x, this.pivotY, w.feet.z, b.x, b.y, b.z, want, this.ground, clearance);
+  }
+
+  private orbitPose(pos: Vector3, quat: Quaternion): void {
+    const w = this.walker;
+    const d = this.distance;
+    const pitch = pitchOverFloor(w.pitch, this.pivotY, d, SEA_CLEARANCE);
+    const b = backDirection(w.yaw, pitch, this.back);
+    pos.set(w.feet.x + b.x * d, this.pivotY + b.y * d, w.feet.z + b.z * d);
+    // Look at a point a little above the head, so the figure stands low in the frame.
+    this.aim.set(w.feet.x, this.pivotY + AIM_ABOVE * Math.min(1, d / 2.5), w.feet.z);
+    this.look.subVectors(this.aim, pos);
+    if (this.look.lengthSq() < 1e-6) return;
+    // A camera looks down its -z: build the rotation from yaw and pitch toward the aim.
+    const yaw = Math.atan2(-this.look.x, -this.look.z);
+    const tilt = Math.atan2(this.look.y, Math.hypot(this.look.x, this.look.z));
+    quat.setFromAxisAngle(this.up, yaw);
+    const q2 = scratchQuat.setFromAxisAngle(xAxis, tilt);
+    quat.multiply(q2);
+  }
+}
+
+const scratchQuat = new Quaternion();
+const xAxis = new Vector3(1, 0, 0);

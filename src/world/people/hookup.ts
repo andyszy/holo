@@ -9,7 +9,8 @@
  * walker has moved and before the scene is drawn.
  *
  * Query parameters (bench only, ?bench=1):
- *   ?people=N     N made-up people walking about (benchCrowd.ts), for timing
+ *   ?people=N     N made-up people walking about (benchCrowd.ts), for timing.
+ *                 In development this works on the live page too, for pictures.
  *   ?look=NAME    draw the figure as stroll, pebble, coat (figure.ts), sprout
  *                 (sprout.ts) or rambler (rambler.ts)
  * On the bench `window.__holoPeople.set(rows)` draws any rows a script hands
@@ -25,6 +26,7 @@ import type { World } from "@/world/World";
 import { benchCrowd } from "./benchCrowd";
 import { isLookName } from "./figure";
 import { hereNow } from "./hereNow";
+import type { OwnBody } from "./own";
 import { createPeople, type PersonRow } from "./People";
 import { MOVING_INTERVAL_MS } from "./rates";
 import { createPresenceSender } from "./sender";
@@ -49,9 +51,16 @@ export function attachPeople(opts: {
   params: URLSearchParams;
   /** The view's height in CSS pixels, for sizing names. */
   viewHeight: () => number;
+  /** The heading to send: the way your figure faces. Defaults to the walker's yaw. */
+  heading?: () => number;
+  /** Your own figure (own.ts), named here from who you are signed in as. */
+  own?: OwnBody;
+  /** The name a visitor's own figure is dressed from. */
+  visitorLook?: string;
 }): PeopleHookup {
   const { world, walker, params } = opts;
   const bench = params.get("bench") === "1";
+  const devCrowd = !bench && process.env.NODE_ENV === "development" && params.has("people");
   const lookParam = params.get("look");
   const look = bench && isLookName(lookParam) ? lookParam : undefined;
   // The bench has no server clock; its made-up crowd runs on this machine's.
@@ -66,9 +75,15 @@ export function attachPeople(opts: {
   });
 
   const stops: (() => void)[] = [];
+  const own = opts.own;
+  if (own) {
+    if (opts.visitorLook) own.name = opts.visitorLook;
+    people.setOwn(own);
+  }
+  const heading = opts.heading ?? (() => walker.yaw);
   let sender: ReturnType<typeof createPresenceSender> | null = null;
 
-  if (bench) {
+  if (bench || devCrowd) {
     const crowdSize = Math.max(0, Math.min(200, Number(params.get("people") ?? 0) || 0));
     if (crowdSize > 0) {
       const crowd = benchCrowd(crowdSize, 8, 37, (x, z) => world.groundHeight(x, z));
@@ -85,7 +100,8 @@ export function attachPeople(opts: {
       },
     };
     stops.push(() => delete window.__holoPeople);
-  } else {
+  }
+  if (!bench) {
     sender = createPresenceSender({
       present: () => hereNow.get().count,
       document,
@@ -95,10 +111,11 @@ export function attachPeople(opts: {
     stops.push(
       watchMe((me) => {
         people.setSelf(me?.id ?? null);
+        if (own) own.name = me?.name ?? opts.visitorLook ?? "";
         s.setCitizen(me !== null);
       }),
     );
-    stops.push(watchPresence((rows) => people.set(rows)));
+    if (!devCrowd) stops.push(watchPresence((rows) => people.set(rows)));
   }
 
   let last: number | null = null;
@@ -106,7 +123,7 @@ export function attachPeople(opts: {
     const now = performance.now();
     const dt = pinnedMs !== null ? pinnedDt : last === null ? 1 / 60 : Math.min(0.25, (now - last) / 1000);
     last = now;
-    sender?.tick(now, walker.feet, walker.yaw);
+    sender?.tick(now, walker.feet, heading());
     people.update(dt, camera, opts.viewHeight(), world.director.seaLight.daylight);
   };
   world.beforeRender.push(hook);

@@ -42,6 +42,8 @@ import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { attachPeople } from "@/world/people/hookup"; // people
+import { ViewRig } from "@/world/view/thirdPerson";
+import { loadView, saveView, visitorLook, type ViewMode } from "@/world/view/viewChoice";
 
 /** The page's hold on the world's sound. */
 export interface HoloSound {
@@ -75,6 +77,10 @@ export interface HoloView {
   onWorldGesture(callback: (g: WorldGesture) => void): () => void;
   /** The inspector's picking and marking (src/world/inspect.ts). */
   inspect: InspectView;
+  /** Through your own eyes ("first") or from behind your own figure ("third"). */
+  viewMode(): ViewMode;
+  /** Switch the view (the camera eases there) and remember the choice in this browser. */
+  setViewMode(mode: ViewMode): void;
 }
 
 export interface HoloHandle {
@@ -217,6 +223,16 @@ export async function startHolo(
   };
   resize();
   window.addEventListener("resize", resize);
+  // Where the eye is: your own eyes, or behind your own figure (src/world/view).
+  // The bench and build previews keep the eye where their scripts put it.
+  const storage = (kind: "localStorage" | "sessionStorage") => {
+    try {
+      return window[kind];
+    } catch {
+      return null;
+    }
+  };
+  const rig = new ViewRig(camera, walker, (x, z) => world.groundHeight(x, z), bench || options.preview ? "first" : loadView(storage("localStorage")));
 
   // The server keeps the one clock. The scene follows it through src/net, which
   // estimates this browser's offset and never asks the server per frame. A frozen
@@ -226,7 +242,16 @@ export async function startHolo(
   // Objects layer: placed objects, construction sites, drafts (src/world/objects/hookup.ts).
   const objects = attachObjects({ world, camera, params, now: worldTime(), preview: options.preview });
   // People: everyone else drawn, and where you are sent (src/world/people/hookup.ts).
-  const people = objects.preview ? null : attachPeople({ world, camera, walker, params, viewHeight: () => container.clientHeight });
+  const people = objects.preview ? null : attachPeople({
+        world,
+        camera,
+        walker,
+        params,
+        viewHeight: () => container.clientHeight,
+        heading: () => rig.heading,
+        own: bench ? undefined : rig.own,
+        visitorLook: bench ? undefined : visitorLook(storage("sessionStorage")),
+      });
   const pinned = frozenTime !== null && Number.isFinite(frozenTime);
   const still = params.get("still") === "1" || objects.preview;
   const started = performance.now();
@@ -276,7 +301,17 @@ export async function startHolo(
   const gestureListeners = new Set<(g: WorldGesture) => void>();
   if (!objects.preview) {
     walker.attach(); // objects: preview owns the camera
-    stopTouch = attachTouch(container, renderer.domElement, walker, (g) => gestureListeners.forEach((l) => l(g)));
+    // A drag turns the walker; in the view from behind that swings the camera round you.
+    const look = {
+      setPad: (forward: number, right: number) => walker.setPad(forward, right),
+      jump: () => walker.jump(),
+      lookBy: (yaw: number, pitch: number) => {
+        walker.lookBy(yaw, pitch);
+        rig.noteLook();
+        rig.place();
+      },
+    };
+    stopTouch = attachTouch(container, renderer.domElement, look, (g) => gestureListeners.forEach((l) => l(g)));
   }
   const stats = params.get("stats") === "1" ? statsReadout(container) : null;
   if (stats) stopStats = () => stats.element.remove();
@@ -357,7 +392,10 @@ export async function startHolo(
       if (!glassOn) showGlassFlag(false);
     }
     stats?.frame(dt, `${backendName} · ${controller.tier} · ${renderer.getPixelRatio().toFixed(2)}x${glassOn ? " · glass" : ""}`);
-    if (!objects.preview) walker.update(dt); // objects: preview owns the camera
+    if (!objects.preview) {
+      walker.update(dt); // objects: preview owns the camera
+      rig.update(dt);
+    }
     const t = worldTime();
     // A held time of day still lets the sea, grass and clouds move, unless the
     // address asks for a still picture or this is a build preview.
@@ -417,6 +455,11 @@ export async function startHolo(
           return () => gestureListeners.delete(callback);
         },
         inspect,
+        viewMode: () => rig.mode,
+        setViewMode(mode) {
+          rig.setMode(mode);
+          saveView(storage("localStorage"), mode);
+        },
       };
 
   return { stop: cleanup, backend: backendName, bench, sound: soundHandle, view };

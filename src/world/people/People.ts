@@ -44,6 +44,7 @@ import { skyLitMaterial } from "@/world/objects/plaque";
 import { LOOKS, isClassicLook, type FigureLook, type LookName } from "./figure";
 import { hereNow } from "./hereNow";
 import { NameLabels } from "./labels";
+import type { OwnBody } from "./own";
 import { colorFor } from "./palette";
 import { APPEAR_SECONDS, LEAVE_SECONDS, PRESENCE_TIMEOUT_MS } from "./rates";
 import { PuppetDrawer, type PuppetState } from "./puppet";
@@ -74,6 +75,8 @@ export interface PeopleOptions {
 export interface People {
   set(rows: readonly PersonRow[]): void;
   setSelf(id: string | null): void;
+  /** Your own figure, drawn from this record each frame (own.ts); null draws none. */
+  setOwn(own: OwnBody | null): void;
   update(dt: number, camera: PerspectiveCamera, viewHeightPx: number, daylight: number): void;
   /** How many others are being drawn now (arriving and leaving included). */
   readonly drawn: number;
@@ -177,7 +180,7 @@ function contactShadowMaterial(fade: InstancedBufferAttribute): Material {
 }
 
 export function createPeople(scene: Scene, options: PeopleOptions): People {
-  const lookName: LookName = options.look ?? "coat";
+  const lookName: LookName = options.look ?? "sprout";
   const look: FigureLook | null = isClassicLook(lookName) ? LOOKS[lookName]() : null;
   const puppets = look ? null : new PuppetDrawer(scene, lookName === "sprout" ? sproutLook() : ramblerLook());
   const stride = puppets ? puppets.stride : STRIDE;
@@ -187,6 +190,9 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
   const people = new Map<string, Person>();
   const list: Person[] = [];
   let selfId: string | null = null;
+  let own: OwnBody | null = null;
+  /** Your own figure's moving state, in `list` while it shows. */
+  let ownP: Person | null = null;
   let selfAt = -Infinity;
   let countClock = 0;
   let capacity = 0;
@@ -321,6 +327,19 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       countHere(now);
     }
     const ground = options.groundHeight;
+    const ownIndex = ownP ? list.indexOf(ownP) : -1;
+    if (own && own.visible > 0.001) {
+      if (!ownP) ownP = { id: "", name: "", color: new Color(), track: new Track(), pose: { x: own.x, y: own.y, z: own.z, heading: own.heading, blink: 1 }, fade: 0, here: false, goneFor: 0, lastX: own.x, lastZ: own.z, started: false, speed: 0, phase: 0, gait: 0, swim: 0, puppet: null };
+      if (ownP.name !== own.name || (puppets && !ownP.puppet)) {
+        ownP.name = own.name;
+        ownP.color.set(colorFor(own.name));
+        ownP.puppet = puppets ? puppets.state(own.name) : null;
+      }
+      if (ownIndex < 0) list.push(ownP);
+    } else if (ownIndex >= 0) {
+      list.splice(ownIndex, 1);
+      ownP!.started = false;
+    }
     if (list.length > capacity) build(Math.max(capacity * 2, list.length));
     let n = 0;
     puppets?.begin();
@@ -328,18 +347,23 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     labels.setDaylight(daylight);
     for (let k = list.length - 1; k >= 0; k--) {
       const p = list[k]!;
-      // Silent past the law's timeout: no longer present.
-      if (p.here && p.track.lastAt < now - PRESENCE_TIMEOUT_MS) p.here = false;
-      if (!p.here) p.goneFor += dt;
-      const leaving = !p.here && p.goneFor > GONE_GRACE_SECONDS;
-      p.fade = leaving ? Math.max(0, p.fade - dt / LEAVE_SECONDS) : Math.min(1, p.fade + dt / APPEAR_SECONDS);
-      if (leaving && p.fade <= 0) {
-        people.delete(p.id);
-        list.splice(k, 1);
-        continue;
+      const mine = p === ownP;
+      if (mine) {
+        p.fade = own!.visible;
+      } else {
+        // Silent past the law's timeout: no longer present.
+        if (p.here && p.track.lastAt < now - PRESENCE_TIMEOUT_MS) p.here = false;
+        if (!p.here) p.goneFor += dt;
+        const leaving = !p.here && p.goneFor > GONE_GRACE_SECONDS;
+        p.fade = leaving ? Math.max(0, p.fade - dt / LEAVE_SECONDS) : Math.min(1, p.fade + dt / APPEAR_SECONDS);
+        if (leaving && p.fade <= 0) {
+          people.delete(p.id);
+          list.splice(k, 1);
+          continue;
+        }
+        if (p.track.size === 0) continue;
       }
-      if (p.track.size === 0) continue;
-      const pose = p.track.sample(now - p.track.delayMs(), p.pose);
+      const pose = mine ? ownPose(p.pose) : p.track.sample(now - p.track.delayMs(), p.pose);
 
       // Speed from how far the drawn figure moved, ignoring a jump's snap.
       const step = Math.hypot(pose.x - p.lastX, pose.z - p.lastZ);
@@ -393,7 +417,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       (shadows.fade.array as Float32Array)[n] = dry ? visible * (1 - 0.7 * lift) : 0;
 
       // The name sits a little higher the farther it is, so it clears the head as it grows.
-      labels.add(p.name, pose.x, y + nameHeight + Math.min(0.35, far * 0.007) + swimLift * p.swim, pose.z, visible);
+      if (!mine) labels.add(p.name, pose.x, y + nameHeight + Math.min(0.35, far * 0.007) + swimLift * p.swim, pose.z, visible);
       n++;
     }
     if (look) {
@@ -407,6 +431,16 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     labels.end(camera, viewHeightPx, dt);
   };
 
+  /** Your own figure stands exactly where you are, now. */
+  const ownPose = (pose: Pose): Pose => {
+    pose.x = own!.x;
+    pose.y = own!.y;
+    pose.z = own!.z;
+    pose.heading = own!.heading;
+    pose.blink = 1;
+    return pose;
+  };
+
   let drawn = 0;
   return {
     set,
@@ -418,9 +452,12 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
         list.splice(i, 1);
       }
     },
+    setOwn(body) {
+      own = body;
+    },
     update,
     get drawn() {
-      return drawn;
+      return drawn - (ownP && list.includes(ownP) ? 1 : 0);
     },
     dispose() {
       if (disposed) return;

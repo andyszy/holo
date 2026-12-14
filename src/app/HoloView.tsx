@@ -10,7 +10,7 @@ import AccountPanel from "./ui/chrome/AccountPanel";
 import BuildDialog from "./ui/chrome/BuildDialog";
 import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
-import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon } from "./ui/chrome/icons";
+import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
 import { type Notice, noticesThatFit, standPoint } from "./ui/chrome/noticeRules";
 import Notices, { Veil, VEIL_MS } from "./ui/chrome/Notices";
@@ -70,6 +70,8 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   /** Sound is playing: the browser has had its click or key press. */
   const [playing, setPlaying] = useState(false);
   const [levels, setLevels] = useState<Levels>(FULL);
+  /** Seeing yourself from behind (third person) rather than through your own eyes. */
+  const [behind, setBehind] = useState(false);
 
   const [me, setMe] = useState<Me | undefined>(undefined);
   const [account, setAccount] = useState<Account | undefined>(undefined);
@@ -120,6 +122,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
         setLevels(saved);
         sound.current = handle.sound;
         setView(handle.view);
+        setBehind(handle.view?.viewMode() === "third");
         setTouch(window.matchMedia("(pointer: coarse)").matches);
         stop = () => {
           stopListening?.();
@@ -179,6 +182,13 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
     window.localStorage.setItem(MUTE_KEY, next ? "off" : "on");
     setMuted(next);
   }, []);
+
+  const toggleView = useCallback(() => {
+    if (!view) return;
+    const next = view.viewMode() === "third" ? "first" : "third";
+    view.setViewMode(next);
+    setBehind(next === "third");
+  }, [view]);
 
   const changeLevels = useCallback((next: Levels) => {
     setLevels(next);
@@ -358,6 +368,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       if (e.key === "?") togglePanel("help");
       else if (e.code === "KeyM" && !e.repeat) toggleSound();
+      else if (e.code === "KeyV" && !e.repeat) toggleView();
       else if (e.key === "Tab") {
         // Tab opens the drawer from the world, and closes it from there too. Inside the drawer, a menu or the
         // Build dialog it moves between their controls, as it does on any page.
@@ -374,7 +385,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ready, build, panel, composer, drawer, closeBuild, closeDrawer, navigate, openDrawer, openComposer, togglePanel, toggleSound]);
+  }, [ready, build, panel, composer, drawer, closeBuild, closeDrawer, navigate, openDrawer, openComposer, togglePanel, toggleSound, toggleView]);
 
   // Where the centred pieces stand: in the world still visible beside the drawer, clear of the button rows.
   const drawerWidth = !phone && drawer.open ? (drawer.page ? DRAWER_PAGE_WIDTH : DRAWER_NAV_WIDTH) : 0;
@@ -402,6 +413,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
 
   const citizen = !!me;
   const silent = muted || !playing;
+  const viewLabel = behind ? "See through your own eyes" : "See yourself from behind";
   const soundLabel = muted ? "Turn sound on" : playing ? "Turn sound off" : "Sound starts with your first click or key press";
   const hideDrawerButton = drawer.open && !phone;
   /** How wide the drawer's pill may grow: on a phone, the top row less the account button; elsewhere, up to the notices. */
@@ -575,6 +587,19 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
               }}
             >
               <SoundIcon silent={silent} />
+            </button>
+            <button
+              type="button"
+              className="glass glass-round"
+              data-glass=""
+              aria-label={viewLabel}
+              title={viewLabel}
+              onClick={(e) => {
+                unfocus(e);
+                toggleView();
+              }}
+            >
+              <ViewIcon behind={behind} />
             </button>
             <button
               type="button"

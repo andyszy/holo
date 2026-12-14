@@ -45,6 +45,9 @@ const BOB = 0.06;
 export class Walker {
   yaw = 0;
   pitch = 0;
+  /** How far a drag may tilt the view down and up, radians. The view from behind (src/world/view) narrows it. */
+  pitchMin = -Math.PI / 2 + 0.01;
+  pitchMax = Math.PI / 2 - 0.01;
   /** Feet position (x, ground or water level, z). */
   readonly feet = new Vector3();
   swimming = false;
@@ -149,7 +152,7 @@ export class Walker {
   /** Turn and tilt the head by a drag (finger or mouse, from touch.ts), in radians. */
   lookBy(yaw: number, pitch: number): void {
     this.yaw += yaw;
-    this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch + pitch));
+    this.pitch = Math.max(this.pitchMin, Math.min(this.pitchMax, this.pitch + pitch));
     this.applyRotation();
   }
 
