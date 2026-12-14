@@ -6,7 +6,7 @@
 import yaml from "js-yaml";
 
 import { tryTokenSplit } from "./money";
-import type { AgentsLaw, BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, ProtectedThing, SandLaw, SpeechLaw, TierName } from "./types";
+import type { AgentsLaw, BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, ProtectedThing, SandLaw, SpeechLaw, StewardLaw, TierName } from "./types";
 
 const TIER_NAMES: readonly TierName[] = ["high", "medium", "low"];
 
@@ -254,6 +254,21 @@ export function lawFrom(files: LawFiles): Law {
     checkBeforeCommit: bool(ag, "check_before_commit", af),
   };
 
+  const stf = "civil/steward.md";
+  const st = fileData(files, stf);
+  const steward: StewardLaw = {
+    stewardBudgetUsdPerMonth: num(st, "steward_budget_usd_per_month", stf),
+    stewardMessagesPerCitizenPerDay: num(st, "steward_messages_per_citizen_per_day", stf),
+    maxStewardMessageCharacters: num(st, "max_steward_message_characters", stf, true),
+  };
+  if (steward.stewardBudgetUsdPerMonth < 0) throw new Error(`LAWS/${stf}: "steward_budget_usd_per_month" cannot be below zero`);
+  if (!Number.isInteger(steward.stewardMessagesPerCitizenPerDay) || steward.stewardMessagesPerCitizenPerDay < 0) {
+    throw new Error(`LAWS/${stf}: "steward_messages_per_citizen_per_day" must be a whole number, zero or more`);
+  }
+  if (!Number.isInteger(steward.maxStewardMessageCharacters)) {
+    throw new Error(`LAWS/${stf}: "max_steward_message_characters" must be a whole number`);
+  }
+
   return {
     natural: { ...naturalLawFrom(files), presence, building },
     civil: {
@@ -263,6 +278,7 @@ export function lawFrom(files: LawFiles): Law {
       sand,
       speech,
       agents,
+      steward,
     },
   };
 }
