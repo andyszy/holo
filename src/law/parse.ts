@@ -5,7 +5,8 @@
  */
 import yaml from "js-yaml";
 
-import type { Law, LawFiles, NaturalLaw, TierName } from "./types";
+import { tryTokenSplit } from "./money";
+import type { Law, LawFiles, MoneyLaw, NaturalLaw, TierName } from "./types";
 
 const TIER_NAMES: readonly TierName[] = ["high", "medium", "low"];
 
@@ -140,11 +141,43 @@ export function lawFrom(files: LawFiles): Law {
     natural: { ...naturalLawFrom(files), presence },
     civil: {
       citizenship,
-      money: {
-        duesUsdPerMonth: num(mo, "dues_usd_per_month", "civil/money.md", true),
-        tokenSurcharge: num(mo, "token_surcharge", "civil/money.md"),
-        reserveShare: fraction(mo, "reserve_share", "civil/money.md"),
-      },
+      money: moneyLawFrom(mo),
     },
   };
+}
+
+/**
+ * Money law. Refuses numbers that would sell tokens below cost: a negative
+ * surcharge, or a reserve share so large that the surcharge left after it
+ * would fall below zero on any pack.
+ */
+export function moneyLawFrom(mo: Record<string, unknown>): MoneyLaw {
+  const file = "civil/money.md";
+  const duesUsdPerMonth = num(mo, "dues_usd_per_month", file, true);
+  if (Math.abs(duesUsdPerMonth * 100 - Math.round(duesUsdPerMonth * 100)) > 1e-9) {
+    throw new Error(`LAWS/${file}: "dues_usd_per_month" must be a whole number of cents`);
+  }
+  const tokenSurcharge = num(mo, "token_surcharge", file);
+  if (tokenSurcharge < 0) throw new Error(`LAWS/${file}: "token_surcharge" cannot be below zero, or tokens would sell below cost`);
+  const reserveShare = fraction(mo, "reserve_share", file);
+  const packs = mo.token_packs_usd;
+  if (!Array.isArray(packs) || packs.length === 0) {
+    throw new Error(`LAWS/${file}: "token_packs_usd" must be a list of whole dollar amounts`);
+  }
+  const tokenPacksUsd = packs.map((p: unknown) => {
+    if (typeof p !== "number" || !Number.isSafeInteger(p) || p <= 0 || p > 10_000) {
+      throw new Error(`LAWS/${file}: every token pack must be a whole number of dollars from 1 to 10,000`);
+    }
+    return p;
+  });
+  if (new Set(tokenPacksUsd).size !== tokenPacksUsd.length) throw new Error(`LAWS/${file}: the token packs must all differ`);
+  for (const usd of tokenPacksUsd) {
+    if (tryTokenSplit(usd * 100, tokenSurcharge, reserveShare) === null) {
+      throw new Error(
+        `LAWS/${file}: on the $${usd} pack the reserve's share (${reserveShare}) is larger than the surcharge's part of the price ` +
+          `(surcharge ${tokenSurcharge}), so the surcharge would fall below zero. Lower the reserve share or raise the surcharge.`,
+      );
+    }
+  }
+  return { duesUsdPerMonth, tokenSurcharge, reserveShare, tokenPacksUsd };
 }

@@ -61,6 +61,8 @@ export interface MoneyLaw {
   tokenSurcharge: number;
   /** Fraction of every payment that posts to the reserve first. */
   reserveShare: number;
+  /** The building-token packs on sale, in whole US dollars. */
+  tokenPacksUsd: number[];
 }
 
 /** Every number of law the server enforces. Built from the same front matter as NaturalLaw. */

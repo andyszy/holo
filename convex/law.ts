@@ -13,7 +13,12 @@ export const LAW_FILES = {
   "civil/money.md": {
     "dues_usd_per_month": 1,
     "token_surcharge": 0.3,
-    "reserve_share": 0.1
+    "reserve_share": 0.1,
+    "token_packs_usd": [
+      5,
+      10,
+      25
+    ]
   },
   "natural/movement.md": {
     "walk_speed_meters_per_second": 1.6,
@@ -111,7 +116,12 @@ export const LAW: Law = {
     "money": {
       "duesUsdPerMonth": 1,
       "tokenSurcharge": 0.3,
-      "reserveShare": 0.1
+      "reserveShare": 0.1,
+      "tokenPacksUsd": [
+        5,
+        10,
+        25
+      ]
     }
   }
 };
