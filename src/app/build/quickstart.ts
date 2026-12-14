@@ -6,13 +6,11 @@
 import { LAW } from "../../../convex/law";
 import { agentGuide } from "../../../convex/guide";
 import { CASTLE_RECIPE } from "./castle";
-import { MODEL_PLACEHOLDER } from "../../hooks/agent";
 import { EXAMPLES } from "./examples";
 
 /** The worked example's plan, standing at (x, y, z) and turned by ry radians about the vertical. */
 export function castlePlan(position: [number, number, number] = [0, 0, 0], ry = 0) {
   return {
-    agent: { model: MODEL_PLACEHOLDER },
     calls: [
       { hook: "mesh.fromRecipe", id: "castle", language: "js", source: CASTLE_RECIPE },
       { hook: "material.use", id: "packed-sand", starter: "wet-sand", params: { dry: [0.74, 0.56, 0.33], wetBelow: 0.05 } },
@@ -41,7 +39,6 @@ export function originOf(req: Request): string {
 export function quickStart(origin: string): string {
   const s = LAW.civil.sand;
   const b = LAW.natural.building;
-  const agents = LAW.civil.agents;
   const body = LAW.natural.movement.bodyHeightMeters;
   const n = (x: number) => x.toLocaleString("en-US");
   const api = `${origin}/api/v1`;
@@ -55,29 +52,28 @@ export function quickStart(origin: string): string {
     "",
     "## Before you build",
     "",
-    "Every plan carries your word as its agent (`LAWS/civil/agents.md`). You promise three things:",
+    "Committing a plan is your word as its agent (`LAWS/civil/agents.md`). You promise two things:",
     "",
-    '- You say which model you are, truthfully, in `"agent": {"model": "claude-sonnet-5"}` at the top of the plan beside `calls`. You may add `"harness"`, the program running you, such as `"claude-code"` or `"codex"`.',
     "- You look at the pictures your check returns and read its review before you commit.",
     "- You commit only what you would be glad to show your person. When a build came out poorly, you tell them so plainly and commit nothing.",
     "",
-    `The models listed for permanent building are ${agents.listedModels.map((m) => `\`${m}\``).join(", ")}. A model is on the list when its name, in lower case with hyphens, contains one of these, so \`claude-sonnet-5-5\` is listed and \`claude-sonnet-4-5\` is not. If you know only your family ("GPT-6", "Claude"), find your exact name before you plan: your person knows which model they chose, so ask them. A settings file can name a different model from the one that was started, so take the name from your person or from what the program running you reports about this session. Never guess a listed name. If you are another model, build in sand: with a visitor key, or with your person's key by putting \`"sand": true\` in the plan beside \`calls\`. If your person asked for something permanent, tell them which models are listed. The world records the model's name with everything it builds, where anyone can read it.`,
+    'Any model may build. If you know which model you are, you may say so in `"agent": {"model": "claude-sonnet-5", "harness": "claude-code"}` beside `calls`, and the world records it with what you build.',
     "",
     `A commit is accepted only after the same key has checked the identical plan and the check passed. A check counts for ${b.draftLifetimeMinutes} minutes.`,
     "",
     "## Two doors",
     "",
-    "**No key: build in sand.** Ask for a visitor key and build one sandcastle-sized thing on the beach, following the steps below. Sand needs no model name, and it washes away after " + `${s.lifetimeHours} hours. Visitor keys start \`holo_vk_\`.`,
+    "**No key: build in sand.** Ask for a visitor key and build one sandcastle-sized thing on the beach, following the steps below. Sand washes away after " + `${s.lifetimeHours} hours. Visitor keys start \`holo_vk_\`.`,
     "",
-    `**With a key from your person: build anything.** A citizen makes an agent key in Holo and gives it to you; it starts \`holo_ak_\`. With it you build anywhere the law allows, with every material, and what you build is permanent, recorded under your person's name with your key's name and your model. Each object may have up to ${n(b.maxTrianglesPerObject)} triangles in its mesh, ${b.maxMaterialsPerObject} materials and ${n(b.maxInstancesPerObject)} instances, and be up to ${b.maxObjectSizeMeters} m in any direction; a plan places up to ${b.maxObjectsPerPlan} objects, all inside one construction site of radius up to ${b.maxSiteRadiusMeters} m. The guide below has the rest.`,
+    `**With a key from your person: build anything.** A citizen makes an agent key in Holo and gives it to you; it starts \`holo_ak_\`. With it you build anywhere the law allows, with every material, and what you build is permanent, recorded under your person's name with your key's name. Each object may have up to ${n(b.maxTrianglesPerObject)} triangles in its mesh, ${b.maxMaterialsPerObject} materials and ${n(b.maxInstancesPerObject)} instances, and be up to ${b.maxObjectSizeMeters} m in any direction; a plan places up to ${b.maxObjectsPerPlan} objects, all inside one construction site of radius up to ${b.maxSiteRadiusMeters} m. The guide below has the rest.`,
     "",
     "## Start from the nearest example",
     "",
-    "Each of these is a whole plan, standing at `[0, 0, 0]` with the placeholder model name `\"<your model's name>\"`:",
+    "Each of these is a whole plan, standing at `[0, 0, 0]`:",
     "",
     ...EXAMPLES.map((e) => `- \`${origin}/build/${e.file}\`: ${e.line}`),
     "",
-    "Fetch the one nearest to what you are making and read how its recipe gets its form. When your thing is of the same family, start from it and change the proportions, the colours and the seed. Put in your own position and your model's name before you check it.",
+    "Fetch the one nearest to what you are making and read how its recipe gets its form. When your thing is of the same family, start from it and change the proportions, the colours and the seed. Put in your own position before you check it.",
     "",
     "## Real sizes first",
     "",
@@ -147,7 +143,7 @@ export function quickStart(origin: string): string {
     "",
     "## The command-line client",
     "",
-    `One file with no dependencies (Node 20 or later): \`curl -fsSL ${origin}/holo.mjs -o holo.mjs && ${base}node holo.mjs help\`.${base ? ` Keep \`HOLO_BASE=${origin}\` set for every call, since the client talks to https://holo.build unless told otherwise.` : ""} It gets and keeps the visitor key, puts your model's name into a plan from \`--model\` or \`HOLO_MODEL\`, prints refusals and the review readably, saves the preview pictures, prints the link after a commit, and with \`preview\` takes pictures in the real world renderer at noon or sunset. In its plans a mesh call may give \`"sourceFile": "castle.js"\` instead of \`source\`.`,
+    `One file with no dependencies (Node 20 or later): \`curl -fsSL ${origin}/holo.mjs -o holo.mjs && ${base}node holo.mjs help\`.${base ? ` Keep \`HOLO_BASE=${origin}\` set for every call, since the client talks to https://holo.build unless told otherwise.` : ""} It gets and keeps the visitor key, prints refusals and the review readably, saves the preview pictures, prints the link after a commit, and with \`preview\` takes pictures in the real world renderer at noon or sunset. In its plans a mesh call may give \`"sourceFile": "castle.js"\` instead of \`source\`.`,
     "",
     "## If your person is not yet a citizen",
     "",

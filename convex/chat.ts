@@ -9,6 +9,7 @@ import { query } from "./_generated/server";
 import { citizenMutation } from "./functions";
 import { LAW } from "./law";
 import { appendEvent } from "./log";
+import { noticeFor } from "./takedowns";
 
 const vChannel = v.literal("general");
 
@@ -22,6 +23,9 @@ export const list = query({
       by: v.string(),
       text: v.string(),
       takenDown: v.union(v.null(), v.string()),
+      /** When a post is down: when, and by whom ("sovereign" or "steward"). */
+      downAt: v.union(v.null(), v.number()),
+      downBy: v.union(v.null(), v.string()),
     }),
   ),
   handler: async (ctx, { channel }) => {
@@ -30,13 +34,20 @@ export const list = query({
       .withIndex("by_reality_channel_at", (q) => q.eq("reality", "main").eq("channel", channel))
       .order("desc")
       .take(LAW.civil.speech.postsShown);
-    return newest.reverse().map((p) => ({
-      id: p.event,
-      at: p.at,
-      by: p.by,
-      text: p.takenDown === undefined ? p.text : "",
-      takenDown: p.takenDown ?? null,
-    }));
+    return await Promise.all(
+      newest.reverse().map(async (p) => {
+        const notice = p.takenDown === undefined ? null : await noticeFor(ctx, p.event);
+        return {
+          id: p.event,
+          at: p.at,
+          by: p.by,
+          text: p.takenDown === undefined ? p.text : "",
+          takenDown: p.takenDown ?? null,
+          downAt: notice?.at ?? null,
+          downBy: notice?.by ?? null,
+        };
+      }),
+    );
   },
 });
 

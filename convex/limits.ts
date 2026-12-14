@@ -10,7 +10,7 @@ import { v } from "convex/values";
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { LAW } from "./law";
 
-type Kind = "flight" | "check" | "commit" | "objects";
+type Kind = "flight" | "check" | "commit" | "objects" | "code";
 
 /** Rows of a holder's kind since `since`, at most `cap` of them (the read stays bounded). */
 export async function usedSince(ctx: QueryCtx, holder: string, kind: Kind, since: number, cap: number) {

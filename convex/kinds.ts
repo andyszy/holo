@@ -104,6 +104,60 @@ function sameAuthor(a: Author, b: Author): boolean {
   return a.kind === "citizen" && b.kind === "citizen" ? a.id === b.id : a.kind === "system" && b.kind === "system" && a.name === b.name;
 }
 
+/** Why a name cannot be taken, or null if it can (by pattern and the reserved names; not whether it is taken). */
+export function nameProblem(name: string): { code: "BAD_NAME" | "NAME_RESERVED"; message: string } | null {
+  const law = LAW.civil.citizenship;
+  if (!new RegExp(law.namePattern).test(name)) {
+    return { code: "BAD_NAME", message: "A name is 2 to 24 characters: lowercase letters, digits and hyphens, starting with a letter." };
+  }
+  if (law.reservedNames.includes(name)) return { code: "NAME_RESERVED", message: "That name is kept back by law and belongs to no citizen." };
+  return null;
+}
+
+/** An invite's state, by the time `now`. */
+export function inviteState(row: Doc<"invites">, now: number): "open" | "used" | "cancelled" | "expired" {
+  if (row.usedBy !== undefined) return "used";
+  if (row.cancelledAt !== undefined) return "cancelled";
+  return row.expiresAt <= now ? "expired" : "open";
+}
+
+/** The invite a payload names, which must be open. */
+async function openInvite(ctx: QueryCtx, raw: unknown): Promise<Doc<"invites">> {
+  const id = typeof raw === "string" ? ctx.db.normalizeId("invites", raw) : null;
+  const row = id ? await ctx.db.get("invites", id) : null;
+  if (!row) refuse("NO_SUCH_INVITE", "There is no such invite.");
+  const state = inviteState(row, Date.now());
+  if (state === "used") refuse("CODE_USED", "That invite has already been used.");
+  if (state === "cancelled") refuse("CODE_CANCELLED", "That invite was cancelled.");
+  if (state === "expired") refuse("CODE_EXPIRED", "That invite has run out.");
+  return row;
+}
+
+/**
+ * How many more invites a citizen may make now: null for the sovereign (no
+ * limit), "unpaid" when their dues are not paid in this deployment's books.
+ * Used and open invites count; cancelled and expired unused ones come back.
+ */
+export async function invitesLeft(ctx: QueryCtx, citizen: Doc<"citizens">): Promise<number | null | "unpaid"> {
+  if (citizen.role === "sovereign") return null;
+  const mode = currentMode();
+  const dues = mode ? await duesRow(ctx, citizen._id, mode) : null;
+  const now = Date.now();
+  if (!dues || dues.paidThrough <= now || dues.lapsedAt !== undefined) return "unpaid";
+  const max = LAW.civil.citizenship.invitesPerPaidCitizen;
+  const rows = await ctx.db
+    .query("invites")
+    .withIndex("by_maker", (q) => q.eq("maker", citizen._id))
+    .take(1000);
+  // Past a thousand made and cancelled, the count would no longer be read whole: stop there.
+  if (rows.length >= 1000) return 0;
+  const counted = rows.filter((r) => {
+    const state = inviteState(r, now);
+    return state === "used" || state === "open";
+  }).length;
+  return Math.max(0, max - counted);
+}
+
 async function citizenCount(ctx: MutationCtx): Promise<number> {
   // Citizens are few until open sign-up; step 12 replaces this with a counter.
   return (await ctx.db.query("citizens").take(2)).length;
@@ -119,12 +173,22 @@ export const KINDS: Record<string, KindRule> = {
       const p = obj(draft.payload);
       const name = text(p, "name", 64);
       const law = LAW.civil.citizenship;
-      if (!new RegExp(law.namePattern).test(name)) refuse("BAD_NAME", "That name does not follow the law of citizenship.");
+      const problem = nameProblem(name);
+      if (problem) refuse(problem.code, problem.message);
       const taken = await ctx.db
         .query("citizens")
         .withIndex("by_name", (q) => q.eq("name", name))
         .first();
       if (taken !== null) refuse("NAME_TAKEN", "That name belongs to someone else, permanently.");
+      if (p.invite !== undefined) {
+        // A citizen made by an invite code (the law's "Invites"): the code must be open, and the payload must name its maker.
+        const invite = await openInvite(ctx, p.invite);
+        const maker = await ctx.db.get("citizens", invite.maker);
+        if (p.invitedBy !== invite.maker || !maker || p.inviter !== maker.name) refuse("BAD_PAYLOAD", "An invited citizen's record names the citizen who invited them.");
+        if (name === law.foundingCitizenName) refuse("NAME_RESERVED", "That name is the sovereign's.");
+        return;
+      }
+      if (p.invitedBy !== undefined || p.inviter !== undefined) refuse("BAD_PAYLOAD", "Only a citizen made by an invite names an inviter.");
       if (!law.openSignUp) {
         if (name !== law.foundingCitizenName || (await citizenCount(ctx)) > 0) {
           refuse("CLOSED", "The world is not open to new citizens yet.");
@@ -132,14 +196,62 @@ export const KINDS: Record<string, KindRule> = {
       }
     },
     async apply(ctx, event) {
-      const p = event.payload as { name: string };
-      const sovereign = p.name === LAW.civil.citizenship.foundingCitizenName;
-      return await ctx.db.insert("citizens", {
+      const p = event.payload as { name: string; invitedBy?: Id<"citizens">; invite?: Id<"invites"> };
+      const sovereign = p.name === LAW.civil.citizenship.foundingCitizenName && p.invite === undefined;
+      const id = await ctx.db.insert("citizens", {
         name: p.name,
         role: sovereign ? "sovereign" : "citizen",
         foundedBy: event._id,
         foundedAt: event.at,
+        ...(p.invitedBy ? { invitedBy: p.invitedBy } : {}),
       });
+      if (p.invite) await ctx.db.patch("invites", p.invite, { usedAt: event.at, usedBy: id });
+      return id;
+    },
+  },
+
+  /**
+   * A citizen made an invite code (LAWS/civil/citizenship.md). Private to its
+   * maker. The code is never logged; convex/invites.ts keeps its keyed hash.
+   */
+  "invite.made": {
+    law: "LAWS/civil/citizenship.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(ctx, draft) {
+      if (draft.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only a citizen makes an invite.");
+      const p = obj(draft.payload);
+      const days = LAW.civil.citizenship.inviteLifetimeDays;
+      const now = Date.now();
+      if (typeof p.expiresAt !== "number" || p.expiresAt <= now || p.expiresAt > now + days * 86_400_000) {
+        refuse("BAD_PAYLOAD", `An invite runs out within ${days} days.`);
+      }
+      const maker = (await ctx.db.get("citizens", draft.author.id)) as Doc<"citizens">;
+      const left = await invitesLeft(ctx, maker);
+      if (left === "unpaid") refuse("DUES_UNPAID", "Invites come with paid dues.");
+      if (left !== null && left <= 0) {
+        refuse("NO_INVITES_LEFT", `You have used all ${LAW.civil.citizenship.invitesPerPaidCitizen} of your invites. Cancel an open one to get it back.`);
+      }
+    },
+    async apply() {
+      return null;
+    },
+  },
+
+  /** The maker of an open invite cancelled it, and it comes back to them. Private to its maker. */
+  "invite.cancelled": {
+    law: "LAWS/civil/citizenship.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      const invite = await openInvite(ctx, p.invite);
+      if (draft.author.kind !== "citizen" || invite.maker !== draft.author.id) refuse("NO_SUCH_INVITE", "You have no such invite.");
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { invite: Id<"invites"> };
+      await ctx.db.patch("invites", p.invite, { cancelledAt: event.at });
+      return null;
     },
   },
 
@@ -161,11 +273,15 @@ export const KINDS: Record<string, KindRule> = {
     visibility: "public",
     async check(ctx, draft) {
       const p = obj(draft.payload);
-      text(p, "reason", 2000);
+      reasonText(p);
       const target = typeof p.target === "string" ? ctx.db.normalizeId("events", p.target) : null;
       const event = target ? await ctx.db.get("events", target) : null;
       if (!event || event.reality !== draft.reality) refuse("NO_SUCH_EVENT", "There is no such event to take down.");
-      if (event.kind === "takedown") refuse("BAD_TARGET", "A takedown notice cannot itself be taken down.");
+      if (event.kind === "takedown" || event.kind === "takedown.lifted") refuse("BAD_TARGET", "A takedown notice cannot itself be taken down.");
+      // Only content comes down: a build, an object, or a post. A citizen's founding, money and the rest of the record cannot (charter, article 1.2).
+      if (!["build.committed", "object.placed", "object.revised", "chat.posted"].includes(event.kind)) {
+        refuse("BAD_TARGET", "Only a build or a post can be taken down.");
+      }
       const already = await ctx.db
         .query("takedowns")
         .withIndex("by_target", (q) => q.eq("target", event._id))
@@ -176,17 +292,60 @@ export const KINDS: Record<string, KindRule> = {
       const p = event.payload as { target: string; reason: string };
       const target = ctx.db.normalizeId("events", p.target) as Id<"events">;
       await ctx.db.insert("takedowns", { reality: event.reality, target, takedown: event._id, reason: p.reason });
-      const made = await ctx.db
-        .query("objects")
-        .withIndex("by_created_by", (q) => q.eq("createdBy", target))
-        .take(100);
-      for (const o of made) if (!o.hiddenBy) await ctx.db.patch("objects", o._id, { hiddenBy: event._id });
+      const targetEvent = (await ctx.db.get("events", target)) as Doc<"events">;
+      for (const o of await contentObjects(ctx, targetEvent)) if (!o.hiddenBy) await ctx.db.patch("objects", o._id, { hiddenBy: event._id });
       // A post taken down keeps its place in the channel and shows the reason in place of its words.
       const post = await ctx.db
         .query("chatPosts")
         .withIndex("by_event", (q) => q.eq("event", target))
         .first();
       if (post) await ctx.db.patch("chatPosts", post._id, { takenDown: p.reason });
+      return null;
+    },
+  },
+
+  /**
+   * A takedown is lifted: the content comes back, and the takedown's own
+   * notice and this one both stay in the record for good. Names the takedown
+   * event. The thing can be taken down again later by a new takedown.
+   */
+  "takedown.lifted": {
+    law: "charter",
+    authors: { citizens: false, system: ["steward", "sovereign"] },
+    visibility: "public",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      reasonText(p);
+      const id = typeof p.takedown === "string" ? ctx.db.normalizeId("events", p.takedown) : null;
+      const takedown = id ? await ctx.db.get("events", id) : null;
+      if (!takedown || takedown.reality !== draft.reality || takedown.kind !== "takedown") refuse("NO_SUCH_TAKEDOWN", "There is no such takedown.");
+      const row = await liveTakedown(ctx, takedown);
+      if (!row) refuse("NOT_DOWN", "That takedown has already been lifted.");
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { takedown: string };
+      const takedown = (await ctx.db.get("events", ctx.db.normalizeId("events", p.takedown) as Id<"events">)) as Doc<"events">;
+      const row = (await liveTakedown(ctx, takedown)) as Doc<"takedowns">;
+      await ctx.db.delete("takedowns", row._id);
+      const target = (await ctx.db.get("events", row.target)) as Doc<"events">;
+      for (const o of await contentObjects(ctx, target)) {
+        if (o.hiddenBy !== takedown._id) continue;
+        // Another takedown that still stands may cover the same object (its making and a later revision): it stays hidden by that one.
+        let still: Id<"events"> | undefined;
+        for (const source of new Set([o.createdBy, o.updatedBy])) {
+          const other = await ctx.db
+            .query("takedowns")
+            .withIndex("by_target", (q) => q.eq("target", source))
+            .first();
+          if (other) still = other.takedown;
+        }
+        await ctx.db.patch("objects", o._id, { hiddenBy: still });
+      }
+      const post = await ctx.db
+        .query("chatPosts")
+        .withIndex("by_event", (q) => q.eq("event", row.target))
+        .first();
+      if (post) await ctx.db.patch("chatPosts", post._id, { takenDown: undefined });
       return null;
     },
   },
@@ -685,6 +844,50 @@ function postProblem(text: unknown): void {
   // Count characters as people do, so an emoji counts once.
   if ([...text].length > max) refuse("POST_TOO_LONG", `A post can be at most ${max} characters.`);
   if (CONTROL.test(text)) refuse("BAD_CHARACTERS", "A post is plain text: letters, numbers, punctuation, spaces and line breaks.");
+}
+
+/** A takedown's or a lift's reason: plain text, trimmed, 1 to 2,000 characters. */
+function reasonText(p: Record<string, unknown>): string {
+  const reason = text(p, "reason", 2000);
+  if (reason !== reason.trim()) refuse("BAD_PAYLOAD", "A reason is trimmed before it is written.");
+  if (CONTROL.test(reason)) refuse("BAD_CHARACTERS", "A reason is plain text: letters, numbers, punctuation, spaces and line breaks.");
+  return reason;
+}
+
+/**
+ * The objects whose content an event put in the world: those it made, and
+ * those it revised that still show its revision. A takedown hides these, and
+ * lifting it shows them again.
+ */
+async function contentObjects(ctx: QueryCtx, event: Doc<"events">): Promise<Doc<"objects">[]> {
+  const out = await ctx.db
+    .query("objects")
+    .withIndex("by_created_by", (q) => q.eq("createdBy", event._id))
+    .take(100);
+  const p = event.payload as { objects?: { kind?: unknown; object?: unknown }[]; object?: unknown } | null;
+  const revised =
+    event.kind === "build.committed" && Array.isArray(p?.objects)
+      ? p.objects.filter((o) => o?.kind === "revise").map((o) => o.object)
+      : event.kind === "object.revised"
+        ? [p?.object]
+        : [];
+  for (const raw of revised) {
+    const id = typeof raw === "string" ? ctx.db.normalizeId("objects", raw) : null;
+    const o = id ? await ctx.db.get("objects", id) : null;
+    if (o && o.updatedBy === event._id && !out.some((x) => x._id === o._id)) out.push(o);
+  }
+  return out;
+}
+
+/** The `takedowns` row a takedown event made, while it still stands; null once lifted. */
+async function liveTakedown(ctx: QueryCtx, takedown: Doc<"events">): Promise<Doc<"takedowns"> | null> {
+  const target = ctx.db.normalizeId("events", (takedown.payload as { target?: string }).target ?? "");
+  if (!target) return null;
+  const row = await ctx.db
+    .query("takedowns")
+    .withIndex("by_target", (q) => q.eq("target", target))
+    .first();
+  return row && row.takedown === takedown._id ? row : null;
 }
 
 type StripeIds = { eventId: string; subscriptionId?: string | null; paymentIntentId?: string | null; chargeId?: string | null };

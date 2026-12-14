@@ -20,7 +20,7 @@ export const byId = internalQuery({
 /**
  * Convex Auth's `createUser` callback for the claim-code method. A citizen
  * exists only as a view of a `citizen.founded` event, whose check enforces the
- * law of citizenship (one citizen, `andy`, until sign-up opens).
+ * law of citizenship (the claim founds only `andy`; everyone else comes by invite).
  */
 export const createFromClaim = internalMutation({
   args: {
@@ -36,6 +36,57 @@ export const createFromClaim = internalMutation({
       visibility: "public",
     });
     return made as Id<"citizens">;
+  },
+});
+
+/**
+ * Convex Auth's `createUser` callback for the invite-code method. convex/claim.ts
+ * has already found the invite open and the name free; the `citizen.founded`
+ * check makes sure again in this same transaction, and its apply spends the code.
+ */
+export const createFromInvite = internalMutation({
+  args: {
+    method: v.object({ name: v.literal("inviteCode"), profile: v.object({ name: v.string(), invite: v.id("invites") }) }),
+  },
+  returns: v.id("citizens"),
+  handler: async (ctx, { method }) => {
+    const invite = await ctx.db.get("invites", method.profile.invite);
+    const maker = invite ? await ctx.db.get("citizens", invite.maker) : null;
+    if (!invite || !maker) throw new Error("An invite names its maker.");
+    const { made } = await appendEvent(ctx, {
+      reality: "main",
+      author: { kind: "system", name: "registrar" },
+      kind: "citizen.founded",
+      payload: { name: method.profile.name, invitedBy: maker._id, inviter: maker.name, invite: invite._id },
+      visibility: "public",
+    });
+    return made as Id<"citizens">;
+  },
+});
+
+/**
+ * Every citizen, oldest first, with who invited them. Anyone may read it: names
+ * and the record of who brought whom in are public. Bounded like `population`.
+ */
+export const list = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      name: v.string(),
+      role: v.union(v.literal("sovereign"), v.literal("citizen")),
+      foundedAt: v.number(),
+      invitedBy: v.union(v.string(), v.null()),
+    }),
+  ),
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("citizens").take(10_000);
+    const names = new Map(rows.map((c) => [c._id, c.name]));
+    return rows.map((c) => ({
+      name: c.name,
+      role: c.role,
+      foundedAt: c.foundedAt,
+      invitedBy: c.invitedBy ? (names.get(c.invitedBy) ?? null) : null,
+    }));
   },
 });
 

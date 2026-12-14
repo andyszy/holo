@@ -7,6 +7,7 @@ import { type Account, type AgentKey, type Me, mintKey, revokeKey, startDuesChec
 import { FONT, MONO, plainError, shortDate, usdFromCents, usdFromMicros, whenPosted } from "../../kit";
 import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, TextButton, body, pillLink, small, table, td, th } from "../parts";
 import { useNow } from "../useNow";
+import Invites from "./Invites";
 
 /** As the account page words them. */
 const ENTRY_LABEL = {
@@ -86,6 +87,8 @@ function Money({ account }: { account: NonNullable<Account> }) {
       ) : null}
 
       {error ? <ErrorLine>{error}</ErrorLine> : null}
+
+      <Invites />
 
       <Section>Recent</Section>
       {account.recent.length === 0 ? (

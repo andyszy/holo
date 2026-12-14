@@ -1,0 +1,75 @@
+/**
+ * Invite codes (LAWS/civil/citizenship.md): a citizen's own invites, the
+ * public list of citizens with who invited them, and the visitor's side of
+ * the one code box at /claim, which takes a founder's claim code or an invite.
+ * Codes travel in request bodies only, never in a URL.
+ */
+import type { FunctionReturnType } from "convex/server";
+
+import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { connect } from "./connection";
+
+/** Null for a visitor. */
+export type Invites = FunctionReturnType<typeof api.invites.mine>;
+export type Invite = NonNullable<Invites>["invites"][number];
+export type Citizen = FunctionReturnType<typeof api.citizens.list>[number];
+/** What a typed code is: the sovereign's claim code, an open invite, or why it opens nothing. */
+export type CodeKind = FunctionReturnType<typeof api.claim.identify> | "NO_SERVER";
+type RedeemResult = FunctionReturnType<typeof api.claim.redeemInvite>;
+export type RedeemError = Extract<RedeemResult, { status: "error" }>["userError"]["error"] | "NO_SERVER";
+
+const NO_SERVER = "This copy of Holo isn't connected to a server.";
+
+export function watchInvites(callback: (invites: Invites) => void): () => void {
+  const conn = connect();
+  if (!conn) {
+    callback(null);
+    return () => {};
+  }
+  return conn.client.onUpdate(api.invites.mine, {}, callback);
+}
+
+/** Make an invite code. The code comes back once, here, and never again. */
+export async function makeInvite(): Promise<{ id: string; code: string; expiresAt: number }> {
+  const conn = connect();
+  if (!conn) throw new Error(NO_SERVER);
+  await conn.ready;
+  return await conn.client.mutation(api.invites.make, {});
+}
+
+export async function cancelInvite(id: string): Promise<void> {
+  const conn = connect();
+  if (!conn) throw new Error(NO_SERVER);
+  await conn.client.mutation(api.invites.cancel, { id: id as Id<"invites"> });
+}
+
+/** Every citizen, oldest first, with who invited them. Anyone may read it. */
+export function watchCitizens(callback: (citizens: Citizen[] | null) => void): () => void {
+  const conn = connect();
+  if (!conn) {
+    callback(null);
+    return () => {};
+  }
+  return conn.client.onUpdate(api.citizens.list, {}, callback);
+}
+
+export async function identifyCode(code: string): Promise<CodeKind> {
+  const conn = connect();
+  if (!conn) return "NO_SERVER";
+  await conn.ready;
+  return await conn.client.mutation(api.claim.identify, { code });
+}
+
+/** Redeem an invite with a chosen name, and keep the new citizen's session in this browser. */
+export async function redeemInvite(code: string, name: string): Promise<"ok" | RedeemError> {
+  const conn = connect();
+  if (!conn) return "NO_SERVER";
+  await conn.ready;
+  const result = await conn.client.mutation(api.claim.redeemInvite, { code, name });
+  if (result.status === "error") return result.userError.error;
+  await conn.auth.setSession(result.tokens);
+  // Hand the new session to the live connection, so "who am I" updates without a reload.
+  conn.client.setAuth(conn.auth.fetchAccessToken);
+  return "ok";
+}

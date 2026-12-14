@@ -31,7 +31,7 @@ import { type MeasuredMesh, checkPlacements } from "../src/hooks/placement";
 import { type HookCall, type Refusal, type Vec3, checkPlanShape, lawKey } from "../src/hooks/plan";
 import { checkSandCalls, checkSandObjects } from "../src/hooks/sand";
 import { groundHeight } from "../src/hooks/terrain";
-import { isListed, listedSentence, planAgent } from "../src/hooks/agent";
+import { planAgent } from "../src/hooks/agent";
 import { type LoosePieces, loosePieces, reviewObject, standLink } from "../src/hooks/review";
 import { planHash } from "../src/server/planHash";
 import { FIGURE_GREY, FIGURE_SLOT, figureFor, mergeMeshes } from "../src/server/figure";
@@ -133,38 +133,53 @@ async function store(ctx: ActionCtx, bytes: Uint8Array | string, type: string): 
 /** Who is building: a citizen (through one of their agent keys), or a visitor key with no identity. */
 export type Actor = { citizen: Id<"citizens">; key?: Id<"agentKeys">; keyName?: string; visitorKey?: undefined } | { visitorKey: Id<"visitorKeys">; citizen?: undefined; key?: undefined; keyName?: undefined };
 
-export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode: "check" | "commit"): Promise<RunResult> {
+/** Refusals for a mesh's measured size against the law in force now (on a check, and again on a commit that reuses the check's mesh). */
+function sizeRefusals(id: string, call: number, triangles: number, bytes: number): Refusal[] {
+  const law = LAW.natural.building;
+  const out: Refusal[] = [];
+  if (triangles === 0) out.push({ call, hook: "mesh.fromRecipe", code: "EMPTY_MESH", message: `Mesh "${id}" has no triangles.` });
+  if (triangles > law.maxTrianglesPerObject) {
+    out.push({
+      call,
+      hook: "mesh.fromRecipe",
+      code: "TOO_MANY_TRIANGLES",
+      message: `Mesh "${id}" has ${triangles} triangles; the law allows ${law.maxTrianglesPerObject} per mesh (repeat it with instances instead).`,
+      law: lawKey("max_triangles_per_object"),
+      details: { triangles, limit: law.maxTrianglesPerObject },
+    });
+  }
+  if (bytes > law.maxMeshBytes) {
+    out.push({
+      call,
+      hook: "mesh.fromRecipe",
+      code: "MESH_TOO_BIG",
+      message: `Mesh "${id}" is ${bytes} bytes stored; the law allows ${law.maxMeshBytes}.`,
+      law: lawKey("max_mesh_bytes"),
+      details: { bytes, limit: law.maxMeshBytes },
+    });
+  }
+  return out;
+}
+
+/** A check's mesh reports as a draft keeps them: notes cut short so the draft stays small. */
+function keptReports(reports: MeshReport[]): MeshReport[] {
+  return reports.map((r) => (r.notes ? { ...r, notes: r.notes.map((n) => (n.length > 4000 ? `${n.slice(0, 4000)}…` : n)) } : r));
+}
+
+export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode: "check" | "commit", opts: { reuse?: boolean } = {}): Promise<RunResult> {
   const law = LAW.natural.building;
   const visitor = actor.visitorKey !== undefined;
   // Visitors build only sand; a citizen builds sand by saying so ({"sand": true, "calls": [...]}).
   const sand = visitor || (plan !== null && typeof plan === "object" && (plan as { sand?: unknown }).sand === true);
   const shape = checkPlanShape(plan, law);
   const meshes: MeshReport[] = [];
-  // The agent's word (LAWS/civil/agents.md): a permanent build names a listed model; sand needs no name.
+  // The agent's word (LAWS/civil/agents.md): optional. A model it names is recorded, never checked; only a malformed `agent` is refused.
   const agentLaw = LAW.civil.agents;
   const agent = planAgent(plan, agentLaw);
   const agentRefusals: Refusal[] = [];
   const AGENTS = "LAWS/civil/agents.md";
   if (agent.problem) {
-    agentRefusals.push({ call: null, hook: null, code: "BAD_AGENT", message: `${agent.problem} ${listedSentence(agentLaw)}`, law: AGENTS });
-  } else if (!sand && !agent.model) {
-    agentRefusals.push({
-      call: null,
-      hook: null,
-      code: "AGENT_MODEL_MISSING",
-      message: `A permanent build says which model is building it: add "agent": {"model": "<the model you are>"} to the plan, truthfully (LAWS/civil/agents.md). ${listedSentence(agentLaw)}`,
-      law: AGENTS,
-      details: { listedModels: agentLaw.listedModels },
-    });
-  } else if (!sand && agent.model && !isListed(agent.model, agentLaw)) {
-    agentRefusals.push({
-      call: null,
-      hook: null,
-      code: "MODEL_NOT_LISTED",
-      message: `The model "${agent.model}" is not listed for permanent building (LAWS/civil/agents.md). ${listedSentence(agentLaw)}`,
-      law: AGENTS,
-      details: { model: agent.model, listedModels: agentLaw.listedModels },
-    });
+    agentRefusals.push({ call: null, hook: null, code: "BAD_AGENT", message: agent.problem, law: AGENTS });
   }
   if (shape.refusals.length || agentRefusals.length) return { ok: false, mode, refusals: [...agentRefusals, ...shape.refusals], meshes };
   const hash = planHash(plan);
@@ -173,6 +188,10 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     const pre = checkSandCalls(calls, LAW.civil.sand, visitor);
     if (pre.length) return { ok: false, mode, refusals: pre, meshes };
   }
+  // A commit uses what the check of this same plan built, if it is all still there (convex/builds.ts
+  // reusableDraft), instead of running the recipes again. Everything that depends on the world now is checked below as always.
+  const reusable = mode === "commit" && opts.reuse !== false ? await ctx.runQuery(internal.builds.reusableDraft, { planHash: hash, ...who(actor) }) : null;
+  const fromDraft = reusable && [...shape.recipes.keys()].every((id) => reusable.meshes.reports.some((r) => r.id === id && r.ok)) ? reusable : null;
   // Evaluate every recipe from source, in its sandbox.
   const refusals: Refusal[] = [];
   const evaluated = new Map<string, { mesh: MeshData; language: "sculta" | "js"; source: string }>();
@@ -180,6 +199,13 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   // One time budget for all of a plan's recipes together (LAWS/natural/building.md#plan_sandbox_time_ms).
   const deadline = Date.now() + law.planSandboxTimeMs;
   for (const [id, recipe] of shape.recipes) {
+    if (fromDraft) {
+      const report = fromDraft.meshes.reports.find((r) => r.id === id) as MeshReport;
+      meshes.push(report);
+      refusals.push(...sizeRefusals(id, recipe.call, report.triangles!, report.bytes!));
+      measured.set(id, { triangles: report.triangles!, bytes: report.bytes!, min: report.min!, max: report.max!, slots: report.slots! });
+      continue;
+    }
     const left = deadline - Date.now();
     if (left < 50) {
       meshes.push({ id, language: recipe.language, ok: false, error: "not run: the plan's recipes used up their time together" });
@@ -222,27 +248,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       notes: r.notes.slice(0, 20),
     };
     meshes.push(report);
-    if (stats.triangles === 0) refusals.push({ call: recipe.call, hook: "mesh.fromRecipe", code: "EMPTY_MESH", message: `Mesh "${id}" has no triangles.` });
-    if (stats.triangles > law.maxTrianglesPerObject) {
-      refusals.push({
-        call: recipe.call,
-        hook: "mesh.fromRecipe",
-        code: "TOO_MANY_TRIANGLES",
-        message: `Mesh "${id}" has ${stats.triangles} triangles; the law allows ${law.maxTrianglesPerObject} per mesh (repeat it with instances instead).`,
-        law: lawKey("max_triangles_per_object"),
-        details: { triangles: stats.triangles, limit: law.maxTrianglesPerObject },
-      });
-    }
-    if (glb.byteLength > law.maxMeshBytes) {
-      refusals.push({
-        call: recipe.call,
-        hook: "mesh.fromRecipe",
-        code: "MESH_TOO_BIG",
-        message: `Mesh "${id}" is ${glb.byteLength} bytes stored; the law allows ${law.maxMeshBytes}.`,
-        law: lawKey("max_mesh_bytes"),
-        details: { bytes: glb.byteLength, limit: law.maxMeshBytes },
-      });
-    }
+    refusals.push(...sizeRefusals(id, recipe.call, stats.triangles, glb.byteLength));
     evaluated.set(id, { mesh: r.mesh, language: recipe.language, source: recipe.source });
     measured.set(id, { triangles: stats.triangles, bytes: glb.byteLength, min: stats.min, max: stats.max, slots: report.slots! });
   }
@@ -296,6 +302,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
 
   // Store each used mesh as a GLB beside its recipe source.
   const used = new Set(placed.objects.flatMap((o) => (o.mesh ? [o.mesh] : [])));
+  // A draft that lacks a mesh this plan uses cannot stand in for the recipes: run them.
+  if (fromDraft && [...used].some((id) => !fromDraft.meshes.stored[id])) return await runPlan(ctx, actor, plan, mode, { reuse: false });
+  const reuse = fromDraft ? { draft: fromDraft.id, files: [...used].flatMap((id) => [fromDraft.meshes.stored[id]!.glb, fromDraft.meshes.stored[id]!.source]) } : undefined;
   const files: Id<"_storage">[] = [];
   const stored: Record<string, ObjectMesh> = {};
   const glbs: Record<string, Uint8Array> = {};
@@ -304,6 +313,11 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   let kept = false;
   try {
     for (const id of used) {
+      if (fromDraft) {
+        // The check's own files: the same bytes a fresh commit would store. Not added to `files`, so a refusal leaves them with the draft.
+        stored[id] = fromDraft.meshes.stored[id]!;
+        continue;
+      }
       const e = evaluated.get(id)!;
       const m = measured.get(id)!;
       const colors: Record<string, [number, number, number]> = {};
@@ -322,7 +336,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   const objectsSummary: ObjectReport[] = placed.objects.map((o, k) => {
     let loose: LoosePieces | null = null;
     if (o.mesh) {
-      if (!looseByMesh.has(o.mesh)) looseByMesh.set(o.mesh, loosePieces(evaluated.get(o.mesh)!.mesh));
+      if (!looseByMesh.has(o.mesh)) {
+        looseByMesh.set(o.mesh, fromDraft ? ((fromDraft.meshes.loose[o.mesh] as LoosePieces | null | undefined) ?? null) : loosePieces(evaluated.get(o.mesh)!.mesh));
+      }
       loose = looseByMesh.get(o.mesh) ?? null;
     }
     const review = reviewObject({
@@ -360,7 +376,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       materials: o.materials,
       bounds: o.bounds,
       ...(agent.model ? { model: agent.model } : {}),
+      ...(reuse ? { reuse } : {}),
     });
+    if (!landed.ok && "stale" in landed) return await runPlan(ctx, actor, plan, mode, { reuse: false });
     if (!landed.ok) {
       return { ok: false, mode, refusals: [{ call: o.call, hook: "object.place", code: "IN_SITE", message: landed.message, law: "LAWS/civil/sand.md" }], meshes };
     }
@@ -377,7 +395,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       meshes: stored,
       materials: Object.fromEntries(materials),
       ...(agent.model ? { agent: { model: agent.model, ...(agent.harness ? { harness: agent.harness } : {}) } } : {}),
+      ...(reuse ? { reuse } : {}),
     });
+    if (!landed.ok && landed.stale) return await runPlan(ctx, actor, plan, mode, { reuse: false });
     if (!landed.ok) return { ok: false, mode, refusals: landed.refusals, meshes };
     kept = true;
     return { ok: true, mode, meshes, objects: objectsSummary, ...(link ? { link } : {}), renderedTriangles: placed.renderedTriangles, event: { id: landed.event, seq: landed.seq, objects: landed.objects } };
@@ -424,6 +444,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     removals: placed.removals,
     files,
     planHash: hash,
+    meshes: { reports: keptReports(meshes), stored, loose: Object.fromEntries(looseByMesh) },
   });
   kept = true; // the draft owns its files now, and drops them when it expires
   const view = await ctx.runQuery(internal.builds.draftFor, { id: saved.id, ...(actor.visitorKey ? { visitorKey: actor.visitorKey } : { citizen: actor.citizen }) });

@@ -5,5 +5,9 @@ export { joinWaitlist, mintKey, postChat, releaseSite, revokeKey, watchBooks, wa
 export type { AgentKey, Books, Channel, ChatPost, WaitlistResult } from "./civic";
 export { clockStatus, startClockSync, worldTime } from "./clock";
 export { connect } from "./connection";
+export { cancelInvite, identifyCode, makeInvite, redeemInvite, watchCitizens, watchInvites } from "./invites";
+export type { Citizen, CodeKind, Invite, Invites, RedeemError } from "./invites";
+export { putBack, takeDown, watchRecord } from "./takedowns";
+export type { Notice, RecordBuild } from "./takedowns";
 export { claim, sendPosition, signOut, watchDraft, watchMe, watchObjects, watchPresence, watchSites } from "./world";
 export type { Draft, Me, Presence, Site, WorldObject } from "./world";

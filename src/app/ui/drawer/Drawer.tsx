@@ -14,8 +14,10 @@ import { type DrawerTheme, FONT, Icon } from "../kit";
 import { type LawEntry, laws } from "./laws";
 import BuildPage from "./pages/BuildPage";
 import ChannelPage from "./pages/ChannelPage";
+import CitizensPage from "./pages/CitizensPage";
 import ClerksPage from "./pages/ClerksPage";
 import { LawPage, LawsPage } from "./pages/LawPages";
+import RecordPage from "./pages/RecordPage";
 import StewardPage from "./pages/StewardPage";
 import TokensPage from "./pages/TokensPage";
 import { C, NAV_WIDTH, PAGE_WIDTH, TextButton, rim, themeVars } from "./parts";
@@ -27,7 +29,9 @@ export type DrawerPage =
   | { kind: "law"; file: string }
   | { kind: "laws" }
   | { kind: "clerks" }
-  | { kind: "tokens" };
+  | { kind: "tokens" }
+  | { kind: "citizens" }
+  | { kind: "record" };
 
 export interface DrawerProps {
   open: boolean;
@@ -112,6 +116,15 @@ const keyIcon = (
   </Icon>
 );
 
+const peopleIcon = (
+  <Icon size={ICON}>
+    <circle cx="9" cy="8.5" r="3" />
+    <path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5" />
+    <circle cx="16.5" cy="9.5" r="2.5" />
+    <path d="M15.5 14.2c2.4-.3 4.4 1.2 5 4.3" />
+  </Icon>
+);
+
 /** "Natural law" and "Civil law" inside the code of laws: quieter than a section's heading. */
 function NavGroup({ children }: { children: ReactNode }) {
   return <h3 style={{ margin: 0, padding: "9px 10px 2px", font: `600 12px/1.4 ${FONT}`, color: C.muted }}>{children}</h3>;
@@ -176,6 +189,10 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
         ))
       )}
 
+      <NavRow icon={pageIcon} current={samePage(page, { kind: "record" })} onClick={() => onNavigate({ kind: "record" })}>
+        <span style={rowText}>Builds in the record</span>
+      </NavRow>
+
       <NavSection>Steward</NavSection>
       <NavRow icon={chatIcon} current={samePage(page, { kind: "steward" })} onClick={() => onNavigate({ kind: "steward" })}>
         <span style={rowText}>The steward</span>
@@ -200,6 +217,9 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
       </NavRow>
       <NavRow icon={keyIcon} current={samePage(page, { kind: "tokens" })} onClick={() => onNavigate({ kind: "tokens" })}>
         <span style={rowText}>Tokens and keys</span>
+      </NavRow>
+      <NavRow icon={peopleIcon} current={samePage(page, { kind: "citizens" })} onClick={() => onNavigate({ kind: "citizens" })}>
+        <span style={rowText}>Citizens</span>
       </NavRow>
 
       <div style={{ flex: 1, minHeight: 16 }} />
@@ -241,6 +261,10 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
       return <ClerksPage />;
     case "tokens":
       return <TokensPage me={props.me} />;
+    case "citizens":
+      return <CitizensPage />;
+    case "record":
+      return <RecordPage me={props.me} />;
     case "channel":
       return null;
   }

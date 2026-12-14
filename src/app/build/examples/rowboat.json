@@ -1,7 +1,4 @@
 {
-  "agent": {
-    "model": "<your model's name>"
-  },
   "calls": [
     {
       "hook": "mesh.fromRecipe",

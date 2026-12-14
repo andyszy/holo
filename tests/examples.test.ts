@@ -1,14 +1,13 @@
 // @vitest-environment node
 /**
  * The worked examples served at /build/<name>.json: each recipe runs, each
- * plan passes the checker's own validation placed at a real spot, and each
- * names the model placeholder an agent fills in.
+ * plan passes the checker's own validation placed at a real spot, and none
+ * names a model.
  */
 import { describe, expect, test } from "vitest";
 
 import { LAW } from "../convex/law";
 import { EXAMPLES } from "../src/app/build/examples";
-import { MODEL_PLACEHOLDER, planAgent } from "../src/hooks/agent";
 import type { MaterialGraph } from "../src/hooks/materials";
 import { type MeshData, meshStats } from "../src/hooks/mesh";
 import { checkPlacements, lowestGround } from "../src/hooks/placement";
@@ -37,8 +36,7 @@ describe("worked examples", () => {
   for (const example of EXAMPLES) {
     test(`${example.file} runs and passes the checker`, async () => {
       const plan = JSON.parse(JSON.stringify(example.plan())) as { agent?: { model: string }; calls: HookCall[] };
-      expect(plan.agent?.model).toBe(MODEL_PLACEHOLDER);
-      expect(planAgent(plan, LAW.civil.agents).model).toBeNull();
+      expect(plan.agent).toBeUndefined();
       const shape = checkPlanShape(plan, law);
       expect(shape.refusals).toEqual([]);
 

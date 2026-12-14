@@ -13,6 +13,7 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { draftHolds, spendDraft, vReuse } from "./builds";
 import { refuse } from "./errors";
 import { LAW } from "./law";
 import { vObjectMesh } from "./model";
@@ -107,10 +108,14 @@ export const land = internalMutation({
     /** World bounds of the build, as checked (the site test uses them, not the origin). */
     bounds: v.optional(v.object({ min: v.array(v.number()), max: v.array(v.number()) })),
     model: v.optional(v.string()),
+    /** The mesh came from this draft's check (its files), not from running the recipe again. */
+    reuse: v.optional(vReuse),
   },
   handler: async (ctx, args) => {
     const law = LAW.civil.sand;
-    const { bounds, model, ...who } = args;
+    const { bounds, model, reuse, ...who } = args;
+    // The draft may have expired, been committed by another request, or lost its files since the action read it.
+    if (reuse && !(await draftHolds(ctx, reuse))) return { ok: false as const, stale: true as const, message: "The check's draft is gone." };
     const { others, own } = await sitesOf(ctx, who);
     const [x, y, z] = args.position as [number, number, number];
     const box = bounds ?? { min: [x, y, z], max: [x, y, z] };
@@ -135,6 +140,7 @@ export const land = internalMutation({
     });
     await ctx.scheduler.runAt(expiresAt, internal.sand.expire, { id });
     for (const s of own) await ctx.db.delete("sites", s._id);
+    if (reuse) await spendDraft(ctx, reuse);
     return { ok: true as const, id, expiresAt };
   },
 });

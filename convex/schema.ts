@@ -88,7 +88,30 @@ export default defineSchema({
     /** The event that founded this citizen. */
     foundedBy: v.optional(v.id("events")),
     foundedAt: v.number(),
+    /** The citizen whose invite code made this one. Absent for the sovereign. */
+    invitedBy: v.optional(v.id("citizens")),
   }).index("by_name", ["name"]),
+
+  /**
+   * Invite codes (LAWS/civil/citizenship.md). Only the keyed hash of a code is
+   * kept; the code is shown once to its maker. convex/invites.ts inserts a row
+   * in the same transaction as its `invite.made` event; after that only the
+   * applies in kinds.ts change it (`invite.cancelled`, `citizen.founded`).
+   */
+  invites: defineTable({
+    maker: v.id("citizens"),
+    hash: v.string(),
+    madeAt: v.number(),
+    expiresAt: v.number(),
+    /** The `invite.made` event. */
+    made: v.id("events"),
+    cancelledAt: v.optional(v.number()),
+    usedAt: v.optional(v.number()),
+    /** The citizen the code made. */
+    usedBy: v.optional(v.id("citizens")),
+  })
+    .index("by_hash", ["hash"])
+    .index("by_maker", ["maker"]),
 
   /**
    * Each citizen's dues status: a view of `dues.paid` and `dues.lapsed`, written
@@ -268,12 +291,13 @@ export default defineSchema({
   /**
    * How much each key (or citizen) has asked for lately, for the per-key limits
    * in LAWS/natural/building.md and LAWS/civil/sand.md. Bookkeeping, not the
-   * record: `holder` is an agent key, visitor key or citizen id, never who a
+   * record: `holder` is an agent key, visitor key, citizen id or invite id,
+   * or "codes" for every visitor's wrong codes counted together, never who a
    * visitor is. "flight" rows mark a request in flight; rows expire.
    */
   keyUse: defineTable({
     holder: v.string(),
-    kind: v.union(v.literal("flight"), v.literal("check"), v.literal("commit"), v.literal("objects")),
+    kind: v.union(v.literal("flight"), v.literal("check"), v.literal("commit"), v.literal("objects"), v.literal("code")),
     at: v.number(),
     expiresAt: v.number(),
     /** How many (objects placed); 1 otherwise. */
@@ -295,6 +319,14 @@ export default defineSchema({
     files: v.array(v.id("_storage")),
     /** Hash of the checked plan's canonical JSON: a commit needs a passing check of the same plan (LAWS/civil/agents.md). */
     planHash: v.optional(v.string()),
+    /**
+     * What the check built, so a commit of the same plan can use it instead of
+     * running the recipes again: every recipe's report, and each used mesh's
+     * stored GLB and source with what was measured and its loose pieces.
+     */
+    meshes: v.optional(v.any()),
+    /** When a commit took this draft's meshes; later commits of the plan run the recipes again. */
+    spent: v.optional(v.number()),
   })
     .index("by_citizen", ["citizen"])
     .index("by_plan_hash", ["planHash"]),

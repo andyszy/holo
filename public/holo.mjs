@@ -31,11 +31,11 @@ Commands:
                                and playwright-core; views: iso front side eye canopy;
                                times: morning noon sunset night
 
-A plan is {"agent": {"model": "..."}, "calls": [...]}. In a mesh.fromRecipe call,
+A plan is {"calls": [...]}. In a mesh.fromRecipe call,
 "sourceFile": "castle.js" (relative to the plan) may stand in for "source".
 
-Model: a permanent build names the model building it (LAWS/civil/agents.md). A plan without
-"agent", or with the examples' placeholder, gets its model from --model, then HOLO_MODEL. Sand builds need no model.
+Model: any model may build. --model or HOLO_MODEL adds "agent": {"model": NAME} to a plan that
+names none, and the world records it with what you build.
 
 Key: --key, then HOLO_KEY, then ~/.holo/key (a citizen's agent key), then ~/.holo/visitor-key.
 Base: --base, then HOLO_BASE, then https://holo.build. Set HOLO_BASE to the address you
@@ -134,12 +134,8 @@ function readPlan(file) {
   }
   if (!plan || !Array.isArray(plan.calls)) throw usage(`${file} must hold {"calls": [...]}.`);
   const model = flags.model ?? process.env.HOLO_MODEL;
-  // The examples carry a placeholder model name; --model or HOLO_MODEL fills it in.
-  if (model && (plan.agent === undefined || String(plan.agent?.model ?? "").includes("<"))) plan.agent = { ...(plan.agent ?? {}), model: String(model) };
-  const sand = plan.sand === true || String(key()).startsWith("holo_vk_");
-  if (!sand && (typeof plan.agent?.model !== "string" || plan.agent.model.includes("<"))) {
-    throw usage(`${file} does not say which model is building it. Add "agent": {"model": "<the model you are>"} to the plan, or pass --model <name> (or set HOLO_MODEL), truthfully. Only listed models build to last (LAWS/civil/agents.md); any model may build sand with a visitor key.`);
-  }
+  // Naming the model is optional; --model or HOLO_MODEL adds it to a plan that names none.
+  if (model && typeof plan.agent?.model !== "string") plan.agent = { ...(plan.agent ?? {}), model: String(model) };
   const dir = path.dirname(path.resolve(file));
   for (const c of plan.calls) {
     if (c && typeof c.sourceFile === "string") {

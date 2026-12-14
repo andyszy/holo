@@ -9,7 +9,7 @@ import { v } from "convex/values";
 
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
-import { internalMutation, internalQuery, type QueryCtx, query } from "./_generated/server";
+import { internalMutation, internalQuery, type MutationCtx, type QueryCtx, query } from "./_generated/server";
 import { currentCitizen } from "./citizens";
 import type { BuildPayload, BuiltObject } from "./kinds";
 import { LAW } from "./law";
@@ -74,6 +74,9 @@ export const context = internalQuery({
 /** A resolved object with its files, as the action hands it to `land` or `saveDraft`. */
 const vResolved = v.any();
 
+/** A commit's claim on a draft's meshes: the draft, and the stored files (GLB and source) it takes from it. */
+export const vReuse = v.object({ draft: v.id("drafts"), files: v.array(v.id("_storage")) });
+
 function placementInput(
   calls: HookCall[],
   resolvedMeshes: Record<string, MeasuredMesh>,
@@ -112,11 +115,15 @@ export const land = internalMutation({
     meshes: v.any(),
     materials: v.any(),
     agent: v.optional(v.object({ model: v.string(), harness: v.optional(v.string()) })),
+    /** The meshes came from this draft's check (its files), not from running the recipes again. */
+    reuse: v.optional(vReuse),
   },
-  handler: async (ctx, args): Promise<{ ok: true; event: Id<"events">; seq: number; objects: string[] } | { ok: false; refusals: Refusal[] }> => {
+  handler: async (ctx, args): Promise<{ ok: true; event: Id<"events">; seq: number; objects: string[] } | { ok: false; refusals: Refusal[]; stale?: true }> => {
     const calls = args.calls as HookCall[];
     const meshes = args.meshes as Record<string, ObjectMesh>;
     const law = LAW.natural.building;
+    // The draft may have expired, been committed by another request, or lost its files since the action read it.
+    if (args.reuse && !(await draftHolds(ctx, args.reuse))) return { ok: false, refusals: [], stale: true };
     // The key may have been revoked (or the citizen gone) since the plan was checked: look again, here.
     if (args.key) {
       const key = await ctx.db.get("agentKeys", args.key);
@@ -180,6 +187,7 @@ export const land = internalMutation({
     });
     if (context.site) await ctx.db.delete("sites", context.site.id);
     if (placing > 0) await record(ctx, args.citizen, "objects", placing, 86_400_000);
+    if (args.reuse) await spendDraft(ctx, args.reuse);
     const made = await ctx.db
       .query("objects")
       .withIndex("by_created_by", (q) => q.eq("createdBy", appended.id))
@@ -198,6 +206,7 @@ export const saveDraft = internalMutation({
     removals: v.array(v.string()),
     files: v.array(v.id("_storage")),
     planHash: v.optional(v.string()),
+    meshes: v.optional(v.any()),
   },
   handler: async (ctx, args) => {
     const now = Date.now();
@@ -215,11 +224,67 @@ export const checkedBefore = internalQuery({
     const now = Date.now();
     for (const d of await ctx.db.query("drafts").withIndex("by_plan_hash", (q) => q.eq("planHash", planHash)).take(50)) {
       if (d.expiresAt <= now) continue;
-      if (visitorKey ? d.visitorKey === visitorKey : d.citizen === citizen && d.key === key && !d.visitorKey) return true;
+      if (sameMaker(d, { citizen, key, visitorKey })) return true;
     }
     return false;
   },
 });
+
+/** What a check keeps for a commit of the same plan (convex/buildNode.ts). */
+export interface DraftMeshes {
+  /** Every recipe's report, as the check gave it. */
+  reports: { id: string; ok: boolean }[];
+  /** Each used mesh as stored: GLB and source files, and what was measured. */
+  stored: Record<string, ObjectMesh>;
+  /** Each used mesh's loose pieces, for the review. */
+  loose: Record<string, unknown>;
+}
+
+function sameMaker(d: Doc<"drafts">, who: { citizen?: Id<"citizens">; key?: Id<"agentKeys">; visitorKey?: Id<"visitorKeys"> }): boolean {
+  return who.visitorKey ? d.visitorKey === who.visitorKey : d.citizen === who.citizen && d.key === who.key && !d.visitorKey;
+}
+
+async function filesExist(ctx: QueryCtx, files: Id<"_storage">[]): Promise<boolean> {
+  for (const f of files) if (!(await ctx.db.system.get("_storage", f))) return false;
+  return true;
+}
+
+/**
+ * The newest live draft of this plan by the same key whose meshes a commit can
+ * use: not yet used by a commit, with every stored file still there. Null
+ * otherwise, and the commit runs the recipes as before.
+ */
+export const reusableDraft = internalQuery({
+  args: { planHash: v.string(), citizen: v.optional(v.id("citizens")), key: v.optional(v.id("agentKeys")), visitorKey: v.optional(v.id("visitorKeys")) },
+  handler: async (ctx, { planHash, ...who }): Promise<{ id: Id<"drafts">; meshes: DraftMeshes } | null> => {
+    const now = Date.now();
+    const drafts = await ctx.db.query("drafts").withIndex("by_plan_hash", (q) => q.eq("planHash", planHash)).take(50);
+    for (const d of drafts.sort((a, b) => b.createdAt - a.createdAt)) {
+      if (d.expiresAt <= now || d.spent !== undefined || !d.meshes || !sameMaker(d, who)) continue;
+      const meshes = d.meshes as DraftMeshes;
+      const files = Object.values(meshes.stored).flatMap((m) => [m.glb, m.source]);
+      if (files.every((f) => d.files.includes(f)) && (await filesExist(ctx, files))) return { id: d._id, meshes };
+    }
+    return null;
+  },
+});
+
+/** Whether a draft can still give these files to a commit: live, unused, and holding them all. */
+export async function draftHolds(ctx: QueryCtx, reuse: { draft: Id<"drafts">; files: Id<"_storage">[] }): Promise<boolean> {
+  const d = await ctx.db.get("drafts", reuse.draft);
+  if (!d || d.expiresAt <= Date.now() || d.spent !== undefined) return false;
+  return reuse.files.every((f) => d.files.includes(f)) && (await filesExist(ctx, reuse.files));
+}
+
+/**
+ * The commit now owns these files: take them off the draft, so its expiry
+ * leaves them alone, and mark it used, so a second commit of the plan runs
+ * the recipes as a fresh commit would.
+ */
+export async function spendDraft(ctx: MutationCtx, reuse: { draft: Id<"drafts">; files: Id<"_storage">[] }): Promise<void> {
+  const d = (await ctx.db.get("drafts", reuse.draft)) as Doc<"drafts">;
+  await ctx.db.patch("drafts", d._id, { files: d.files.filter((f) => !reuse.files.includes(f)), spent: Date.now() });
+}
 
 /** Forget an expired draft and its files. */
 export const dropDraft = internalMutation({

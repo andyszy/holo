@@ -1,7 +1,6 @@
 /**
  * The worked examples an agent may start from, served at /build/<name>.json.
- * Each is a whole plan whose position is [0, 0, 0] and whose agent.model is a
- * placeholder: the agent puts in its own place and its own model's name.
+ * Each is a whole plan whose position is [0, 0, 0]: the agent puts in its own place.
  */
 import bench from "./examples/bench.json";
 import palm from "./examples/palm.json";

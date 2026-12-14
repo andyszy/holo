@@ -129,9 +129,21 @@ export function lawFrom(files: LawFiles): Law {
     namePattern: str(c, "name_pattern", "civil/citizenship.md"),
     sessionLifetimeDays: num(c, "session_lifetime_days", "civil/citizenship.md", true),
     waitlistMax: num(c, "waitlist_max", "civil/citizenship.md", true),
+    invitesPerPaidCitizen: num(c, "invites_per_paid_citizen", "civil/citizenship.md"),
+    inviteLifetimeDays: num(c, "invite_lifetime_days", "civil/citizenship.md", true),
+    reservedNames: c.reserved_names as string[],
   };
   if (!new RegExp(citizenship.namePattern).test(citizenship.foundingCitizenName)) {
     throw new Error("LAWS/civil/citizenship.md: the founding citizen's name must match the name pattern");
+  }
+  if (!Number.isInteger(citizenship.invitesPerPaidCitizen) || citizenship.invitesPerPaidCitizen < 0) {
+    throw new Error('LAWS/civil/citizenship.md: "invites_per_paid_citizen" must be a whole number, zero or more');
+  }
+  if (!Array.isArray(c.reserved_names) || !c.reserved_names.every((n) => typeof n === "string" && n.length > 0)) {
+    throw new Error('LAWS/civil/citizenship.md: "reserved_names" must be a list of names');
+  }
+  if (citizenship.reservedNames.includes(citizenship.foundingCitizenName)) {
+    throw new Error("LAWS/civil/citizenship.md: the founding citizen's name cannot be reserved");
   }
 
   const b = fileData(files, "natural/building.md");
@@ -229,11 +241,7 @@ export function lawFrom(files: LawFiles): Law {
 
   const af = "civil/agents.md";
   const ag = fileData(files, af);
-  if (!Array.isArray(ag.listed_models) || ag.listed_models.length === 0 || !ag.listed_models.every((m) => typeof m === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(m))) {
-    throw new Error(`LAWS/${af}: "listed_models" must be a list of model names in lower case with hyphens`);
-  }
   const agents: AgentsLaw = {
-    listedModels: ag.listed_models as string[],
     maxModelNameCharacters: num(ag, "max_model_name_characters", af, true),
     checkBeforeCommit: bool(ag, "check_before_commit", af),
   };

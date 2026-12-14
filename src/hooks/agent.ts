@@ -1,6 +1,6 @@
 /**
- * The agent's word (LAWS/civil/agents.md): which model built a plan, and
- * whether that model may build to last. Pure, for the server and the tests.
+ * The model an agent says it is (LAWS/civil/agents.md): optional, recorded
+ * with what it builds, never checked. Pure, for the server and the tests.
  */
 import type { AgentsLaw } from "../law/types";
 
@@ -13,12 +13,6 @@ export function normaliseModel(name: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-}
-
-/** True when the normalised name contains one of the law's listed entries. */
-export function isListed(model: string, law: Pick<AgentsLaw, "listedModels">): boolean {
-  const n = normaliseModel(model);
-  return n !== "" && law.listedModels.some((entry) => n.includes(entry));
 }
 
 export interface PlanAgent {
@@ -45,9 +39,4 @@ export function planAgent(plan: unknown, law: Pick<AgentsLaw, "maxModelNameChara
   if (typeof model !== "string" || model.trim() === MODEL_PLACEHOLDER || model.includes("<")) return { model: null, harness: h };
   const n = normaliseModel(model);
   return { model: n || null, harness: h };
-}
-
-/** The sentence an unlisted or unnamed model is refused with. */
-export function listedSentence(law: Pick<AgentsLaw, "listedModels">): string {
-  return `The models listed in LAWS/civil/agents.md are: ${law.listedModels.join(", ")}. If you know only your family and not your exact model, ask your person which model they started; never guess. Any model may build in sand on the beach, with a visitor key (POST /api/v1/visitor) or with "sand": true in the plan; tell your person which models are listed.`;
 }

@@ -1,15 +1,13 @@
 // @vitest-environment node
 /**
- * Charter: agents (LAWS/civil/agents.md). A permanent build names a listed
- * model, truthfully, and is committed only after the same key checked the
- * same plan; the model is recorded with the event and the object. Sand needs
- * no model, so the no-account sandcastle stays as easy as it was.
+ * Charter: agents (LAWS/civil/agents.md). A build is committed only after the
+ * same key checked the same plan. Naming the model is optional and never
+ * checked; a model the plan names is recorded with the event and the object.
  */
 import { describe, expect, test } from "vitest";
 
 import { internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { LAW } from "../../convex/law";
 import { groundHeight } from "../../src/hooks/terrain";
 import { type World, world } from "../setup";
 
@@ -35,33 +33,41 @@ async function andy(t: World) {
   return { citizen, key, run };
 }
 
+const LONG = 1000;
 const codes = (r: { ok: boolean; refusals?: { code: string }[] }) => (r.ok ? [] : (r.refusals ?? []).map((x) => x.code));
 
 describe("which model builds", () => {
-  test("a citizen's build without a model is refused, on check and on commit", async () => {
+  test("a build with no model, a family name or any model at all builds, on check and on commit", async () => {
+    // The placeholder and no agent record no model; the others record what they said.
+    const cases: [{ model: string } | undefined, string | null][] = [
+      [undefined, null],
+      [{ model: "<your model's name>" }, null],
+      [{ model: "Claude" }, "claude"],
+      [{ model: "gpt-6-luna" }, "gpt-6-luna"],
+      [{ model: "some-model-nobody-lists" }, "some-model-nobody-lists"],
+    ];
+    for (const [agent, recorded] of cases) {
+      const t = world();
+      const { run } = await andy(t);
+      const plan = cupPlan(agent);
+      expect(codes(await run(plan, "check"))).toEqual([]);
+      expect(codes(await run(plan, "commit"))).toEqual([]);
+      const objects = await t.run((ctx) => ctx.db.query("objects").collect());
+      expect(objects.map((o) => o.model ?? null)).toEqual([recorded]);
+    }
+  });
+
+  test("a malformed agent is still refused", async () => {
     const t = world();
     const { run } = await andy(t);
-    for (const mode of ["check", "commit"] as const) {
-      const r = await run(cupPlan(), mode);
-      expect(codes(r)).toEqual(["AGENT_MODEL_MISSING"]);
+    for (const agent of ["claude", { model: 5 }, { model: "x".repeat(LONG) }]) {
+      const r = await run({ ...cupPlan(), agent }, "check");
+      expect(codes(r)).toEqual(["BAD_AGENT"]);
       if (!r.ok) expect(r.refusals[0]).toMatchObject({ call: null, hook: null, law: "LAWS/civil/agents.md" });
     }
-    // The examples' placeholder names nothing.
-    expect(codes(await run(cupPlan({ model: "<your model's name>" }), "check"))).toEqual(["AGENT_MODEL_MISSING"]);
   });
 
-  test("an unlisted model is refused, and the message lists the models and points to sand", async () => {
-    const t = world();
-    const { run } = await andy(t);
-    const r = await run(cupPlan({ model: "gpt-6-luna" }), "check");
-    expect(codes(r)).toEqual(["MODEL_NOT_LISTED"]);
-    if (r.ok) return;
-    for (const entry of LAW.civil.agents.listedModels) expect(r.refusals[0]!.message).toContain(entry);
-    expect(r.refusals[0]!.message).toContain("sand");
-    expect(r.refusals[0]!.details).toMatchObject({ model: "gpt-6-luna", listedModels: LAW.civil.agents.listedModels });
-  });
-
-  test("a listed model builds after a check, and its name is recorded on the event and the object", async () => {
+  test("a named model builds after a check, and its name is recorded on the event and the object", async () => {
     const t = world();
     const { run } = await andy(t);
     const plan = cupPlan({ model: "Claude Sonnet 5.5", harness: "Claude Code" });
@@ -111,7 +117,7 @@ describe("check before commit", () => {
   });
 });
 
-test("sand needs no model: a visitor checks and commits a sandcastle without `agent`", async () => {
+test("sand works the same: a visitor checks and commits a sandcastle without `agent`", async () => {
   const t = world();
   const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
   const id = (await t.query(internal.sand.resolveVisitor, { key }))!.visitorKey as Id<"visitorKeys">;

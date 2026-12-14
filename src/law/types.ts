@@ -53,6 +53,12 @@ export interface CitizenshipLaw {
   sessionLifetimeDays: number;
   /** Most email addresses the waitlist holds. */
   waitlistMax: number;
+  /** How many invite codes a citizen whose dues are paid may have used or open at once. The sovereign has no limit. */
+  invitesPerPaidCitizen: number;
+  /** Days an invite code lasts before it runs out unused. */
+  inviteLifetimeDays: number;
+  /** Names kept back that no citizen may take. */
+  reservedNames: string[];
 }
 
 export interface MoneyLaw {
@@ -161,10 +167,8 @@ export interface SpeechLaw {
   postsShown: number;
 }
 
-/** LAWS/civil/agents.md: which models may build to last, on their word. */
+/** LAWS/civil/agents.md: what an agent's word covers. */
 export interface AgentsLaw {
-  /** A model is listed when its normalised name contains one of these. */
-  listedModels: string[];
   maxModelNameCharacters: number;
   /** A commit needs a passing check of the same plan by the same key. */
   checkBeforeCommit: boolean;

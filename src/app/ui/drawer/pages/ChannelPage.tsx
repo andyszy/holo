@@ -7,6 +7,7 @@ import { type ChatPost, type Me, postChat, watchChat } from "@/net";
 import { FONT, plainError, whenPosted } from "../../kit";
 import { maxPostCharacters } from "../laws";
 import { Button, C, Empty, ErrorLine, PageHead, Panel, pillLink, small } from "../parts";
+import { NoticeLine, TakedownControl } from "../Takedown";
 import { useNow } from "../useNow";
 
 function Composer() {
@@ -87,6 +88,7 @@ export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
   /** Whether the reader is at the newest post; scrolling up lets go. */
   const stuck = useRef(true);
+  const sovereign = me?.role === "sovereign";
 
   useEffect(() => watchChat("general", setPosts), []);
 
@@ -123,12 +125,13 @@ export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
           <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {posts.map((p) => (
               <li key={p.id} style={{ margin: "0 0 14px" }}>
-                <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8 }}>
                   <span style={{ font: `700 14px/1.4 ${FONT}`, color: C.ink }}>{p.by}</span>
                   <span style={{ font: `500 12.5px/1.4 ${FONT}`, color: C.muted }}>{whenPosted(p.at, now)}</span>
+                  {sovereign ? <TakedownControl target={p.id} down={p.takenDown !== null} what="post" /> : null}
                 </div>
                 {p.takenDown !== null ? (
-                  <p style={{ margin: "2px 0 0", font: `italic 400 14.5px/1.55 ${FONT}`, color: C.muted }}>Taken down: {p.takenDown}</p>
+                  <NoticeLine notice={{ reason: p.takenDown, at: p.downAt ?? 0, by: p.downBy ?? "steward" }} now={now} />
                 ) : (
                   <p style={{ margin: "2px 0 0", font: `400 15px/1.55 ${FONT}`, color: C.ink, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{p.text}</p>
                 )}
