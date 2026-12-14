@@ -106,6 +106,9 @@ export function attachObjects(opts: {
   };
   world.beforeRender.push(hook);
 
+  // Bench only: let a script show and hide the layer to measure its cost.
+  if (params.get("bench") === "1") (window as unknown as { __holoObjects?: ObjectsLayer }).__holoObjects = layer;
+
   const fixtures = (params.get("fixture") ?? "").split(",").filter(Boolean);
   const source = fixtures.length ? fixtureSource({ names: fixtures, ground, now: opts.now }) : (opts.source ?? emptySource);
   const subs: Unsubscribe[] = [];

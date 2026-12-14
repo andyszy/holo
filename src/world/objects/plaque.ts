@@ -175,7 +175,9 @@ interface Layout {
 /** "Holo · founded 12/14/2026 by Andy Szybalski" -> heading "HOLO", body paragraphs. */
 function splitText(text: string): Layout {
   const parts = text.split(" · ").map((s) => s.trim()).filter((s) => s.length > 0);
-  if (parts.length > 1) return { heading: parts[0]!.toUpperCase(), body: parts.slice(1) };
+  // A dedication reads best with its "by ..." on a line of its own.
+  const byLine = (para: string) => para.split(/ (?=by )/);
+  if (parts.length > 1) return { heading: parts[0]!.toUpperCase(), body: parts.slice(1).flatMap(byLine) };
   const lines = text.split("\n").map((s) => s.trim());
   if (lines.length > 1) return { heading: lines[0]!, body: [lines.slice(1).join("\n")] };
   return { heading: text.trim(), body: [] };
@@ -226,7 +228,11 @@ function layoutText(
     y += headingSize * 0.5;
   }
   if (layout.body.length > 0) {
-    const bodySize = wPx * 0.07 * scale;
+    // Large enough to read from 3 m; shrunk (to a floor) so each line fits unbroken.
+    let bodySize = wPx * 0.092 * scale;
+    ctx.font = `600 ${bodySize}px ${family}`;
+    const widest = Math.max(...layout.body.map((para) => ctx.measureText(para).width));
+    if (widest > innerW * 0.92) bodySize = Math.max(wPx * 0.075 * scale, (bodySize * innerW * 0.92) / widest);
     const font = `600 ${bodySize}px ${family}`;
     ctx.font = font;
     setSpacing(ctx, bodySize * 0.02);
@@ -425,16 +431,16 @@ function bronzeFaceMaterial(normalTex: Texture, maskTex: Texture, size: { w: num
   const grain = mx_noise_float(p.mul(vec3(420, 420, 1))); // sand-cast texture
 
   const polished = smoothstep(0.62, 0.92, relief);
-  const bright = vec3(0.55, 0.36, 0.17).mul(grain.mul(0.04).add(0.97));
-  const brown = vec3(0.12, 0.068, 0.034).mul(cloud.mul(0.35).add(1));
+  const bright = vec3(0.78, 0.53, 0.27).mul(grain.mul(0.04).add(0.97));
+  const brown = vec3(0.055, 0.032, 0.017).mul(cloud.mul(0.35).add(1));
   const verdigris = vec3(0.13, 0.2, 0.165);
   const green = recess.mul(cloud.mul(0.6).add(0.75)).add(cloud.mul(0.15)).saturate().mul(polished.oneMinus());
   const field = mix(brown, verdigris, green.mul(0.7));
   m.colorNode = mix(field, bright, polished);
-  m.metalnessNode = mix(mix(float(0.6), float(0.05), green), float(1), polished);
+  m.metalnessNode = mix(mix(float(0.35), float(0.05), green), float(1), polished);
   m.roughnessNode = mix(
     float(0.55).add(cloud.mul(0.08)).add(grain.mul(0.05)).add(green.mul(0.2)),
-    float(0.25).add(grain.mul(0.025)),
+    float(0.3).add(grain.mul(0.025)),
     polished,
   );
   m.normalNode = normalMap(texture(normalTex, st), vec2(1, 1));

@@ -161,13 +161,17 @@ export function bigTreeStandIn(at: Vec3): Drawable[] {
   }
   const leaves: MaterialGraph = (() => {
     const g = starterGraph("foliage-wind", { sway: 0.5 });
+    // A ragged leaf-cluster silhouette: a disc whose edge is broken by cheap noise of the card's uv.
     g.nodes.uvn = { op: "uv" };
     g.nodes.c = { op: "subtract", in: { a: "uvn", b: [0.5, 0.5] } };
-    g.nodes.lobes = { op: "noise", in: { p: "ws" }, scale: 0.3, seed: 2 };
-    g.nodes.cell = { op: "voronoi", in: { p: "pos" }, scale: 1.5, seed: 9 };
     g.nodes.d = { op: "length", in: { x: "c" } };
-    g.nodes.edge = { op: "multiply", in: { a: "d", b: 1.9 } };
-    g.nodes.shape = { op: "subtract", in: { a: "cell", b: "edge" } };
+    g.nodes.uvx = { op: "split", in: { x: "uvn" }, component: "x" };
+    g.nodes.uvy = { op: "split", in: { x: "uvn" }, component: "y" };
+    g.nodes.uv3 = { op: "combine", in: { x: "uvx", y: "uvy", z: "objectSeedN" } };
+    g.nodes.objectSeedN = { op: "objectSeed" };
+    g.nodes.rag = { op: "noise", in: { p: "uv3" }, scale: 7, seed: 9 };
+    g.nodes.edge = { op: "multiply", in: { a: "d", b: 1.7 } };
+    g.nodes.shape = { op: "subtract", in: { a: "rag", b: "edge" } };
     g.nodes.op = { op: "add", in: { a: "shape", b: 0.95 } };
     g.out.opacity = "op";
     return g;
@@ -203,7 +207,7 @@ export function fixtureSource(opts: FixtureOptions): ObjectSource {
       ? {
           // On the trunk at 1.4 m: the trunk's centre there is (0.19, -0.23), radius about 0.2 m.
           text: "Holo · founded 12/14/2026 by Andy Szybalski",
-          width: 0.34,
+          width: 0.44,
           style: "bronze",
           position: [0.19 - Math.sin(0.5) * 0.205, 1.4, -0.23 + Math.cos(0.5) * 0.205],
           rotationY: -0.5,

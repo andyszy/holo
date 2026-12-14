@@ -13,7 +13,16 @@
  * are cached by a hash of the graph and the few mesh facts that change the
  * shader (instanced, has uv, has colours).
  */
-import { DoubleSide, FrontSide, type Object3D } from "three";
+import {
+  Data3DTexture,
+  DoubleSide,
+  FrontSide,
+  LinearFilter,
+  RedFormat,
+  RepeatWrapping,
+  UnsignedByteType,
+  type Object3D,
+} from "three";
 import {
   Fn,
   abs,
@@ -38,6 +47,7 @@ import {
   select,
   sin,
   smoothstep,
+  texture3D,
   time,
   uniform,
   uv,
@@ -87,24 +97,56 @@ const objectFade = uniform(1).onObjectUpdate(({ object }) => holoOf(object as Ob
 // ---------------------------------------------------------------------------
 // Noise. Value noise on a hashed lattice, quintic interpolation, in [0, 1].
 
-/** Sinless hash of a vec3 to [0, 1), identical on every GPU (as in sky.ts). */
-const hash3 = Fn(([p]: [Node<"vec3">]) => {
+/** Sinless hash of a vec3 to a vec3 in [0, 1)^3 (one evaluation for all three). */
+const hash33 = Fn(([p]: [Node<"vec3">]) => {
   const q = fract(p.mul(vec3(0.1031, 0.103, 0.0973))).toVar();
   q.addAssign(dot(q, q.yxz.add(33.33)));
-  return fract(q.x.add(q.y).mul(q.z));
+  return fract(q.xxy.add(q.yxx).mul(q.zyx));
 });
 
-const valueNoise = Fn(([p]: [Node<"vec3">]) => {
+/**
+ * Value noise from a lattice of hashed values kept in a small 3D texture.
+ * The lattice is made on the CPU from integer hashes, so it is the same bytes
+ * on every client. Quintic interpolation comes from one trilinear fetch at a
+ * warped coordinate (the cell index plus the eased fraction), which is about
+ * eight times cheaper than hashing the eight corners per sample.
+ */
+const LATTICE = 64;
+let latticeTexture: Data3DTexture | null = null;
+function lattice(): Data3DTexture {
+  if (latticeTexture) return latticeTexture;
+  const n = LATTICE;
+  const data = new Uint8Array(n * n * n);
+  for (let z = 0; z < n; z++) {
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        let h = Math.imul(x, 0x8da6b343) ^ Math.imul(y, 0xd8163841) ^ Math.imul(z, 0xcb1ab31f);
+        h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+        h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+        h ^= h >>> 15;
+        data[(z * n + y) * n + x] = h & 255;
+      }
+    }
+  }
+  const t = new Data3DTexture(data, n, n, n);
+  t.format = RedFormat;
+  t.type = UnsignedByteType;
+  t.minFilter = LinearFilter;
+  t.magFilter = LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = RepeatWrapping;
+  t.unpackAlignment = 1;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  latticeTexture = t;
+  return t;
+}
+
+const valueNoise = (p: Node<"vec3">): Node<"float"> => {
   const i = floor(p);
   const f = fract(p);
   const u = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10));
-  const c = (x: number, y: number, z: number) => hash3(i.add(vec3(x, y, z)));
-  const x00 = mix(c(0, 0, 0), c(1, 0, 0), u.x);
-  const x10 = mix(c(0, 1, 0), c(1, 1, 0), u.x);
-  const x01 = mix(c(0, 0, 1), c(1, 0, 1), u.x);
-  const x11 = mix(c(0, 1, 1), c(1, 1, 1), u.x);
-  return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
-});
+  return texture3D(lattice(), i.add(u).add(0.5).div(LATTICE)).r;
+};
 
 /** Distance to the nearest jittered feature point of the 3x3x3 neighbourhood, clamped to [0, 1]. */
 const voronoiNoise = Fn(([p, jitter]: [Node<"vec3">, Node<"float">]) => {
@@ -115,7 +157,7 @@ const voronoiNoise = Fn(([p, jitter]: [Node<"vec3">, Node<"float">]) => {
     for (let y = -1; y <= 1; y++) {
       for (let z = -1; z <= 1; z++) {
         const cell = i.add(vec3(x, y, z));
-        const o = vec3(hash3(cell), hash3(cell.add(19.19)), hash3(cell.add(47.47)));
+        const o = hash33(cell);
         const point = vec3(x, y, z).add(o.sub(0.5).mul(jitter)).add(0.5);
         best.assign(min(best, length(point.sub(f))));
       }
