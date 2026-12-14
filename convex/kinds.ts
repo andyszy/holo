@@ -14,8 +14,8 @@ import type { MoneyMode } from "./ledgerKinds";
 import { type Author, type ObjectMesh, type Point, type Reality, type SystemActor, type Visibility, widens } from "./model";
 import { currentMode } from "./stripe";
 import { CAPS as STEWARD_CAPS } from "./steward/schema";
-import { available, clawBack, creditTokens, drawDown, restatedBalance } from "./tokens";
-import { checkCostMicros, MICROS_PER_CENT, priceMicros, tryTokenSplit } from "../src/law/money";
+import { available, creditTokens, drawDown, restatedBalance, settleReversal } from "./tokens";
+import { checkCostMicros, checkPriceMicros, MICROS_PER_CENT, priceMicros, tryTokenSplit } from "../src/law/money";
 
 /** The gift each place on an invitation made now carries, in micro-dollars (LAWS/civil/citizenship.md). */
 export function inviteGiftMicros(): number {
@@ -51,8 +51,9 @@ export function longestCheckMs(): number {
  */
 export function checkPrice(ms: number): { costMicros: number; priceMicros: number } {
   const money = LAW.civil.money;
-  const costMicros = checkCostMicros(Math.min(ms, longestCheckMs()), money.checkUsdPerSecond);
-  return { costMicros, priceMicros: priceMicros(costMicros, money.tokenSurcharge) };
+  const ran = Math.min(ms, longestCheckMs());
+  // Rounded up once, on the price: the cost is kept for the record and never exceeds it.
+  return { costMicros: checkCostMicros(ran, money.checkUsdPerSecond), priceMicros: checkPriceMicros(ran, money.checkUsdPerSecond, money.tokenSurcharge) };
 }
 
 export interface Draft {
@@ -214,8 +215,15 @@ export async function invitesLeft(ctx: QueryCtx, citizen: Doc<"citizens">): Prom
   if (rows.length >= 1000) return 0;
   let counted = 0;
   for (const r of rows) counted += inviteJoins(r).length + (inviteState(r, now) === "open" ? inviteUsesLeft(r) : 0);
-  // Invitations paid for whose code is not made yet hold their places too.
+  // Invitations paid for whose code is not made yet hold their places too, and so does a payment page still open at Stripe.
   for (const p of await unmadePaidInvites(ctx, citizen._id)) counted += p.uses;
+  if (mode) {
+    const holds = await ctx.db
+      .query("inviteHolds")
+      .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen._id).eq("mode", mode))
+      .take(10);
+    for (const h of holds) if (h.until > now) counted += h.uses;
+  }
   return Math.max(0, max - counted);
 }
 
@@ -349,7 +357,7 @@ export const KINDS: Record<string, KindRule> = {
         if (gift === undefined || gift === null || typeof gift !== "object") refuse("BAD_PAYLOAD", "An invitation carries its gift.");
         const funding = maker.role === "sovereign" ? "sovereign" : gift.funding;
         if (gift.funding !== funding || (funding !== "balance" && funding !== "payment" && funding !== "sovereign")) {
-          refuse("BAD_PAYLOAD", "The sovereign's invitations carry his gift; a citizen's are paid from their balance or at Stripe.");
+          refuse("BAD_PAYLOAD", "The sovereign's invitations carry the sovereign's gift; a citizen's are paid from their balance or at Stripe.");
         }
         if (funding === "payment") {
           const id = typeof gift.payment === "string" ? ctx.db.normalizeId("invitePayments", gift.payment) : null;
@@ -405,6 +413,8 @@ export const KINDS: Record<string, KindRule> = {
       if (draft.author.kind !== "citizen" || invite.maker !== draft.author.id) refuse("NO_SUCH_INVITE", "You have no such invite.");
       if (p.giftBackMicros !== giftToReturn(invite)) refuse("BAD_PAYLOAD", "A cancelled invitation returns exactly what it still holds.");
       if (p.giftBackMicros !== undefined) {
+        // HARDEN LATER: (c) a switch between sandbox and live strands gifts held on open codes in the other mode:
+        // they can be neither returned nor taken back. Return them on the switch, or let them close in their own books.
         if (p.mode !== currentMode()) refuse("WRONG_MODE", "That invitation's gifts are in other books.");
         if (p.citizen !== invite.maker) refuse("BAD_PAYLOAD", "A returned gift names its maker.");
       }
@@ -1052,6 +1062,8 @@ export const KINDS: Record<string, KindRule> = {
         p.paidCents !== row.paidCents ||
         p.reversedBeforeCents !== row.reversedCents ||
         p.clawbackMicros !== terms.clawbackMicros ||
+        p.fromBalanceMicros !== terms.fromBalanceMicros ||
+        !sameHolds(p.fromHolds, terms.fromHolds) ||
         p.shortfallMicros !== terms.shortfallMicros
       ) {
         refuse("BAD_PAYLOAD", "A reversal must match the payment it reverses.");
@@ -1473,7 +1485,36 @@ async function liveTakedown(ctx: QueryCtx, takedown: Doc<"events">): Promise<Doc
 type StripeIds = { eventId: string; subscriptionId?: string | null; paymentIntentId?: string | null; chargeId?: string | null };
 type DuesPayload = { citizen: string; mode: MoneyMode; stripeAt: number; stripe: StripeIds & { subscriptionId: string } };
 
-export interface ReversalPayload {
+/** Gifts a reversal takes from one hold: a code's, or a paid invitation's whose code is not made yet. */
+export interface HoldTake {
+  invite?: Id<"invites">;
+  paid?: Id<"invitePayments">;
+  /** Taken back for Stripe. */
+  takenMicros: number;
+  /** What was left of a place the take emptied part of: back to the maker's balance, so nothing vanishes. */
+  backMicros: number;
+  /** The places the hold is good for after: on a code, everyone who joined plus the places still held. */
+  usesAfter: number;
+}
+
+export interface ReversalTerms {
+  /**
+   * Building balance to take back for this part, and what could not be taken.
+   * Tokens: from the buyer's balance first, then from gifts still held on
+   * their own balance-funded codes, oldest code first. An invitation's gifts:
+   * from what that code (or payment) still holds, then from the maker's
+   * balance up to what that code returned to it. What was given, or spent,
+   * counts as spent and is the shortfall.
+   */
+  clawbackMicros: number;
+  /** Of the clawback, what came from the citizen's balance. */
+  fromBalanceMicros: number;
+  /** Of the clawback, what came from gifts held for places, and the places that closed. */
+  fromHolds: HoldTake[];
+  shortfallMicros: number;
+}
+
+export interface ReversalPayload extends ReversalTerms {
   citizen: string;
   mode: MoneyMode;
   /** The stripePayments row of the payment reversed, and what it was for. */
@@ -1484,14 +1525,6 @@ export interface ReversalPayload {
   /** Already reversed before this event, and reversed by it, in cents. */
   reversedBeforeCents: number;
   reversedCents: number;
-  /**
-   * Building balance to take back for this part, and what could not be taken.
-   * For tokens, from the buyer's balance. For an invitation's gifts, from what
-   * is still set aside for places no one took; what was already given counts
-   * as spent and is the shortfall.
-   */
-  clawbackMicros: number;
-  shortfallMicros: number;
   stripe: StripeIds & { refundId?: string | null; disputeId?: string | null };
 }
 
@@ -1515,7 +1548,8 @@ export async function paymentCreditNow(ctx: QueryCtx, row: Doc<"stripePayments">
 
 /**
  * Where an invitation paid for at Stripe holds its gifts now: on the payment
- * until its code is made, on the code after.
+ * until its code is made, on the code after. `heldMicros` is 0 once the code
+ * gave back what it held (cancelled or run out).
  */
 export async function giftHold(
   ctx: QueryCtx,
@@ -1536,31 +1570,109 @@ export async function giftHold(
 }
 
 /**
- * What reversing `reversedCents` more of a payment takes back. Balance comes
- * back in proportion to the cents reversed, counted on the running total so a
- * full reversal returns exactly what the payment is worth now; what can no
- * longer be taken is the shortfall. Never more than was paid.
+ * Takes up to `want` from a hold of `held` whose places carry `each`: the
+ * places it empties close, and what is left of a place it emptied only in
+ * part goes back to the maker's balance (LAWS/civil/money.md, "Refunds and
+ * disputes"), so nothing vanishes.
  */
-export async function reversalTerms(
-  ctx: QueryCtx,
-  row: Doc<"stripePayments">,
-  reversedCents: number,
-): Promise<{ clawbackMicros: number; shortfallMicros: number }> {
+function takeFromHold(held: number, each: number, want: number): { takenMicros: number; backMicros: number; placesLeft: number } {
+  const takenMicros = Math.min(want, held);
+  const after = held - takenMicros;
+  const placesLeft = Math.floor(after / each);
+  return { takenMicros, backMicros: after - placesLeft * each, placesLeft };
+}
+
+/** What a code gave back to its maker's balance when it was cancelled or ran out. */
+async function returnedByCode(ctx: QueryCtx, invite: Doc<"invites"> | null): Promise<number> {
+  const by = invite?.gift?.returnedBy;
+  if (!by) return 0;
+  const event = await ctx.db.get("events", by);
+  const back = (event?.payload as { giftBackMicros?: unknown } | undefined)?.giftBackMicros;
+  return typeof back === "number" ? back : 0;
+}
+
+/** What earlier reversals of this payment already took from its maker's balance. */
+async function takenFromBalanceBefore(ctx: QueryCtx, row: Doc<"stripePayments">): Promise<number> {
+  const earlier = await ctx.db
+    .query("events")
+    .withIndex("by_kind_citizen", (q) => q.eq("reality", "main").eq("kind", "payment.reversed").eq("payload.citizen", row.citizen))
+    .filter((q) => q.eq(q.field("payload.payment"), row._id))
+    .take(100);
+  return earlier.reduce((sum, e) => sum + ((e.payload as { fromBalanceMicros?: number }).fromBalanceMicros ?? 0), 0);
+}
+
+/**
+ * What reversing `reversedCents` more of a payment takes back, and from where.
+ * Balance comes back in proportion to the cents reversed, counted on the
+ * running total so a full reversal returns exactly what the payment is worth
+ * now. Never more than was paid. Only what no rule can reach is shortfall.
+ */
+export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, reversedCents: number): Promise<ReversalTerms> {
   if (!Number.isSafeInteger(reversedCents) || reversedCents <= 0 || row.reversedCents + reversedCents > row.paidCents) {
     refuse("BAD_AMOUNT", "A reversal takes back between one cent and what is left of the payment.");
   }
   const credit = await paymentCreditNow(ctx, row);
   const upTo = (c: number) => Math.floor((credit * c) / row.paidCents);
   const clawbackMicros = upTo(row.reversedCents + reversedCents) - upTo(row.reversedCents);
-  const have = row.for === "gifts" ? ((await giftHold(ctx, row))?.heldMicros ?? 0) : await available(ctx, row.citizen, row.mode);
-  return { clawbackMicros, shortfallMicros: clawbackMicros - Math.min(clawbackMicros, have) };
+  const fromHolds: HoldTake[] = [];
+  let fromBalanceMicros = 0;
+  let rest = clawbackMicros;
+  if (row.for === "tokens") {
+    // The balance first.
+    fromBalanceMicros = Math.min(rest, await available(ctx, row.citizen, row.mode));
+    rest -= fromBalanceMicros;
+    // Then gifts this balance set aside on the buyer's own codes and that no one took yet, oldest code first.
+    if (rest > 0) {
+      const codes = await ctx.db
+        .query("invites")
+        .withIndex("by_maker", (q) => q.eq("maker", row.citizen))
+        .take(1000);
+      const holding = codes
+        .filter((i) => i.gift?.funding === "balance" && i.gift.mode === row.mode && i.gift.returnedBy === undefined && i.gift.heldMicros > 0)
+        .sort((a, b) => a.madeAt - b.madeAt || a._creationTime - b._creationTime);
+      for (const code of holding) {
+        if (rest <= 0) break;
+        const gift = code.gift!;
+        const take = takeFromHold(gift.heldMicros, gift.micros, rest);
+        fromHolds.push({ invite: code._id, takenMicros: take.takenMicros, backMicros: take.backMicros, usesAfter: inviteJoins(code).length + take.placesLeft });
+        rest -= take.takenMicros;
+      }
+    }
+  } else if (row.for === "gifts") {
+    const hold = await giftHold(ctx, row);
+    // What the code (or the payment, before its code) still holds for places no one took goes first.
+    if (hold && hold.heldMicros > 0 && rest > 0) {
+      const take = takeFromHold(hold.heldMicros, hold.paid.giftMicros, rest);
+      fromHolds.push({
+        ...(hold.invite ? { invite: hold.invite._id, usesAfter: inviteJoins(hold.invite).length + take.placesLeft } : { paid: hold.paid._id, usesAfter: take.placesLeft }),
+        takenMicros: take.takenMicros,
+        backMicros: take.backMicros,
+      });
+      rest -= take.takenMicros;
+    }
+    // Then the maker's balance, up to what this code gave back to it when it closed.
+    if (rest > 0 && hold?.invite) {
+      const room = (await returnedByCode(ctx, hold.invite)) - (await takenFromBalanceBefore(ctx, row));
+      fromBalanceMicros = Math.max(0, Math.min(rest, room, await available(ctx, row.citizen, row.mode)));
+      rest -= fromBalanceMicros;
+    }
+  }
+  return { clawbackMicros, fromBalanceMicros, fromHolds, shortfallMicros: rest };
+}
+
+/** Whether a payload's holds are exactly the ones the rule takes from, in order. */
+function sameHolds(a: unknown, b: HoldTake[]): boolean {
+  if (!Array.isArray(a) || a.length !== b.length) return false;
+  const key = (h: Partial<HoldTake>) => [h.invite ?? null, h.paid ?? null, h.takenMicros, h.backMicros, h.usesAfter].join("|");
+  return b.every((h, i) => key(a[i] as Partial<HoldTake>) === key(h));
 }
 
 /**
  * THE REVERSAL POLICY (proposed by the lead, for Andy to confirm). When Stripe
  * takes money back:
- * - token credit bought by it comes back, never below zero; the payload
- *   records any shortfall;
+ * - building balance bought by it comes back, never below zero: from the
+ *   balance, and from gifts it set aside that no one took (reversalTerms); the
+ *   payload records where each part came from, and any shortfall;
  * - dues it paid for lapse now;
  * - the reserve is walled off and is not touched;
  * - the treasury records the whole reversed amount as a `reversal`, even if
@@ -1570,30 +1682,20 @@ async function applyPaymentReversal(ctx: MutationCtx, event: Written): Promise<v
   const p = event.payload as ReversalPayload;
   const row = (await ctx.db.get("stripePayments", p.payment as Id<"stripePayments">)) as Doc<"stripePayments">;
   await ctx.db.patch("stripePayments", row._id, { reversedCents: row.reversedCents + p.reversedCents, updatedBy: event._id });
-  if (row.for === "tokens" && p.clawbackMicros > 0) {
-    await clawBack(ctx, { citizen: row.citizen, mode: row.mode, micros: p.clawbackMicros, event: event._id });
-  }
-  if (row.for === "gifts") {
-    // What is still set aside for places no one took goes first, and those places close. What was given stays given.
-    const hold = await giftHold(ctx, row);
-    const take = Math.min(p.clawbackMicros, hold?.heldMicros ?? 0);
-    if (hold && take > 0) {
-      const places = Math.floor((hold.heldMicros - take) / hold.paid.giftMicros);
-      if (hold.invite?.gift) {
-        const gift = hold.invite.gift;
-        await ctx.db.patch("invites", hold.invite._id, {
-          uses: inviteJoins(hold.invite).length + places,
-          gift: { ...gift, heldMicros: places * gift.micros },
-        });
-      } else {
-        await ctx.db.patch("invitePayments", hold.paid._id, {
-          uses: places,
-          heldMicros: places * hold.paid.giftMicros,
-          ...(places === 0 ? { closedBy: event._id } : {}),
-        });
-      }
+  // Places emptied close; what was left of a place emptied in part goes back to the maker.
+  for (const h of p.fromHolds) {
+    const gone = h.takenMicros + h.backMicros;
+    if (h.invite) {
+      const code = (await ctx.db.get("invites", h.invite)) as Doc<"invites">;
+      await ctx.db.patch("invites", code._id, { uses: h.usesAfter, gift: { ...code.gift!, heldMicros: code.gift!.heldMicros - gone } });
+    } else if (h.paid) {
+      const paid = (await ctx.db.get("invitePayments", h.paid)) as Doc<"invitePayments">;
+      await ctx.db.patch("invitePayments", paid._id, { uses: h.usesAfter, heldMicros: paid.heldMicros - gone, ...(h.usesAfter === 0 ? { closedBy: event._id } : {}) });
     }
   }
+  // One change to the balance: what was taken from it, less what came back to it from part-emptied places.
+  const net = p.fromHolds.reduce((sum, h) => sum + h.backMicros, 0) - p.fromBalanceMicros;
+  if (net !== 0) await settleReversal(ctx, { citizen: row.citizen, mode: row.mode, micros: net, event: event._id });
   if (row.for === "dues") {
     const dues = await duesRow(ctx, row.citizen, row.mode);
     if (dues) await ctx.db.patch("dues", dues._id, { lapsedAt: event.at, updatedBy: event._id });

@@ -345,13 +345,25 @@ export const startTokenCheckout = citizenAction({
   },
 });
 
-/** How long a payment for an invitation's gifts may stay open at Stripe: Stripe's shortest expiry. */
-const INVITE_CHECKOUT_MINUTES = 30;
+/**
+ * How long a payment page for an invitation's gifts stays open at Stripe: a
+ * minute past Stripe's shortest expiry (30 minutes), so clock drift cannot
+ * make Stripe refuse it.
+ */
+export const INVITE_SESSION_MINUTES = 31;
+/**
+ * How long the hold on paying for an invitation lasts: well past the page's
+ * end, so the page can never still be paid once the hold has let a second
+ * payment, or the same places, through.
+ */
+export const INVITE_HOLD_MINUTES = INVITE_SESSION_MINUTES + 15;
 
 /**
  * Takes the one hold a citizen may have on paying for an invitation, so two
- * tabs cannot start two payments. Refuses while another is open, or while a
- * paid invitation is waiting for its code.
+ * tabs cannot start two payments. Refuses while another is open, while a
+ * paid invitation is waiting for its code, and when the balance already
+ * covers the gifts. The places it holds count against the allowance until
+ * it ends (`invitesLeft`).
  */
 export const holdInviteCheckout = internalMutation({
   args: { citizen: v.id("citizens"), mode: vMode, uses: v.number() },
@@ -362,11 +374,16 @@ export const holdInviteCheckout = internalMutation({
       .query("inviteHolds")
       .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", mode))
       .take(10);
-    if (holds.some((h) => h.until > now)) refuse("ALREADY_PAYING", "You already have a payment for an invitation open. Finish it, or wait half an hour for it to close.");
+    if (holds.some((h) => h.until > now)) refuse("ALREADY_PAYING", `You already have a payment for an invitation open. Finish it, or wait ${INVITE_HOLD_MINUTES} minutes for it to close.`);
     if ((await unmadePaidInvites(ctx, citizen)).length > 0) refuse("CODE_WAITING", "You have a paid invitation waiting. Show its code first.");
     await refuseOverAllowance(ctx, (await ctx.db.get("citizens", citizen)) as Doc<"citizens">, uses);
+    // The balance pays first; Stripe only when it is short (LAWS/civil/citizenship.md).
+    const have = await available(ctx, citizen, mode);
+    if (have >= uses * inviteGiftMicros()) {
+      refuse("PAY_FROM_BALANCE", `Your balance holds $${(have / 1_000_000).toFixed(2)}, enough for this invitation. Make the code from your balance instead.`);
+    }
     for (const h of holds) await ctx.db.delete("inviteHolds", h._id);
-    await ctx.db.insert("inviteHolds", { citizen, mode, uses, until: now + INVITE_CHECKOUT_MINUTES * 60_000 });
+    await ctx.db.insert("inviteHolds", { citizen, mode, uses, until: now + INVITE_HOLD_MINUTES * 60_000 });
     return null;
   },
 });
@@ -426,7 +443,7 @@ export const startInviteCheckout = citizenAction({
             ],
             metadata: meta,
             payment_intent_data: { metadata: meta, description: `Gifts for an invitation for ${uses} ${uses === 1 ? "person" : "people"}` },
-            expires_at: Math.floor(Date.now() / 1000) + INVITE_CHECKOUT_MINUTES * 60 + 60,
+            expires_at: Math.floor(Date.now() / 1000) + INVITE_SESSION_MINUTES * 60,
             success_url: `${back}/account?paid=invite`,
             cancel_url: `${back}/account`,
           },

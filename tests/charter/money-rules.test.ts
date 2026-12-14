@@ -18,7 +18,7 @@ import { RESTATED_MEMO } from "../../convex/tokens";
 import { groundHeight } from "../../src/hooks/terrain";
 import { MICROS_PER_CENT, priceMicros } from "../../src/law/money";
 import { sessionIdentity, type World, world } from "../setup";
-import { replayBalances } from "./replay";
+import { replayBooks } from "./replay";
 
 const SECRET = "whsec_test_money_rules_0123456789";
 const GIFT = LAW.civil.citizenship.inviteGiftUsd * 1_000_000;
@@ -141,11 +141,28 @@ const balanceOf = (t: World, citizen: Id<"citizens">) =>
 
 const events = (t: World) => t.run(async (ctx) => await ctx.db.query("events").collect());
 
-/** Every balance the server keeps is the one the log rebuilds. */
+/**
+ * Every balance and every gift held for a place that the server keeps is the
+ * one the log rebuilds, and the books add up: what came in is on a balance,
+ * held, spent or taken back, and no reversal left a shortfall it could have taken.
+ */
 async function expectRebuilds(t: World) {
-  const [log, balances] = await Promise.all([events(t), t.run(async (ctx) => await ctx.db.query("tokenBalances").collect())]);
-  const rebuilt = replayBalances(log);
-  for (const b of balances) expect(rebuilt.get(b.citizen) ?? 0, `balance of ${b.citizen}`).toBe(b.micros);
+  const { log, balances, invites, paid, payments } = await t.run(async (ctx) => ({
+    log: await ctx.db.query("events").collect(),
+    balances: await ctx.db.query("tokenBalances").collect(),
+    invites: await ctx.db.query("invites").collect(),
+    paid: await ctx.db.query("invitePayments").collect(),
+    payments: await ctx.db.query("stripePayments").collect(),
+  }));
+  const books = replayBooks(log, {
+    inviteOfMade: new Map(invites.map((i) => [i.made as string, i._id as string])),
+    paidOfFunded: new Map(paid.map((r) => [r.event as string, r._id as string])),
+    eventOfPayment: new Map(payments.map((r) => [r._id as string, r.event as string])),
+  });
+  expect(books.problems).toEqual([]);
+  for (const b of balances) expect(books.balances.get(b.citizen) ?? 0, `balance of ${b.citizen}`).toBe(b.micros);
+  for (const i of invites) if (i.gift && i.gift.funding !== "sovereign") expect(books.held.get(i._id) ?? 0, `held on code ${i._id}`).toBe(i.gift.heldMicros);
+  for (const r of paid) if (r.madeBy === undefined) expect(books.held.get(r._id) ?? 0, `held on payment ${r._id}`).toBe(r.heldMicros);
 }
 
 /**
@@ -589,5 +606,230 @@ describe("invitations carry a gift", () => {
     await deliver(t, refunded(paid.data.object.payment_intent, 500));
     await expect(bea.as.mutation(api.invites.reveal, { payment })).rejects.toThrow(/CLOSED|NO_SUCH_PAYMENT/);
     expect(MICROS_PER_CENT).toBe(10_000);
+  });
+});
+
+// 5. What the review of the money rules found --------------------------------
+
+/** A citizen with paid dues who joined on the sovereign's invitation, holding its gift. */
+async function citizenWithDues(t: World) {
+  const a = await sovereign(t);
+  const { code } = await a.as.mutation(api.invites.make, {});
+  const bea = await join(t, code, "bea");
+  await payDues(t, bea.id);
+  return { a, bea };
+}
+
+const inviteRow = (t: World, id: Id<"invites">) => t.run(async (ctx) => (await ctx.db.get("invites", id))!);
+const reversals = async (t: World) => (await events(t)).filter((e) => e.kind === "payment.reversed").map((e) => e.payload as Record<string, unknown>);
+
+describe("refunds never make money (review)", () => {
+  test("1. a refunded pack whose balance was set aside for codes takes back the gifts still held, oldest code first, closing the places it empties", async () => {
+    const t = world();
+    const { bea } = await citizenWithDues(t);
+    const p = pack(bea.id, 25);
+    await deliver(t, p);
+    // $30: the $5 she arrived with and the pack. Two codes for 3 places each set all of it aside.
+    const older = await bea.as.mutation(api.invites.make, { uses: 3 });
+    const younger = await bea.as.mutation(api.invites.make, { uses: 3 });
+    expect(await balanceOf(t, bea.id)).toBe(0);
+    // Cal takes one place on the older code: that gift is given, and given stays given.
+    const cal = await join(t, older.code, "cal");
+    expect(await balanceOf(t, cal.id)).toBe(GIFT);
+
+    // Stripe takes back $23 of the $25: the older code's $10, then $13 of the younger's $15.
+    await deliver(t, refunded(p.data.object.payment_intent, 2300));
+    expect((await reversals(t))[0]).toMatchObject({ clawbackMicros: 23_000_000, shortfallMicros: 0, fromBalanceMicros: 0 });
+    expect(await inviteRow(t, older.id)).toMatchObject({ uses: 1, gift: { heldMicros: 0 } });
+    // The younger code's $13 empties 2 places and part of the third, whose last $2 comes back to her balance.
+    expect(await inviteRow(t, younger.id)).toMatchObject({ uses: 0, gift: { heldMicros: 0 } });
+    expect(await balanceOf(t, bea.id)).toBe(2_000_000);
+    expect(await balanceOf(t, cal.id)).toBe(GIFT);
+    // The rest of the pack comes from her balance.
+    await deliver(t, refunded(p.data.object.payment_intent, 2500));
+    expect((await reversals(t))[1]).toMatchObject({ clawbackMicros: 2_000_000, shortfallMicros: 0, fromBalanceMicros: 2_000_000, fromHolds: [] });
+    expect(await balanceOf(t, bea.id)).toBe(0);
+    // Both codes are spent now, so cancelling returns nothing: no balance was bought twice.
+    await expect(bea.as.mutation(api.invites.cancel, { id: younger.id })).rejects.toThrow();
+    expect(await balanceOf(t, bea.id)).toBe(0);
+    await expectRebuilds(t);
+  });
+
+  test("1. the review's case: $25 back while $30 is set aside leaves one place, no shortfall, and cancelling returns only that place", async () => {
+    const t = world();
+    const { bea } = await citizenWithDues(t);
+    const p = pack(bea.id, 25);
+    await deliver(t, p);
+    const code = await bea.as.mutation(api.invites.make, { uses: 6 });
+    await deliver(t, refunded(p.data.object.payment_intent, 2500));
+    expect((await reversals(t))[0]).toMatchObject({ clawbackMicros: 25_000_000, shortfallMicros: 0 });
+    expect(await inviteRow(t, code.id)).toMatchObject({ uses: 1, gift: { heldMicros: GIFT } });
+    await bea.as.mutation(api.invites.cancel, { id: code.id });
+    expect(await balanceOf(t, bea.id)).toBe(GIFT);
+    await expectRebuilds(t);
+  });
+
+  for (const how of ["cancel", "expire"] as const) {
+    test(`2. a paid invitation refunded after its code was ${how === "cancel" ? "cancelled" : "run out"} takes back what the code returned to the balance`, async () => {
+      const t = world();
+      const { bea } = await citizenWithDues(t);
+      const paid = giftCheckout(bea.id, 5);
+      await deliver(t, paid);
+      const payment = (await bea.as.query(api.invites.mine, {}))!.paidWaiting[0]!.id;
+      const made = await bea.as.mutation(api.invites.reveal, { payment });
+      if (how === "cancel") {
+        await bea.as.mutation(api.invites.cancel, { id: made.id });
+      } else {
+        await t.run(async (ctx) => await ctx.db.patch("invites", made.id, { expiresAt: Date.now() - 1 }));
+        await t.mutation(internal.invites.returnWhenRunOut, { id: made.id });
+      }
+      expect(await balanceOf(t, bea.id)).toBe(GIFT + 25_000_000);
+      await deliver(t, refunded(paid.data.object.payment_intent, 2500));
+      expect((await reversals(t))[0]).toMatchObject({ clawbackMicros: 25_000_000, shortfallMicros: 0, fromBalanceMicros: 25_000_000 });
+      expect(await balanceOf(t, bea.id)).toBe(GIFT);
+      await expectRebuilds(t);
+    });
+  }
+
+  test("2. from the balance, never more than the code returned: what was given and what she spent of it is the shortfall", async () => {
+    const t = world();
+    const { bea } = await citizenWithDues(t);
+    const paid = giftCheckout(bea.id, 2);
+    await deliver(t, paid);
+    const payment = (await bea.as.query(api.invites.mine, {}))!.paidWaiting[0]!.id;
+    const made = await bea.as.mutation(api.invites.reveal, { payment });
+    await join(t, made.code, "cal");
+    await bea.as.mutation(api.invites.cancel, { id: made.id });
+    // The code returned $5. She then spends $7.80 of the $10 she holds.
+    await t.mutation(internal.tokens.draw, { name: "bea", modelCostMicros: 6_000_000, memo: "a wall" });
+    expect(await balanceOf(t, bea.id)).toBe(2 * GIFT - 7_800_000);
+    await deliver(t, refunded(paid.data.object.payment_intent, 1000));
+    // $10 back: cal's $5 was given, and of the $5 returned her balance still holds $2.20.
+    expect((await reversals(t))[0]).toMatchObject({ clawbackMicros: 10_000_000, fromBalanceMicros: 2_200_000, shortfallMicros: 7_800_000 });
+    expect(await balanceOf(t, bea.id)).toBe(0);
+    await expectRebuilds(t);
+  });
+
+  test("3. a part refund of a paid invitation sends the part below one place back to the balance", async () => {
+    const t = world();
+    const { bea } = await citizenWithDues(t);
+    const paid = giftCheckout(bea.id, 2);
+    await deliver(t, paid);
+    const payment = (await bea.as.query(api.invites.mine, {}))!.paidWaiting[0]!.id;
+    const made = await bea.as.mutation(api.invites.reveal, { payment });
+    await deliver(t, refunded(paid.data.object.payment_intent, 300));
+    expect(await inviteRow(t, made.id)).toMatchObject({ uses: 1, gift: { heldMicros: GIFT } });
+    expect((await reversals(t))[0]).toMatchObject({ clawbackMicros: 3_000_000, shortfallMicros: 0, fromBalanceMicros: 0 });
+    expect(await balanceOf(t, bea.id)).toBe(GIFT + 2_000_000);
+    await expectRebuilds(t);
+  });
+
+  test("3. the same before the code is made: the paid invitation keeps whole places, the rest goes to the balance", async () => {
+    const t = world();
+    const { bea } = await citizenWithDues(t);
+    const paid = giftCheckout(bea.id, 2);
+    await deliver(t, paid);
+    await deliver(t, refunded(paid.data.object.payment_intent, 300));
+    const row = await t.run(async (ctx) => (await ctx.db.query("invitePayments").collect())[0]!);
+    expect(row).toMatchObject({ uses: 1, heldMicros: GIFT });
+    expect(await balanceOf(t, bea.id)).toBe(GIFT + 2_000_000);
+    await expectRebuilds(t);
+  });
+
+  test("4. places on a payment page still open count against the allowance, and the hold outlives Stripe's page", async () => {
+    const t = world();
+    const { bea } = await citizenWithDues(t);
+    await t.mutation(internal.payments.holdInviteCheckout, { citizen: bea.id, mode: "sandbox", uses: LAW.civil.citizenship.invitesPerPaidCitizen });
+    await expect(bea.as.mutation(api.invites.make, { uses: 1 })).rejects.toThrow(/NO_INVITES_LEFT/);
+    const payments = (await import("../../convex/payments")) as unknown as { INVITE_SESSION_MINUTES: number; INVITE_HOLD_MINUTES: number };
+    expect(payments.INVITE_SESSION_MINUTES).toBeGreaterThanOrEqual(30);
+    expect(payments.INVITE_HOLD_MINUTES - payments.INVITE_SESSION_MINUTES).toBeGreaterThanOrEqual(10);
+    const [hold] = await t.run(async (ctx) => await ctx.db.query("inviteHolds").collect());
+    expect(hold!.until - Date.now()).toBeGreaterThan((payments.INVITE_SESSION_MINUTES + 5) * 60_000);
+  });
+
+  test("5. a check's price is rounded up once: 61 ms is 8 micro-dollars, and cost never exceeds price", () => {
+    expect(checkPrice(61)).toMatchObject({ priceMicros: 8 });
+    const rate = LAW.civil.money.checkUsdPerSecond * 1_000_000;
+    const s = LAW.civil.money.tokenSurcharge;
+    for (const ms of [0, 1, 7, 10, 61, 100, 999, 1000, 4567, longestCheckMs(), longestCheckMs() + 5000]) {
+      const p = checkPrice(ms);
+      const exact = (Math.min(ms, longestCheckMs()) / 1000) * rate * (1 + s);
+      expect(p.priceMicros, `${ms} ms`).toBe(Math.abs(exact - Math.round(exact)) < 1e-9 ? Math.round(exact) : Math.ceil(exact));
+      expect(p.costMicros, `${ms} ms`).toBeLessThanOrEqual(p.priceMicros);
+    }
+  });
+
+  test("6. a waiting plan that keeps failing gives way after two tries, and one whose file is gone is dropped at once", async () => {
+    const t = world();
+    const a = await builder(t);
+    for (const name of ["Broken", "Gone", "Fine"]) await a.check(cupPlan(name));
+    await t.run(async (ctx) => {
+      const rows = await ctx.db.query("waitingChecks").collect();
+      const at: Record<string, number> = { Broken: 100, Gone: 200, Fine: 300 };
+      for (const r of rows) await ctx.db.patch("waitingChecks", r._id, { createdAt: at[r.name]! });
+      const broken = rows.find((r) => r.name === "Broken")!;
+      await ctx.storage.delete(broken.plan);
+      await ctx.db.patch("waitingChecks", broken._id, { plan: await ctx.storage.store(new Blob(["{ not a plan"])) });
+      await ctx.storage.delete(rows.find((r) => r.name === "Gone")!.plan);
+    });
+    await t.mutation(internal.tokens.grant, { name: "andy", usd: 1, memo: "x" });
+    await t.action(internal.buildNode.runWaiting, { citizen: a.id });
+    const rows = await waitingRows(t);
+    expect(rows.find((r) => r.name === "Gone")).toBeUndefined();
+    expect(rows.find((r) => r.name === "Broken")).toMatchObject({ state: "done", attempts: 2 });
+    expect(rows.find((r) => r.name === "Fine")).toMatchObject({ state: "done" });
+    expect((await charges(t)).map((c) => (c.payload as { name: string }).name)).toEqual(["Fine"]);
+    // Asked again, the broken plan's stored answer says plainly that it could not be checked.
+    const again = (await a.check(cupPlan("Broken"))) as { ok: boolean; refusals?: { code: string; message: string }[] };
+    expect(again).toMatchObject({ ok: false, refusals: [{ code: "CHECK_FAILED" }] });
+    await expectRebuilds(t);
+  });
+
+  test("7. a daily sweep drops waiting plans and stored answers that ran out, and their files", async () => {
+    const t = world();
+    const a = await builder(t);
+    await a.check(cupPlan("Answered"));
+    await t.mutation(internal.tokens.grant, { name: "andy", usd: 1, memo: "x" });
+    await t.action(internal.buildNode.runWaiting, { citizen: a.id });
+    const [answered] = await waitingRows(t);
+    // A stored answer's row is kept as long as the answer, and no longer.
+    expect(answered).toMatchObject({ state: "done", expiresAt: answered!.resultUntil });
+    await t.run(async (ctx) => {
+      await ctx.db.patch("waitingChecks", answered!._id, { expiresAt: Date.now() - 1, resultUntil: Date.now() - 1 });
+      for (const [name, expiresAt] of [["Old", Date.now() - 1], ["Fresh", Date.now() + 3_600_000]] as const) {
+        const plan = await ctx.storage.store(new Blob([JSON.stringify(cupPlan(name))]));
+        await ctx.db.insert("waitingChecks", { citizen: a.id, key: a.key.id, keyName: "andy's agent", planHash: name, plan, name, createdAt: 1, expiresAt, state: "waiting" });
+      }
+    });
+    const files = async () => (await t.run(async (ctx) => await ctx.db.system.query("_storage").collect())).length;
+    const before = await files();
+    await t.mutation(internal.checks.sweepExpired, {});
+    expect((await waitingRows(t)).map((r) => r.name)).toEqual(["Fresh"]);
+    // Old's plan, and Answered's answer (its plan went when it ran).
+    expect(await files()).toBe(before - 2);
+    const crons = (await import("../../convex/crons")).default as unknown as { crons: Record<string, { name: string }> };
+    expect(Object.values(crons.crons).map((c) => c.name)).toContain("checks:sweepExpired");
+  });
+
+  test("8. a citizen whose balance covers the gifts is sent to make the code from it, not to Stripe", async () => {
+    const t = world();
+    const { bea } = await citizenWithDues(t);
+    process.env.HOLO_SITE_URL = "http://localhost:4391";
+    try {
+      await expect(bea.as.action(api.payments.startInviteCheckout, { uses: 1, origin: "http://localhost:4391" })).rejects.toThrow(
+        /PAY_FROM_BALANCE.*Your balance holds \$5\.00, enough for this invitation\. Make the code from your balance instead\./,
+      );
+      expect(await t.run(async (ctx) => await ctx.db.query("inviteHolds").collect())).toEqual([]);
+    } finally {
+      delete process.env.HOLO_SITE_URL;
+    }
+  });
+
+  test("9. the law says a plan sent while the balance can pay is checked at once", async () => {
+    const { readFileSync } = await import("node:fs");
+    const text = readFileSync("LAWS/civil/agents.md", "utf8");
+    const section = text.slice(text.indexOf("## When the balance is short"));
+    expect(section).toMatch(/A plan sent while the balance can pay is checked at once/);
   });
 });

@@ -104,19 +104,19 @@ export async function creditTokens(
 }
 
 /**
- * Take back up to `micros` of balance after Stripe reversed the payment that
- * bought it, never below zero. Called only from `payment.reversed`'s apply.
- * Returns how much was taken.
+ * A reversal's one change to a balance (`micros`, signed): what it took from
+ * the balance, less what came back to it from part-emptied places. Called only
+ * from `payment.reversed`'s apply, with amounts its check recomputed; it
+ * refuses rather than go below zero.
  */
-export async function clawBack(
+export async function settleReversal(
   ctx: MutationCtx,
   args: { citizen: Id<"citizens">; mode: MoneyMode; micros: number; event: Id<"events"> },
 ): Promise<number> {
   const logged = await ctx.db.get("events", args.event);
   if (!logged || logged.kind !== "payment.reversed") refuse("NOT_A_REVERSAL", "Only a recorded reversal takes credit back.");
-  const take = Math.min(args.micros, await available(ctx, args.citizen, args.mode));
-  if (take > 0) await write(ctx, args.citizen, args.mode, args.event, "reversal", -take);
-  return take;
+  if (!Number.isSafeInteger(args.micros)) refuse("BAD_AMOUNT", "A reversal changes a balance by a whole number of micro-dollars.");
+  return await write(ctx, args.citizen, args.mode, args.event, "reversal", args.micros);
 }
 
 /**
@@ -226,7 +226,14 @@ export async function restatedBalance(ctx: QueryCtx, citizen: Id<"citizens">, mo
     let delta = entry.micros;
     if (event?.kind === "tokens.purchased" && typeof p.priceCents === "number") delta = p.priceCents * MICROS_PER_CENT;
     else if (event?.kind === "tokens.drawn" && typeof p.chargedMicros !== "number" && typeof p.modelCostMicros === "number") delta = -priceMicros(p.modelCostMicros, surcharge);
-    else if (event?.kind === "payment.reversed" && entry.kind === "reversal" && p.for === "tokens" && typeof p.reversedCents === "number") delta = -p.reversedCents * MICROS_PER_CENT;
+    else if (event?.kind === "payment.reversed" && entry.kind === "reversal" && p.for === "tokens" && typeof p.reversedCents === "number") {
+      // What a reversal took from the balance counts at face value: the share of the cents reversed it stood for.
+      // One recorded before reversals said where they took from took from the balance alone.
+      const face = p.reversedCents * MICROS_PER_CENT;
+      const fromBalance = typeof p.fromBalanceMicros === "number" ? p.fromBalanceMicros : -entry.micros;
+      const clawback = typeof p.clawbackMicros === "number" && p.clawbackMicros > 0 ? p.clawbackMicros : face;
+      delta = entry.micros + fromBalance - Math.round((fromBalance * face) / clawback);
+    }
     balance = Math.max(0, balance + delta);
   }
   return balance;
@@ -241,6 +248,9 @@ export async function restatedBalance(ctx: QueryCtx, citizen: Id<"citizens">, mo
  *
  * Command line only: `npx convex run tokens:restate` (add `'{"dryRun":true}'`
  * to count without writing). Prints counts, never names or amounts.
+ *
+ * HARDEN LATER: (d) this is one transaction over every citizen. Before the world
+ * has many entries it must restate one citizen per step, scheduling the next.
  */
 export const restate = internalMutation({
   args: { dryRun: v.optional(v.boolean()) },

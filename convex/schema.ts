@@ -317,6 +317,8 @@ export default defineSchema({
     result: v.optional(v.id("_storage")),
     /** When the answer stops being given back: its draft's end. */
     resultUntil: v.optional(v.number()),
+    /** Runs started; after the law's tries a failing plan stops waiting (convex/checks.ts `fail`). */
+    attempts: v.optional(v.number()),
   })
     .index("by_citizen", ["citizen", "createdAt"])
     .index("by_key_plan", ["key", "planHash"])

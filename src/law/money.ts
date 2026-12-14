@@ -75,7 +75,22 @@ export function priceMicros(costMicros: number, surcharge: number): number {
   return Math.max(costMicros, price);
 }
 
-/** What a check that ran `ms` milliseconds cost to run, in micro-dollars, rounded up: the money law's rate a second. */
+/**
+ * What a check that ran `ms` milliseconds draws, in micro-dollars: its time at
+ * the money law's rate a second, plus the surcharge, rounded up once. Never
+ * below what `checkCostMicros` records as its cost.
+ */
+export function checkPriceMicros(ms: number, usdPerSecond: number, surcharge: number): number {
+  if (!(surcharge >= 0)) throw new Error("The surcharge cannot be below zero.");
+  const cost = checkCostMicros(ms, usdPerSecond);
+  const exact = (ms / 1000) * usdPerSecond * 1_000_000 * (1 + surcharge);
+  const near = Math.round(exact);
+  // Float error must not round a whole number up.
+  const price = Math.abs(exact - near) <= 1e-9 * Math.max(1, exact) ? near : Math.ceil(exact);
+  return Math.max(cost, price);
+}
+
+/** What a check that ran `ms` milliseconds cost to run, in micro-dollars, rounded up: the money law's rate a second. For the record; the price is `checkPriceMicros`. */
 export function checkCostMicros(ms: number, usdPerSecond: number): number {
   if (!(ms >= 0) || !Number.isFinite(ms)) throw new Error("A check's time is a number of milliseconds, zero or more.");
   const exact = (ms / 1000) * usdPerSecond * 1_000_000;

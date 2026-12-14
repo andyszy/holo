@@ -277,6 +277,8 @@ describe("internal functions", () => {
       "steward's hourly sweep": { fn: "rulings:sweep", schedule: { type: "hourly", minuteUTC: 17 } },
       // Posts each earlier day's private answers as one line on the public books; does nothing while payments are closed.
       "steward's daily line": { fn: "stewardBooks:postDays", schedule: { type: "daily", hourUTC: 0, minuteUTC: 23 } },
+      // Drops waiting plans and stored answers that ran out, with their files (checks.sweepExpired).
+      "waiting plans' daily sweep": { fn: "checks:sweepExpired", schedule: { type: "daily", hourUTC: 1, minuteUTC: 41 } },
     });
   });
 

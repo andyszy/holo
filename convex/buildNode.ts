@@ -34,7 +34,7 @@ import { groundHeight } from "../src/hooks/terrain";
 import { planAgent } from "../src/hooks/agent";
 import { type LoosePieces, loosePieces, reviewObject, standLink } from "../src/hooks/review";
 import { planHash } from "../src/server/planHash";
-import { needsBalanceMessage } from "./checkWords";
+import { WAITING_TRIES, failedAnswer, needsBalanceMessage } from "./checkWords";
 import { FIGURE_GREY, FIGURE_SLOT, figureFor, mergeMeshes } from "../src/server/figure";
 
 export interface MeshReport {
@@ -145,6 +145,9 @@ async function paidCheck(ctx: ActionCtx, actor: { citizen: Id<"citizens">; key: 
   }
   // The balance can pay: run it, then charge for the time it took.
   const started = Date.now();
+  // HARDEN LATER: (b) a check whose action dies (timeout, crash) never reaches this `finally`, and a charge
+  // the log refuses is lost with it: such a check is never charged. Record the start, and charge unfinished
+  // starts from a sweep.
   try {
     return await runPlan(ctx, actor, plan, "check");
   } finally {
@@ -580,12 +583,18 @@ export const runWaiting = internalAction({
   handler: async (ctx, { citizen }): Promise<number> => {
     await locateSculta();
     let ran = 0;
-    for (let i = 0; i < LAW.civil.agents.maxWaitingChecksPerCitizen; i++) {
+    // Each plan gets its tries, and one dropped plan costs a turn: room for all of them.
+    for (let i = 0; i < LAW.civil.agents.maxWaitingChecksPerCitizen * (WAITING_TRIES + 1); i++) {
       const next = await ctx.runMutation(internal.checks.claimNext, { citizen });
       if (!next) break;
+      const blob = await ctx.storage.get(next.plan);
+      if (!blob) {
+        // Its file is gone: it can never run, so it stops holding up the plans behind it.
+        await ctx.runMutation(internal.checks.drop, { id: next.id });
+        continue;
+      }
       try {
-        const blob = await ctx.storage.get(next.plan);
-        const plan = blob ? (JSON.parse(await blob.text()) as unknown) : null;
+        const plan = JSON.parse(await blob.text()) as unknown;
         const started = Date.now();
         const result = await runPlan(ctx, { citizen, key: next.key, keyName: next.keyName }, plan, "check");
         const ms = Date.now() - started;
@@ -594,8 +603,10 @@ export const runWaiting = internalAction({
         await ctx.runMutation(internal.checks.finish, { id: next.id, ms, result: stored, resultUntil: draftEnds });
         ran += 1;
       } catch (e) {
-        await ctx.runMutation(internal.checks.release, { id: next.id });
-        throw e;
+        // A failing plan never blocks the queue: it waits again until its last try, then keeps a plain failed answer.
+        console.error(`A waiting plan failed its check (try ${next.attempts}):`, e instanceof Error ? e.message : String(e));
+        const failed = await ctx.storage.store(new Blob([JSON.stringify(failedAnswer())], { type: "application/json" }));
+        await ctx.runMutation(internal.checks.fail, { id: next.id, failed });
       }
     }
     return ran;

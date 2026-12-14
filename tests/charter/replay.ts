@@ -1,40 +1,207 @@
 /**
- * Every building balance, rebuilt from the log alone: the events in order,
- * read only for what their payloads record (LAWS/civil/money.md). The charter
- * tests compare this with the balances the server keeps. Balances are kept per
- * citizen in the one mode these tests use.
+ * Every building balance, and every gift held for an invitation's places,
+ * rebuilt from the log: the events in order, read only for what their payloads
+ * record (LAWS/civil/money.md, LAWS/civil/citizenship.md). The charter tests
+ * compare this with what the server keeps. Balances are kept per citizen in the
+ * one mode these tests use.
+ *
+ * Holds are keyed by the row the server keeps them on: a code (`invites`) or a
+ * paid invitation whose code is not made yet (`invitePayments`). Events name
+ * those rows by id, and an `invite.made` or `invite.funded` event does not know
+ * the id of the row it made, so the caller passes the links read from those
+ * rows (`made` and `event`): fixed when the row is written, never changed.
+ *
+ * Besides the balances it keeps the books' sum: whatever came in (purchases,
+ * paid gifts, grants, the sovereign's gifts) is on a balance, held for a place,
+ * spent, or taken back by Stripe, to the micro-dollar. And a reversal may leave
+ * a shortfall only when nothing it could take was left.
  */
 import type { Doc } from "../../convex/_generated/dataModel";
 import { CREDIT_KINDS, DRAW_KINDS } from "../../convex/tokens";
 
 type Payload = Record<string, unknown>;
 
-export function replayBalances(events: readonly Doc<"events">[]): Map<string, number> {
+export interface Links {
+  /** invite.made event id -> the code's row id. */
+  inviteOfMade: Map<string, string>;
+  /** invite.funded event id -> the paid invitation's row id. */
+  paidOfFunded: Map<string, string>;
+  /** stripePayments row id -> the event that recorded the payment. */
+  eventOfPayment: Map<string, string>;
+}
+
+interface Hold {
+  maker: string;
+  funding: "balance" | "payment";
+  held: number;
+  micros: number;
+  /** Code rows only: still open (not cancelled, run out or returned). */
+  open: boolean;
+  madeSeq: number;
+  /** What went back to the maker's balance when the code was cancelled or ran out. */
+  returned: number;
+  /** A code made from a paid invitation: that invitation's row. */
+  paid?: string;
+}
+
+export interface Books {
+  balances: Map<string, number>;
+  /** Row id -> micro-dollars held for places no one took. */
+  held: Map<string, number>;
+  cameIn: number;
+  spent: number;
+  takenBack: number;
+  /** Anything in the log that breaks the books' rules. */
+  problems: string[];
+}
+
+export function replayBooks(events: readonly Doc<"events">[], links: Links): Books {
   const balances = new Map<string, number>();
+  const holds = new Map<string, Hold>();
+  const problems: string[] = [];
+  let cameIn = 0;
+  let spent = 0;
+  let takenBack = 0;
+  // What earlier reversals of a payment took from its maker's balance (gifts), by stripePayments id.
+  const fromBalanceBefore = new Map<string, number>();
   const add = (citizen: unknown, micros: unknown) => {
     if (typeof citizen !== "string" || typeof micros !== "number" || micros === 0) return;
     balances.set(citizen, (balances.get(citizen) ?? 0) + micros);
   };
+  const bal = (c: string) => balances.get(c) ?? 0;
+  const codeOfPaid = (paid: string): string | undefined => [...holds.entries()].find(([, h]) => h.paid === paid)?.[0];
+
   for (const e of [...events].sort((x, y) => x.seq - y.seq)) {
     const p = (e.payload ?? {}) as Payload;
-    if (e.kind in CREDIT_KINDS) {
-      if (e.kind === "tokens.purchased") add(p.citizen, p.creditMicros);
-      else if (e.kind === "invite.cancelled" || e.kind === "invite.expired") add(p.citizen, p.giftBackMicros);
-      else add(p.citizen, p.micros);
-      continue;
+    switch (e.kind) {
+      case "tokens.purchased":
+        add(p.citizen, p.creditMicros);
+        cameIn += p.creditMicros as number;
+        continue;
+      case "tokens.granted":
+      case "tokens.restated":
+        add(p.citizen, p.micros);
+        cameIn += p.micros as number;
+        continue;
+      case "invite.funded": {
+        const credit = (p.priceCents as number) * 10_000;
+        cameIn += credit;
+        const id = links.paidOfFunded.get(e._id);
+        if (id) holds.set(id, { maker: p.citizen as string, funding: "payment", held: credit, micros: p.giftMicros as number, open: true, madeSeq: e.seq, returned: 0 });
+        continue;
+      }
+      case "invite.made": {
+        const id = links.inviteOfMade.get(e._id);
+        const gift = p.gift as { funding: string; micros: number; payment?: string } | undefined;
+        const maker = (e.author as { id: string }).id;
+        if (typeof p.setAsideMicros === "number") {
+          add(maker, -p.setAsideMicros);
+          if (id) holds.set(id, { maker, funding: "balance", held: p.setAsideMicros, micros: gift!.micros, open: true, madeSeq: e.seq, returned: 0 });
+        } else if (gift?.funding === "payment" && gift.payment && id) {
+          const paid = holds.get(gift.payment);
+          holds.delete(gift.payment);
+          holds.set(id, { ...(paid ?? { maker, funding: "payment" as const, micros: gift.micros, returned: 0 }), held: paid?.held ?? 0, open: true, madeSeq: e.seq, paid: gift.payment });
+        }
+        continue;
+      }
+      case "invite.gift": {
+        const hold = holds.get(p.invite as string);
+        add(p.citizen, p.micros);
+        if (hold) hold.held -= p.micros as number;
+        else cameIn += p.micros as number; // the sovereign's gift: new balance, from no one's
+        continue;
+      }
+      case "invite.cancelled":
+      case "invite.expired": {
+        const hold = holds.get(p.invite as string);
+        if (typeof p.giftBackMicros === "number") add(p.citizen, p.giftBackMicros);
+        if (hold) {
+          hold.open = false;
+          if (typeof p.giftBackMicros === "number") {
+            hold.held -= p.giftBackMicros;
+            hold.returned += p.giftBackMicros;
+          }
+        }
+        continue;
+      }
+      case "payment.reversed": {
+        const citizen = p.citizen as string;
+        const clawback = p.clawbackMicros as number;
+        const shortfall = p.shortfallMicros as number;
+        if (p.for === "dues") continue;
+        if (Array.isArray(p.fromHolds) && typeof p.fromBalanceMicros === "number") {
+          add(citizen, -p.fromBalanceMicros);
+          let taken = p.fromBalanceMicros;
+          for (const h of p.fromHolds as { invite?: string; paid?: string; takenMicros: number; backMicros: number }[]) {
+            const id = h.invite ?? h.paid!;
+            const hold = holds.get(id);
+            if (!hold) {
+              problems.push(`reversal ${e.seq} names a hold the log never made`);
+              continue;
+            }
+            hold.held -= h.takenMicros + h.backMicros;
+            add(hold.maker, h.backMicros);
+            taken += h.takenMicros;
+          }
+          if (taken + shortfall !== clawback) problems.push(`reversal ${e.seq}: what it took and its shortfall are not its clawback`);
+          takenBack += taken;
+          if (p.for === "gifts") fromBalanceBefore.set(p.payment as string, (fromBalanceBefore.get(p.payment as string) ?? 0) + p.fromBalanceMicros);
+        } else if (p.for === "tokens") {
+          // Before holds were taken from: the balance only.
+          const take = Math.min(clawback, bal(citizen));
+          add(citizen, -take);
+          takenBack += take;
+        } else {
+          // Before: the payment's own hold only.
+          const funded = links.eventOfPayment.get(p.payment as string);
+          const paid = funded ? links.paidOfFunded.get(funded) : undefined;
+          const id = paid ? (codeOfPaid(paid) ?? paid) : undefined;
+          const hold = id ? holds.get(id) : undefined;
+          const take = Math.min(clawback, hold && hold.open ? hold.held : 0);
+          if (hold) hold.held -= take;
+          takenBack += take;
+        }
+        // A shortfall is what no longer exists to take: nothing left that the rule could reach.
+        if (shortfall > 0) {
+          if (bal(citizen) > 0 && p.for === "tokens") problems.push(`reversal ${e.seq}: a shortfall while the balance still held some`);
+          if (p.for === "tokens") {
+            for (const [, h] of holds) if (h.maker === citizen && h.funding === "balance" && h.open && h.held > 0) problems.push(`reversal ${e.seq}: a shortfall while gifts were still held on an open code`);
+          } else {
+            const funded = links.eventOfPayment.get(p.payment as string);
+            const paid = funded ? links.paidOfFunded.get(funded) : undefined;
+            const id = paid ? (codeOfPaid(paid) ?? paid) : undefined;
+            const hold = id ? holds.get(id) : undefined;
+            if (hold && hold.open && hold.held > 0) problems.push(`reversal ${e.seq}: a shortfall while the code still held gifts`);
+            const room = (hold?.returned ?? 0) - (fromBalanceBefore.get(p.payment as string) ?? 0);
+            if (room > 0 && bal(citizen) > 0) problems.push(`reversal ${e.seq}: a shortfall while the balance held what the code had returned`);
+          }
+        }
+        continue;
+      }
     }
+    if (e.kind in CREDIT_KINDS) continue;
     const draw = DRAW_KINDS[e.kind];
-    if (draw && e.author.kind === "citizen") {
+    if (draw && e.author.kind === "citizen" && draw.entry === "draw") {
       // A build drawn before a dollar was a dollar of balance recorded only its cost, and drew that.
       const micros = p[draw.field] ?? (e.kind === "tokens.drawn" ? p.modelCostMicros : undefined);
-      if (typeof micros === "number") add(e.author.id, -micros);
-      continue;
-    }
-    // Stripe took back a token pack: its share comes back, as far as the balance held it.
-    if (e.kind === "payment.reversed" && p.for === "tokens" && typeof p.citizen === "string") {
-      const have = balances.get(p.citizen) ?? 0;
-      add(p.citizen, -Math.min(p.clawbackMicros as number, have));
+      if (typeof micros === "number") {
+        add(e.author.id, -micros);
+        spent += micros;
+      }
     }
   }
-  return balances;
+  for (const [c, b] of balances) if (b < 0) problems.push(`balance of ${c} below zero`);
+  for (const [id, h] of holds) if (h.held < 0) problems.push(`hold ${id} below zero`);
+  const held = new Map([...holds].map(([id, h]) => [id, h.held]));
+  const onBalances = [...balances.values()].reduce((a, b) => a + b, 0);
+  const onHolds = [...held.values()].reduce((a, b) => a + b, 0);
+  if (onBalances + onHolds + spent + takenBack !== cameIn) {
+    problems.push(`the books do not add up: balances ${onBalances} + held ${onHolds} + spent ${spent} + taken back ${takenBack} is not what came in, ${cameIn}`);
+  }
+  return { balances, held, cameIn, spent, takenBack, problems };
+}
+
+/** Balances only, for tests that keep no invitations. */
+export function replayBalances(events: readonly Doc<"events">[]): Map<string, number> {
+  return replayBooks(events, { inviteOfMade: new Map(), paidOfFunded: new Map(), eventOfPayment: new Map() }).balances;
 }

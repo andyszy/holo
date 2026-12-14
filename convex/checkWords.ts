@@ -16,3 +16,22 @@ export function needsBalanceMessage(balanceMicros: number, neededMicros: number)
     "Add to it on the Billing page in Holo. The plan is then checked by itself, and sending it again returns the result."
   );
 }
+
+/** How many runs a waiting plan gets before its answer is that it could not be checked. */
+export const WAITING_TRIES = 2;
+
+/** What an agent is told, asking again, about a waiting plan whose check failed every try. */
+export function failedAnswer(): { ok: false; mode: "check"; refusals: { code: string; message: string; law: string }[]; meshes: [] } {
+  return {
+    ok: false,
+    mode: "check",
+    meshes: [],
+    refusals: [
+      {
+        code: "CHECK_FAILED",
+        message: `This plan failed its check ${WAITING_TRIES} times while it waited, so it stopped waiting. It was not charged. Change the plan and send it again.`,
+        law: "LAWS/civil/agents.md",
+      },
+    ],
+  };
+}

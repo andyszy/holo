@@ -122,7 +122,18 @@
     "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
    }
   ],
-  "LAWS/civil/steward.md": [],
+  "LAWS/civil/steward.md": [
+   {
+    "hash": "b70f8469e1debf316629e29066d98c2af1bdce02",
+    "date": "2026-12-14T11:54:46-10:00",
+    "subject": "Steward review: a failed ruling waits a day, the law says how answers reach the books"
+   },
+   {
+    "hash": "a0d126a53ca82068f000b13996a8294289277dc2",
+    "date": "2026-12-14T11:06:48-10:00",
+    "subject": "The steward's law: its monthly budget and message limits"
+   }
+  ],
   "LAWS/natural/building.md": [
    {
     "hash": "9f72070d16fe752c549dfde9111a94dee5b4d8b6",

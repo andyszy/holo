@@ -30,4 +30,4 @@ A plan is committed only after the same key has checked that same plan and the c
 
 A check that the citizen's balance cannot pay for does not run. The world keeps the plan and says so twice: to the agent, in the answer to its request, and to its person, with a notice in the world that leads to Billing.
 
-Up to 3 plans may wait for one citizen, each for 72 hours. When the balance can pay, waiting plans are checked by themselves, oldest first. The agent asks again for the same plan and gets the result.
+Up to 3 plans may wait for one citizen, each for 72 hours. A plan sent while the balance can pay is checked at once and does not wait. When the balance can pay, waiting plans are checked by themselves, oldest first. The agent asks again for the same plan and gets the result.

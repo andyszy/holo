@@ -15,9 +15,11 @@
  */
 import { v } from "convex/values";
 
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { currentCitizen } from "./citizens";
+import { WAITING_TRIES } from "./checkWords";
 import { checkPrice, longestCheckMs } from "./kinds";
 import { LAW } from "./law";
 import { appendEvent } from "./log";
@@ -70,6 +72,11 @@ export type Gate =
 /**
  * Whether a check by this key of this plan may start now. Called by the build
  * entry point before anything runs.
+ *
+ * HARDEN LATER: (a) the gate reserves nothing. Each key can start one check on
+ * a balance that covers only one, so a citizen with several keys can run past
+ * the balance; the charge then records the part it could not draw as a
+ * shortfall. Reserve the longest check's price here and settle it in the charge.
  */
 export const gate = internalMutation({
   args: { citizen: v.id("citizens"), key: v.id("agentKeys"), planHash: v.string() },
@@ -171,7 +178,10 @@ export const charge = internalMutation({
  */
 export const claimNext = internalMutation({
   args: { citizen: v.id("citizens") },
-  handler: async (ctx, { citizen }): Promise<null | { id: Id<"waitingChecks">; key: Id<"agentKeys">; keyName: string; plan: Id<"_storage">; planHash: string; name: string }> => {
+  handler: async (
+    ctx,
+    { citizen },
+  ): Promise<null | { id: Id<"waitingChecks">; key: Id<"agentKeys">; keyName: string; plan: Id<"_storage">; planHash: string; name: string; attempts: number }> => {
     const mode = currentMode();
     if (mode === null) return null;
     const rows = await sweep(ctx, citizen);
@@ -184,10 +194,78 @@ export const claimNext = internalMutation({
         continue;
       }
       if ((await available(ctx, citizen, mode)) < neededToStart()) return null;
-      await ctx.db.patch("waitingChecks", r._id, { state: "running", startedAt: Date.now() });
-      return { id: r._id, key: r.key, keyName: r.keyName, plan: r.plan, planHash: r.planHash, name: r.name };
+      const attempts = (r.attempts ?? 0) + 1;
+      await ctx.db.patch("waitingChecks", r._id, { state: "running", startedAt: Date.now(), attempts });
+      return { id: r._id, key: r.key, keyName: r.keyName, plan: r.plan, planHash: r.planHash, name: r.name, attempts };
     }
     return null;
+  },
+});
+
+/**
+ * A waiting plan's run failed. Before its last try it waits again; after
+ * that it keeps `failed` (a stored answer saying it could not be checked)
+ * and is not charged, so the plans behind it move on.
+ */
+export const fail = internalMutation({
+  args: { id: v.id("waitingChecks"), failed: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, { id, failed }) => {
+    const row = await ctx.db.get("waitingChecks", id);
+    if (!row || row.state !== "running") {
+      await ctx.storage.delete(failed);
+      return null;
+    }
+    if ((row.attempts ?? 0) < WAITING_TRIES) {
+      await ctx.storage.delete(failed);
+      await ctx.db.patch("waitingChecks", id, { state: "waiting" });
+      return null;
+    }
+    const until = Date.now() + LAW.natural.building.draftLifetimeMinutes * 60_000;
+    await ctx.storage.delete(row.plan).catch(() => undefined);
+    await ctx.db.patch("waitingChecks", id, { state: "done", ranAt: Date.now(), result: failed, resultUntil: until, expiresAt: until });
+    return null;
+  },
+});
+
+/** A waiting plan whose stored file is gone can never run: it is dropped at once, uncharged. */
+export const drop = internalMutation({
+  args: { id: v.id("waitingChecks") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db.get("waitingChecks", id);
+    if (row) await dropRow(ctx, row);
+    return null;
+  },
+});
+
+/** At most this many rows are dropped in one step of the daily sweep. */
+const SWEEP_BATCH = 100;
+
+/**
+ * The daily sweep (convex/crons.ts): drops every citizen's waiting plans and
+ * stored answers that ran out, with their files, so they do not wait for
+ * their citizen to come back. In bounded steps; a full step schedules the next.
+ */
+export const sweepExpired = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const rows = await ctx.db
+      .query("waitingChecks")
+      .withIndex("by_expires", (q) => q.lte("expiresAt", now))
+      .take(SWEEP_BATCH);
+    let dropped = 0;
+    for (const r of rows) {
+      // A done row's answer lasts until resultUntil; a running row is the stuck-run sweep's.
+      const gone = r.state === "waiting" || (r.state === "done" && (r.resultUntil ?? 0) <= now);
+      if (!gone) continue;
+      await dropRow(ctx, r);
+      dropped += 1;
+    }
+    if (rows.length === SWEEP_BATCH && dropped > 0) await ctx.scheduler.runAfter(0, internal.checks.sweepExpired, {});
+    return dropped;
   },
 });
 
@@ -203,18 +281,8 @@ export const finish = internalMutation({
     }
     await chargeCheck(ctx, { citizen: row.citizen, planHash: row.planHash, name: row.name, ms });
     await ctx.storage.delete(row.plan).catch(() => undefined);
-    await ctx.db.patch("waitingChecks", id, { state: "done", ranAt: Date.now(), result, resultUntil });
-    return null;
-  },
-});
-
-/** A waiting plan's run failed before it could finish: it waits again. */
-export const release = internalMutation({
-  args: { id: v.id("waitingChecks") },
-  returns: v.null(),
-  handler: async (ctx, { id }) => {
-    const row = await ctx.db.get("waitingChecks", id);
-    if (row?.state === "running") await ctx.db.patch("waitingChecks", id, { state: "waiting" });
+    // The row lasts as long as its answer, so the daily sweep finds it by `expiresAt`.
+    await ctx.db.patch("waitingChecks", id, { state: "done", ranAt: Date.now(), result, resultUntil, expiresAt: resultUntil });
     return null;
   },
 });
