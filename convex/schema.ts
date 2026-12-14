@@ -1,0 +1,118 @@
+/**
+ * The world's tables. The log (`events`) is the world; every other world table
+ * is a view of it, written in the same transaction by convex/log.ts. Nothing
+ * edits or deletes an event.
+ */
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+import { vReserveKind, vStripeRef, vTreasuryKind } from "./ledgerKinds";
+import { vAuthor, vPoint, vReality, vVisibility } from "./model";
+
+export default defineSchema({
+  /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
+  events: defineTable({
+    reality: vReality,
+    /** 1, 2, 3, ... per reality, with no gaps. */
+    seq: v.number(),
+    /** Server time in ms since the Unix epoch, never earlier than the event before. */
+    at: v.number(),
+    author: vAuthor,
+    kind: v.string(),
+    payload: v.any(),
+    /** Fixed at write time. Never widened. */
+    visibility: vVisibility,
+    /** The law (a path under LAWS/, or "charter") or ruling this was made under. */
+    law: v.string(),
+  })
+    .index("by_reality_seq", ["reality", "seq"])
+    .index("by_reality_visibility_seq", ["reality", "visibility", "seq"])
+    .index("by_kind", ["reality", "kind", "seq"]),
+
+  /** One row per reality: the clock and the log's head. Written only by appendEvent. */
+  clock: defineTable({
+    reality: vReality,
+    /** Sequence number of the newest event (0 before the first). */
+    seq: v.number(),
+    /** Server time of the newest event. */
+    lastAt: v.number(),
+    /** Server time of the first event. */
+    genesisAt: v.number(),
+  }).index("by_reality", ["reality"]),
+
+  /** Takedowns, a view of `takedown` events: which events' content is hidden, and why. */
+  takedowns: defineTable({
+    reality: vReality,
+    target: v.id("events"),
+    takedown: v.id("events"),
+    reason: v.string(),
+  }).index("by_target", ["target"]),
+
+  /** Citizens: permanent id and name. Inserted only from a `citizen.founded` event. */
+  citizens: defineTable({
+    name: v.string(),
+    role: v.union(v.literal("sovereign"), v.literal("citizen")),
+    /** The event that founded this citizen. */
+    foundedBy: v.optional(v.id("events")),
+    foundedAt: v.number(),
+  }).index("by_name", ["name"]),
+
+  /** Things in the world, as data. A view of the log. */
+  objects: defineTable({
+    reality: vReality,
+    kind: v.string(),
+    /** Shapes, materials and the rest, as data. Clients never run code from here. */
+    data: v.any(),
+    position: vPoint,
+    owner: vAuthor,
+    visibility: vVisibility,
+    createdBy: v.id("events"),
+    updatedBy: v.id("events"),
+    /** Set by a takedown; the record of what it was stays in the log. */
+    hiddenBy: v.optional(v.id("events")),
+  })
+    .index("by_reality", ["reality"])
+    .index("by_created_by", ["createdBy"]),
+
+  /**
+   * Where each present citizen stands now. Ephemeral and overwritten in place:
+   * not part of the permanent record (LAWS/natural/presence.md). Ghosts have no row.
+   */
+  presence: defineTable({
+    reality: vReality,
+    citizen: v.id("citizens"),
+    position: vPoint,
+    heading: v.number(),
+    at: v.number(),
+  })
+    .index("by_citizen", ["citizen"])
+    .index("by_reality_at", ["reality", "at"]),
+
+  /** Treasury ledger. Append-only; only convex/ledger.ts inserts. */
+  treasury: defineTable({
+    reality: vReality,
+    kind: vTreasuryKind,
+    /** Whole US cents, positive. The kind says whether it is in or out. */
+    amountCents: v.number(),
+    balanceAfterCents: v.number(),
+    at: v.number(),
+    /** The log event this entry belongs to. */
+    event: v.id("events"),
+    memo: v.string(),
+    /** The Stripe event behind the entry, and whether it was live or sandbox money. */
+    stripe: v.optional(vStripeRef),
+  }).index("by_reality", ["reality"]),
+
+  /** Reserve ledger, walled off from the treasury. Append-only; only convex/ledger.ts inserts. */
+  reserve: defineTable({
+    reality: vReality,
+    kind: vReserveKind,
+    amountCents: v.number(),
+    balanceAfterCents: v.number(),
+    at: v.number(),
+    event: v.id("events"),
+    memo: v.string(),
+    /** The Stripe event behind the entry, and whether it was live or sandbox money. */
+    stripe: v.optional(vStripeRef),
+  }).index("by_reality", ["reality"]),
+});

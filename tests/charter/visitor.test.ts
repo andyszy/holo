@@ -1,0 +1,86 @@
+/**
+ * Visitors can read and write nothing; ghosts leave no trace. Every public
+ * mutation outside sign-in goes through `citizenMutation`, which refuses visitors.
+ */
+import { expect, test } from "vitest";
+
+import { api, internal } from "../../convex/_generated/api";
+import { world } from "../setup";
+import { serverSources } from "./source";
+
+/** Public mutations that sign in or out, and so must accept visitors. */
+const SIGN_IN_FILES = new Set(["auth.ts", "claim.ts"]);
+
+test("static: no public mutation or action bypasses the visitor check", () => {
+  for (const { file, code } of serverSources()) {
+    if (file.startsWith("authClaim/")) continue; // a component: not reachable from clients
+    if (file === "functions.ts") continue; // defines citizenMutation
+    if (SIGN_IN_FILES.has(file)) continue;
+    expect(code, `${file} defines a raw public mutation`).not.toMatch(/\bmutation\s*\(/);
+    expect(code, `${file} imports the raw mutation builder`).not.toMatch(/import\s*{[^}]*\bmutation\b[^}]*}\s*from\s*["']\.\/_generated\/server["']/);
+  }
+});
+
+test("static: the only public actions are read-only (the clock)", () => {
+  const withActions = serverSources().filter(({ code }) => /\baction\s*\(/.test(code)).map((s) => s.file);
+  expect(withActions).toEqual(["clock.ts"]);
+});
+
+test("static: a client can reach only the expected public functions", async () => {
+  const reachable: string[] = [];
+  for (const { file } of serverSources()) {
+    if (file.startsWith("authClaim/") || file.includes("config")) continue;
+    const mod = (await import(`../../convex/${file}`)) as Record<string, unknown>;
+    for (const [name, fn] of Object.entries(mod)) {
+      if (typeof fn === "function" && (fn as { isPublic?: boolean }).isPublic) reachable.push(`${file.replace(/\.ts$/, "")}.${name}`);
+    }
+  }
+  expect(reachable.sort()).toEqual(
+    [
+      "auth.isAuthenticated",
+      "auth.refreshSession",
+      "auth.signOut",
+      "citizens.whoAmI",
+      "claim.claim",
+      "clock.now",
+      "clock.state",
+      "log.page",
+      "presence.here",
+      "presence.leave",
+      "presence.move",
+      "world.objects",
+    ].sort(),
+  );
+});
+
+test("a visitor reads the world and the clock, and every write is refused", async () => {
+  const t = world();
+  await t.mutation(internal.log.append, {
+    reality: "main",
+    author: { kind: "system", name: "steward" },
+    kind: "object.placed",
+    payload: { kind: "palm", position: { x: 0, y: 0, z: 0 } },
+    visibility: "public",
+  });
+  expect(await t.query(api.world.objects, { reality: "main" })).toHaveLength(1);
+  expect((await t.query(api.clock.state, { reality: "main" })).dayLengthSeconds).toBeGreaterThan(0);
+  expect((await t.action(api.clock.now, {})).serverNow).toBeGreaterThan(0);
+  expect(await t.query(api.citizens.whoAmI, {})).toBeNull();
+
+  const before = await t.run(async (ctx) => ({
+    events: (await ctx.db.query("events").collect()).length,
+    presence: (await ctx.db.query("presence").collect()).length,
+  }));
+  await expect(t.mutation(api.presence.move, { reality: "main", position: { x: 0, y: 1, z: 0 }, heading: 0 })).rejects.toThrow(
+    /NOT_A_CITIZEN/,
+  );
+  await expect(t.mutation(api.presence.leave, {})).rejects.toThrow(/NOT_A_CITIZEN/);
+  expect(await t.mutation(api.claim.claim, { code: "nope" })).toMatchObject({ status: "error" });
+  expect(await t.mutation(api.auth.refreshSession, { refreshToken: "forged" })).toEqual({ kind: "noSession" });
+
+  const after = await t.run(async (ctx) => ({
+    events: (await ctx.db.query("events").collect()).length,
+    presence: (await ctx.db.query("presence").collect()).length,
+  }));
+  expect(after).toEqual(before);
+});

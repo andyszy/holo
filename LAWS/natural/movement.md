@@ -1,12 +1,25 @@
 ---
+walk_speed_meters_per_second: 1.6
+run_speed_meters_per_second: 5
+swim_speed_meters_per_second: 1.2
+jump_height_meters: 0.6
+gravity_meters_per_second_squared: 9.8
+eye_height_meters: 1.65
+body_height_meters: 1.75
+swim_depth_meters: 1.3
+flying: false
+world_radius_meters: 400
 ghost_speed_meters_per_second: 12
-world_radius_meters: 900
 lowest_height_meters: -20
 highest_height_meters: 400
 ---
 
 # Movement
 
-A visitor who has not signed in is a ghost. A ghost can look anywhere and float anywhere, but it cannot touch or change anything.
+Everyone in the world moves as a person does. You walk at 1.6 meters a second and run at up to 5. You can jump 0.6 meters off the ground, and gravity pulls you back down at 9.8 meters a second squared. No one flies.
 
-A ghost moves at 12 meters a second. It can go 900 meters from the middle of the island in any direction. It can sink 20 meters under the sea and rise 400 meters above it, and no further.
+A person stands 1.75 meters tall and sees from 1.65 meters up. Where the water is deeper than 1.3 meters, you swim, at 1.2 meters a second. You can swim out as far as 400 meters from the middle of the island, and no further.
+
+A visitor who has not signed in moves the same way, but no one sees them and they can touch nothing.
+
+The ghost speed and the lowest and highest heights above are being retired and will be removed once nothing reads them.

@@ -5,7 +5,7 @@ const config = [
   ...nextVitals,
   ...nextTs,
   {
-    ignores: [".next/**", "node_modules/**", "bench-out/**", "next-env.d.ts"],
+    ignores: [".next/**", "node_modules/**", "bench-out/**", "next-env.d.ts", "convex/_generated/**", "convex/authClaim/_generated/**", "public/vendor/**"],
   },
 ];
 
