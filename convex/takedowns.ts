@@ -8,7 +8,7 @@
  * Nothing here suspends a citizen, touches anyone's keys or deletes anything.
  *
  * From the command line (deploy access):
- *   npx convex run takedowns:takeDownFor '{"target":"<event, object, handle or post id>","reason":"..."}'
+ *   npx convex run takedowns:takeDownFor '{"target":"<event, object, handle, post or petition id>","reason":"..."}'
  *   npx convex run takedowns:putBackFor '{"target":"<takedown event, or what it took down>","reason":"..."}'
  */
 import { v } from "convex/values";
@@ -24,7 +24,8 @@ const vResult = v.object({ event: v.id("events"), seq: v.number(), target: v.id(
 
 /**
  * The event that made a thing, from whatever names it: an event id, an object
- * id, a protected thing's handle, or a post (its event id or its row id).
+ * id, a protected thing's handle, a post (its event id or its row id), or a
+ * petition (its filing event's id or its docket row's id).
  * Sand is never an event and cannot be named here.
  */
 export async function resolveTarget(ctx: QueryCtx, raw: string): Promise<Id<"events">> {
@@ -37,6 +38,9 @@ export async function resolveTarget(ctx: QueryCtx, raw: string): Promise<Id<"eve
   const postId = ctx.db.normalizeId("chatPosts", s);
   const post = postId ? await ctx.db.get("chatPosts", postId) : null;
   if (post) return post.event;
+  const petitionId = ctx.db.normalizeId("petitions", s);
+  const petition = petitionId ? await ctx.db.get("petitions", petitionId) : null;
+  if (petition) return petition.event;
   if (s.length > 0 && s.length <= 64) {
     const byHandle = await ctx.db
       .query("objects")
@@ -126,6 +130,22 @@ export const putBackFor = internalMutation({
 const vNotice = v.object({ reason: v.string(), at: v.number(), by: v.string(), takedown: v.id("events") });
 
 /** The public notice for something that is down, or null. */
+/**
+ * The names of the things in a citizen's own builds that stand taken down. A
+ * check or a waiting plan is named after the first thing it places
+ * (convex/buildNode.ts), so Billing and the waiting list leave these names out:
+ * a takedown hides a build's names from everyone, its builder included.
+ */
+export async function takenDownBuildNames(ctx: QueryCtx, citizen: Id<"citizens">): Promise<Set<string>> {
+  const names = new Set<string>();
+  for (const row of await ctx.db.query("takedowns").take(1000)) {
+    const event = await ctx.db.get("events", row.target);
+    if (event?.kind !== "build.committed" || event.author.kind !== "citizen" || event.author.id !== citizen) continue;
+    for (const o of (event.payload as BuildPayload).objects) if (o.name) names.add(o.name);
+  }
+  return names;
+}
+
 export async function noticeFor(ctx: QueryCtx, target: Id<"events">) {
   const row = await ctx.db
     .query("takedowns")

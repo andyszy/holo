@@ -1,0 +1,18 @@
+---
+max_petition_characters: 1000
+petitions_per_citizen_per_day: 3
+---
+
+# Petitions
+
+A petition asks for a change to the world or to its laws. Any citizen may file one, from inside the world, in plain words.
+
+A petition is at most 1000 characters. A citizen may file 3 in a day.
+
+Every petition is public and permanent. It goes into the log under its author's name, and anyone, citizen or visitor, can read it on the docket with its status.
+
+A citizen may withdraw their own petition while nothing has been decided on it. The petition stays in the record, marked withdrawn.
+
+The steward decides petitions. Until the steward takes office, petitions wait on the docket in the order they were filed.
+
+A petition that breaks the charter's rules on what may be shown can be taken down, as any post can. The record that it was filed stays.

@@ -59,3 +59,13 @@ export const vObjectMesh = v.object({
   slots: v.array(v.string()),
 });
 export type ObjectMesh = Infer<typeof vObjectMesh>;
+
+/**
+ * Where a petition stands on the docket (LAWS/civil/petitions.md). A closed
+ * set: `filed` waits for the steward and `withdrawn` was taken back by its
+ * author. The steward's rulings (build step nine) and acts (step ten) add
+ * `declined`, `drafting`, `under_test` and `enacted` here, each with its own
+ * event kind, and put their reasons and cost in that step's history entry.
+ */
+export const vPetitionStatus = v.union(v.literal("filed"), v.literal("withdrawn"));
+export type PetitionStatus = Infer<typeof vPetitionStatus>;

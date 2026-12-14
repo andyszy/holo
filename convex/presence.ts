@@ -19,6 +19,17 @@ const MIN_CREDITED_SECONDS = 0.1;
 export const move = citizenMutation({
   args: { reality: vReality, position: vPoint, heading: v.number() },
   handler: async (ctx, { reality, position, heading }) => {
+    // HARDEN LATER: nothing here checks height against the ground, so a modified
+    // client can hover or fly anywhere from -20 m to 150 m (movement.md: "No one
+    // flies", "jump 0.6 meters"). The owner chose to trust clients for now
+    // (2026-12-14). Fix: refuse feet above a ceiling made from the island's ground
+    // (src/hooks/terrain.ts groundHeight, with the sea's surface counted as 0). A
+    // ceiling of the ground at the point alone needs about 4.4 m of slack, because a
+    // running jump downhill carries an honest walker's feet that far above the
+    // ground under them, and such a jump can carry up to 8 m. A tighter ceiling is
+    // the highest take-off point within 8 m plus the jump's arc at running speed.
+    // Gravity and eye height are client physics too: that ceiling covers gravity,
+    // and eye height changes only the citizen's own view.
     checkInBounds(position);
     if (!Number.isFinite(heading)) refuse("BAD_POSITION", "Heading must be a number.");
     const now = Date.now();
@@ -29,10 +40,18 @@ export const move = citizenMutation({
       .withIndex("by_citizen", (q) => q.eq("citizen", ctx.citizen._id))
       .unique();
     const fresh = row !== null && row.reality === reality && now - row.at < law.presenceTimeoutSeconds * 1000;
+    // HARDEN LATER: with no fresh row (after presence.leave, or 30 s idle) the next
+    // move is not checked against the last one, so a modified client can reappear
+    // anywhere. The owner chose to trust clients for now (2026-12-14). Arriving at a
+    // new place on the ground is legal (being set down beside a new build), so the
+    // fix is to check a fresh arrival against the height ceiling above.
     if (row !== null && fresh) {
       const seconds = Math.max((now - row.at) / 1000, MIN_CREDITED_SECONDS);
-      // Horizontal ground covered. Height follows the terrain, a jump or a swim; a
-      // terrain-aware check that no one flies needs the island's height on the server.
+      // Horizontal ground covered. Height follows the terrain, a jump or a swim.
+      // HARDEN LATER: every step is allowed running speed, so a modified client can
+      // cross deep water at 5 m/s where the law says people swim at 1.2 m/s. The
+      // owner chose to trust clients for now (2026-12-14). Fix: allow swimming speed
+      // when both ends of the step are in water deeper than swim_depth_meters.
       const allowed = run * law.speedTolerance * seconds;
       const step = Math.hypot(position.x - row.position.x, position.z - row.position.z);
       if (step > allowed) refuse("TOO_FAST", `That step is ${step.toFixed(1)} m; the law allows ${allowed.toFixed(1)} m.`);

@@ -24,7 +24,8 @@ export function giftLine(a: { giftMicros: number; uses: number; sovereign: boole
 import { useEffect, useState } from "react";
 
 import { LAW } from "../../../../../convex/law";
-import { type Invites as InvitesData, cancelInvite, makeInvite, revealInvite, startInviteCheckout, watchInvites } from "@/net";
+import { type Invites as InvitesData, type Me, cancelInvite, makeInvite, revealInvite, startInviteCheckout, watchInvites, watchMe } from "@/net";
+import { invitationMessage } from "../../../invite/invitation";
 import { FONT, MONO, plainError, shortDate, usdFromMicros } from "../../kit";
 import { Button, C, ErrorLine, Panel, Section, TextButton, small, table, td, th } from "../parts";
 import { useNow } from "../useNow";
@@ -36,12 +37,16 @@ export default function Invites() {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   // The new code, held only here and only until "Done".
-  const [fresh, setFresh] = useState<{ code: string; expiresAt: number; uses: number } | null>(null);
+  const [fresh, setFresh] = useState<{ code: string; expiresAt: number; uses: number; giftCents: number | null } | null>(null);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   // How many people the next code is good for, as typed.
   const [usesText, setUsesText] = useState("1");
+  // Whose name the invitation carries, and whether it was copied.
+  const [me, setMe] = useState<Me | undefined>(undefined);
+  const [copiedInvitation, setCopiedInvitation] = useState<"yes" | "no" | null>(null);
 
   useEffect(() => watchInvites(setData), []);
+  useEffect(() => watchMe(setMe), []);
 
   if (!data) return null;
 
@@ -86,6 +91,18 @@ export default function Invites() {
     }
   }
 
+  // The words to paste into a text: who is inviting, then the link with the code in its fragment.
+  const message = fresh && me ? invitationMessage(window.location.origin, me.name, fresh.code, fresh.giftCents) : null;
+
+  async function copyInvitation(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedInvitation("yes");
+    } catch {
+      setCopiedInvitation("no");
+    }
+  }
+
   return (
     <>
       <Section>Invites</Section>
@@ -122,6 +139,7 @@ export default function Invites() {
               onClick={() => {
                 setFresh(null);
                 setCopied(null);
+                setCopiedInvitation(null);
               }}
             >
               Done
@@ -132,6 +150,39 @@ export default function Invites() {
               </span>
             ) : null}
           </div>
+          {message ? (
+            <>
+              <p style={{ margin: "16px 0 8px", fontWeight: 700 }}>Invitation</p>
+              <div
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  background: C.paper,
+                  border: `1px solid ${C.rule}`,
+                  font: `400 14.5px/1.5 ${FONT}`,
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "anywhere",
+                  userSelect: "all",
+                  WebkitUserSelect: "all",
+                }}
+              >
+                {message}
+              </div>
+              <p style={{ margin: "8px 0 12px", fontSize: 14 }}>
+                Paste it into a text or an email. The link opens Holo with the code already filled in.{fresh.uses > 1 ? ` Send the same message to each of the ${fresh.uses} people.` : ""}
+              </p>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <Button primary onClick={() => void copyInvitation(message)}>
+                  Copy invitation
+                </Button>
+                {copiedInvitation ? (
+                  <span aria-live="polite" style={{ fontSize: 13.5, color: copiedInvitation === "yes" ? C.ink : C.warn }}>
+                    {copiedInvitation === "yes" ? "Copied" : "Select the invitation and copy it"}
+                  </span>
+                ) : null}
+              </div>
+            </>
+          ) : null}
         </Panel>
       ) : waitingCode ? (
         <Panel role="status" style={{ padding: "14px 16px" }}>
@@ -144,7 +195,7 @@ export default function Invites() {
             onClick={() =>
               void act(async () => {
                 const made = await revealInvite(waitingCode.id);
-                setFresh({ code: made.code, expiresAt: made.expiresAt, uses: waitingCode.uses });
+                setFresh({ code: made.code, expiresAt: made.expiresAt, uses: waitingCode.uses, giftCents: waitingCode.giftMicros / 10_000 || null });
                 setCopied(null);
               })
             }
@@ -167,8 +218,9 @@ export default function Invites() {
                   return;
                 }
                 const made = await makeInvite(uses);
-                setFresh({ code: made.code, expiresAt: made.expiresAt, uses });
+                setFresh({ code: made.code, expiresAt: made.expiresAt, uses, giftCents: data.giftMicros / 10_000 || null });
                 setCopied(null);
+                setCopiedInvitation(null);
                 setUsesText("1");
               })
             }

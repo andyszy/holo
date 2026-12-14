@@ -24,6 +24,7 @@ import { citizenAction } from "./functions";
 import { vMode } from "./ledgerKinds";
 import { LIVE_SUBSCRIPTION, returnOrigin } from "./payments";
 import { NOT_OPEN, StripeError, type StripeMode, stripeKey, stripeRequest } from "./stripe";
+import { takenDownBuildNames } from "./takedowns";
 
 // ---------------------------------------------------------------------------
 // Transactions
@@ -115,7 +116,7 @@ function drawNote(payload: unknown): string | undefined {
 }
 
 /** A balance entry as a row. Reversal entries are left out: the reversal's own event is the row. */
-async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"events">): Promise<TransactionRow | null> {
+async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"events">, hidden: ReadonlySet<string>): Promise<TransactionRow | null> {
   const base = { id: event._id, at: entry.at, seq: event.seq, micros: entry.micros };
   const p = (event.payload ?? {}) as Record<string, unknown>;
   switch (entry.kind) {
@@ -124,7 +125,11 @@ async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"e
     case "grant":
       return { ...base, kind: "gift", ...(str(p.memo) ? { note: str(p.memo) } : {}) };
     case "draw": {
-      if (event.kind === "check.charged") return { ...base, kind: "check", note: str(p.name) ?? "A plan" };
+      if (event.kind === "check.charged") {
+        const name = str(p.name);
+        // A plan named after something since taken down shows without its name.
+        return { ...base, kind: "check", ...(name && !hidden.has(name.replace(/ and \d+ more$/, "")) ? { note: name } : {}) };
+      }
       const note = drawNote(event.payload);
       return { ...base, kind: "draw", drawKind: event.kind, ...(note ? { note } : {}) };
     }
@@ -213,9 +218,10 @@ export const transactions = query({
       .filter((q) => q.neq(q.field("kind"), "reversal"))
       .take(take);
     const balanceRows: TransactionRow[] = [];
+    const hidden = await takenDownBuildNames(ctx, me._id);
     for (const entry of entries) {
       const event = await ctx.db.get("events", entry.event);
-      const row = event ? await entryRow(ctx, entry, event) : null;
+      const row = event ? await entryRow(ctx, entry, event, hidden) : null;
       if (row) balanceRows.push(row);
     }
     const dues = (await citizenEvents(ctx, "dues.paid", me._id, mode, take)).map(duesRow);

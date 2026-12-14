@@ -1,7 +1,7 @@
 /** The walking pad's push for a thumb at a given offset from its centre (src/world/touch.ts). */
 import { expect, test } from "vitest";
 
-import { padPush } from "@/world/touch";
+import { padPush, pressSlop } from "@/world/touch";
 
 const R = 60;
 
@@ -52,4 +52,10 @@ test("the push grows with distance, and the outer rim runs", () => {
   // The walker runs past 0.92: the last few pixels before the rim.
   expect(padPush(0, -0.97 * R, R).forward).toBeGreaterThan(0.92);
   expect(padPush(0, -0.8 * R, R).forward).toBeLessThan(0.92);
+});
+
+test("a finger may stray further than a mouse and still tap", () => {
+  expect(pressSlop("mouse")).toBe(4);
+  expect(pressSlop("touch")).toBeGreaterThan(pressSlop("mouse"));
+  expect(pressSlop("touch")).toBeLessThanOrEqual(12);
 });

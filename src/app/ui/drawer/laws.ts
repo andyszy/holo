@@ -118,6 +118,12 @@ export function frontMatterOf(file: string): Record<string, unknown> | null {
   return (LAW_FILES as Record<string, Record<string, unknown> | undefined>)[file] ?? null;
 }
 
+/** The longest petition the law of petitions allows. */
+export function maxPetitionCharacters(): number {
+  const n = frontMatterOf("civil/petitions.md")?.max_petition_characters;
+  return typeof n === "number" && n > 0 ? n : 1000;
+}
+
 /** The longest post the speech law allows. 600 until the speech law is in the generated law. */
 export function maxPostCharacters(): number {
   const n = frontMatterOf("civil/speech.md")?.max_post_characters;

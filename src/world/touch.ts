@@ -5,9 +5,12 @@
  *
  * Plain DOM and pointer events. The pad and button stay hidden until the
  * first touch, so a touch-screen laptop driven by mouse and keys never sees
- * them. A phone or tablet shows them from the start. A mouse press on the
- * world that hardly moves is a click, not a drag: it turns nothing and is
- * passed on to `onGesture`, which also hears when a mouse drag begins.
+ * them. A phone or tablet shows them from the start. A press on the world
+ * that hardly moves is a click (a tap, for a finger), not a drag, and is
+ * passed on to `onGesture`, which also hears when a drag begins. A mouse turns
+ * nothing until its press becomes a drag; a finger turns the view from its
+ * first pixel, so looking feels immediate, and still counts as a tap if it
+ * lifts within TAP_SLOP of where it landed.
  */
 
 export interface TouchTarget {
@@ -31,8 +34,15 @@ const LOOK_RATE = 0.0045;
 const MOUSE_LOOK_RATE = 0.003;
 /** A mouse press that moves less than this (CSS pixels) is a click; past it, the press is a drag. */
 const CLICK_SLOP = 4;
+/** The same for a finger or pen, which wobbles more as it lands and lifts. */
+const TAP_SLOP = 10;
 
-/** What a mouse did on the world: clicked (without dragging) at a point, or began a drag. */
+/** How far a press may stray (CSS pixels, at most, from where it landed) and still be a click or a tap rather than a drag. */
+export function pressSlop(pointer: "mouse" | "touch"): number {
+  return pointer === "mouse" ? CLICK_SLOP : TAP_SLOP;
+}
+
+/** What a pointer did on the world: clicked or tapped (without dragging) at a point, or began a drag. */
 export interface WorldGesture {
   kind: "click" | "drag";
   /** Where, in CSS pixels from the window's top left. */
@@ -225,7 +235,10 @@ export function attachTouch(container: HTMLElement, canvas: HTMLElement, target:
   // moved past CLICK_SLOP, so a click leaves the view where it was.
   let lookPointer: number | null = null;
   let mouse = false;
+  /** The press has strayed past its slop: it is a drag, and its release is no click or tap. */
   let dragging = false;
+  /** A finger's look follows it from the first pixel, before it is known to be a drag. */
+  let turning = false;
   let startX = 0;
   let startY = 0;
   let lastX = 0;
@@ -243,19 +256,20 @@ export function attachTouch(container: HTMLElement, canvas: HTMLElement, target:
     if (!isTouch(e) && !(isMouse && e.button === 0)) return;
     lookPointer = e.pointerId;
     mouse = isMouse;
-    dragging = !isMouse;
+    dragging = false;
+    turning = !isMouse;
     startX = lastX = e.clientX;
     startY = lastY = e.clientY;
     canvas.setPointerCapture(e.pointerId);
   };
   const onLookMove = (e: PointerEvent) => {
     if (e.pointerId !== lookPointer) return;
-    if (!dragging) {
-      if (Math.hypot(e.clientX - startX, e.clientY - startY) < CLICK_SLOP) return;
-      dragging = true;
-      canvas.style.cursor = "grabbing";
+    if (!dragging && Math.hypot(e.clientX - startX, e.clientY - startY) >= pressSlop(mouse ? "mouse" : "touch")) {
+      dragging = turning = true;
+      if (mouse) canvas.style.cursor = "grabbing";
       onGesture({ kind: "drag", x: e.clientX, y: e.clientY });
     }
+    if (!turning) return;
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
     lastX = e.clientX;
@@ -266,7 +280,7 @@ export function attachTouch(container: HTMLElement, canvas: HTMLElement, target:
   };
   const onLookUp = (e: PointerEvent) => {
     if (e.pointerId !== lookPointer) return;
-    const click = mouse && !dragging;
+    const click = !dragging;
     releaseLook();
     if (click) onGesture({ kind: "click", x: e.clientX, y: e.clientY });
   };

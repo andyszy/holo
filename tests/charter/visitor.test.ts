@@ -54,6 +54,10 @@ test("static: a client can reach only the expected public functions", async () =
       "citizens.list",
       "citizens.population",
       "payments.books",
+      "petitions.docket",
+      "petitions.file",
+      "petitions.one",
+      "petitions.withdraw",
       "sites.live",
       "sites.releaseMine",
       "takedowns.builds",
@@ -89,6 +93,7 @@ test("static: a client can reach only the expected public functions", async () =
       "presence.leave",
       "presence.move",
       "world.objects",
+      "world.record",
     ].sort(),
   );
 });

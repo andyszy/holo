@@ -165,7 +165,8 @@ async function makeHistoric(t: World, citizen: Id<"citizens">, drawCost: number)
       let micros = entry.micros;
       if (event.kind === "tokens.purchased") micros = 3_846_153;
       if (event.kind === "tokens.drawn") {
-        const { chargedMicros: _gone, ...rest } = event.payload as Record<string, unknown>;
+        const rest = { ...(event.payload as Record<string, unknown>) };
+        delete rest.chargedMicros;
         await ctx.db.patch("events", event._id, { payload: rest });
         micros = -drawCost;
       }

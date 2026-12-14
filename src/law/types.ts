@@ -138,7 +138,7 @@ export interface ProtectedThing {
 /** Every number of law the server enforces. Built from the same front matter as NaturalLaw. */
 export interface Law {
   natural: NaturalLaw & { presence: PresenceLaw; building: BuildingLaw };
-  civil: { citizenship: CitizenshipLaw; money: MoneyLaw; protected: ProtectedThing[]; sand: SandLaw; speech: SpeechLaw; agents: AgentsLaw };
+  civil: { citizenship: CitizenshipLaw; money: MoneyLaw; protected: ProtectedThing[]; sand: SandLaw; speech: SpeechLaw; agents: AgentsLaw; petitions: PetitionsLaw };
 }
 
 /** Raw front matter of every file under LAWS/, keyed by path relative to LAWS/. */
@@ -188,4 +188,12 @@ export interface AgentsLaw {
   maxWaitingChecksPerCitizen: number;
   /** How long a waiting plan is kept, hours. */
   waitingCheckLifetimeHours: number;
+}
+
+/** LAWS/civil/petitions.md: asking for a change, public and permanent. */
+export interface PetitionsLaw {
+  /** Longest petition, counted as people count characters (an emoji is one). */
+  maxPetitionCharacters: number;
+  /** Most petitions one citizen may file in any 24 hours. */
+  petitionsPerCitizenPerDay: number;
 }

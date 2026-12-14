@@ -6,7 +6,7 @@
 import yaml from "js-yaml";
 
 import { tryTokenSplit } from "./money";
-import type { AgentsLaw, BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, ProtectedThing, SandLaw, SpeechLaw, TierName } from "./types";
+import type { AgentsLaw, BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, PetitionsLaw, ProtectedThing, SandLaw, SpeechLaw, TierName } from "./types";
 
 const TIER_NAMES: readonly TierName[] = ["high", "medium", "low"];
 
@@ -261,6 +261,16 @@ export function lawFrom(files: LawFiles): Law {
   };
   if (!Number.isInteger(agents.maxWaitingChecksPerCitizen)) throw new Error(`LAWS/${af}: "max_waiting_checks_per_citizen" must be a whole number`);
 
+  const pef = "civil/petitions.md";
+  const pe = fileData(files, pef);
+  const petitions: PetitionsLaw = {
+    maxPetitionCharacters: num(pe, "max_petition_characters", pef, true),
+    petitionsPerCitizenPerDay: num(pe, "petitions_per_citizen_per_day", pef, true),
+  };
+  if (!Number.isInteger(petitions.maxPetitionCharacters) || !Number.isInteger(petitions.petitionsPerCitizenPerDay)) {
+    throw new Error(`LAWS/${pef}: "max_petition_characters" and "petitions_per_citizen_per_day" must be whole numbers`);
+  }
+
   return {
     natural: { ...naturalLawFrom(files), presence, building },
     civil: {
@@ -270,6 +280,7 @@ export function lawFrom(files: LawFiles): Law {
       sand,
       speech,
       agents,
+      petitions,
     },
   };
 }
@@ -287,6 +298,11 @@ export function moneyLawFrom(mo: Record<string, unknown>): MoneyLaw {
   }
   const tokenSurcharge = num(mo, "token_surcharge", file);
   if (tokenSurcharge < 0) throw new Error(`LAWS/${file}: "token_surcharge" cannot be below zero, or tokens would sell below cost`);
+  if (num(mo, "reserve_share", file) <= 0) {
+    throw new Error(
+      `LAWS/${file}: "reserve_share" must be above zero, because the charter requires a share of every payment to go to the reserve first`,
+    );
+  }
   const reserveShare = fraction(mo, "reserve_share", file);
   const packs = mo.token_packs_usd;
   if (!Array.isArray(packs) || packs.length === 0) {

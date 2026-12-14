@@ -73,7 +73,7 @@ export function rowLabel(row: TransactionRow): string {
     case "gift":
       return row.note ? `A gift of building balance: ${row.note}` : "A gift of building balance";
     case "check":
-      return `A check: ${row.note ?? "a plan"}`;
+      return row.note ? `A check: ${row.note}` : "A check";
     case "setAside":
       return row.people === undefined ? "Gifts set aside for an invitation" : `Gifts set aside for an invitation for ${people(row.people)}`;
     case "giftsPaid":

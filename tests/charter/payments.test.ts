@@ -337,7 +337,7 @@ test("the price of tokens never falls below cost for any law values the parser a
     try {
       law = moneyLawFrom({ dues_usd_per_month: 1, token_surcharge: surcharge, reserve_share: reserve, token_packs_usd: packs, check_usd_per_second: 0.0001 });
     } catch (e) {
-      expect(String(e)).toMatch(/surcharge would fall below zero|cannot be below zero/);
+      expect(String(e)).toMatch(/surcharge would fall below zero|cannot be below zero|"reserve_share" must be above zero/);
       continue;
     }
     accepted += 1;

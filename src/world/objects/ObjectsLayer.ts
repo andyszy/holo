@@ -30,6 +30,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 import type { MeshData } from "@/hooks/mesh";
+import type { PickMesh, PickTarget } from "../pick";
 import { compileMaterial, releaseMaterial, type ObjectUniforms } from "./compile";
 import { buildPlaque, disposeGroup } from "./plaque";
 import { SiteMarker } from "./site";
@@ -151,6 +152,8 @@ interface Entry {
   landedAt: number;
   radius: number;
   center: Vector3;
+  /** The meshes' bounds (instances included) in the object's own space. */
+  localBox: Box3;
   ready: boolean;
   dead: boolean;
   plaque: Group | null;
@@ -252,6 +255,7 @@ export class ObjectsLayer {
       landedAt: d.landedAt ?? landedAt ?? -Infinity,
       radius: 1,
       center: new Vector3(),
+      localBox: new Box3(),
       ready: false,
       dead: false,
       plaque: null,
@@ -308,6 +312,7 @@ export class ObjectsLayer {
       }
       box.copy(all);
     }
+    entry.localBox.copy(box);
     entry.uniforms.baseY = box.min.y;
     entry.uniforms.height = Math.max(box.max.y - box.min.y, 1e-3);
     const sphere = box.getBoundingSphere(new Sphere());
@@ -436,6 +441,37 @@ export class ObjectsLayer {
     if (!e?.ready) return null;
     e.group.updateMatrixWorld(true);
     return new Box3().setFromObject(e.group);
+  }
+
+  /**
+   * The objects a click could pick: drawn, and faded in at least halfway. Read
+   * once per click; nothing here runs per frame.
+   */
+  pickTargets(): PickTarget[] {
+    const out: PickTarget[] = [];
+    for (const e of this.entries.values()) {
+      if (!e.ready || !e.group.visible || e.uniforms.fade < 0.5) continue;
+      e.group.updateMatrixWorld(true);
+      const meshes: PickMesh[] = [];
+      e.group.traverse((o) => {
+        const m = o as Mesh;
+        if (!m.isMesh || !m.geometry?.getAttribute("position")) return;
+        const im = m as InstancedMesh;
+        meshes.push(im.isInstancedMesh ? { geometry: m.geometry, matrixWorld: m.matrixWorld, instances: im.instanceMatrix.array, instanceCount: im.count } : { geometry: m.geometry, matrixWorld: m.matrixWorld });
+      });
+      const bounds = e.localBox.clone().applyMatrix4(e.group.matrixWorld);
+      if (e.plaque) bounds.union(new Box3().setFromObject(e.plaque));
+      out.push({ id: e.data.id, meshes, bounds });
+    }
+    return out;
+  }
+
+  /** An object's bounds in its own space and its place in the world, for drawing round it; null if not drawn. */
+  frameOf(id: string): { box: Box3; matrixWorld: Matrix4 } | null {
+    const e = this.entries.get(id);
+    if (!e?.ready) return null;
+    e.group.updateMatrixWorld(true);
+    return { box: e.localBox.clone(), matrixWorld: e.group.matrixWorld.clone() };
   }
 
   dispose(): void {

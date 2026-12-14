@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
 import { LAW } from "../../../convex/law";
 import { claim, identifyCode, type Me, type PhonePurpose, redeemInvite, signInWithPhone, signOut, watchMe, watchTextsOn } from "@/net";
@@ -189,9 +189,14 @@ function PhoneSteps({
   );
 }
 
-export default function ClaimForm() {
+/**
+ * `initialCode` fills the invite-code box (an invitation link hands it over from
+ * its fragment, never through a URL a server sees); `intro` replaces the
+ * code step's heading with an invitation's greeting.
+ */
+export default function ClaimForm({ initialCode = "", intro }: { initialCode?: string; intro?: ReactNode } = {}) {
   const [step, setStep] = useState<Step>({ kind: "code" });
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(initialCode);
   const [name, setName] = useState("");
   const [me, setMe] = useState<Me | undefined>(undefined);
   const [texts, setTexts] = useState(false);
@@ -375,7 +380,7 @@ export default function ClaimForm() {
 
   return (
     <main style={styles.main}>
-      <h1 style={styles.h1}>Claim your name</h1>
+      {intro ?? <h1 style={styles.h1}>Claim your name</h1>}
       <form onSubmit={submitCode}>
         <label htmlFor="claim-code" style={styles.label}>
           Invite code

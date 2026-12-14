@@ -22,6 +22,7 @@ import { checkPrice, longestCheckMs } from "./kinds";
 import { LAW } from "./law";
 import { appendEvent } from "./log";
 import { currentMode } from "./stripe";
+import { takenDownBuildNames } from "./takedowns";
 import { available } from "./tokens";
 
 /** What the longest check may cost, cost plus the surcharge, micro-dollars: the balance a check needs to start. */
@@ -247,9 +248,10 @@ export const mine = query({
       .withIndex("by_citizen", (q) => q.eq("citizen", me._id))
       .order("desc")
       .take(50);
+    const hidden = await takenDownBuildNames(ctx, me._id);
     const plans = rows
       .filter((r) => (r.state === "waiting" && r.expiresAt > now) || r.state === "running" || (r.state === "done" && (r.resultUntil ?? 0) > now))
-      .map((r) => ({ id: r._id, name: r.name, keyName: r.keyName, createdAt: r.createdAt, expiresAt: r.expiresAt, state: r.state, ranAt: r.ranAt ?? null }));
+      .map((r) => ({ id: r._id, name: hidden.has(r.name.replace(/ and \d+ more$/, "")) ? "A plan" : r.name, keyName: r.keyName, createdAt: r.createdAt, expiresAt: r.expiresAt, state: r.state, ranAt: r.ranAt ?? null }));
     return { plans, neededMicros: neededToStart(), balanceMicros: await available(ctx, me._id, mode), open: true };
   },
 });
