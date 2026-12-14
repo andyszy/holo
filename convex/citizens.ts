@@ -2,7 +2,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, type QueryCtx, query } from "./_generated/server";
+import { internalMutation, internalQuery, type QueryCtx, query } from "./_generated/server";
 import { appendEvent } from "./log";
 
 /** The citizen the caller is signed in as, or null for a visitor. */
@@ -10,6 +10,12 @@ export async function currentCitizen(ctx: QueryCtx): Promise<Doc<"citizens"> | n
   const id = await getAuthUserId<"citizens">(ctx);
   return id === null ? null : await ctx.db.get("citizens", id);
 }
+
+/** A citizen by id, for actions (which cannot read the database themselves). */
+export const byId = internalQuery({
+  args: { id: v.id("citizens") },
+  handler: async (ctx, { id }): Promise<Doc<"citizens"> | null> => await ctx.db.get("citizens", id),
+});
 
 /**
  * Convex Auth's `createUser` callback for the claim-code method. A citizen

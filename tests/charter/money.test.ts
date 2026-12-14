@@ -4,7 +4,7 @@
  * every payment posts to the reserve first, and nothing draws on the reserve
  * while the treasury has funds.
  */
-import { expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 
 import { internal } from "../../convex/_generated/api";
 import { LAW } from "../../convex/law";
@@ -13,9 +13,18 @@ import schema from "../../convex/schema";
 import { world } from "../setup";
 import { serverSources, tableCalls } from "./source";
 
+// The books are kept per mode (live or sandbox), from the deployment's Stripe key: a made-up sandbox key here.
+beforeEach(() => {
+  process.env.STRIPE_SECRET_KEY = "sk_test_charter_not_a_real_key";
+});
+afterEach(() => {
+  delete process.env.STRIPE_SECRET_KEY;
+});
+
 test("the ledgers' entry kinds are exactly the charter's", () => {
   expect([...TREASURY_IN]).toEqual(["dues", "surcharge", "subsidy"]);
-  expect([...TREASURY_OUT]).toEqual(["compute", "storage", "tokens"]);
+  // `reversal` records money Stripe took back (a refund or dispute). It pays no citizen.
+  expect([...TREASURY_OUT]).toEqual(["compute", "storage", "tokens", "reversal"]);
   expect([...RESERVE_IN]).toEqual(["reserve_share"]);
   expect([...RESERVE_OUT]).toEqual(["emergency_compute", "emergency_storage", "emergency_tokens"]);
   const json = JSON.stringify(schema.tables.treasury.validator.fields.kind) + JSON.stringify(schema.tables.reserve.validator.fields.kind);

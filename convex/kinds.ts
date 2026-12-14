@@ -5,11 +5,15 @@
  * disagree with the log. A kind not listed here cannot be written.
  */
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
 import { LAW } from "./law";
-import { postReserve, postTreasury, splitPayment } from "./ledger";
+import { booksMode, postReserve, postTreasury, splitPayment } from "./ledger";
+import type { MoneyMode } from "./ledgerKinds";
 import { type Author, type ObjectMesh, type Point, type Reality, type SystemActor, type Visibility, widens } from "./model";
+import { currentMode } from "./stripe";
+import { available, clawBack, creditTokens, drawDown } from "./tokens";
+import { tryTokenSplit } from "../src/law/money";
 
 export interface Draft {
   reality: Reality;
@@ -318,8 +322,8 @@ export const KINDS: Record<string, KindRule> = {
 
   /**
    * Money in: dues, or the sovereign covering a shortfall (the Hadean subsidy).
-   * The reserve's share posts first; the rest goes to the treasury. Build step 5
-   * adds Stripe as an author.
+   * The reserve's share posts first; the rest goes to the treasury. Posted to
+   * the books of this deployment's mode (live or sandbox).
    */
   "payment.received": {
     law: "LAWS/civil/money.md",
@@ -331,11 +335,12 @@ export const KINDS: Record<string, KindRule> = {
       if (p.source !== "dues" && p.source !== "subsidy") refuse("BAD_PAYLOAD", 'A payment\'s source is "dues" or "subsidy".');
       splitPayment(p.amountCents as number);
       text(p, "memo", 500);
+      booksMode();
     },
     async apply(ctx, event) {
       const p = event.payload as { source: "dues" | "subsidy"; amountCents: number; memo: string };
       const { reserveCents, treasuryCents } = splitPayment(p.amountCents);
-      const base = { event: event._id, at: event.at, memo: p.memo };
+      const base = { event: event._id, at: event.at, memo: p.memo, mode: booksMode() };
       if (reserveCents > 0) await postReserve(ctx, { ...base, kind: "reserve_share", amountCents: reserveCents });
       if (treasuryCents > 0) await postTreasury(ctx, { ...base, kind: p.source, amountCents: treasuryCents });
       return null;
@@ -354,10 +359,11 @@ export const KINDS: Record<string, KindRule> = {
         refuse("BAD_LEDGER_KIND", "The treasury spends only on compute, storage and tokens.");
       }
       text(p, "memo", 500);
+      booksMode();
     },
     async apply(ctx, event) {
       const p = event.payload as { kind: "compute" | "storage" | "tokens"; amountCents: number; memo: string };
-      await postTreasury(ctx, { kind: p.kind, amountCents: p.amountCents, event: event._id, at: event.at, memo: p.memo });
+      await postTreasury(ctx, { kind: p.kind, amountCents: p.amountCents, event: event._id, at: event.at, memo: p.memo, mode: booksMode() });
       return null;
     },
   },
@@ -374,6 +380,7 @@ export const KINDS: Record<string, KindRule> = {
         refuse("BAD_LEDGER_KIND", "The reserve pays only to keep the server and the steward running.");
       }
       text(p, "memo", 500);
+      booksMode();
     },
     async apply(ctx, event) {
       const p = event.payload as {
@@ -381,8 +388,394 @@ export const KINDS: Record<string, KindRule> = {
         amountCents: number;
         memo: string;
       };
-      await postReserve(ctx, { kind: p.kind, amountCents: p.amountCents, event: event._id, at: event.at, memo: p.memo });
+      await postReserve(ctx, { kind: p.kind, amountCents: p.amountCents, event: event._id, at: event.at, memo: p.memo, mode: booksMode() });
+      return null;
+    },
+  },
+
+  /**
+   * A month of dues paid through Stripe. Written only by the Stripe webhook
+   * (convex/payments.ts), authored by `stripe`, naming the citizen in the
+   * payload. The reserve's share posts first, the rest to the treasury as
+   * dues. A $0 month (a friends-and-family code) posts nothing. A citizen has
+   * one dues subscription per mode; an event about another one, about a
+   * subscription that has ended, or older than what is already recorded is
+   * refused (and the webhook sets it aside).
+   */
+  "dues.paid": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: false, system: ["stripe"] },
+    visibility: "private",
+    async check(ctx, draft) {
+      if (draft.reality !== "main") refuse("NO_MONEY_HERE", "Only the main reality takes payments.");
+      const p = obj(draft.payload);
+      cents(p.amountCents, true);
+      if (!isTime(p.periodStart) || !isTime(p.periodEnd) || (p.periodEnd as number) < (p.periodStart as number)) {
+        refuse("BAD_PAYLOAD", "Dues need the start and end of the month they pay for.");
+      }
+      const mode = paymentMode(p);
+      stripeIds(p, ["eventId", "invoiceId", "customerId", "subscriptionId"]);
+      const citizen = await payloadCitizen(ctx, p);
+      await duesOrder(ctx, citizen, mode, p, "paid");
+    },
+    async apply(ctx, event) {
+      const p = event.payload as DuesPayload & { amountCents: number; periodEnd: number };
+      const citizen = p.citizen as Id<"citizens">;
+      if (p.amountCents > 0) {
+        const { reserveCents, treasuryCents } = splitPayment(p.amountCents);
+        const base = { event: event._id, at: event.at, mode: p.mode, stripe: { eventId: p.stripe.eventId, mode: p.mode } };
+        if (reserveCents > 0) await postReserve(ctx, { ...base, kind: "reserve_share", amountCents: reserveCents, memo: "Reserve's share of dues" });
+        if (treasuryCents > 0) await postTreasury(ctx, { ...base, kind: "dues", amountCents: treasuryCents, memo: "Dues" });
+        await rememberPayment(ctx, event, { citizen, mode: p.mode, for: "dues", paidCents: p.amountCents, creditMicros: 0, stripe: p.stripe });
+      }
+      const row = await duesRow(ctx, citizen, p.mode);
+      const fresh = { subscriptionId: p.stripe.subscriptionId, subscriptionEnded: false, stripeAt: p.stripeAt, lapsedAt: undefined, updatedBy: event._id };
+      if (row) {
+        const same = row.subscriptionId === p.stripe.subscriptionId;
+        await ctx.db.patch("dues", row._id, { ...fresh, paidThrough: same ? Math.max(row.paidThrough, p.periodEnd) : p.periodEnd });
+      } else {
+        await ctx.db.insert("dues", { citizen, mode: p.mode, paidThrough: p.periodEnd, ...fresh });
+      }
+      return null;
+    },
+  },
+
+  /** A dues subscription was cancelled or went unpaid. Nothing is taken away for it yet. */
+  "dues.lapsed": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: false, system: ["stripe"] },
+    visibility: "private",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      text(p, "reason", 200);
+      const mode = paymentMode(p);
+      stripeIds(p, ["eventId", "subscriptionId"]);
+      if (typeof p.ended !== "boolean") refuse("BAD_PAYLOAD", "A lapse says whether the subscription ended.");
+      const citizen = await payloadCitizen(ctx, p);
+      await duesOrder(ctx, citizen, mode, p, "lapsed");
+    },
+    async apply(ctx, event) {
+      const p = event.payload as DuesPayload & { ended: boolean };
+      const citizen = p.citizen as Id<"citizens">;
+      const row = await duesRow(ctx, citizen, p.mode);
+      const change = {
+        lapsedAt: event.at,
+        subscriptionId: p.stripe.subscriptionId,
+        subscriptionEnded: p.ended,
+        stripeAt: p.stripeAt,
+        updatedBy: event._id,
+      };
+      if (row) await ctx.db.patch("dues", row._id, change);
+      else await ctx.db.insert("dues", { citizen, mode: p.mode, paidThrough: 0, ...change });
+      return null;
+    },
+  },
+
+  /**
+   * A citizen bought building tokens through Stripe. Written only by the
+   * Stripe webhook, authored by `stripe`, naming the citizen in the payload.
+   * The payment splits three ways (LAWS/civil/money.md): the reserve's share
+   * posts first, the surcharge goes to the treasury, and the cost part becomes
+   * the citizen's own building balance in this mode's books, in no ledger.
+   * The split is re-derived here from the amount Stripe charged, under the law
+   * in force; `roundingMicros` accounts for the last fraction of a cent.
+   */
+  "tokens.purchased": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: false, system: ["stripe"] },
+    visibility: "private",
+    async check(ctx, draft) {
+      if (draft.reality !== "main") refuse("NO_MONEY_HERE", "Only the main reality takes payments.");
+      const p = obj(draft.payload);
+      const money = LAW.civil.money;
+      const priceCents = cents(p.priceCents, false);
+      if (typeof p.packUsd !== "number" || p.packUsd * 100 !== priceCents || !money.tokenPacksUsd.includes(p.packUsd)) {
+        refuse("BAD_PACK", "There is no token pack at that price in the law in force.");
+      }
+      const split = tryTokenSplit(priceCents, money.tokenSurcharge, money.reserveShare);
+      if (split === null) refuse("BELOW_COST", "That payment would sell tokens below cost.");
+      if (
+        p.reserveCents !== split.reserveCents ||
+        p.surchargeCents !== split.surchargeCents ||
+        p.creditMicros !== split.creditMicros ||
+        p.roundingMicros !== split.roundingMicros
+      ) {
+        refuse("BAD_SPLIT", "The payment must split exactly as the law says.");
+      }
+      paymentMode(p);
+      stripeIds(p, ["eventId", "sessionId"]);
+      await payloadCitizen(ctx, p);
+    },
+    async apply(ctx, event) {
+      const p = event.payload as {
+        citizen: string;
+        priceCents: number;
+        reserveCents: number;
+        surchargeCents: number;
+        creditMicros: number;
+        mode: MoneyMode;
+        packUsd: number;
+        stripe: StripeIds;
+      };
+      const citizen = p.citizen as Id<"citizens">;
+      const base = { event: event._id, at: event.at, mode: p.mode, stripe: { eventId: p.stripe.eventId, mode: p.mode } };
+      // The reserve's share first, then the surcharge. The cost part enters neither ledger.
+      if (p.reserveCents > 0) {
+        await postReserve(ctx, { ...base, kind: "reserve_share", amountCents: p.reserveCents, memo: `Reserve's share of a $${p.packUsd} token pack` });
+      }
+      if (p.surchargeCents > 0) {
+        await postTreasury(ctx, { ...base, kind: "surcharge", amountCents: p.surchargeCents, memo: `Surcharge on a $${p.packUsd} token pack` });
+      }
+      await creditTokens(ctx, { citizen, mode: p.mode, micros: p.creditMicros, event: event._id, kind: "purchase" });
+      await rememberPayment(ctx, event, { citizen, mode: p.mode, for: "tokens", paidCents: p.priceCents, creditMicros: p.creditMicros, stripe: p.stripe });
+      return null;
+    },
+  },
+
+  /**
+   * Stripe took back some or all of a payment Holo recorded: a refund or a
+   * dispute. Holo only records what Stripe reports; nothing here starts a
+   * refund. Appended only by the Stripe webhook, authored by `stripe`. The
+   * effects are in `applyPaymentReversal`, the one place this policy lives.
+   */
+  "payment.reversed": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: false, system: ["stripe"] },
+    visibility: "private",
+    async check(ctx, draft) {
+      if (draft.reality !== "main") refuse("NO_MONEY_HERE", "Only the main reality takes payments.");
+      const p = obj(draft.payload) as unknown as ReversalPayload;
+      if (p.reason !== "refund" && p.reason !== "dispute") refuse("BAD_PAYLOAD", 'A reversal is a "refund" or a "dispute".');
+      paymentMode(p as unknown as Record<string, unknown>);
+      stripeIds(p as unknown as Record<string, unknown>, ["eventId"]);
+      const payment = typeof p.payment === "string" ? ctx.db.normalizeId("stripePayments", p.payment) : null;
+      const row = payment ? await ctx.db.get("stripePayments", payment) : null;
+      if (!row) refuse("NO_SUCH_PAYMENT", "A reversal names a payment the books counted.");
+      const terms = await reversalTerms(ctx, row, p.reversedCents);
+      if (
+        p.citizen !== row.citizen ||
+        p.mode !== row.mode ||
+        p.for !== row.for ||
+        p.paidCents !== row.paidCents ||
+        p.reversedBeforeCents !== row.reversedCents ||
+        p.clawbackMicros !== terms.clawbackMicros ||
+        p.shortfallMicros !== terms.shortfallMicros
+      ) {
+        refuse("BAD_PAYLOAD", "A reversal must match the payment it reverses.");
+      }
+    },
+    async apply(ctx, event) {
+      await applyPaymentReversal(ctx, event);
+      return null;
+    },
+  },
+
+  /**
+   * The sovereign gives a citizen building credit, with a memo (friends and
+   * family). No money came in, so no ledger entry. The credit lands in the
+   * books of the deployment's current mode.
+   */
+  "tokens.granted": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: false, system: ["sovereign"] },
+    visibility: "private",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      text(p, "memo", 500);
+      const id = typeof p.citizen === "string" ? ctx.db.normalizeId("citizens", p.citizen) : null;
+      if (!id || !(await ctx.db.get("citizens", id))) refuse("NO_SUCH_CITIZEN", "There is no such citizen.");
+      if (typeof p.micros !== "number" || !Number.isSafeInteger(p.micros) || p.micros <= 0 || p.micros > 1_000_000_000) {
+        refuse("BAD_AMOUNT", "A gift is a whole number of micro-dollars, up to $1,000.");
+      }
+      booksMode();
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { citizen: string; micros: number };
+      const citizen = ctx.db.normalizeId("citizens", p.citizen) as Id<"citizens">;
+      await creditTokens(ctx, { citizen, mode: booksMode(), micros: p.micros, event: event._id, kind: "grant" });
+      return null;
+    },
+  },
+
+  /**
+   * A citizen's building balance drawn down by what the models charged. Until
+   * builds record their own cost (see DRAW_KINDS in convex/tokens.ts), this is
+   * the event that does it; its apply refuses if the balance is short.
+   */
+  "tokens.drawn": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(_ctx, draft) {
+      const p = obj(draft.payload);
+      text(p, "memo", 500);
+      if (typeof p.modelCostMicros !== "number" || !Number.isSafeInteger(p.modelCostMicros) || p.modelCostMicros < 0) {
+        refuse("BAD_AMOUNT", "A cost is a whole number of micro-dollars, zero or more.");
+      }
+    },
+    async apply(ctx, event) {
+      if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only a citizen's balance is drawn.");
+      const p = event.payload as { modelCostMicros: number };
+      await drawDown(ctx, { citizen: event.author.id, modelCostMicros: p.modelCostMicros, event: event._id });
       return null;
     },
   },
 };
+
+type StripeIds = { eventId: string; subscriptionId?: string | null; paymentIntentId?: string | null; chargeId?: string | null };
+type DuesPayload = { citizen: string; mode: MoneyMode; stripeAt: number; stripe: StripeIds & { subscriptionId: string } };
+
+export interface ReversalPayload {
+  citizen: string;
+  mode: MoneyMode;
+  /** The stripePayments row of the payment reversed, and what it was for. */
+  payment: string;
+  for: "tokens" | "dues";
+  reason: "refund" | "dispute";
+  paidCents: number;
+  /** Already reversed before this event, and reversed by it, in cents. */
+  reversedBeforeCents: number;
+  reversedCents: number;
+  /** Building credit to take back for this part, and what the balance could not cover. */
+  clawbackMicros: number;
+  shortfallMicros: number;
+  stripe: StripeIds & { refundId?: string | null; disputeId?: string | null };
+}
+
+/**
+ * What reversing `reversedCents` more of a payment takes back. Credit comes
+ * back in proportion to the cents reversed, counted on the running total so a
+ * full reversal returns exactly the credit bought; what the balance no longer
+ * holds is the shortfall. Never more than was paid.
+ */
+export async function reversalTerms(
+  ctx: QueryCtx,
+  row: Doc<"stripePayments">,
+  reversedCents: number,
+): Promise<{ clawbackMicros: number; shortfallMicros: number }> {
+  if (!Number.isSafeInteger(reversedCents) || reversedCents <= 0 || row.reversedCents + reversedCents > row.paidCents) {
+    refuse("BAD_AMOUNT", "A reversal takes back between one cent and what is left of the payment.");
+  }
+  const upTo = (c: number) => Math.floor((row.creditMicros * c) / row.paidCents);
+  const clawbackMicros = upTo(row.reversedCents + reversedCents) - upTo(row.reversedCents);
+  const have = await available(ctx, row.citizen, row.mode);
+  return { clawbackMicros, shortfallMicros: clawbackMicros - Math.min(clawbackMicros, have) };
+}
+
+/**
+ * THE REVERSAL POLICY (proposed by the lead, for Andy to confirm). When Stripe
+ * takes money back:
+ * - token credit bought by it comes back, never below zero; the payload
+ *   records any shortfall;
+ * - dues it paid for lapse now;
+ * - the reserve is walled off and is not touched;
+ * - the treasury records the whole reversed amount as a `reversal`, even if
+ *   that takes it below zero.
+ */
+async function applyPaymentReversal(ctx: MutationCtx, event: Written): Promise<void> {
+  const p = event.payload as ReversalPayload;
+  const row = (await ctx.db.get("stripePayments", p.payment as Id<"stripePayments">)) as Doc<"stripePayments">;
+  await ctx.db.patch("stripePayments", row._id, { reversedCents: row.reversedCents + p.reversedCents, updatedBy: event._id });
+  if (row.for === "tokens" && p.clawbackMicros > 0) {
+    await clawBack(ctx, { citizen: row.citizen, mode: row.mode, micros: p.clawbackMicros, event: event._id });
+  }
+  if (row.for === "dues") {
+    const dues = await duesRow(ctx, row.citizen, row.mode);
+    if (dues) await ctx.db.patch("dues", dues._id, { lapsedAt: event.at, updatedBy: event._id });
+  }
+  await postTreasury(ctx, {
+    kind: "reversal",
+    amountCents: p.reversedCents,
+    event: event._id,
+    at: event.at,
+    mode: row.mode,
+    memo: `Stripe took back ${p.reversedCents} cents of a ${row.for === "tokens" ? "token pack" : "dues payment"} (${p.reason})`,
+    stripe: { eventId: p.stripe.eventId, mode: row.mode },
+  });
+}
+
+async function rememberPayment(
+  ctx: MutationCtx,
+  event: Written,
+  a: { citizen: Id<"citizens">; mode: MoneyMode; for: "tokens" | "dues"; paidCents: number; creditMicros: number; stripe: StripeIds },
+): Promise<void> {
+  await ctx.db.insert("stripePayments", {
+    mode: a.mode,
+    citizen: a.citizen,
+    for: a.for,
+    paymentIntentId: a.stripe.paymentIntentId ?? undefined,
+    chargeId: a.stripe.chargeId ?? undefined,
+    paidCents: a.paidCents,
+    creditMicros: a.creditMicros,
+    reversedCents: 0,
+    event: event._id,
+    updatedBy: event._id,
+  });
+}
+
+/** The citizen a payment event is about, named in its payload, who must exist. */
+async function payloadCitizen(ctx: MutationCtx, p: Record<string, unknown>): Promise<Id<"citizens">> {
+  const id = typeof p.citizen === "string" ? ctx.db.normalizeId("citizens", p.citizen) : null;
+  if (!id || !(await ctx.db.get("citizens", id))) refuse("NO_SUCH_CITIZEN", "A payment names a real citizen.");
+  return id;
+}
+
+/**
+ * Keeps one dues subscription per citizen per mode, in Stripe's own order:
+ * refuses an event older than the newest one applied, one about another
+ * subscription while this one is live, and a payment for a subscription that
+ * has ended.
+ */
+async function duesOrder(ctx: MutationCtx, citizen: Id<"citizens">, mode: MoneyMode, p: Record<string, unknown>, what: "paid" | "lapsed") {
+  if (!isTime(p.stripeAt)) refuse("BAD_PAYLOAD", "A dues event carries Stripe's time.");
+  const subscription = (p.stripe as { subscriptionId: string }).subscriptionId;
+  const row = await duesRow(ctx, citizen, mode);
+  if (!row) return;
+  if (row.stripeAt !== undefined && (p.stripeAt as number) < row.stripeAt) {
+    refuse("STALE_EVENT", "Stripe sent this before a newer change that is already recorded.");
+  }
+  if (row.subscriptionId !== undefined && subscription !== row.subscriptionId) {
+    const current = row.lapsedAt === undefined && !row.subscriptionEnded;
+    if (what === "lapsed" || current) refuse("OTHER_SUBSCRIPTION", "This citizen's dues are on another subscription.");
+  }
+  if (what === "paid" && subscription === row.subscriptionId && row.subscriptionEnded) {
+    refuse("SUBSCRIPTION_ENDED", "That dues subscription has ended.");
+  }
+}
+
+async function duesRow(ctx: QueryCtx, citizen: Id<"citizens">, mode: MoneyMode) {
+  return await ctx.db
+    .query("dues")
+    .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", mode))
+    .unique();
+}
+
+function cents(value: unknown, zeroAllowed: boolean): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < (zeroAllowed ? 0 : 1)) {
+    refuse("BAD_AMOUNT", "An amount is a whole number of cents.");
+  }
+  return value;
+}
+
+function isTime(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/** Whether the money was live or sandbox. Payments carry it, and so do their ledger entries. */
+function paymentMode(p: Record<string, unknown>): "live" | "sandbox" {
+  if (p.mode !== "live" && p.mode !== "sandbox") refuse("BAD_PAYLOAD", 'A payment\'s mode is "live" or "sandbox".');
+  if (p.mode !== currentMode()) refuse("WRONG_MODE", `This deployment keeps ${currentMode() ?? "no"} books, not ${p.mode}.`);
+  return p.mode;
+}
+
+/** The Stripe ids behind a payment: the named ones required, any others text or null. */
+function stripeIds(p: Record<string, unknown>, required: string[]): void {
+  const s = p.stripe;
+  if (s === null || typeof s !== "object" || Array.isArray(s)) refuse("BAD_PAYLOAD", "A payment needs its Stripe ids.");
+  for (const [key, value] of Object.entries(s as Record<string, unknown>)) {
+    if (value !== null && (typeof value !== "string" || value.length > 255)) refuse("BAD_PAYLOAD", `Stripe id "${key}" must be text.`);
+  }
+  for (const key of required) {
+    if (typeof (s as Record<string, unknown>)[key] !== "string") refuse("BAD_PAYLOAD", `A payment needs its Stripe ${key}.`);
+  }
+}

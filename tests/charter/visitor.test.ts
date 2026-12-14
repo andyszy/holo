@@ -21,9 +21,13 @@ test("static: no public mutation or action bypasses the visitor check", () => {
   }
 });
 
-test("static: the only public actions are read-only (the clock)", () => {
+test("static: the only raw public actions are the clock's; every other public action refuses visitors", () => {
+  // functions.ts defines citizenAction, which refuses visitors before its handler runs.
   const withActions = serverSources().filter(({ code }) => /\baction\s*\(/.test(code)).map((s) => s.file);
-  expect(withActions).toEqual(["clock.ts"]);
+  expect(withActions).toEqual(["clock.ts", "functions.ts"]);
+  // The citizen-only actions start Stripe checkouts, and live only in payments.ts.
+  const citizenActions = serverSources().filter(({ code }) => /\bcitizenAction\s*\(/.test(code)).map((s) => s.file);
+  expect(citizenActions).toEqual(["payments.ts"]);
 });
 
 test("static: a client can reach only the expected public functions", async () => {
@@ -50,6 +54,9 @@ test("static: a client can reach only the expected public functions", async () =
       "clock.now",
       "clock.state",
       "log.page",
+      "payments.account",
+      "payments.startDuesCheckout",
+      "payments.startTokenCheckout",
       "presence.here",
       "presence.leave",
       "presence.move",

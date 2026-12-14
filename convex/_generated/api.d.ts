@@ -26,10 +26,13 @@ import type * as ledgerKinds from "../ledgerKinds.js";
 import type * as limits from "../limits.js";
 import type * as log from "../log.js";
 import type * as model from "../model.js";
+import type * as payments from "../payments.js";
 import type * as presence from "../presence.js";
 import type * as sand from "../sand.js";
 import type * as secrets from "../secrets.js";
 import type * as sites from "../sites.js";
+import type * as stripe from "../stripe.js";
+import type * as tokens from "../tokens.js";
 import type * as world from "../world.js";
 
 import type {
@@ -57,10 +60,13 @@ declare const fullApi: ApiFromModules<{
   limits: typeof limits;
   log: typeof log;
   model: typeof model;
+  payments: typeof payments;
   presence: typeof presence;
   sand: typeof sand;
   secrets: typeof secrets;
   sites: typeof sites;
+  stripe: typeof stripe;
+  tokens: typeof tokens;
   world: typeof world;
 }>;
 

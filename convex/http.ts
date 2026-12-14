@@ -12,6 +12,7 @@ import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, httpAction } from "./_generated/server";
 import { HARNESS, LAW, LAW_TEXTS } from "./law";
 import { agentGuide } from "./guide";
+import { stripeWebhook } from "./payments";
 import { groundHeight } from "../src/hooks/terrain";
 
 const http = httpRouter();
@@ -242,5 +243,8 @@ http.route({
     return draft ? json(draft) : fail(404, "NO_SUCH_DRAFT", "There is no such draft of yours (drafts are kept for a law-set time).", "LAWS/natural/building.md#draft_lifetime_minutes");
   }),
 });
+
+// Stripe's webhook: the only way money is recorded (convex/payments.ts).
+http.route({ path: "/stripe/webhook", method: "POST", handler: stripeWebhook });
 
 export default http;
