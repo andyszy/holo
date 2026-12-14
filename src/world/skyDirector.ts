@@ -100,11 +100,15 @@ export class SkyDirector {
     const day = this.sky.daylightUniform;
     // Pale at the very horizon (where the sea's haze meets SkyMesh), a clear
     // saturated blue a few degrees up, which is what most of the sea reflects.
-    const horizon = mix(vec3(0.004, 0.006, 0.012), vec3(1.9, 2.25, 2.7), day);
+    const horizon = mix(vec3(0.004, 0.006, 0.012), vec3(0.95, 1.15, 1.45), day);
     const low = mix(vec3(0.002, 0.003, 0.008), vec3(0.22, 0.44, 0.86), day);
     const zenith = mix(vec3(0.001, 0.0015, 0.004), vec3(0.08, 0.2, 0.6), day);
     const y = dir.y.max(0);
-    return mix(mix(horizon, low, smoothstep(0.0, 0.08, y)), zenith, smoothstep(0.06, 0.6, y));
+    // The sea's haze probes the sky just above the horizon (y < 0.01; its
+    // reflections never look below 0.015): there SkyMesh is near white, far
+    // brighter than this model, so match it or the sea ends in a grey band.
+    const haze = smoothstep(0.012, 0.005, y).mul(1.7).add(1);
+    return mix(mix(horizon.mul(haze), low, smoothstep(0.0, 0.08, y)), zenith, smoothstep(0.06, 0.6, y));
   };
 
   setQuality(quality: QualitySettings): void {
