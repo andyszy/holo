@@ -125,6 +125,13 @@ function swash(p: Node<"vec2">) {
   return { amplitude, phase, level: cos(phase).mul(amplitude).add(0.025) };
 }
 
+/** Rotate a world-plane coordinate by `angle` radians. */
+function rotatedUV(p: Node<"vec2">, angle: number) {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return vec2(p.x.mul(c).sub(p.y.mul(s)), p.x.mul(s).add(p.y.mul(c)));
+}
+
 interface WaterOptions {
   seed: number;
   tier: Tier;
@@ -220,8 +227,12 @@ export class Water {
       .add(fine.mul(smoothstep(4, 42, range).oneMinus().mul(1.35)))
       .mul(low ? 0.34 : 0.26);
     const far = smoothstep(65, 340, distance);
-    const swell = waveStrength.mul(mix(low ? 1.3 : 1, 0.32, far));
-    const gradient = ripples.sub(slope.mul(swell));
+    // Break the FFT tile's repetition: a very broad, slowly drifting variation
+    // in how steep the swell and ripples are (gusts and slicks on the sea).
+    const gust = texture(this.normals, rotatedUV(restUV, 0.53).div(211).add(this.washDrift.mul(0.5))).z
+      .mul(texture(this.normals, rotatedUV(restUV, -1.21).div(137).sub(this.washDrift.yx)).z).mul(2.2).add(0.35);
+    const swell = waveStrength.mul(mix(low ? 1.3 : 1, 0.32, far)).mul(gust);
+    const gradient = ripples.mul(gust.mul(0.6).add(0.4)).sub(slope.mul(swell));
     const normal = normalize(vec3(gradient.x, 1, gradient.y));
     const ray = reflect(view.negate(), normal);
     // Water to air. Outside the critical cone the refracted vector is
@@ -262,10 +273,11 @@ export class Water {
     const path = opticalDepth.div(max(0.5, transmitted.y.negate()));
     const bed = positionWorld.xz.add(transmitted.xz.mul(path));
     const sandNoise = texture(this.normals, bed.div(9.3)).z.sub(0.5);
-    const lightPatch = texture(this.normals, bed.div(42).add(this.washDrift.yx)).z;
     const folds = texture(this.normals, bed.div(9.7).add(this.washDrift));
     const rotated = vec2(dot(bed, vec2(0.8, 0.6)), dot(bed, vec2(-0.6, 0.8)));
     const crossing = texture(this.normals, rotated.mul(Math.SQRT2 / 9.7).sub(this.washDrift.mul(2)));
+    // Patch-to-patch brightness from the sand texel already fetched (its height channel).
+    const lightPatch = sandNoise.add(0.5);
     const fold = folds.a.mul(crossing.a).mul(smoothstep(0.32, 0.66, lightPatch).mul(2).add(0.35));
     const caustic = fold.mul(smoothstep(0.04, 0.4, opticalDepth))
       .mul(smoothstep(1, 5, opticalDepth).oneMinus()).mul(smoothstep(20, 90, distance).oneMinus());

@@ -105,7 +105,7 @@ function basalt(seed: number, detail: number) {
 
 /** A water-worn pebble: a smooth, slightly lopsided ellipsoid with no facets. */
 function pebble(seed: number) {
-  const geometry = new IcosahedronGeometry(1, 2);
+  const geometry = new IcosahedronGeometry(1, 1);
   const noise = new Noise2D(seed);
   const p = geometry.getAttribute("position");
   for (let i = 0; i < p.count; i++) {
@@ -122,7 +122,7 @@ function pebble(seed: number) {
 
 /** A cockle shell: a shallow ribbed dome, open side down. */
 function shell() {
-  const geometry = new IcosahedronGeometry(1, 2);
+  const geometry = new IcosahedronGeometry(1, 1);
   const p = geometry.getAttribute("position");
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i),
