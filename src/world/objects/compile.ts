@@ -67,6 +67,12 @@ export interface CompileEnv {
   instanced?: boolean;
   hasUv?: boolean;
   hasColor?: boolean;
+  /**
+   * For an object at full strength (landed, within range): the fade's dither
+   * is left out. A shader that may discard pixels makes a tile-based GPU shade
+   * every hidden layer, which under a dense crown is most of the frame.
+   */
+  solid?: boolean;
 }
 
 /** Per-object values the compiled material reads; kept on object.userData.holo. */
@@ -448,7 +454,7 @@ const cache = new Map<string, { material: MeshStandardNodeMaterial; users: numbe
  * material; call `releaseMaterial` once per call when done.
  */
 export function compileMaterial(graph: MaterialGraph, env: CompileEnv = {}): MeshStandardNodeMaterial {
-  const key = `${graphHash(graph)}|${env.instanced ? 1 : 0}${env.hasUv ? 1 : 0}${env.hasColor ? 1 : 0}`;
+  const key = `${graphHash(graph)}|${env.instanced ? 1 : 0}${env.hasUv ? 1 : 0}${env.hasColor ? 1 : 0}${env.solid ? 1 : 0}`;
   const hit = cache.get(key);
   if (hit) {
     hit.users++;
@@ -489,9 +495,10 @@ export function compileMaterial(graph: MaterialGraph, env: CompileEnv = {}): Mes
   const opacity = fragment.output("opacity") as Node<"float"> | null;
   const cutoff = graph.out.alphaCutoff;
   const dither = fract(sin(dot(floor(screenCoordinate.xy), vec2(12.9898, 78.233))).mul(43758.5453));
-  let keep = dither.lessThan(objectFade);
+  let keep = env.solid ? null : dither.lessThan(objectFade);
   if (opacity && cutoff !== undefined) {
-    keep = keep.and(clamp(opacity, 0, 1).greaterThanEqual(cutoff));
+    const cut = clamp(opacity, 0, 1).greaterThanEqual(cutoff);
+    keep = keep ? keep.and(cut) : cut;
     material.side = DoubleSide;
   } else if (opacity) {
     material.opacityNode = clamp(opacity, 0, 1);
@@ -501,7 +508,7 @@ export function compileMaterial(graph: MaterialGraph, env: CompileEnv = {}): Mes
   } else {
     material.side = FrontSide;
   }
-  material.maskNode = keep;
+  if (keep) material.maskNode = keep;
 
   // Displacement: object-space offset, its length clamped to displacementLimit.
   const limit = graph.out.displacementLimit;

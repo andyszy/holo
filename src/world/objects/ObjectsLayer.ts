@@ -142,6 +142,9 @@ interface Entry {
   group: Group;
   meshes: Mesh[];
   materials: MeshStandardNodeMaterial[];
+  /** The same materials without the fade's dither, one per mesh, worn at full strength. */
+  solid: MeshStandardNodeMaterial[];
+  settled: boolean;
   geometries: SlotGeometries | null;
   ownsGeometry: boolean;
   uniforms: ObjectUniforms;
@@ -241,6 +244,8 @@ export class ObjectsLayer {
       group,
       meshes: [],
       materials: [],
+      solid: [],
+      settled: false,
       geometries: null,
       ownsGeometry: !d.meshUrl,
       uniforms: { seed, baseY: 0, height: 1, fade: 0 },
@@ -325,6 +330,13 @@ export class ObjectsLayer {
         material = compileMaterial({ nodes: {}, out: {} }, env);
       }
       entry.materials.push(material);
+      let solid: MeshStandardNodeMaterial;
+      try {
+        solid = compileMaterial(graph ?? { nodes: {}, out: {} }, { ...env, solid: true });
+      } catch {
+        solid = compileMaterial({ nodes: {}, out: {} }, { ...env, solid: true });
+      }
+      entry.solid.push(solid);
       let mesh: Mesh;
       if (instances) {
         const im = new InstancedMesh(geometry, material, instances.length);
@@ -354,6 +366,7 @@ export class ObjectsLayer {
     this.entries.delete(entry.data.id);
     entry.group.removeFromParent();
     for (const m of entry.materials) releaseMaterial(m);
+    for (const m of entry.solid) releaseMaterial(m);
     if (entry.ready) {
       if (entry.data.meshUrl) releaseGlb(entry.data.meshUrl);
       else entry.geometries?.forEach((g) => g.dispose());
@@ -380,6 +393,12 @@ export class ObjectsLayer {
       }
       e.uniforms.fade = fade;
       e.group.visible = fade > 0;
+      const settled = fade >= 1;
+      if (settled !== e.settled) {
+        e.settled = settled;
+        e.meshes.forEach((m, i) => (m.material = (settled ? e.solid : e.materials)[i]!));
+        changing = true;
+      }
     }
     for (const marker of this.sites.values()) marker.update(t);
     for (let i = this.landing.length - 1; i >= 0; i--) {
