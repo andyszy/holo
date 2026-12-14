@@ -7,8 +7,10 @@ export const ROOT = process.cwd();
 export const BASE = process.env.HOLO_E2E_URL ?? "http://localhost:4391";
 export const RUN = path.join(ROOT, ".run");
 
+// The Convex CLI signals its whole process group when it exits, which would stop this script and the
+// web server; perl's setpgrp gives it a group of its own.
 export function convex(args, input) {
-  return execFileSync("npx", ["convex", ...args], { cwd: ROOT, encoding: "utf8", input, stdio: ["pipe", "pipe", "pipe"] });
+  return execFileSync("perl", ["-e", "setpgrp(0,0); exec @ARGV", "npx", "convex", ...args], { cwd: ROOT, encoding: "utf8", input, stdio: ["pipe", "pipe", "pipe"] });
 }
 
 export function rows(table, limit = 50) {
@@ -48,65 +50,17 @@ export function printLedgers() {
   }
 }
 
-/** The first frame on the page holding `selector`, waiting for it to appear. Stripe puts its fields in frames. */
-async function inFrames(page, selector, ms = 60_000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    for (const f of page.frames()) {
-      const loc = f.locator(selector);
-      if ((await loc.count().catch(() => 0)) > 0 && (await loc.first().isVisible().catch(() => false))) return loc.first();
-    }
-    if (Date.now() > end) throw new Error(`Stripe's page never showed ${selector}`);
-    await page.waitForTimeout(500);
-  }
-}
-
-async function maybe(page, selector, ms = 4000) {
-  try {
-    return await inFrames(page, selector, ms);
-  } catch {
-    return null;
-  }
-}
-
-/** Fills Stripe's hosted Checkout page and pays with the published test card, or applies a promotion code. */
-export async function payOnStripe(page, { promo } = {}) {
+/** Waits for Stripe's hosted Checkout page and returns its visible text (the order summary is in the main frame). */
+export async function checkoutSummary(page) {
   await page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 });
-  await (await inFrames(page, 'input[name="email"]')).fill("e2e-test@example.com");
-  if (promo) {
-    const add = await maybe(page, 'text=/add promotion code/i', 10_000);
-    if (add) await add.click();
-    await (await inFrames(page, "#promotionCode")).fill(promo);
-    await page.keyboard.press("Enter");
-    await page.waitForTimeout(4000);
-  }
-  const card = await maybe(page, 'text="Card"', 10_000);
-  if (card) await card.click();
-  const number = await maybe(page, 'input[name="number"], input[placeholder="1234 1234 1234 1234"]', promo ? 4000 : 30_000);
-  if (number) {
-    await number.fill("4242424242424242");
-    await (await inFrames(page, 'input[name="expiry"], input[placeholder="MM / YY"]')).fill("12 / 34");
-    await (await inFrames(page, 'input[name="cvc"], input[placeholder="CVC"]')).fill("123");
-    const name = await maybe(page, 'input[name="billingName"], input[autocomplete="cc-name"], input[name="name"]');
-    if (name) await name.fill("Holo Test");
-    const zip = await maybe(page, 'input[name="postalCode"], input[name="billingPostalCode"]');
-    if (zip) await zip.fill("96815");
-  }
-  // Leave Link (Stripe's saved-details service) off: it would ask for a phone number.
-  const phone = await maybe(page, 'input[type="tel"]', 2000);
-  if (phone) {
-    const save = await maybe(page, 'text=/Save my information/i', 2000);
-    if (save) await save.click();
-  }
-  await page.waitForTimeout(1000);
-  await page.screenshot({ path: ".run/e2e-before-submit.png", fullPage: true });
-  await (await inFrames(page, 'button[type="submit"]:has-text("Pay"), button[type="submit"]:has-text("Subscribe"), button[type="submit"]:has-text("Start"), button[type="submit"]:has-text("Complete")')).click();
+  await page.locator('[data-testid="product-summary"]').waitFor({ timeout: 60_000 });
+  return (await page.locator('[data-testid="product-summary"]').innerText()).replace(/\s+/g, " ");
 }
 
 /** The deployment's recent function logs (the CLI keeps tailing, so it is cut off after a few seconds). */
 export function recentLogs(seconds = 8) {
   try {
-    return execFileSync("npx", ["convex", "logs", "--history", "200"], { cwd: ROOT, encoding: "utf8", timeout: seconds * 1000, stdio: ["ignore", "pipe", "pipe"] });
+    return execFileSync("perl", ["-e", "setpgrp(0,0); exec @ARGV", "npx", "convex", "logs", "--history", "200"], { cwd: ROOT, encoding: "utf8", timeout: seconds * 1000, stdio: ["ignore", "pipe", "pipe"] });
   } catch (e) {
     return String(e.stdout ?? "");
   }
@@ -114,3 +68,37 @@ export function recentLogs(seconds = 8) {
 
 /** This deployment's HTTP address, from .env.local (written by `npx convex dev`). */
 export const SITE = /NEXT_PUBLIC_CONVEX_SITE_URL=(\S+)/.exec(readFileSync(path.join(ROOT, ".env.local"), "utf8"))?.[1] ?? "";
+
+/** Opens a page of the app, retrying while the server restarts. */
+export async function visit(page, url) {
+  for (let i = 0; ; i++) {
+    try {
+      await page.goto(url);
+      return;
+    } catch (e) {
+      if (i > 20) throw e;
+      await page.waitForTimeout(1000);
+    }
+  }
+}
+
+/** The page's main text, reloading it if the server was away when it loaded. */
+export async function mainText(page) {
+  const main = page.locator("main");
+  if (!(await main.count())) {
+    await visit(page, page.url());
+    return "";
+  }
+  return (await main.innerText()).replace(/\s+/g, " ");
+}
+
+export async function retry(fn, times = 3) {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= times) throw e;
+      console.log(`  (retrying: ${String(e.message).split("\n")[0].slice(0, 120)})`);
+    }
+  }
+}
