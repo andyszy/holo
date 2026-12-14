@@ -36,7 +36,13 @@ export class Underwater {
       const warp = vec2(
         p.x.mul(0.43).add(p.z.mul(0.21)).add(t).sin().add(p.z.mul(1.13).sub(p.x.mul(0.71)).sub(t.mul(2)).sin().mul(0.6)),
         p.z.mul(0.37).sub(p.x.mul(0.17)).sub(t).cos().add(p.x.mul(0.97).add(p.z.mul(0.83)).add(t.mul(3)).sin().mul(0.55)),
-      );
+      ).toVar();
+      // A finer warp at the scale of a few cells bends each strand, so the net
+      // reads as rounded cells rather than a lattice of straight lines.
+      warp.addAssign(vec2(
+        p.x.mul(2.3).sub(p.z.mul(1.6)).add(t.mul(2)).sin().add(p.z.mul(3.1).add(p.x.mul(0.9)).sub(t.mul(3)).sin()),
+        p.z.mul(2.1).add(p.x.mul(1.4)).sub(t.mul(2)).cos().add(p.x.mul(2.9).sub(p.z.mul(1.2)).add(t).sin()),
+      ).mul(0.75));
       // Interference of two wave trains, each bent by its own noise warp so the
       // net is irregular; a second, finer net at another angle drifts across it.
       const layer = (ax: number, az: number, bx: number, bz: number, w: Node<"float">, speed: number) => {
