@@ -58,8 +58,17 @@ for (const c of plan.calls) {
 }
 
 console.log(`Planting the monkeypod at (${x}, ${z}) in ${prod ? "production" : "the dev world"} through ${base}, as ${keeper}.`);
-const minted = convex("agents:mintFor", { citizenName: keeper, name: "plant-the-monkeypod" });
-if (!minted?.key) throw new Error(`Could not make a key for ${keeper}. Have they claimed their citizenship?`);
+let minted;
+try {
+  minted = convex("agents:mintFor", { citizenName: keeper, name: "plant-the-monkeypod" });
+} catch (e) {
+  if (String(e?.stderr ?? e).includes("NO_SUCH_CITIZEN")) {
+    console.error(`${keeper} is not a citizen of this world yet, so nothing was planted. Claim the name at ${base}/claim first, then run this again.`);
+    process.exit(1);
+  }
+  throw e;
+}
+if (!minted?.key) throw new Error(`Could not make a key for ${keeper}.`);
 
 async function api(method, route, body) {
   const res = await fetch(`${base}/api/v1${route}`, {
