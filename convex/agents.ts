@@ -74,6 +74,20 @@ export const mintFor = internalMutation({
   },
 });
 
+/** Revoke a key by id. Deploy access only (`npx convex run agents:revokeFor`), the pair of mintFor. */
+export const revokeFor = internalMutation({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const keyId = ctx.db.normalizeId("agentKeys", id);
+    const row = keyId ? await ctx.db.get("agentKeys", keyId) : null;
+    if (!row) refuse("NO_SUCH_KEY", "There is no such key.");
+    if (!row.revokedAt) await ctx.db.patch("agentKeys", row._id, { revokedAt: Date.now() });
+    const site = await ctx.db.query("sites").withIndex("by_key", (q) => q.eq("key", row._id)).first();
+    if (site) await ctx.db.delete("sites", site._id);
+    return null;
+  },
+});
+
 /** Who a presented key belongs to, or null if it is unknown or revoked. */
 export const resolve = internalQuery({
   args: { key: v.string() },
