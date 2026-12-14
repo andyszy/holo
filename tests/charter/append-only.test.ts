@@ -35,8 +35,13 @@ describe("static: the source", () => {
   });
 
   test("the views of the log are written only by the write path", () => {
-    const views = new Set(["clock", "citizens", "objects", "takedowns", "treasury", "reserve"]);
-    const writers: Record<string, string[]> = { "log.ts": ["clock"], "kinds.ts": ["citizens", "objects", "takedowns"], "ledger.ts": ["treasury", "reserve"] };
+    const views = new Set(["clock", "citizens", "objects", "takedowns", "treasury", "reserve", "dues", "tokenBalances", "tokenEntries"]);
+    const writers: Record<string, string[]> = {
+      "log.ts": ["clock"],
+      "kinds.ts": ["citizens", "objects", "takedowns", "dues"],
+      "ledger.ts": ["treasury", "reserve"],
+      "tokens.ts": ["tokenBalances", "tokenEntries"],
+    };
     for (const method of ["insert", "patch", "replace", "delete"] as const) {
       for (const call of tableCalls(method)) {
         if (call.table && views.has(call.table)) {

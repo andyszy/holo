@@ -57,6 +57,67 @@ export default defineSchema({
     foundedAt: v.number(),
   }).index("by_name", ["name"]),
 
+  /**
+   * Each citizen's dues status: a view of `dues.paid` and `dues.lapsed`, written
+   * only by their apply in kinds.ts. Kept apart from `citizens`, whose rows
+   * never change. Nothing is taken away from a lapsed citizen yet.
+   */
+  dues: defineTable({
+    citizen: v.id("citizens"),
+    /** Dues are paid through this time (ms). */
+    paidThrough: v.number(),
+    /** Set by `dues.lapsed`, cleared by the next paid month. */
+    lapsedAt: v.optional(v.number()),
+    updatedBy: v.id("events"),
+  }).index("by_citizen", ["citizen"]),
+
+  /**
+   * Each citizen's building balance, in micro-dollars of model cost
+   * (1,000,000 = one dollar of what the model provider charges). A view of the
+   * log, written only by convex/tokens.ts from inside an event's `apply`.
+   * It is the citizen's own prepaid building money, never treasury money.
+   */
+  tokenBalances: defineTable({
+    citizen: v.id("citizens"),
+    micros: v.number(),
+    updatedBy: v.id("events"),
+  }).index("by_citizen", ["citizen"]),
+
+  /** Every change to a building balance, one row per event. Written only by convex/tokens.ts. */
+  tokenEntries: defineTable({
+    citizen: v.id("citizens"),
+    kind: v.union(v.literal("purchase"), v.literal("grant"), v.literal("draw")),
+    /** Positive for purchases and grants, negative for draws. */
+    micros: v.number(),
+    balanceAfterMicros: v.number(),
+    at: v.number(),
+    event: v.id("events"),
+  })
+    .index("by_citizen", ["citizen"])
+    .index("by_event", ["event"]),
+
+  /**
+   * Stripe events already handled, so a redelivered event changes nothing.
+   * Inserted in the same transaction as the log events it caused.
+   */
+  stripeEvents: defineTable({
+    eventId: v.string(),
+    type: v.string(),
+    mode: v.union(v.literal("live"), v.literal("sandbox")),
+    at: v.number(),
+    /** What it did: the kinds of log event it appended, or why nothing was recorded. */
+    outcome: v.string(),
+  }).index("by_event_id", ["eventId"]),
+
+  /** One Stripe customer per citizen per mode, created on first use. */
+  stripeCustomers: defineTable({
+    citizen: v.id("citizens"),
+    mode: v.union(v.literal("live"), v.literal("sandbox")),
+    customerId: v.string(),
+  })
+    .index("by_citizen_mode", ["citizen", "mode"])
+    .index("by_customer", ["customerId"]),
+
   /** Things in the world, as data. A view of the log. */
   objects: defineTable({
     reality: vReality,

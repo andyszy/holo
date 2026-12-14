@@ -14,13 +14,17 @@ import type * as claim from "../claim.js";
 import type * as clock from "../clock.js";
 import type * as errors from "../errors.js";
 import type * as functions from "../functions.js";
+import type * as http from "../http.js";
 import type * as kinds from "../kinds.js";
 import type * as law from "../law.js";
 import type * as ledger from "../ledger.js";
 import type * as ledgerKinds from "../ledgerKinds.js";
 import type * as log from "../log.js";
 import type * as model from "../model.js";
+import type * as payments from "../payments.js";
 import type * as presence from "../presence.js";
+import type * as stripe from "../stripe.js";
+import type * as tokens from "../tokens.js";
 import type * as world from "../world.js";
 
 import type {
@@ -36,13 +40,17 @@ declare const fullApi: ApiFromModules<{
   clock: typeof clock;
   errors: typeof errors;
   functions: typeof functions;
+  http: typeof http;
   kinds: typeof kinds;
   law: typeof law;
   ledger: typeof ledger;
   ledgerKinds: typeof ledgerKinds;
   log: typeof log;
   model: typeof model;
+  payments: typeof payments;
   presence: typeof presence;
+  stripe: typeof stripe;
+  tokens: typeof tokens;
   world: typeof world;
 }>;
 

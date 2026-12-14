@@ -10,6 +10,8 @@ import { refuse } from "./errors";
 import { LAW } from "./law";
 import { postReserve, postTreasury, splitPayment } from "./ledger";
 import { type Author, type Point, type Reality, type SystemActor, type Visibility, widens } from "./model";
+import { creditTokens, drawDown } from "./tokens";
+import { tryTokenSplit } from "../src/law/money";
 
 export interface Draft {
   reality: Reality;
@@ -281,4 +283,194 @@ export const KINDS: Record<string, KindRule> = {
       return null;
     },
   },
+
+  /**
+   * A month of dues paid through Stripe. Written only by the Stripe webhook
+   * (convex/payments.ts), with the citizen the server named on the checkout
+   * session as author. The reserve's share posts first, the rest to the
+   * treasury as dues. A $0 month (a friends-and-family code) posts nothing.
+   */
+  "dues.paid": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(_ctx, draft) {
+      if (draft.reality !== "main") refuse("NO_MONEY_HERE", "Only the main reality takes payments.");
+      const p = obj(draft.payload);
+      cents(p.amountCents, true);
+      if (!isTime(p.periodStart) || !isTime(p.periodEnd) || (p.periodEnd as number) < (p.periodStart as number)) {
+        refuse("BAD_PAYLOAD", "Dues need the start and end of the month they pay for.");
+      }
+      paymentMode(p);
+      stripeIds(p, ["eventId", "invoiceId", "customerId"]);
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { amountCents: number; periodEnd: number; mode: "live" | "sandbox"; stripe: { eventId: string } };
+      if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Dues belong to a citizen.");
+      if (p.amountCents > 0) {
+        const { reserveCents, treasuryCents } = splitPayment(p.amountCents);
+        const base = { event: event._id, at: event.at, stripe: { eventId: p.stripe.eventId, mode: p.mode } };
+        if (reserveCents > 0) await postReserve(ctx, { ...base, kind: "reserve_share", amountCents: reserveCents, memo: "Reserve's share of dues" });
+        if (treasuryCents > 0) await postTreasury(ctx, { ...base, kind: "dues", amountCents: treasuryCents, memo: "Dues" });
+      }
+      const row = await duesRow(ctx, event.author.id);
+      if (row) {
+        await ctx.db.patch("dues", row._id, { paidThrough: Math.max(row.paidThrough, p.periodEnd), lapsedAt: undefined, updatedBy: event._id });
+      } else {
+        await ctx.db.insert("dues", { citizen: event.author.id, paidThrough: p.periodEnd, updatedBy: event._id });
+      }
+      return null;
+    },
+  },
+
+  /** A dues subscription was cancelled or went unpaid. Nothing is taken away for it yet. */
+  "dues.lapsed": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(_ctx, draft) {
+      const p = obj(draft.payload);
+      text(p, "reason", 200);
+      paymentMode(p);
+      stripeIds(p, ["eventId", "subscriptionId"]);
+    },
+    async apply(ctx, event) {
+      if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Dues belong to a citizen.");
+      const row = await duesRow(ctx, event.author.id);
+      if (row) await ctx.db.patch("dues", row._id, { lapsedAt: event.at, updatedBy: event._id });
+      else await ctx.db.insert("dues", { citizen: event.author.id, paidThrough: 0, lapsedAt: event.at, updatedBy: event._id });
+      return null;
+    },
+  },
+
+  /**
+   * A citizen bought building tokens through Stripe. Written only by the
+   * Stripe webhook. The payment splits three ways (LAWS/civil/money.md): the
+   * reserve's share posts first, the surcharge goes to the treasury, and the
+   * cost part becomes the citizen's own building balance, in no ledger.
+   */
+  "tokens.purchased": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(_ctx, draft) {
+      if (draft.reality !== "main") refuse("NO_MONEY_HERE", "Only the main reality takes payments.");
+      const p = obj(draft.payload);
+      const money = LAW.civil.money;
+      if (typeof p.packUsd !== "number" || !money.tokenPacksUsd.includes(p.packUsd)) refuse("BAD_PACK", "There is no such token pack.");
+      const split = tryTokenSplit(cents(p.priceCents, false), money.tokenSurcharge, money.reserveShare);
+      if (split === null) refuse("BELOW_COST", "That payment would sell tokens below cost.");
+      if (p.reserveCents !== split.reserveCents || p.surchargeCents !== split.surchargeCents || p.creditMicros !== split.creditMicros) {
+        refuse("BAD_SPLIT", "The payment must split exactly as the law says.");
+      }
+      paymentMode(p);
+      stripeIds(p, ["eventId", "sessionId"]);
+    },
+    async apply(ctx, event) {
+      if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Tokens belong to a citizen.");
+      const p = event.payload as {
+        reserveCents: number;
+        surchargeCents: number;
+        creditMicros: number;
+        mode: "live" | "sandbox";
+        packUsd: number;
+        stripe: { eventId: string };
+      };
+      const base = { event: event._id, at: event.at, stripe: { eventId: p.stripe.eventId, mode: p.mode } };
+      // The reserve's share first, then the surcharge. The cost part enters neither ledger.
+      if (p.reserveCents > 0) {
+        await postReserve(ctx, { ...base, kind: "reserve_share", amountCents: p.reserveCents, memo: `Reserve's share of a $${p.packUsd} token pack` });
+      }
+      if (p.surchargeCents > 0) {
+        await postTreasury(ctx, { ...base, kind: "surcharge", amountCents: p.surchargeCents, memo: `Surcharge on a $${p.packUsd} token pack` });
+      }
+      await creditTokens(ctx, { citizen: event.author.id, micros: p.creditMicros, event: event._id, kind: "purchase" });
+      return null;
+    },
+  },
+
+  /**
+   * The sovereign gives a citizen building credit, with a memo (friends and
+   * family). No money came in, so no ledger entry.
+   */
+  "tokens.granted": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: false, system: ["sovereign"] },
+    visibility: "private",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      text(p, "memo", 500);
+      const id = typeof p.citizen === "string" ? ctx.db.normalizeId("citizens", p.citizen) : null;
+      if (!id || !(await ctx.db.get("citizens", id))) refuse("NO_SUCH_CITIZEN", "There is no such citizen.");
+      if (typeof p.micros !== "number" || !Number.isSafeInteger(p.micros) || p.micros <= 0 || p.micros > 1_000_000_000) {
+        refuse("BAD_AMOUNT", "A gift is a whole number of micro-dollars, up to $1,000.");
+      }
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { citizen: string; micros: number };
+      const citizen = ctx.db.normalizeId("citizens", p.citizen) as Id<"citizens">;
+      await creditTokens(ctx, { citizen, micros: p.micros, event: event._id, kind: "grant" });
+      return null;
+    },
+  },
+
+  /**
+   * A citizen's building balance drawn down by what the models charged. Until
+   * builds record their own cost (see DRAW_KINDS in convex/tokens.ts), this is
+   * the event that does it; its apply refuses if the balance is short.
+   */
+  "tokens.drawn": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(_ctx, draft) {
+      const p = obj(draft.payload);
+      text(p, "memo", 500);
+      if (typeof p.modelCostMicros !== "number" || !Number.isSafeInteger(p.modelCostMicros) || p.modelCostMicros < 0) {
+        refuse("BAD_AMOUNT", "A cost is a whole number of micro-dollars, zero or more.");
+      }
+    },
+    async apply(ctx, event) {
+      if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only a citizen's balance is drawn.");
+      const p = event.payload as { modelCostMicros: number };
+      await drawDown(ctx, { citizen: event.author.id, modelCostMicros: p.modelCostMicros, event: event._id });
+      return null;
+    },
+  },
 };
+
+async function duesRow(ctx: MutationCtx, citizen: Id<"citizens">) {
+  return await ctx.db
+    .query("dues")
+    .withIndex("by_citizen", (q) => q.eq("citizen", citizen))
+    .unique();
+}
+
+function cents(value: unknown, zeroAllowed: boolean): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < (zeroAllowed ? 0 : 1)) {
+    refuse("BAD_AMOUNT", "An amount is a whole number of cents.");
+  }
+  return value;
+}
+
+function isTime(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/** Whether the money was live or sandbox. Payments carry it, and so do their ledger entries. */
+function paymentMode(p: Record<string, unknown>): "live" | "sandbox" {
+  if (p.mode !== "live" && p.mode !== "sandbox") refuse("BAD_PAYLOAD", 'A payment\'s mode is "live" or "sandbox".');
+  return p.mode;
+}
+
+/** The Stripe ids behind a payment: the named ones required, any others text or null. */
+function stripeIds(p: Record<string, unknown>, required: string[]): void {
+  const s = p.stripe;
+  if (s === null || typeof s !== "object" || Array.isArray(s)) refuse("BAD_PAYLOAD", "A payment needs its Stripe ids.");
+  for (const [key, value] of Object.entries(s as Record<string, unknown>)) {
+    if (value !== null && (typeof value !== "string" || value.length > 255)) refuse("BAD_PAYLOAD", `Stripe id "${key}" must be text.`);
+  }
+  for (const key of required) {
+    if (typeof (s as Record<string, unknown>)[key] !== "string") refuse("BAD_PAYLOAD", `A payment needs its Stripe ${key}.`);
+  }
+}
