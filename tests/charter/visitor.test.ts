@@ -26,9 +26,10 @@ test("static: the only raw public actions are the clock's and phone sign-in's; e
   // checks sign-in codes, which visitors must reach to sign in; they write only limits and one-time proofs.
   const withActions = serverSources().filter(({ code }) => /\baction\s*\(/.test(code)).map((s) => s.file);
   expect(withActions).toEqual(["clock.ts", "functions.ts", "phone.ts"]);
-  // The citizen-only actions talk to Stripe: payments.ts starts checkouts, billing.ts reads the card and opens the portal.
+  // The citizen-only actions talk to Stripe or the steward: payments.ts starts checkouts, billing.ts reads the card
+  // and opens the portal, and conversations.ts sends a citizen's message to the steward.
   const citizenActions = serverSources().filter(({ code }) => /\bcitizenAction\s*\(/.test(code)).map((s) => s.file);
-  expect(citizenActions).toEqual(["billing.ts", "payments.ts"]);
+  expect(citizenActions.sort()).toEqual(["billing.ts", "conversations.ts", "payments.ts"]);
 });
 
 test("static: a client can reach only the expected public functions", async () => {
@@ -53,6 +54,11 @@ test("static: a client can reach only the expected public functions", async () =
       "chat.post",
       "citizens.list",
       "citizens.population",
+      "conversations.earlier",
+      "conversations.mine",
+      "conversations.send",
+      "conversations.startNew",
+      "office.status",
       "payments.books",
       "petitions.docket",
       "petitions.file",

@@ -11,7 +11,7 @@ import type { Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { LAW } from "./law";
 
-type Kind = "flight" | "check" | "commit" | "objects" | "code" | "text" | "textCheck" | "decoy";
+type Kind = "flight" | "check" | "commit" | "objects" | "code" | "text" | "textCheck" | "decoy" | "steward";
 
 /** Rows of a holder's kind since `since`, at most `cap` of them (the read stays bounded). */
 export async function usedSince(ctx: QueryCtx, holder: string, kind: Kind, since: number, cap: number) {

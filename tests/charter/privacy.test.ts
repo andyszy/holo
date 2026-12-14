@@ -9,8 +9,12 @@
  * cannot pass by showing nothing at all.
  *
  * A new public query must be added to ARGS below before this passes. A query
- * that reads one thing by its id (world.record) is asked about every planted
- * thing in turn.
+ * that reads one thing by its id (world.record, conversations.earlier) is
+ * asked about every planted thing in turn.
+ *
+ * Bea has two conversations with the steward, one ended and one open (LAWS/civil/steward.md:
+ * "private to the citizen who had it"). Their words show to bea and to no one
+ * else: not to andy, who is the sovereign and another citizen, and not to a visitor.
  */
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 
@@ -27,6 +31,8 @@ const WEBHOOK_SECRET = "whsec_test_charter_privacy_0123456789";
 interface Planted {
   draft: string;
   things: string[];
+  /** Bea's two conversations with the steward. */
+  conversations: string[];
 }
 
 /** Arguments for every public query: one set, or several to ask in turn. */
@@ -40,8 +46,11 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "citizens.population": () => ({}),
   "citizens.whoAmI": () => ({}),
   "clock.state": () => ({ reality: "main" }),
+  "conversations.earlier": ({ conversations }) => conversations.map((id) => ({ id })),
+  "conversations.mine": () => ({}),
   "invites.mine": () => ({}),
   "log.page": () => ({ reality: "main", paginationOpts: { numItems: 100, cursor: null } }),
+  "office.status": () => ({}),
   "payments.account": () => ({}),
   "payments.books": () => ({}),
   "petitions.docket": () => ({ paginationOpts: { numItems: 100, cursor: null } }),
@@ -92,6 +101,12 @@ const MARK = {
   phoneHash: "c0ffee00".repeat(8),
   waitlist: "quoll.waitlist@example.com",
   customer: "cus_DugongPrivate",
+  // Bea's conversations with the steward: her words, the steward's replies, a draft petition and the cost.
+  earlierAsk: "Echidna earlier question",
+  earlierReply: "Echidna earlier reply",
+  openAsk: "Platypus open question",
+  openReply: "Platypus open reply",
+  openDraft: "Platypus draft petition",
 };
 
 /** A test deployment as one viewer sees it. */
@@ -104,6 +119,7 @@ interface Fixture {
   draft: string;
   /** Every object and event planted, for the queries that read one thing by its id. */
   things: string[];
+  conversations: string[];
   /** Secrets handed out once: never to be shown again, to anyone. */
   secrets: string[];
 }
@@ -220,9 +236,33 @@ beforeAll(async () => {
   const checked = await run(cupPlan(MARK.draftName), "check");
   if (!checked.ok || !checked.draft) throw new Error("check failed");
 
+  // Bea's conversations with the steward: one she ended by starting another, and the open one. Planted as
+  // rows, the way conversations.finish stores an answer, since the steward is out of office in tests.
+  const conversations = await t.run(async (ctx) => {
+    const now = Date.now();
+    const turn = (conversation: Id<"conversations">, at: number, message: string, reply: string, draftPetition: string | null) =>
+      ctx.db.insert("conversationTurns", {
+        conversation,
+        citizen: bea.id,
+        at,
+        message,
+        reply,
+        draftPetition,
+        charterClauses: ["2.5"],
+        lawFiles: ["LAWS/civil/steward.md"],
+        model: "claude-fable-5-2",
+        costMicros: 314_159,
+      });
+    const ended = await ctx.db.insert("conversations", { citizen: bea.id, startedAt: now - 60_000, endedAt: now - 30_000 });
+    await turn(ended, now - 50_000, MARK.earlierAsk, MARK.earlierReply, null);
+    const open = await ctx.db.insert("conversations", { citizen: bea.id, startedAt: now - 20_000 });
+    await turn(open, now - 10_000, MARK.openAsk, MARK.openReply, MARK.openDraft);
+    return [ended as string, open as string];
+  });
+
   const events = await t.run(async (ctx) => (await ctx.db.query("events").collect()).map((e) => e._id as string));
   const things = [privatePlaced.made, citizensPlaced.made, ...takenObjects, post._id, petition._id, ...events].filter((x): x is string => typeof x === "string");
-  fx = { t, andy, bea, draft: checked.draft.id, things, secrets };
+  fx = { t, andy, bea, draft: checked.draft.id, things: [...things, ...conversations], conversations, secrets };
 }, 120_000);
 
 afterAll(() => {
@@ -241,7 +281,7 @@ async function everything(as: Reader, agentKey: string | null): Promise<string> 
     const path = (api as unknown as Record<string, Record<string, unknown>>)[mod]?.[fn];
     expect(path, name).toBeDefined();
     const query = as.query as unknown as (ref: unknown, args: unknown) => Promise<unknown>;
-    const asked = args!({ draft: fx.draft, things: fx.things });
+    const asked = args!({ draft: fx.draft, things: fx.things, conversations: fx.conversations });
     for (const one of Array.isArray(asked) ? asked : [asked]) {
       const answer = await query.call(as, path, one).then(
         (v) => v,
@@ -262,6 +302,8 @@ async function everything(as: Reader, agentKey: string | null): Promise<string> 
 const neverShown = () => [...fx.secrets, MARK.phoneHash, MARK.waitlist, MARK.customer, MARK.takenBuild, MARK.takenPost, MARK.takenPetition, MARK.hiddenBuild];
 /** Marks only their owner (andy) may see, or no one. */
 const andysOnly = [MARK.privateObject, MARK.draftName, MARK.grantMemo, MARK.drawMemo];
+/** Marks only bea, who talked with the steward, may see. */
+const beasOnly = [MARK.earlierAsk, MARK.earlierReply, MARK.openAsk, MARK.openReply, MARK.openDraft];
 
 test("the sweep asks every public query, and only those", async () => {
   expect((await publicQueries()).sort()).toEqual(Object.keys(ARGS).sort());
@@ -269,12 +311,14 @@ test("the sweep asks every public query, and only those", async () => {
 
 test("a visitor sees nothing private, nothing for citizens only, and nothing taken down", async () => {
   const seen = await everything(fx.t, null);
-  for (const mark of [...neverShown(), ...andysOnly, MARK.citizensObject]) expect(seen, mark).not.toContain(mark);
+  for (const mark of [...neverShown(), ...andysOnly, ...beasOnly, MARK.citizensObject]) expect(seen, mark).not.toContain(mark);
 });
 
 test("another citizen sees what is shown to citizens, and nothing private to andy or taken down", async () => {
   const seen = await everything(fx.bea.as, fx.bea.key);
   expect(seen).toContain(MARK.citizensObject);
+  // Her own conversations with the steward, the open one (conversations.mine) and the ended one (conversations.earlier).
+  for (const mark of beasOnly) expect(seen, mark).toContain(mark);
   for (const mark of [...neverShown(), ...andysOnly]) expect(seen, mark).not.toContain(mark);
 });
 
@@ -285,5 +329,6 @@ test("andy sees his own private things, and still never a secret, a hash or what
   // His own transactions (billing.transactions) carry his gift's and his draw's memos.
   expect(seen).toContain(MARK.grantMemo);
   expect(seen).toContain(MARK.drawMemo);
-  for (const mark of neverShown()) expect(seen, mark).not.toContain(mark);
+  // The sovereign is shown no citizen's conversation with the steward.
+  for (const mark of [...neverShown(), ...beasOnly]) expect(seen, mark).not.toContain(mark);
 });

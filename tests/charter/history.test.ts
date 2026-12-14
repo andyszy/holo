@@ -1,7 +1,7 @@
 /**
  * Charter, articles 1.2 and 1.3: a citizen's name and record cannot be erased,
  * and the record of the world is never rewritten. A takedown hides content (a
- * build, an object, a post, a petition) and nothing else: it cannot hide that a citizen
+ * build, an object, a post, a petition's words) and nothing else: it cannot hide that a citizen
  * was founded, any money that came in or went out, or anything else in the
  * record. Tried against an event of every kind that is not content, through
  * both doors a takedown has (the sovereign's command line and the log itself).
@@ -64,6 +64,30 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
   // A petition filed and then withdrawn: the filing is content, the withdrawal is not.
   await andy.mutation(api.petitions.file, { text: "Plant more trees." });
   await andy.mutation(api.petitions.withdraw, { number: 1 });
+  // A petition the steward rules on: the filing is content; the ruling is not. A takedown of the
+  // petition hides only its author's words and the ruling stays readable (LAWS/civil/steward.md).
+  await andy.mutation(api.petitions.file, { text: "Light the harbour." });
+  const filed = (await t.run((ctx) => ctx.db.query("petitions").collect())).find((p) => p.number === 2)!;
+  await append(
+    steward,
+    "petition.ruled",
+    {
+      petition: filed.event,
+      number: 2,
+      decision: "declined",
+      changeKind: null,
+      summary: "Declined.",
+      reasons: "The harbour has no lights to light.",
+      costAndRisk: "None.",
+      charterClauses: [],
+      lawFiles: [],
+      model: "claude-fable-5-2",
+      usage: { inputTokens: 1, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cacheReadTokens: 0, outputTokens: 1 },
+      costMicros: 48,
+      requestId: null,
+    },
+    "public",
+  );
   const placed = await append(author, "object.placed", { kind: "lamp", position: { x: 1, y: 0, z: 1 } }, "public");
   await append(author, "object.revised", { object: placed.made, data: { lit: true } }, "public");
 
@@ -85,6 +109,7 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
       "tokens.granted",
       "tokens.drawn",
       "petition.withdrawn",
+      "petition.ruled",
     ]),
   );
   // Kinds not made here: the takedowns themselves (tests/charter/takedown.test.ts), and two that need a Stripe checkout or a recorded payment (refused by the same list of content kinds).
@@ -106,4 +131,8 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
   const content = events.filter((x) => CONTENT.includes(x.kind));
   expect(new Set(content.map((e) => e.kind))).toEqual(new Set(["chat.posted", "object.placed", "object.revised", "petition.filed"]));
   for (const e of content) await t.mutation(internal.takedowns.takeDownFor, { target: e._id, reason: "Down." });
+  // The ruled petition's words came down with its filing; its ruling did not.
+  const ruled = (await t.query(api.petitions.one, { number: 2 }))!;
+  expect(ruled.text).not.toContain("harbour");
+  expect(ruled.ruling?.reasons).toBe("The harbour has no lights to light.");
 });
