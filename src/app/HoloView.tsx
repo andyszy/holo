@@ -216,6 +216,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       dismiss(n.id);
       if (n.kind === "site") openDrawer({ kind: "build", siteId: n.siteId });
       else if (n.kind === "chat") openDrawer({ kind: "channel", channel: n.channel });
+      else if (n.kind === "waiting" || n.kind === "gift") openDrawer({ kind: "billing" });
       else {
         // Taken down or gone since it landed: nothing to go to.
         const o = objectNow(n.objectId);

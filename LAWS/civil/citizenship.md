@@ -7,6 +7,7 @@ waitlist_max: 5000
 invites_per_paid_citizen: 10
 invite_lifetime_days: 14
 invite_code_max_uses: 100
+invite_gift_usd: 5
 reserved_names: [steward, sovereign, system, holo, admin, visitor, citizen, clerk, treasury, reserve, anonymous, everyone, general]
 sign_in_codes_per_number_per_hour: 5
 ---
@@ -38,6 +39,8 @@ A citizen who loses their number asks the sovereign, who can give them a one-tim
 A new citizen joins by entering an invite code. Most codes make one new citizen and work once. Whoever makes a code can make it good for several people, up to 100, and each person who joins with it uses it once.
 
 A citizen whose dues are paid may invite 10 people, counted by uses: one code good for ten people spends all ten. The sovereign may invite as many as he likes. A code lasts 14 days. The citizen who made it can cancel it while it has uses left, and the uses left on a code that is cancelled or runs out come back to them.
+
+Every invitation carries a gift: $5 of building balance for each person it admits. The sovereign's codes carry his gift. A citizen's code carries theirs. When the code is made, $5 for each place is set aside from the citizen's balance, or bought then and there when the balance is short. Each person who joins receives their $5, and the record shows who gave it. Balance set aside for places no one took goes back to the giver when the code is cancelled or runs out.
 
 The person who enters a code picks their name then, and the name is theirs for good. A few names are kept back and belong to no citizen; they are `reserved_names` above.
 

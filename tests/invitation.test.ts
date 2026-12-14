@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { LAW } from "../convex/law";
 import { INVITE_GIFT_CENTS, codeFromFragment, giftAmount, invitationHeadline, invitationLink, invitationMessage } from "@/app/invite/invitation";
 
 const CODE = "abcd-efgh-jkmn";
@@ -17,8 +18,12 @@ describe("invitation words", () => {
   it("say what was given when there is a gift", () => {
     expect(invitationHeadline("jason", 500)).toBe("jason gave you $5 to build in Holo");
     expect(invitationMessage("https://holo.build", "jason", CODE, 500)).toBe(
-      `jason gave you $5 to build beautiful things in Holo, an island we all build together.\n\nhttps://holo.build/invite/jason#${CODE}`,
+      `jason gave you $5 to build beautiful things in Holo, an island we all build together.\n\nhttps://holo.build/invite/jason/gift#${CODE}`,
     );
+    // An invitation that carries a gift links to /gift; one without, and every link sent before gifts, to the old path.
+    expect(invitationLink("https://holo.build", "jason", CODE, 500)).toBe(`https://holo.build/invite/jason/gift#${CODE}`);
+    expect(invitationLink("https://holo.build", "jason", CODE, null)).toBe(`https://holo.build/invite/jason#${CODE}`);
+    expect(new URL(invitationLink("https://holo.build", "jason", CODE, 500)).search).toBe("");
   });
 
   it("write amounts plainly", () => {
@@ -34,8 +39,9 @@ describe("invitation words", () => {
     expect(invitationLink("https://holo.build", long, CODE)).toBe(`https://holo.build/invite/${long}#${CODE}`);
   });
 
-  it("carries no gift until the money law gives one", () => {
-    expect(INVITE_GIFT_CENTS).toBeNull();
+  it("carries the gift the citizenship law gives, in cents", () => {
+    expect(INVITE_GIFT_CENTS).toBe(LAW.civil.citizenship.inviteGiftUsd * 100);
+    expect(INVITE_GIFT_CENTS).toBe(500);
   });
 });
 

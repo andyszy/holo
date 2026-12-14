@@ -61,6 +61,10 @@ describe("the event kinds", () => {
       "citizen.founded": { citizens: false, system: ["registrar"], visibility: "public", law: civil("citizenship") },
       "invite.made": { citizens: true, system: [], visibility: "private", law: civil("citizenship") },
       "invite.cancelled": { citizens: true, system: [], visibility: "private", law: civil("citizenship") },
+      // A code that ran out gives the gifts of its untaken places back to its maker (invites.returnWhenRunOut).
+      "invite.expired": { citizens: false, system: ["registrar"], visibility: "private", law: civil("citizenship") },
+      // The gift a new citizen arrives with, credited as they are founded (citizens.createFromInvite).
+      "invite.gift": { citizens: false, system: ["registrar"], visibility: "private", law: civil("citizenship") },
       "claim.minted": { citizens: false, system: ["sovereign"], visibility: "private", law: civil("citizenship") },
       "citizen.phone.set": { citizens: true, system: [], visibility: "private", law: civil("citizenship") },
       takedown: { citizens: false, system: ["sovereign", "steward"], visibility: "public", law: "charter" },
@@ -77,6 +81,12 @@ describe("the event kinds", () => {
       "payment.reversed": { citizens: false, system: ["stripe"], visibility: "private", law: civil("money") },
       "tokens.granted": { citizens: false, system: ["sovereign"], visibility: "private", law: civil("money") },
       "tokens.drawn": { citizens: true, system: [], visibility: "private", law: civil("money") },
+      // Gifts paid for at Stripe, for an invitation the payer's balance could not cover.
+      "invite.funded": { citizens: false, system: ["stripe"], visibility: "private", law: civil("money") },
+      // A check by the citizen's agent, drawn from their balance after it ran (checks.chargeCheck).
+      "check.charged": { citizens: true, system: [], visibility: "private", law: civil("money") },
+      // The one-time restatement, dollar for dollar, in the citizen's favour (tokens.restate, command line only).
+      "tokens.restated": { citizens: false, system: ["steward"], visibility: "private", law: civil("money") },
       "chat.posted": { citizens: true, system: [], visibility: "public", law: civil("speech") },
       // Filing and withdrawing a petition: a citizen's own, public and permanent (petitions.file, petitions.withdraw).
       "petition.filed": { citizens: true, system: [], visibility: "public", law: civil("petitions") },
@@ -140,8 +150,8 @@ describe("who appends what", () => {
     expect(byFile).toEqual({
       // The internal append: reached only with the deploy key (see the next describe).
       "log.ts": ["(args)"],
-      "citizens.ts": ["citizen.founded"],
-      "invites.ts": ["invite.cancelled", "invite.made"],
+      "citizens.ts": ["citizen.founded", "invite.gift"],
+      "invites.ts": ["invite.cancelled", "invite.expired", "invite.made"],
       "claim.ts": ["claim.minted"],
       "phone.ts": ["citizen.phone.set"],
       "takedowns.ts": ["takedown", "takedown.lifted"],
@@ -153,16 +163,17 @@ describe("who appends what", () => {
       // The steward's cost on the books: treasury.spent of kind "tokens", authored as the steward, and, when the
       // treasury cannot carry it, a payment.received of source "subsidy" authored as the sovereign (next test).
       "stewardBooks.ts": ["payment.received", "treasury.spent"],
-      "tokens.ts": ["tokens.drawn", "tokens.granted"],
+      "tokens.ts": ["tokens.drawn", "tokens.granted", "tokens.restated"],
+      "checks.ts": ["check.charged"],
       // The Stripe webhook: `a.kind` is one of the kinds its validator admits (next test).
       "payments.ts": ["(a.kind)", "payment.reversed"],
     });
   });
 
-  test("the webhook can append only Stripe's four kinds", () => {
+  test("the webhook can append only Stripe's five kinds", () => {
     const args = JSON.parse((applyStripeEvent as unknown as Required<Registered>).exportArgs()) as { value: { kind: { fieldType: { value: { type: string; value?: string }[] } } } };
     const kinds = args.value.kind.fieldType.value.map((v) => (v.type === "literal" ? v.value : v.type)).sort();
-    expect(kinds).toEqual(["dues.lapsed", "dues.paid", "null", "payment.reversed", "tokens.purchased"]);
+    expect(kinds).toEqual(["dues.lapsed", "dues.paid", "invite.funded", "null", "payment.reversed", "tokens.purchased"]);
   });
 
   test("spending from the reserve, and objects outside the hooks, are appended by no code at all", () => {
@@ -218,6 +229,7 @@ describe("internal functions", () => {
         "takedowns.takeDownFor",
         "tokens.draw",
         "tokens.grant",
+        "tokens.restate",
         "waitlist.all",
         "waitlist.remove",
       ].sort(),
@@ -265,6 +277,8 @@ describe("internal functions", () => {
       "steward's hourly sweep": { fn: "rulings:sweep", schedule: { type: "hourly", minuteUTC: 17 } },
       // Posts each earlier day's private answers as one line on the public books; does nothing while payments are closed.
       "steward's daily line": { fn: "stewardBooks:postDays", schedule: { type: "daily", hourUTC: 0, minuteUTC: 23 } },
+      // Drops waiting plans and stored answers that ran out, with their files (checks.sweepExpired).
+      "waiting plans' daily sweep": { fn: "checks:sweepExpired", schedule: { type: "daily", hourUTC: 1, minuteUTC: 41 } },
     });
   });
 
@@ -327,6 +341,8 @@ describe("the public functions", () => {
       "billing.startCardPortal": citizen,
       "billing.transactions": anyone,
       "builds.draft": anyone,
+      // A citizen's own plans waiting for balance (LAWS/civil/agents.md).
+      "checks.mine": anyone,
       "chat.list": anyone,
       "chat.post": citizen,
       "citizens.list": anyone,
@@ -346,12 +362,16 @@ describe("the public functions", () => {
       "invites.cancel": citizen,
       "invites.make": citizen,
       "invites.mine": anyone,
+      // The gift the signed-in citizen arrived with, and the code of an invitation they paid for.
+      "invites.myGift": anyone,
+      "invites.reveal": citizen,
       "log.page": anyone,
       // Whether the steward is in office: read from the deployment's settings and the charter's text, nothing private.
       "office.status": anyone,
       "payments.account": anyone,
       "payments.books": anyone,
       "payments.startDuesCheckout": citizen,
+      "payments.startInviteCheckout": citizen,
       "payments.startTokenCheckout": citizen,
       // The docket: anyone reads it; a citizen files, and withdraws their own (LAWS/civil/petitions.md).
       "petitions.docket": anyone,
@@ -421,6 +441,7 @@ describe("nothing in the record is deleted", () => {
       [
         // Ephemeral by law or by design: none is part of the permanent record.
         "drafts", // a checked plan, kept for a law-set time
+        "inviteHolds", // a half-hour hold while a citizen is on Stripe's page for an invitation's gifts
         "keyUse", // rate-limit counters
         "phoneProofs", // one-time proofs of a number
         "presence", // where a citizen stands now (LAWS/natural/presence.md)
@@ -431,16 +452,17 @@ describe("nothing in the record is deleted", () => {
         "takedowns", // which takedowns stand now; both events stay in the log
         "visitorKeyMinutes", // visitor-key counters
         "visitorKeys", // a visitor key expires
+        "waitingChecks", // a plan waiting for balance, for at most the law's hours; its charge stays in the log
         "waitlist", // deleted when its owner asks (LAWS/civil/citizenship.md)
       ].sort(),
     );
   });
 
-  test("files are deleted only for drafts, refused plans and sand", () => {
+  test("files are deleted only for drafts, refused plans, sand and plans that waited for balance", () => {
     const files = serverSources()
       .filter(({ code }) => /\bstorage\s*\.\s*delete\(/.test(code))
       .map((s) => s.file)
       .sort();
-    expect(files).toEqual(["builds.ts", "sand.ts"]);
+    expect(files).toEqual(["builds.ts", "checks.ts", "sand.ts"]);
   });
 });

@@ -41,6 +41,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "auth.isAuthenticated": () => ({}),
   "billing.transactions": () => ({ limit: 500 }),
   "builds.draft": ({ draft }) => ({ id: draft }),
+  "checks.mine": () => ({}),
   "chat.list": () => ({ channel: "general" }),
   "citizens.list": () => ({}),
   "citizens.population": () => ({}),
@@ -49,6 +50,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "conversations.earlier": ({ conversations }) => conversations.map((id) => ({ id })),
   "conversations.mine": () => ({}),
   "invites.mine": () => ({}),
+  "invites.myGift": () => ({}),
   "log.page": () => ({ reality: "main", paginationOpts: { numItems: 100, cursor: null } }),
   "office.status": () => ({}),
   "payments.account": () => ({}),
@@ -101,6 +103,8 @@ const MARK = {
   phoneHash: "c0ffee00".repeat(8),
   waitlist: "quoll.waitlist@example.com",
   customer: "cus_DugongPrivate",
+  waitingPlan: "Wallaby waiting plan",
+  waitingKey: "Bandicoot agent",
   // Bea's conversations with the steward: her words, the steward's replies, a draft petition and the cost.
   earlierAsk: "Echidna earlier question",
   earlierReply: "Echidna earlier reply",
@@ -209,6 +213,23 @@ beforeAll(async () => {
   const res = await t.fetch("/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "Stripe-Signature": `t=${at},v1=${sig}` }, body });
   expect(((await res.json()) as { message: string }).message).toBe("recorded tokens.purchased");
 
+  // A plan from andy's agent waiting for balance (convex/checks.ts), named and keyed by marks.
+  await t.run(async (ctx) => {
+    const plan = await ctx.storage.store(new Blob([JSON.stringify(cupPlan(MARK.waitingPlan))], { type: "application/json" }));
+    const now = Date.now();
+    await ctx.db.insert("waitingChecks", {
+      citizen: andy.id,
+      key: andyKey.id,
+      keyName: MARK.waitingKey,
+      planHash: "privacy-sweep",
+      plan,
+      name: MARK.waitingPlan,
+      createdAt: now,
+      expiresAt: now + 3_600_000,
+      state: "waiting",
+    });
+  });
+
   // The waitlist.
   await t.mutation(internal.waitlist.join, { email: MARK.waitlist });
 
@@ -301,7 +322,7 @@ async function everything(as: Reader, agentKey: string | null): Promise<string> 
 /** Marks no one is ever shown again: secrets handed out once, a number's hash, the waitlist, Stripe's ids, and what was taken down. */
 const neverShown = () => [...fx.secrets, MARK.phoneHash, MARK.waitlist, MARK.customer, MARK.takenBuild, MARK.takenPost, MARK.takenPetition, MARK.hiddenBuild];
 /** Marks only their owner (andy) may see, or no one. */
-const andysOnly = [MARK.privateObject, MARK.draftName, MARK.grantMemo, MARK.drawMemo];
+const andysOnly = [MARK.privateObject, MARK.draftName, MARK.grantMemo, MARK.drawMemo, MARK.waitingPlan, MARK.waitingKey];
 /** Marks only bea, who talked with the steward, may see. */
 const beasOnly = [MARK.earlierAsk, MARK.earlierReply, MARK.openAsk, MARK.openReply, MARK.openDraft];
 
@@ -329,6 +350,17 @@ test("andy sees his own private things, and still never a secret, a hash or what
   // His own transactions (billing.transactions) carry his gift's and his draw's memos.
   expect(seen).toContain(MARK.grantMemo);
   expect(seen).toContain(MARK.drawMemo);
+  // His plan waiting for balance (checks.mine), and the check of his draft, charged to his balance.
+  expect(seen).toContain(MARK.waitingPlan);
+  expect(seen).toContain(MARK.waitingKey);
+  expect(seen).toMatch(/"kind":"check","[^}]*"note":"Quokka draft"/);
   // The sovereign is shown no citizen's conversation with the steward.
   for (const mark of [...neverShown(), ...beasOnly]) expect(seen, mark).not.toContain(mark);
+});
+
+test("the gift a citizen arrived with shows only to them", async () => {
+  const gift = (as: Reader) => (as.query as unknown as (ref: unknown, args: unknown) => Promise<unknown>).call(as, api.invites.myGift, {});
+  expect(await gift(fx.bea.as)).toMatchObject({ from: "andy", micros: 5_000_000 });
+  expect(await gift(fx.andy.as)).toBeNull();
+  expect(await gift(fx.t)).toBeNull();
 });

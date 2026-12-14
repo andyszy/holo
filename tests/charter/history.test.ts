@@ -113,11 +113,17 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
     ]),
   );
   // Kinds not made here: the takedowns themselves (tests/charter/takedown.test.ts), and two that need a Stripe checkout or a recorded payment (refused by the same list of content kinds).
+  // Money and invitation kinds made elsewhere (tests/charter/money-rules.test.ts) are not content either.
   expect(Object.keys(KINDS).filter((k) => !CONTENT.includes(k) && !notContent.some((e) => e.kind === k)).sort()).toEqual([
+    "check.charged",
+    "invite.expired",
+    "invite.funded",
+    "invite.gift",
     "payment.reversed",
     "takedown",
     "takedown.lifted",
     "tokens.purchased",
+    "tokens.restated",
   ]);
   const before = events.length;
   for (const e of notContent) {

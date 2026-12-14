@@ -193,6 +193,10 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
     internal.buildNode.run,
     agent.visitor ? { visitorKey: agent.visitorKey, plan: b, mode } : { citizen: agent.citizen, key: agent.keyId, keyName: agent.keyName, plan: b, mode },
   );
+  if (!result.ok && result.held) {
+    // The balance is short, or the plan is already being checked (LAWS/civil/agents.md, "When the balance is short").
+    return fail(result.held.status, result.held.code, result.held.message, "LAWS/civil/agents.md", result.held.details);
+  }
   if (!result.ok) {
     const first = result.refusals[0];
     return json(

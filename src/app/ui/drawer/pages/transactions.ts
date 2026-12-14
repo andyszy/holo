@@ -11,6 +11,8 @@ import type { TransactionRow } from "../../../../../convex/billing";
  */
 export const DRAW_LABELS: Record<string, (note: string | null) => string> = {
   "tokens.drawn": (note) => (note ? `A build: ${note}` : "A build"),
+  "check.charged": (note) => `A check: ${note ?? "a plan"}`,
+  "invite.made": () => "Gifts set aside for an invitation",
 };
 
 const CARD_BRANDS: Record<string, string> = {
@@ -46,8 +48,17 @@ export function signedUsd(micros: number): string {
   return `${micros < 0 ? "−" : "+"}$${digits}`;
 }
 
+/** A row's amount as the page shows it. A gift given moved nothing on this page, so its amount carries no sign. */
+export function rowAmount(row: TransactionRow): string {
+  return row.kind === "giftGiven" ? signedUsd(row.micros).replace(/^\+/, "") : signedUsd(row.micros);
+}
+
 function cents(c: number): string {
   return `$${(c / 100).toFixed(2)}`;
+}
+
+function people(n: number): string {
+  return n === 1 ? "1 person" : `${n} people`;
 }
 
 function monthFrom(ms: number): string {
@@ -60,7 +71,19 @@ export function rowLabel(row: TransactionRow): string {
     case "pack":
       return row.packUsd === undefined ? "Bought building tokens" : `Bought a $${row.packUsd} pack of building tokens`;
     case "gift":
-      return row.note ? `A gift of building credit: ${row.note}` : "A gift of building credit";
+      return row.note ? `A gift of building balance: ${row.note}` : "A gift of building balance";
+    case "check":
+      return row.note ? `A check: ${row.note}` : "A check";
+    case "setAside":
+      return row.people === undefined ? "Gifts set aside for an invitation" : `Gifts set aside for an invitation for ${people(row.people)}`;
+    case "giftsPaid":
+      return row.people === undefined ? "Paid for an invitation's gifts" : `Paid for the gifts on an invitation for ${people(row.people)}`;
+    case "giftIn":
+      return row.who ? `A gift from ${row.who}` : "A gift with your invitation";
+    case "giftGiven":
+      return row.who ? `Your gift to ${row.who}, received` : "Your gift, received";
+    case "giftBack":
+      return "Gifts for places no one took, back in your balance";
     case "draw": {
       const label = row.drawKind ? DRAW_LABELS[row.drawKind] : undefined;
       if (label) return label(row.note ?? null);
@@ -73,7 +96,7 @@ export function rowLabel(row: TransactionRow): string {
     case "refund":
     case "dispute": {
       const amount = cents(row.takenBackCents ?? 0);
-      const paidFor = row.for === "dues" ? "dues" : "building tokens";
+      const paidFor = row.for === "dues" ? "dues" : row.for === "gifts" ? "an invitation's gifts" : "building tokens";
       return row.kind === "refund" ? `Refund of ${amount} paid for ${paidFor}` : `Disputed payment of ${amount} for ${paidFor}`;
     }
   }

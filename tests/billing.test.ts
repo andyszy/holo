@@ -137,25 +137,25 @@ test("one list of everything that moved the citizen's money, newest first", asyn
   expect(list.mode).toBe("sandbox");
   expect(list.more).toBe(false);
   expect(list.rows.map((r) => [r.kind, r.micros])).toEqual([
-    // The refund takes back the pack's whole credit: the balance still holds it, with the gift.
-    ["refund", -3_846_153],
-    ["draw", -400],
+    // The refund takes back the pack's whole balance, dollar for dollar: the balance still holds it, with the gift.
+    ["refund", -5_000_000],
+    ["draw", -520],
     ["gift", 2_500_000],
     ["dues", -1_000_000],
     ["dues", 0],
-    ["pack", 3_846_153],
+    ["pack", 5_000_000],
   ]);
   const seqs = list.rows.map((r) => r.seq);
   expect([...seqs].sort((x, y) => y - x)).toEqual(seqs);
   expect(list.rows.map(rowLabel)).toEqual([
     "Refund of $5.00 paid for building tokens",
     "A build: a palm",
-    "A gift of building credit: for the lighthouse",
+    "A gift of building balance: for the lighthouse",
     expect.stringMatching(/^Dues for the month from \w+ \d+$/),
     expect.stringMatching(/^Dues for the month from \w+ \d+, nothing to pay$/),
     "Bought a $5 pack of building tokens",
   ]);
-  expect(list.rows.map((r) => signedUsd(r.micros))).toEqual(["−$3.85", "−$0.0004", "+$2.50", "−$1.00", "$0.00", "+$3.85"]);
+  expect(list.rows.map((r) => signedUsd(r.micros))).toEqual(["−$5.00", "−$0.00052", "+$2.50", "−$1.00", "$0.00", "+$5.00"]);
 
   // The newest 25 at first; more on request.
   const two = (await me.as.query(api.billing.transactions, { limit: 2 }))!;
@@ -172,12 +172,18 @@ test("a citizen reads only their own transactions, and a visitor reads none", as
   expect(await deliver(t, dues(b.id, 100, 1_800_000_000))).toBe("recorded dues.paid");
 
   const mine = (await a.as.query(api.billing.transactions, {}))!.rows;
-  expect(mine.map((r) => [r.kind, r.note ?? null])).toEqual([["gift", "andy's"]]);
+  // andy's invitation carried his gift to bea: he sees it received, she sees it arrive.
+  expect(mine.map((r) => [r.kind, r.note ?? r.who ?? null])).toEqual([
+    ["gift", "andy's"],
+    ["giftGiven", "bea"],
+  ]);
   const hers = (await b.as.query(api.billing.transactions, {}))!.rows;
   expect(hers.map((r) => [r.kind, r.micros])).toEqual([
     ["dues", -1_000_000],
     ["gift", 3_000_000],
+    ["giftIn", 5_000_000],
   ]);
+  expect(rowLabel(hers[2]!)).toBe("A gift from andy");
   expect(await t.query(api.billing.transactions, {})).toBeNull();
   // The arguments carry no citizen: there is nothing to ask for someone else's with.
   await expect(a.as.query(api.billing.transactions, { citizen: b.id } as never)).rejects.toThrow();
@@ -207,7 +213,8 @@ test("amounts: whole cents to two places, and under a cent enough digits to read
 });
 
 test("every kind of draw has words, and a new one needs only its entry", () => {
-  for (const kind of DRAW_KINDS) expect(DRAW_LABELS[kind], kind).toBeTypeOf("function");
+  for (const kind of Object.keys(DRAW_KINDS)) expect(DRAW_LABELS[kind], kind).toBeTypeOf("function");
+  expect(rowLabel(row({ kind: "check", note: "Tide pool" }))).toBe("A check: Tide pool");
   expect(rowLabel(row({ kind: "draw", drawKind: "tokens.drawn" }))).toBe("A build");
   expect(rowLabel(row({ kind: "draw", drawKind: "build.checked", note: "Tide pool" }))).toBe("Drawn from your balance: Tide pool");
   DRAW_LABELS["build.checked"] = (note) => (note ? `A build's check: ${note}` : "A build's check");

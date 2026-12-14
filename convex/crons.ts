@@ -13,4 +13,7 @@ crons.hourly("steward's hourly sweep", { minuteUTC: 17 }, internal.rulings.sweep
 // One line on the public books for each earlier day's private answers to citizens (convex/stewardBooks.ts).
 crons.daily("steward's daily line", { hourUTC: 0, minuteUTC: 23 }, internal.stewardBooks.postDays);
 
+// Drop waiting plans and stored answers that ran out, with their files, whether or not their citizen comes back (convex/checks.ts).
+crons.daily("waiting plans' daily sweep", { hourUTC: 1, minuteUTC: 41 }, internal.checks.sweepExpired);
+
 export default crons;

@@ -15,6 +15,17 @@ export type Account = FunctionReturnType<typeof api.payments.account>;
 export type Transactions = FunctionReturnType<typeof api.billing.transactions>;
 export type TransactionRow = NonNullable<Transactions>["rows"][number];
 export type PaymentMethod = FunctionReturnType<typeof api.billing.paymentMethod>;
+/** The citizen's own plans waiting for balance, and what would let them run. Null for visitors. */
+export type WaitingChecks = FunctionReturnType<typeof api.checks.mine>;
+
+export function watchWaitingChecks(callback: (waiting: WaitingChecks) => void): () => void {
+  const conn = connect();
+  if (!conn) {
+    callback(null);
+    return () => {};
+  }
+  return conn.client.onUpdate(api.checks.mine, {}, callback);
+}
 
 export function watchAccount(callback: (account: Account) => void): () => void {
   const conn = connect();
@@ -43,7 +54,7 @@ export async function readPaymentMethod(): Promise<PaymentMethod> {
   return await conn.client.action(api.billing.paymentMethod, {});
 }
 
-async function go(start: (origin: string) => Promise<{ url: string }>, page = /^https:\/\/checkout\.stripe\.com\//): Promise<void> {
+export async function go(start: (origin: string) => Promise<{ url: string }>, page = /^https:\/\/checkout\.stripe\.com\//): Promise<void> {
   const { url } = await start(window.location.origin);
   if (!page.test(url)) throw new Error("Unexpected payment page.");
   window.location.assign(url);

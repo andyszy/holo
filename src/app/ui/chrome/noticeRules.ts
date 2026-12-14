@@ -23,7 +23,46 @@ export type Notice =
   | { id: number; kind: "site"; text: string; siteId: string }
   | { id: number; kind: "landed"; text: string; objectId: string }
   /** `postId` names the post a one-post notice quotes. */
-  | { id: number; kind: "chat"; text: string; channel: Channel; count: number; postId: string | null };
+  | { id: number; kind: "chat"; text: string; channel: Channel; count: number; postId: string | null }
+  /** A plan from the citizen's agent waits for balance (LAWS/civil/agents.md). `key` is the waiting plan's id. */
+  | { id: number; kind: "waiting"; text: string; key: string }
+  /** The gift the citizen arrived with. `key` is the gift's event id. */
+  | { id: number; kind: "gift"; text: string; key: string };
+
+/** The one notice for a plan waiting for balance. */
+export const WAITING_TEXT = "A plan from your agent is waiting. Your balance is short.";
+
+/** The one notice for the gift a new citizen arrived with: "ana gave you $5 to build with." */
+export function giftText(from: string, micros: number): string {
+  const dollars = micros / 1_000_000;
+  const amount = Number.isInteger(dollars) ? `$${dollars}` : `$${dollars.toFixed(2)}`;
+  return `${from} gave you ${amount} to build with.`;
+}
+
+/**
+ * Notices that are shown once ever, in this browser: the ids already shown
+ * are kept, so none comes back after a reload. Only the newest are kept.
+ */
+export const ONCE_KEY = "holo.noticesShown";
+export const ONCE_KEPT = 200;
+
+export function readShown(raw: string | null): Set<string> {
+  try {
+    const list = JSON.parse(raw ?? "[]") as unknown;
+    return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeShown(shown: ReadonlySet<string>): string {
+  return JSON.stringify([...shown].slice(-ONCE_KEPT));
+}
+
+/** Plans still waiting for balance that have not had their notice yet. */
+export function freshWaiting<T extends { id: string; state: string }>(plans: readonly T[], shown: ReadonlySet<string>): T[] {
+  return plans.filter((p) => p.state === "waiting" && !shown.has(p.id));
+}
 
 /** The notice's button, besides Dismiss. */
 export function actionLabel(n: Notice): string {
@@ -34,6 +73,9 @@ export function actionLabel(n: Notice): string {
       return "Go there";
     case "chat":
       return `Open #${n.channel}`;
+    case "waiting":
+    case "gift":
+      return "Open Billing";
   }
 }
 

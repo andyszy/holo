@@ -1,6 +1,6 @@
 import { CARD_SIZE, CARD_TYPE, previewCard } from "../../previewCard";
 import { citizenNamed } from "../citizen";
-import { INVITE_GIFT_CENTS, TAGLINE, invitationHeadline } from "../invitation";
+import { TAGLINE, invitationHeadline } from "../invitation";
 
 // An invitation's preview picture. A name that is not a citizen's gets the site's own picture.
 export const alt = "An invitation to Holo. The island and its monkeypod tree in the hour before sunset.";
@@ -10,5 +10,5 @@ export const contentType = CARD_TYPE;
 export default async function Image({ params }: { params: Promise<{ name: string }> }) {
   const inviter = await citizenNamed((await params).name);
   if (!inviter) return previewCard({ headline: "Holo", line: TAGLINE, big: true });
-  return previewCard({ headline: invitationHeadline(inviter, INVITE_GIFT_CENTS), line: TAGLINE });
+  return previewCard({ headline: invitationHeadline(inviter, null), line: TAGLINE });
 }

@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { type Me, watchMe } from "@/net";
 import { FONT, LIGHT } from "../ui/kit";
 import { Billing } from "../ui/drawer/pages/BillingPage";
+import Invites from "../ui/drawer/pages/Invites";
 import { C, PageHead, Panel, body, link, themeVars } from "../ui/drawer/parts";
 
 export default function AccountView() {
@@ -41,7 +42,14 @@ export default function AccountView() {
         ) : (
           <>
             <PageHead kicker={me.name} title="Billing" />
-            {returned ? (
+            {returned === "invite" ? (
+              <>
+                <Panel role="status" style={{ marginBottom: 16 }}>
+                  Thank you. Your invitation&apos;s code can be shown here as soon as Stripe confirms the payment.
+                </Panel>
+                <Invites />
+              </>
+            ) : returned ? (
               <Panel role="status" style={{ marginBottom: 16 }}>
                 Thank you. Your payment shows up here as soon as Stripe confirms it.
               </Panel>

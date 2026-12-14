@@ -70,6 +70,8 @@ async function paidCitizen(t: World, sovereign: Awaited<ReturnType<typeof andy>>
   const { code } = await sovereign.as.mutation(api.invites.make, {});
   const c = await join(t, code, name);
   await payDues(t, c.id);
+  // Enough balance to set aside the gifts of every invitation the law allows them (convex/invites.ts).
+  await t.mutation(internal.tokens.grant, { name, usd: 500, memo: "for invitation gifts in these tests" });
   return c;
 }
 

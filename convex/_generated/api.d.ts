@@ -14,6 +14,8 @@ import type * as billing from "../billing.js";
 import type * as buildNode from "../buildNode.js";
 import type * as builds from "../builds.js";
 import type * as chat from "../chat.js";
+import type * as checkWords from "../checkWords.js";
+import type * as checks from "../checks.js";
 import type * as citizens from "../citizens.js";
 import type * as claim from "../claim.js";
 import type * as clock from "../clock.js";
@@ -67,6 +69,8 @@ declare const fullApi: ApiFromModules<{
   buildNode: typeof buildNode;
   builds: typeof builds;
   chat: typeof chat;
+  checkWords: typeof checkWords;
+  checks: typeof checks;
   citizens: typeof citizens;
   claim: typeof claim;
   clock: typeof clock;

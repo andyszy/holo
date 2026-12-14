@@ -14,17 +14,20 @@ import {
   type Me,
   type PaymentMethod,
   type Transactions,
+  type WaitingChecks,
   readPaymentMethod,
   startCardPortal,
   startDuesCheckout,
   startTokenCheckout,
   watchAccount,
   watchTransactions,
+  watchWaitingChecks,
 } from "@/net";
+import type { DrawerPage } from "../Drawer";
 import { FONT, plainError, shortDate, usdFromCents, usdFromMicros } from "../../kit";
-import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, pillLink, small } from "../parts";
+import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, link, pillLink, small } from "../parts";
 import { useNow } from "../useNow";
-import { cardLine, rowLabel, signedUsd } from "./transactions";
+import { cardLine, rowAmount, rowLabel } from "./transactions";
 
 /** Rows shown at first, and how many more each "Show more" adds. */
 const PAGE = 25;
@@ -33,7 +36,9 @@ function day(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 }
 
-function Balance({ account }: { account: NonNullable<Account> }) {
+type Navigate = (page: DrawerPage) => void;
+
+function Balance({ account, onNavigate }: { account: NonNullable<Account>; onNavigate?: Navigate }) {
   const now = useNow(60_000);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,13 +69,9 @@ function Balance({ account }: { account: NonNullable<Account> }) {
       ) : null}
 
       <Section first>Balance</Section>
-      <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-        <span style={{ font: `700 32px/1.1 ${FONT}`, fontVariantNumeric: "tabular-nums", color: C.ink }}>{usdFromMicros(account.balanceMicros)}</span>
-        <span style={{ ...small }}>for the built-in agent</span>
-      </div>
+      <div style={{ font: `700 32px/1.1 ${FONT}`, fontVariantNumeric: "tabular-nums", color: C.ink }}>{usdFromMicros(account.balanceMicros)}</div>
       <p style={{ ...small, marginTop: 10 }}>
-        This is how much the AI models that build for you can charge before you need more. It is counted in dollars of what the model provider charges. A pack costs that
-        amount plus a {surchargePct}% surcharge, which goes to the world&apos;s treasury and reserve.
+        Every plan your agent sends is checked on the world&apos;s computers before it lands, and the check is paid from this balance. A dollar you add is a dollar here.
       </p>
       {account.open ? (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
@@ -81,7 +82,17 @@ function Balance({ account }: { account: NonNullable<Account> }) {
           ))}
         </div>
       ) : null}
-      <p style={{ ...small, marginTop: 12 }}>The built-in agent opens later. Until then, building runs on your own agent and costs nothing here.</p>
+      <p style={{ ...small, marginTop: 12 }}>
+        A check is priced at what it costs to run plus {surchargePct}%, which goes to the world&apos;s treasury and reserve.{" "}
+        {onNavigate ? (
+          <button type="button" onClick={() => onNavigate({ kind: "law", file: "civil/money.md" })} style={{ ...link, font: "inherit", background: "none", border: 0, padding: 0, cursor: "pointer" }}>
+            The money law
+          </button>
+        ) : (
+          "The money law"
+        )}{" "}
+        has the numbers.
+      </p>
 
       <Section>Dues</Section>
       <p style={{ ...body, fontSize: 14.5, marginBottom: 0 }}>
@@ -153,6 +164,36 @@ function Card() {
   );
 }
 
+/** Plans waiting for balance, and what would let them run. */
+function Waiting() {
+  const [waiting, setWaiting] = useState<WaitingChecks | undefined>(undefined);
+  useEffect(() => watchWaitingChecks(setWaiting), []);
+  if (!waiting || !waiting.open) return null;
+  const plans = waiting.plans.filter((p) => p.state !== "done");
+  if (plans.length === 0) return null;
+  const short = Math.max(0, waiting.neededMicros - waiting.balanceMicros);
+  return (
+    <>
+      <Section>Waiting for balance</Section>
+      <ul aria-label="Plans waiting for balance" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {plans.map((p) => (
+          <li key={p.id} style={{ padding: "9px 0", borderTop: `1px solid ${C.rule}`, font: `400 14px/1.45 ${FONT}`, color: C.ink }}>
+            A check: {p.name}
+            <span style={{ display: "block", color: C.muted, fontSize: 12.5 }}>
+              {p.state === "running" ? "Being checked now" : `From ${p.keyName || "your agent"}. Kept until ${shortDate(p.expiresAt)}.`}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p style={{ ...small, marginTop: 10 }}>
+        {short > 0
+          ? `A check needs ${usdFromMicros(waiting.neededMicros)} in your balance to start, and yours holds ${usdFromMicros(waiting.balanceMicros)}. Adding any pack lets these run, oldest first.`
+          : "Your balance can pay now. These are being checked, oldest first."}
+      </p>
+    </>
+  );
+}
+
 function TransactionList() {
   const [limit, setLimit] = useState(PAGE);
   const [list, setList] = useState<Transactions | undefined>(undefined);
@@ -174,7 +215,7 @@ function TransactionList() {
                 {rowLabel(row)}
                 <span style={{ display: "block", color: C.muted, fontSize: 12.5 }}>{shortDate(row.at)}</span>
               </span>
-              <span style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", textAlign: "right" }}>{signedUsd(row.micros)}</span>
+              <span style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", textAlign: "right" }}>{rowAmount(row)}</span>
             </li>
           ))}
         </ul>
@@ -189,14 +230,15 @@ function TransactionList() {
 }
 
 /** The Billing page's body, for the drawer and for /account. */
-export function Billing() {
+export function Billing({ onNavigate }: { onNavigate?: Navigate } = {}) {
   const [account, setAccount] = useState<Account | undefined>(undefined);
   useEffect(() => watchAccount(setAccount), []);
   if (account === undefined) return null;
   if (account === null) return <Empty>Your account could not be read. Try again in a moment.</Empty>;
   return (
     <>
-      <Balance account={account} />
+      <Balance account={account} {...(onNavigate ? { onNavigate } : {})} />
+      <Waiting />
       {account.open ? <Card /> : null}
       <TransactionList />
       {account.setAsideCount ? (
@@ -209,7 +251,7 @@ export function Billing() {
   );
 }
 
-export default function BillingPage({ me }: { me: Me }) {
+export default function BillingPage({ me, onNavigate }: { me: Me; onNavigate?: Navigate }) {
   if (!me) {
     return (
       <>
@@ -224,7 +266,7 @@ export default function BillingPage({ me }: { me: Me }) {
   return (
     <>
       <PageHead kicker={me.name} title="Billing" />
-      <Billing />
+      <Billing {...(onNavigate ? { onNavigate } : {})} />
     </>
   );
 }

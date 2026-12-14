@@ -132,6 +132,7 @@ export function lawFrom(files: LawFiles): Law {
     invitesPerPaidCitizen: num(c, "invites_per_paid_citizen", "civil/citizenship.md"),
     inviteLifetimeDays: num(c, "invite_lifetime_days", "civil/citizenship.md", true),
     inviteCodeMaxUses: num(c, "invite_code_max_uses", "civil/citizenship.md", true),
+    inviteGiftUsd: num(c, "invite_gift_usd", "civil/citizenship.md"),
     signInCodesPerNumberPerHour: num(c, "sign_in_codes_per_number_per_hour", "civil/citizenship.md", true),
     reservedNames: c.reserved_names as string[],
   };
@@ -140,6 +141,9 @@ export function lawFrom(files: LawFiles): Law {
   }
   if (!Number.isInteger(citizenship.invitesPerPaidCitizen) || citizenship.invitesPerPaidCitizen < 0) {
     throw new Error('LAWS/civil/citizenship.md: "invites_per_paid_citizen" must be a whole number, zero or more');
+  }
+  if (!Number.isSafeInteger(citizenship.inviteGiftUsd) || citizenship.inviteGiftUsd < 0 || citizenship.inviteGiftUsd > 1000) {
+    throw new Error('LAWS/civil/citizenship.md: "invite_gift_usd" must be a whole number of dollars from 0 to 1,000');
   }
   if (!Number.isInteger(citizenship.inviteCodeMaxUses)) {
     throw new Error('LAWS/civil/citizenship.md: "invite_code_max_uses" must be a whole number');
@@ -252,7 +256,10 @@ export function lawFrom(files: LawFiles): Law {
   const agents: AgentsLaw = {
     maxModelNameCharacters: num(ag, "max_model_name_characters", af, true),
     checkBeforeCommit: bool(ag, "check_before_commit", af),
+    maxWaitingChecksPerCitizen: num(ag, "max_waiting_checks_per_citizen", af, true),
+    waitingCheckLifetimeHours: num(ag, "waiting_check_lifetime_hours", af, true),
   };
+  if (!Number.isInteger(agents.maxWaitingChecksPerCitizen)) throw new Error(`LAWS/${af}: "max_waiting_checks_per_citizen" must be a whole number`);
 
   const pef = "civil/petitions.md";
   const pe = fileData(files, pef);
@@ -332,5 +339,6 @@ export function moneyLawFrom(mo: Record<string, unknown>): MoneyLaw {
       );
     }
   }
-  return { duesUsdPerMonth, tokenSurcharge, reserveShare, tokenPacksUsd };
+  const checkUsdPerSecond = num(mo, "check_usd_per_second", file, true);
+  return { duesUsdPerMonth, tokenSurcharge, reserveShare, tokenPacksUsd, checkUsdPerSecond };
 }

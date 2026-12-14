@@ -7,9 +7,43 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { type Channel, type Me, type WorldObject, watchChat, watchObjects } from "@/net";
+import { type Channel, type Me, type WorldObject, watchChat, watchMyGift, watchObjects, watchWaitingChecks } from "@/net";
 import type { HoloSound } from "../../engine";
-import { addChat, CHANNELS, freshPosts, groupByBuild, withoutTakenDown, landedText, type Notice, pushNotice } from "./noticeRules";
+import {
+  addChat,
+  CHANNELS,
+  freshPosts,
+  freshWaiting,
+  giftText,
+  groupByBuild,
+  landedText,
+  type Notice,
+  ONCE_KEY,
+  pushNotice,
+  readShown,
+  WAITING_TEXT,
+  withoutTakenDown,
+  writeShown,
+} from "./noticeRules";
+
+/** The ids of once-only notices already shown in this browser. */
+function shownOnce(): Set<string> {
+  try {
+    return readShown(window.localStorage.getItem(ONCE_KEY));
+  } catch {
+    return new Set();
+  }
+}
+
+function markShown(ids: string[]): void {
+  try {
+    const shown = shownOnce();
+    for (const id of ids) shown.add(id);
+    window.localStorage.setItem(ONCE_KEY, writeShown(shown));
+  } catch {
+    /* without storage, a notice may show again after a reload */
+  }
+}
 
 export interface Notices {
   notices: Notice[];
@@ -97,6 +131,30 @@ export function useNotices(sound: { current: HoloSound | null }, me: Me | undefi
     });
     return () => stops.forEach((s) => s());
   }, []);
+
+  // Once ever: a plan from the citizen's agent waiting for balance, and the gift they arrived with.
+  const signedIn = me ? me.name : null;
+  useEffect(() => {
+    if (!signedIn) return;
+    const stopWaiting = watchWaitingChecks((waiting) => {
+      if (!waiting) return;
+      const fresh = freshWaiting(waiting.plans, shownOnce());
+      if (fresh.length === 0) return;
+      markShown(fresh.map((p) => p.id));
+      const added = fresh.map((p): Notice => ({ id: nextId.current++, kind: "waiting", key: p.id, text: WAITING_TEXT }));
+      setNotices((q) => added.reduce((list, n) => pushNotice(list, n), q));
+    });
+    const stopGift = watchMyGift((gift) => {
+      if (!gift || shownOnce().has(gift.id)) return;
+      markShown([gift.id]);
+      const id = nextId.current++;
+      setNotices((q) => pushNotice(q, { id, kind: "gift", key: gift.id, text: giftText(gift.from, gift.micros) }));
+    });
+    return () => {
+      stopWaiting();
+      stopGift();
+    };
+  }, [signedIn]);
 
   return { notices, addSite, dismiss, objectNow };
 }
