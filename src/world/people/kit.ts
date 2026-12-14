@@ -7,7 +7,9 @@
  * Every vertex carries `tag` (vec4):
  *   x  slot: which of the person's colours it takes (SLOT below)
  *   y  variant: -1 always shown; 0..15 shown only for that "top" choice
- *      (the thing on the head); 16..31 only for that hair choice
+ *      (the thing on the head); 16..31 only for that hair choice; 32..47
+ *      only for that garment; 48 + top * 4 + n only for that top wearing
+ *      trim n (a flower or bird on a hat)
  *   z  1 an open eye, 2 a closed one (shown while blinking), 0 neither
  *   w  baked soft shading, 0..1
  */
@@ -29,10 +31,14 @@ export const SLOT = {
   cheek: 8,
   accent2: 9,
   weave: 10, // accent colour, woven
+  sun: 11, // a fixed warm yellow
+  accent3: 12,
 } as const;
 export type Slot = (typeof SLOT)[keyof typeof SLOT];
 
 export const HAIR_VARIANT = 16;
+export const GARMENT_VARIANT = 32;
+export const TRIM_VARIANT = 48;
 
 /** Strip everything but position and normal, so parts merge. */
 function clean(g: BufferGeometry): BufferGeometry {
@@ -238,7 +244,7 @@ export function triangles(g: BufferGeometry): number {
   return g.index ? g.index.count / 3 : g.getAttribute("position").count / 3;
 }
 
-/** Triangles of the parts always shown, plus the largest top and hair choices: what one person costs on screen. */
+/** Triangles of the parts always shown, plus the largest choice of each kind: what one person costs on screen at most. */
 export function shownTriangles(g: BufferGeometry): number {
   const tag = g.getAttribute("tag");
   const idx = g.index!;
@@ -247,13 +253,24 @@ export function shownTriangles(g: BufferGeometry): number {
     const v = tag.getY(idx.getX(i));
     byVariant.set(v, (byVariant.get(v) ?? 0) + 1);
   }
-  let always = byVariant.get(-1) ?? 0;
-  let top = 0;
+  const always = byVariant.get(-1) ?? 0;
+  const tops = new Map<number, number>();
   let hair = 0;
+  let garment = 0;
   for (const [v, n] of byVariant) {
-    if (v >= HAIR_VARIANT) hair = Math.max(hair, n);
-    else if (v >= 0) top = Math.max(top, n);
+    if (v >= TRIM_VARIANT) {
+      const t = Math.floor((v - TRIM_VARIANT) / 4);
+      tops.set(t, Math.max(tops.get(t) ?? 0, 0));
+    } else if (v >= GARMENT_VARIANT) garment = Math.max(garment, n);
+    else if (v >= HAIR_VARIANT) hair = Math.max(hair, n);
+    else if (v >= 0) tops.set(v, n);
   }
-  always += top + hair;
-  return always;
+  // A top with its largest trim.
+  let top = 0;
+  for (const [t, n] of tops) {
+    let trim = 0;
+    for (let e = 1; e < 4; e++) trim = Math.max(trim, byVariant.get(TRIM_VARIANT + t * 4 + e) ?? 0);
+    top = Math.max(top, n + trim);
+  }
+  return always + top + hair + garment;
 }

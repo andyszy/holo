@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import { isLookName } from "@/world/people/figure";
+import { isletLook } from "@/world/people/islet";
 import { shownTriangles, triangles } from "@/world/people/kit";
 import { ramblerLook } from "@/world/people/rambler";
 import { sproutLook } from "@/world/people/sprout";
 
 describe("painted looks", () => {
-  for (const make of [sproutLook, ramblerLook]) {
+  for (const make of [sproutLook, ramblerLook, isletLook]) {
     const look = make();
-    const parts = [look.torso, look.head, look.leg, look.leg, look.arm, look.arm];
+    const limbs = [look.leg, look.shin, look.arm, look.forearm].filter((g) => g !== undefined);
+    const parts = [look.torso, look.head, ...limbs, ...limbs];
+    // Islet people are adults, sized from about 1.6 to 1.8 m; the others stand no taller than their model.
+    const tallest = look.name === "islet" ? 1.05 : 1;
     const near = parts.reduce((n, g) => n + shownTriangles(g), 0);
     const all = parts.reduce((n, g) => n + triangles(g), 0);
 
@@ -30,7 +34,7 @@ describe("painted looks", () => {
       expect(keys.size).toBe(names.length);
       for (const o of outfits) {
         expect(o.height).toBeGreaterThan(0.85);
-        expect(o.height).toBeLessThanOrEqual(1);
+        expect(o.height).toBeLessThanOrEqual(tallest);
       }
     });
 

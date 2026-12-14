@@ -11,7 +11,7 @@
  * Query parameters (bench only, ?bench=1):
  *   ?people=N     N made-up people walking about (benchCrowd.ts), for timing
  *   ?look=NAME    draw the figure as stroll, pebble, coat (figure.ts), sprout
- *                 (sprout.ts) or rambler (rambler.ts)
+ *                 (sprout.ts), rambler (rambler.ts) or islet (islet.ts)
  * On the bench `window.__holoPeople.set(rows)` draws any rows a script hands
  * it, for pictures, and `window.__holoPeople.clock(ms, dt)` pins the people's
  * clock to `ms` with frames `dt` seconds apart (null lets it run again), so a
