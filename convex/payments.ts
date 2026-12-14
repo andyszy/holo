@@ -493,6 +493,7 @@ export const stripeWebhook = httpAction(async (ctx, request) => {
     mode: eventMode,
     ...(await plan(event, eventMode)),
   });
+  console.log(`stripe webhook ${eventId} ${str(event.type)}: ${outcome}`);
   return answer(200, outcome);
 });
 
