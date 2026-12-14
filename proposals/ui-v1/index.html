@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Holo: the first version's interface (sketch)</title>
+<title>Holo: the first version's interface, version 2 (sketch)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -104,6 +104,47 @@ figcaption b{color:var(--ink)}
 svg.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .phone{width:390px;height:780px;border-radius:44px;position:relative;overflow:hidden;background-size:cover;background-position:58% center;box-shadow:0 0 0 10px #15181e,0 0 0 11px #3a3f48,0 24px 60px rgba(0,0,0,.3);color:#fff}
 .phones{display:flex;gap:70px;justify-content:center;padding:30px 0 20px;width:1120px}
+
+/* ---------- v2: solid drawers ---------- */
+.drawer{position:absolute;left:12px;top:12px;bottom:12px;display:flex;border-radius:18px;overflow:hidden;text-shadow:none;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 0 0 1px rgba(255,255,255,.55),0 1px 2px rgba(0,0,0,.2),0 18px 50px rgba(0,0,0,.28)}
+.drawer .nav{width:196px;padding:16px 10px 12px;display:flex;flex-direction:column;font-size:14px;flex:none}
+.drawer .body{width:448px;padding:20px 26px 16px;display:flex;flex-direction:column;font-size:15px;line-height:1.55;flex:none}
+.drawer.light{background:#fbfaf7;color:#1b2230}
+.drawer.light .nav{background:#efece5;border-right:1px solid #e0dcd2}
+.drawer.dark{background:#171e2b;color:#e8ecf2;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 0 0 1px rgba(255,255,255,.16),0 1px 2px rgba(0,0,0,.3),0 18px 50px rgba(0,0,0,.4)}
+.drawer.dark .nav{background:#111722;border-right:1px solid #263042}
+.drawer .mut{color:#5b6475}.drawer.dark .mut{color:#9aa5b6}
+.drawer .sec{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;padding:12px 8px 4px;color:#7a8291}
+.drawer.dark .sec{color:#7f8a9c}
+.drawer .it{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drawer .it span.t{overflow:hidden;text-overflow:ellipsis;flex:1}
+.drawer .it.on{background:#1b2230;color:#fff;font-weight:600}
+.drawer.dark .it.on{background:#e8ecf2;color:#111722}
+.drawer .it .n{font-size:11.5px;font-weight:700;padding:0 6px;border-radius:8px;background:#d6e4fb;color:#24508f}
+.drawer.dark .it .n{background:#2c3d5c;color:#cfe0ff}
+.drawer h4{margin:0;font-size:21px;line-height:1.25;font-weight:700}
+.drawer .meta{font-size:12.5px;margin:0}
+.drawer .rule{height:1px;background:currentColor;opacity:.12;margin:12px 0}
+.drawer .ln{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid rgba(127,127,127,.18);font-size:14px;align-items:baseline}
+.drawer .bt{display:inline-flex;align-items:center;padding:6px 13px;border-radius:999px;font-size:13.5px;font-weight:600;border:1px solid rgba(127,127,127,.4);white-space:nowrap}
+.drawer .bt.pri{background:#1b2230;color:#fff;border-color:#1b2230}
+.drawer.dark .bt.pri{background:#e8ecf2;color:#111722;border-color:#e8ecf2}
+.drawer a, .drawer .lk{color:#24508f;text-decoration:underline;text-underline-offset:3px;font-weight:600}
+.drawer.dark .lk{color:#9cc2ff}
+.drawer .box{border:1px solid rgba(127,127,127,.25);border-radius:12px;padding:10px 12px}
+.drawer .warn{background:#fff3d6;border-color:#f0d38c;color:#5a4410}
+.drawer.dark .warn{background:#3a3220;border-color:#6b5a2c;color:#f3e2b4}
+.drawer .code{font:500 12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+.drawer .esc{font-size:11.5px;font-weight:700;border:1px solid currentColor;border-radius:6px;padding:0 5px;opacity:.6}
+.drawer .dot.done{background:#9aa1ad}
+.drawer .stw{color:#9a5a00}.drawer.dark .stw{color:#ffcf85}
+.drawer .tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+.drawer .tbl th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;text-align:left;padding:6px 6px;opacity:.7;font-weight:700}
+.drawer .tbl td{padding:8px 6px;border-top:1px solid rgba(127,127,127,.2);vertical-align:top}
+.ham{position:absolute;left:20px;top:20px;width:42px;height:42px;border-radius:50%}
+
+.drawer .ln>.mono:first-child{flex:none}
 </style>
 </head>
 <body>
@@ -124,24 +165,38 @@ svg.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;str
 
 <main>
 <h1>Holo, first version: the interface</h1>
-<div class="meta">A sketch for Andy · Dec 14, 2026 · proposals/ui-v1</div>
+<div class="meta">A sketch for Andy · version 2 · Dec 14, 2026 · proposals/ui-v1</div>
 
-<p class="lede">The first version's interface is the island with almost nothing on top of it. A visitor sees the world, a <code>?</code> button, a sound button and one invitation to become a citizen. A citizen also gets a balance and a single chat box, the composer, which starts every kind of conversation: a build where they stand, a talk with the steward, or a post in #general. Everything else, the law, the clerks, the shortcuts and the sound settings, opens from there when asked for and closes again with Esc.</p>
-<p>The panels are clear liquid glass. The world stays sharp behind them and bends only at the edges, with a thin bright rim and a soft shadow. Every mockup below is drawn over a real screenshot from tonight's WebGPU build. The glass in them is a CSS imitation of the library Andy pointed us to, for the reasons in the next section; in Chrome the edges bend, in Safari and Firefox they don't.</p>
+<h3 style="margin-top:6px">What changed in version 2</h3>
+<ul class="l">
+<li>Glass is for chrome only: round buttons, "Build something", the balance, the composer bar, toasts and labels in the world. Everything read for more than a glance moves into one solid drawer on the left.</li>
+<li>"The law" is now the <b>Holo code of laws</b>, and each law shows its history with each change linked to its commit in the repository, which becomes public on GitHub.</li>
+<li>Bring your own agent is the main way to build. The call to action is "Build something", anyone can build in sand, joining is by invite with "Population: 1", and the built-in agent is the paid route.</li>
+<li>Sites under construction show in the world as stakes, a rope and a sign, and in the drawer as sessions run by outside agents.</li>
+<li>The founding monkeypod and its protecting law, sand that the sea takes back, and agent keys on the account page.</li>
+<li>Updated tables, charter questions, build order and questions.</li>
+</ul>
+
+<p class="lede">The first version's interface is the island with a few clear glass controls on top of it. Anyone can press "Build something" and paste one line to their own agent, which builds in sand for a visitor and builds to last for a citizen. A citizen also has a balance for the built-in agent, a composer bar for the steward and #general, and a solid drawer on the left that holds everything people read closely: builds in progress, the steward's conversations, the channels, the Holo code of laws, the steward's clerks, and tokens and keys. Esc closes it and the world fills the screen again.</p>
+<p>Every mockup is drawn over a real screenshot from tonight's WebGPU build. The glass in them is a CSS imitation of the library Andy pointed us to; in Chrome its edges bend, in Safari and Firefox they don't.</p>
+
+<h2>Glass for chrome, solid drawers for reading</h2>
+<p><b>One drawer, on the left, that widens.</b> A narrow column lists builds, the steward, channels and the Holo pages; opening one adds a reading column beside it. We chose this over a second drawer on the right because it keeps the world as one unbroken region, and the glass chrome lives there: buttons at the bottom right, the composer bar at the bottom of the visible world, toasts at the top, labels over sites. Two drawers would squeeze the world into a strip between them. In a 1440-pixel window the drawer is 660 pixels wide and the world keeps the rest; these mockups are 1120 wide, so the world looks narrower here than it will.</p>
+<p><b>Light by day, dark by night.</b> The drawer is opaque. Its theme follows the world's clock: light from sunrise to sunset, dark after, switching once at each and never mid-sentence while a session is open. Body text is 15 pixels on lines of about 65 characters, with 7:1 contrast in both themes.</p>
+<p><b>One app, two materials.</b> The drawer shares the glass's corner radius, its thin bright rim and soft shadow, the same type, the same pill buttons and the same chips, so it reads as a thick pane of the same glass. The composer bar's chip says where a message goes, and the reply appears in the drawer beside it.</p>
 
 <h2>The liquid-glass library, and how Holo should get the glass</h2>
-<p>We read the source of <code>ybouane/liquidglass</code> (the code behind liquid-glass.ybouane.com, npm <code>@ybouane/liquidglass</code> 1.0.3, last commit Sep 30, 2026) and ran it over a live canvas.</p>
+<p>We read the source of <code>ybouane/liquidglass</code> (npm <code>@ybouane/liquidglass</code> 1.0.3) and ran it over a live canvas.</p>
 <ul class="l">
-<li><b>Licence.</b> MIT, stated in <code>package.json</code> and the README. The repository has no LICENSE file of its own. Its <code>postinstall</code> script runs <code>patch-package</code>, which pnpm blocks and npm runs, so installing it as a dependency needs care.</li>
-<li><b>Method.</b> A WebGL pass over a captured copy of the page. It rasterises everything behind each glass element onto a hidden 2D canvas (DOM through <code>html-to-image</code> and SVG <code>foreignObject</code>; images, videos and canvases through <code>drawImage</code>), crops the region under each panel, uploads it to its own WebGL 1 context, and runs a fragment shader for refraction, chromatic aberration, Fresnel, rim and shadow. The result is drawn into a canvas injected inside each panel.</li>
-<li><b>Browsers.</b> Anything with WebGL 1, Canvas 2D and <code>foreignObject</code>: current Chrome, Safari, Firefox and Edge.</li>
-<li><b>A live WebGPU or WebGL2 canvas.</b> It does not work out of the box. We put three panels over a full-screen animated canvas at 2560×1664 in Chrome on this M4 Pro and read back what the glass had sampled: plain white over WebGL2 and plain black over WebGPU. The library copies the world canvas from its own animation frame, after the browser has presented and cleared the drawing buffer. WebGL could keep its buffer (<code>preserveDrawingBuffer</code>, which slows every frame); WebGPU has no equivalent, so the copy would have to happen inside Holo's own frame.</li>
-<li><b>Cost.</b> Even sampling nothing useful, the library spent a median of <span class="num">4.0–4.6 ms</span> and a 95th percentile of <span class="num">8.6–9.1 ms</span> of main-thread time per frame on three panels, because every frame it copies the canvas across contexts twice per panel. That is over a quarter of the 33 ms the frame-rate law allows, on a faster chip than the M3 the law names, before the world draws anything.</li>
+<li><b>Licence.</b> MIT, stated in <code>package.json</code> and the README; the repository has no LICENSE file. Its <code>postinstall</code> script runs <code>patch-package</code>, so installing it as a dependency needs care.</li>
+<li><b>Method.</b> A WebGL pass over a captured copy of the page. It rasterises everything behind each glass element onto a hidden 2D canvas, crops the region under each panel, uploads it to its own WebGL 1 context and runs a shader for refraction, colour fringing, rim and shadow.</li>
+<li><b>Browsers.</b> Current Chrome, Safari, Firefox and Edge.</li>
+<li><b>A live WebGPU or WebGL2 canvas.</b> It does not work out of the box. Over a full-screen animated canvas at 2560×1664 on this M4 Pro, the glass sampled plain white over WebGL2 and plain black over WebGPU, because it copies the canvas after the browser has presented and cleared it.</li>
+<li><b>Cost.</b> Even sampling nothing useful, three panels took a median of <span class="num">4.0–4.6 ms</span> and a 95th percentile of <span class="num">8.6–9.1 ms</span> of main-thread time per frame, against the 33 ms the frame-rate law allows.</li>
 </ul>
-<div class="note"><b>Our recommendation.</b> Draw the glass inside Holo's renderer. After the scene and tone mapping, one extra pass reads the finished frame and, only inside the rounded rectangles the interface occupies, bends it at the edges with a signed-distance bevel, adds a touch of colour fringing, a bright rim and a soft shadow. The HTML panels sit on top with transparent backgrounds and carry the text and the clicks, and they report their rectangles to the renderer only when they move. Written in TSL, the same pass runs on WebGPU and on the WebGL2 fallback. The pass also measures the average brightness behind each panel, which picks the ink (light over night water, dark over noon sand) and the thin tint a reading panel needs; the mockups below do that choice by hand. We expect the pass to cost a fraction of a millisecond, and it goes on the bench beside the world before it ships. The low quality tier drops the bend and keeps the rim and shadow in plain CSS. We borrow the library's look and its shader ideas (MIT) and leave its capture pipeline behind.</div>
+<div class="note"><b>Our recommendation.</b> Draw the glass inside Holo's renderer, for chrome only. After the scene and tone mapping, one pass bends the finished frame inside the small rounded rectangles the chrome occupies and adds the rim and shadow; the HTML sits on top with transparent backgrounds. With drawers solid, the glass covers a few buttons, one bar and the odd label, a small fraction of the screen, so the pass is far cheaper than it was in version 1. It also measures the brightness behind each control to choose light or dark ink. Written in TSL, it runs on WebGPU and the WebGL2 fallback; it goes on the bench beside the world before it ships. The drawers need no glass pass at all.</div>
 
 <h2>Mockups</h2>
-
 <!-- 1 visitor -->
 <figure class="mock"><div class="wrapx"><div class="scene bg-beach">
   <div class="gl pill btn ink-d milk" style="left:50%;transform:translateX(-50%);bottom:30px;height:48px;padding:0 24px;font-weight:600;font-size:16px;gap:10px">Build something</div>
@@ -175,300 +230,273 @@ svg.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;str
 </div></div>
 <figcaption><b>Pressing it.</b> Everyone is asked to build first, with one line to paste to their own agent. Anyone can build in sand on the beach without signing in, and the agent's own conversation explains the rule when someone asks for more: permanent building is for citizens, and Holo is by invite only. That rule is a law (<code>LAWS/civil/sand.md</code>), like the one protecting the monkeypod. "Use the built-in agent" is the paid route, with building tokens. A waitlist takes an email address, so the citizenship law needs a line allowing it.</figcaption></figure>
 
-<!-- 2 citizen at rest -->
 <figure class="mock"><div class="wrapx"><div class="scene bg-summit">
-  <div class="gl pill ink-l" style="left:50%;transform:translateX(-50%);bottom:30px;width:420px;height:48px;padding:0 8px 0 20px;display:flex;align-items:center;gap:10px">
-    <span style="font-size:15px;opacity:.82">Ask for something here…</span><span class="sp"></span>
-    <span class="row small" style="gap:6px;font-weight:600"><span class="dot run"></span>1 building</span>
-    <span class="kbd" style="margin-right:8px">Enter</span>
-  </div>
-  <div class="gl pill btn ink-l" style="right:134px;bottom:33px;height:42px;padding:0 16px;font-weight:700;font-size:15px" class="mono">$8.40</div>
-  <div class="gl btn round ink-l" style="right:82px;bottom:33px"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div>
-  <div class="gl btn round ink-l" style="right:30px;bottom:33px">?</div>
+  <div class="gl btn ham ink-l"><svg class="ic" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></div>
+  <div class="gl pill ink-l" style="left:50%;transform:translateX(-50%);top:22px;padding:9px 18px;font-size:14px;font-weight:600;white-space:nowrap">Claude Code on andy's Mac claimed a site on the west beach · Driftwood bench, about 6 min</div>
+  <div class="gl pill btn ink-l" style="left:50%;transform:translateX(-50%);bottom:30px;height:48px;padding:0 24px;font-weight:600;font-size:16px">Build something</div>
+  <div class="gl pill btn ink-l" style="right:134px;bottom:33px;height:42px;padding:0 16px;font-weight:700;font-size:15px;">$8.40</div><div class="gl btn round ink-l" style="right:82px;bottom:33px;"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div><div class="gl btn round ink-l" style="right:30px;bottom:33px;">?</div>
 </div></div>
-<figcaption><b>Andy at rest, on the summit.</b> The call to action has become the composer, folded to one line, with a quiet note that a build is running. To the right sit his building balance, sound and <code>?</code>. Nothing else: no minimap, no name tag, no clock (the sky is the clock). Enter or a click opens the composer; while it is closed the mouse still looks around.</figcaption></figure>
-
-<!-- 3 composer open -->
+<figcaption><b>A citizen at rest, on the summit.</b> Everything on screen is glass chrome: the drawer button at top left, a toast that fades after a few seconds, "Build something", the balance, sound and <code>?</code>. The toast is how you learn that an agent you pointed at Holo from your own computer has started work. Enter opens the composer bar for the steward or #general; Tab or the top-left button opens the drawer.</figcaption></figure>
 <figure class="mock"><div class="wrapx"><div class="scene bg-beach">
-  <div class="gl ink-l smoke" style="left:24px;top:24px;width:318px;padding:16px 16px 10px">
-    <div class="row"><span class="lab">Sessions</span><span class="sp"></span><span class="small dim">Tab to switch</span></div>
-    <div class="hr"></div>
-    <div class="lab" style="margin:6px 0 4px">Running</div>
-    <div class="rowline" style="align-items:flex-start"><span class="dot run" style="margin-top:6px"></span><div><div style="font-weight:600">Coconut palm by the north dune</div><div class="small dim">Build · pass 2 of 3 · $0.38 so far</div></div></div>
-    <div class="rowline" style="align-items:flex-start"><span class="dot wait" style="margin-top:6px"></span><div><div style="font-weight:600">Can swimming be faster?</div><div class="small dim">Steward · replied, your turn</div></div></div>
-    <div class="lab" style="margin:12px 0 4px">Finished</div>
-    <div class="rowline" style="align-items:flex-start"><span class="dot done" style="margin-top:6px"></span><div><div style="font-weight:600">Driftwood bench, west beach</div><div class="small dim">Build · placed · $0.61</div></div></div>
-    <div class="rowline" style="align-items:flex-start;border:0"><span class="dot done" style="margin-top:6px"></span><div><div style="font-weight:600">What does the reserve pay for?</div><div class="small dim">Steward · 4 messages</div></div></div>
-    <div class="hr"></div>
-    <div class="row" style="padding:2px 0 4px"><span style="font-weight:700">#general</span><span class="sp"></span><span class="small dim">3 new</span></div>
-  </div>
-
-  <div class="gl ink-l smoke" style="left:50%;transform:translateX(-50%);bottom:28px;width:660px;padding:14px 16px 12px;border-radius:26px">
-    <div class="row" style="gap:6px;margin-bottom:10px">
-      <span class="chip on">Build here</span><span class="chip">Steward</span><span class="chip">#general</span>
-      <span class="sp"></span><span class="small dim">or start with @steward or #general</span>
-    </div>
-    <div style="font-size:18px;font-weight:500;padding:4px 2px 10px">a coconut palm here, leaning toward the sea<span style="display:inline-block;width:2px;height:20px;background:#fff;vertical-align:-3px;margin-left:2px"></span></div>
-    <div class="row small dim" style="gap:12px"><span>Built where you stand by GPT-6.3 Astra</span><span>·</span><span>usually $0.30 to $0.80</span><span class="sp"></span><span>Balance $8.40</span><span class="kbd">Enter</span></div>
-  </div>
-</div></div>
-<figcaption><b>The composer.</b> One box, three destinations, chosen by the chips or by typing <code>@steward</code> or <code>#general</code> first; "Build here" is preselected because it is what most people opened the box for. Each send starts a session, and the list on the left shows what is running, what waits on you and what finished, with #general pinned below. The line under the input says who will do the work and roughly what it costs before anything is spent.</figcaption></figure>
-
-<!-- 4 build in progress -->
-<figure class="mock"><div class="wrapx"><div class="scene bg-wading">
-  <svg style="position:absolute;left:250px;top:150px" width="200" height="300" viewBox="0 0 200 300" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="2" stroke-dasharray="6 6" stroke-linecap="round">
-    <path d="M96 296 C 100 230, 108 170, 122 92"/>
-    <path d="M122 92 C 90 70, 50 74, 18 104"/><path d="M122 92 C 150 62, 182 66, 198 96"/>
-    <path d="M122 92 C 116 56, 96 30, 66 20"/><path d="M122 92 C 138 52, 164 34, 190 34"/>
-    <path d="M122 92 C 100 100, 80 128, 70 160"/><path d="M122 92 C 146 104, 160 130, 166 158"/>
-    <ellipse cx="96" cy="296" rx="38" ry="7" stroke-dasharray="3 5"/>
+  <svg style="position:absolute;left:0;top:0" width="1120" height="700" viewBox="0 0 1120 700" fill="none" stroke-linecap="round">
+    <g stroke="#6b4a2b" stroke-width="5">
+      <path d="M340 560 L342 506"/><path d="M560 548 L561 500"/><path d="M640 610 L642 548"/><path d="M380 630 L383 562"/>
+    </g>
+    <g stroke="#e8d9b4" stroke-width="2.4">
+      <path d="M342 512 Q 452 526 561 506"/><path d="M561 506 Q 602 538 642 554"/><path d="M642 554 Q 512 586 383 568"/><path d="M383 568 Q 360 540 342 512"/>
+    </g>
+    <g stroke="#3d2a17" stroke-width="1" opacity=".55"><path d="M338 507 l4 -6 l4 6"/><path d="M557 501 l4 -6 l4 6"/><path d="M638 549 l4 -6 l4 6"/><path d="M379 563 l4 -6 l4 6"/></g>
+    <path d="M700 640 L700 560" stroke="#6b4a2b" stroke-width="6"/>
+    <rect x="652" y="510" width="150" height="62" rx="4" fill="#a67c52" stroke="#6b4a2b" stroke-width="2"/>
+    <text x="664" y="532" fill="#2b1b0c" font-family="Hanken Grotesk, system-ui, sans-serif" font-size="13" font-weight="700">Driftwood bench</text>
+    <text x="664" y="549" fill="#2b1b0c" font-family="Hanken Grotesk, system-ui, sans-serif" font-size="11.5">for andy · Claude Code</text>
+    <text x="664" y="564" fill="#2b1b0c" font-family="Hanken Grotesk, system-ui, sans-serif" font-size="11.5">ready about 6:09</text>
   </svg>
-  <div class="label-world ink-l" style="left:360px;top:150px"><span class="gl pill ink-l" style="position:relative;display:inline-block;padding:6px 14px;font-size:13.5px;font-weight:600">Building here · pass 2 of 3</span></div>
-
-  <div class="gl ink-l smoke" style="right:24px;top:24px;width:360px;padding:16px 18px 14px">
-    <div class="row"><span class="dot run"></span><span style="font-weight:700;font-size:16px">Coconut palm by the north dune</span></div>
-    <div class="small dim" style="margin:2px 0 10px 18px">“a coconut palm here, leaning toward the sea”</div>
-    <div class="card" style="margin-bottom:8px"><div class="row small"><b>1 · Plan</b><span class="sp"></span><span class="dim">done · $0.09</span></div><div class="small dim">Astra read the spot (sand, 0.4 m above the tide line, slope 6°) and planned trunk, fronds, nuts and two materials.</div></div>
-    <div class="card" style="margin-bottom:8px"><div class="row small"><b>2 · Make the mesh</b><span class="sp"></span><span class="dim">running · $0.29</span></div><div class="small dim">Sculta recipe, 38,400 of 60,000 triangles. Fronds handed to GPT Sol.</div><div class="bar" style="margin-top:8px"><i style="width:62%"></i></div></div>
-    <div class="card" style="margin-bottom:12px;border-style:dashed"><div class="row small"><b>3 · Server check</b><span class="sp"></span><span class="dim">waiting</span></div><div class="small dim">Limits from LAWS/natural/building.md, then one log event.</div></div>
-    <div class="row"><span class="small dim">So far</span><span style="font-weight:700" class="mono">$0.38</span><span class="small dim">of a $1.50 cap</span><span class="sp"></span><span class="chip">Stop</span></div>
-  </div>
+  <div class="label-world" style="left:492px;top:452px"><span class="gl pill ink-d milk" style="position:relative;display:inline-block;padding:7px 15px;font-size:13.5px;font-weight:600;white-space:nowrap">Under construction · Driftwood bench · andy's agent · about 6 min</span><div class="pin" style="height:34px;background:linear-gradient(rgba(20,30,40,.7),rgba(20,30,40,0))"></div></div>
+  <div class="gl btn ham ink-d milk"><svg class="ic" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></div>
+  <div class="gl pill btn ink-d milk" style="left:50%;transform:translateX(-50%);bottom:30px;height:48px;padding:0 24px;font-weight:600;font-size:16px">Build something</div>
+  <div class="gl pill btn ink-d milk" style="right:134px;bottom:33px;height:42px;padding:0 16px;font-weight:700;font-size:15px;">$8.40</div><div class="gl btn round ink-d milk" style="right:82px;bottom:33px;"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div><div class="gl btn round ink-d milk" style="right:30px;bottom:33px;">?</div>
 </div></div>
-<figcaption><b>A build in progress.</b> A dashed outline marks where the palm will stand, so you can walk around the spot while it is made. The session shows each pass in plain words and the money spent so far against a cap set before it started; Stop ends it and charges only what was used. Until the server's check passes nothing enters the log, so a stopped or failed build leaves the world untouched.</figcaption></figure>
-
-<!-- 5 build finished -->
-<figure class="mock"><div class="wrapx"><div class="scene bg-noon">
-  <div class="label-world" style="left:520px;top:392px"><span class="gl pill ink-d milk" style="position:relative;display:inline-block;padding:6px 14px;font-size:13.5px;font-weight:600">Coconut palm · andy · just now</span><div class="pin"></div></div>
-  <div class="gl ink-d milk" style="right:24px;top:24px;width:350px;padding:16px 18px 14px">
-    <div class="row"><span class="dot done"></span><span style="font-weight:700;font-size:16px">Coconut palm by the north dune</span></div>
-    <div class="small dim" style="margin:2px 0 12px 18px">Placed for everyone · event 1,204 in the log</div>
-    <div class="rowline"><span>Model use</span><span class="sp"></span><span class="mono">$0.40</span></div>
-    <div class="rowline"><span>Surcharge, 30%</span><span class="sp"></span><span class="mono">$0.12</span></div>
-    <div class="rowline" style="font-weight:700"><span>Drawn from your balance</span><span class="sp"></span><span class="mono">$0.52</span></div>
-    <div class="small dim" style="margin:10px 0 12px">41,880 triangles · 3 passes · GPT-6.3 Astra with GPT Sol. Your request text is public with the palm.</div>
-    <div class="row" style="gap:8px"><span class="chip on">Revise</span><span class="chip">Inspect</span><span class="chip">Remove</span></div>
-  </div>
-</div></div>
-<figcaption><b>A finished build</b>, seen from offshore. A small label marks the new palm for a few seconds and then fades, leaving only the tree (drawn by the renderer, not by this sketch). The card shows the bill exactly as the money law reads, model cost plus 30%. Revise starts a new session and a new event; Remove is also a new event, and the palm stays in history either way.</figcaption></figure>
-
-<!-- 6 tokens -->
-<figure class="mock"><div class="wrapx"><div class="scene bg-summit">
-  <div class="gl ink-l smoke" style="right:24px;bottom:88px;width:380px;padding:18px 20px 16px">
-    <div class="lab">Building balance</div>
-    <div class="row" style="align-items:baseline;margin:2px 0 4px"><span style="font-size:34px;font-weight:700" class="mono">$8.40</span><span class="sp"></span><span class="small dim">about 14 palms</span></div>
-    <div class="row" style="gap:8px;margin:8px 0 14px"><span class="chip on">Add $5</span><span class="chip">Add $10</span><span class="chip">Add $25</span><span class="sp"></span><span class="small dim">Stripe</span></div>
-    <div class="lab" style="margin-bottom:2px">Recent</div>
-    <div class="rowline"><span>Coconut palm</span><span class="sp"></span><span class="dim small">today</span><span class="mono" style="width:62px;text-align:right">−$0.52</span></div>
-    <div class="rowline"><span>Driftwood bench</span><span class="sp"></span><span class="dim small">today</span><span class="mono" style="width:62px;text-align:right">−$0.61</span></div>
-    <div class="rowline"><span>Stopped build: rope swing</span><span class="sp"></span><span class="dim small">Dec 13</span><span class="mono" style="width:62px;text-align:right">−$0.07</span></div>
-    <div class="rowline"><span>Added building money</span><span class="sp"></span><span class="dim small">Dec 13</span><span class="mono" style="width:62px;text-align:right">+$10.00</span></div>
-    <div class="hr"></div>
-    <div class="row"><span style="font-weight:600">Dues</span><span class="sp"></span><span class="small dim">$1 a month · paid · renews Jan 14</span></div>
-    <div class="small dim" style="margin-top:10px">Of every payment, 10% goes to the reserve and the rest to the treasury. Your balance buys building and can't be withdrawn or sent to anyone.</div>
-  </div>
-  <div class="gl pill ink-l" style="left:50%;transform:translateX(-50%);bottom:30px;width:420px;height:48px;padding:0 20px;display:flex;align-items:center"><span style="font-size:15px;opacity:.82">Ask for something here…</span><span class="sp"></span><span class="kbd">Enter</span></div>
-  <div class="gl pill btn ink-l" style="right:134px;bottom:33px;height:42px;padding:0 16px;font-weight:700;font-size:15px;box-shadow:inset 0 0 0 2px rgba(255,255,255,.85),0 12px 34px rgba(0,0,0,.22)">$8.40</div>
-  <div class="gl btn round ink-l" style="right:82px;bottom:33px"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div>
-  <div class="gl btn round ink-l" style="right:30px;bottom:33px">?</div>
-</div></div>
-<figcaption><b>Tokens.</b> The balance lives in the corner chip and opens to this card: what is left, what each build cost, a stopped build charged only for what it used, and the dues line. We show the balance in dollars, the unit people already price things in; the question for Andy below asks whether he agrees. Adding money goes to Stripe Checkout and back.</figcaption></figure>
-
-<!-- 7 laws -->
-<figure class="mock"><div class="wrapx"><div class="scene bg-noon">
-  <div class="gl ink-l smoke" style="left:24px;top:24px;bottom:24px;width:700px;padding:18px 0 0;display:flex;flex-direction:column">
-    <div class="row" style="padding:0 20px 12px"><span style="font-size:20px;font-weight:700">The law</span><span class="sp"></span><span class="small dim">LAWS/ in the repository · as of act 0</span><span class="kbd">L</span></div>
-    <div style="display:flex;flex:1;min-height:0;border-top:1px solid rgba(255,255,255,.18)">
-      <div style="width:200px;padding:14px 16px;border-right:1px solid rgba(255,255,255,.18);font-size:14.5px">
-        <div class="lab" style="margin-bottom:6px">Natural</div>
-        <div style="padding:5px 10px;margin:0 -10px;border-radius:8px;background:rgba(255,255,255,.18);font-weight:700">Movement</div>
-        <div style="padding:5px 0">Performance</div><div style="padding:5px 0">Presence</div><div style="padding:5px 0">Time</div>
-        <div class="lab" style="margin:16px 0 6px">Civil</div>
-        <div style="padding:5px 0">Citizenship</div><div style="padding:5px 0">Money</div>
-        <div class="lab" style="margin:16px 0 6px">Above all law</div>
-        <div style="padding:5px 0">The charter</div>
-      </div>
-      <div style="flex:1;padding:14px 22px;font-size:14.5px;overflow:hidden">
-        <div class="row"><span style="font-size:18px;font-weight:700">Movement</span><span class="sp"></span><span class="small dim">natural/movement.md</span></div>
-        <p style="margin:8px 0 12px;font-size:14.5px;line-height:1.5">Everyone in the world moves as a person does. You walk at 1.6 meters a second and run at up to 5. You can jump 0.6 meters off the ground… No one flies.</p>
-        <div class="lab" style="margin-bottom:2px">The numbers</div>
-        <div class="rowline"><span>Walk</span><span class="sp"></span><span class="mono">1.6 m/s</span></div>
-        <div class="rowline"><span>Run</span><span class="sp"></span><span class="mono">5 m/s</span></div>
-        <div class="rowline"><span>Swim</span><span class="sp"></span><span class="mono">1.2 m/s</span></div>
-        <div class="rowline"><span>Jump</span><span class="sp"></span><span class="mono">0.6 m</span></div>
-        <div class="rowline"><span>Eye height</span><span class="sp"></span><span class="mono">1.65 m</span></div>
-        <div class="rowline"><span>Flying</span><span class="sp"></span><span>no</span></div>
-        <div class="rowline" style="border:0"><span>Edge of the world</span><span class="sp"></span><span class="mono">400 m out</span></div>
-        <div class="row" style="gap:8px;margin-top:14px"><span class="chip on">Ask the steward about this</span><span class="chip">History</span></div>
-      </div>
+<figcaption><b>Under construction, in the world.</b> When an agent claims a site, the world shows it: four stakes, a rope and a small wooden sign saying what is coming, for whom and when, so anyone walking past knows the spot is taken. The stakes, rope and sign are ordinary objects drawn by the renderer; the glass label above them appears when you come within a few metres and is the only interface here. When the build lands, the stakes and sign go and the bench stands in their place.</figcaption></figure>
+<figure class="mock"><div class="wrapx"><div class="scene bg-beach">
+  <div class="drawer light"><div class="nav"><div class="row" style="padding:0 8px 4px"><b style="font-size:15px">Holo</b><span class="sp"></span><span class="esc">Esc</span></div><div class="sec">Builds</div><div class="it on" style=""><span class="dot run"></span><span class="t">Driftwood bench</span></div><div class="it" style=""><span class="dot done"></span><span class="t">Sandcastle, east beach</span></div><div class="sec">Steward</div><div class="it" style=""><span class="t">Can swimming be faster?</span><span class="n">1</span></div><div class="sec">Channels</div><div class="it" style=""><span class="t">#general</span><span class="n">3</span></div><div class="it" style=""><span class="t">#builders</span></div><div class="sec">Holo</div><div class="it" style=""><span class="t">Holo code of laws</span></div><div class="it" style=""><span class="t">The steward's clerks</span></div><div class="it" style=""><span class="t">Tokens and keys</span></div><div class="sp"></div><div class="mut" style="font-size:12px;padding:8px 8px 0">andy · Population: 1</div></div>
+    <div class="body">
+      <div class="row"><span class="dot run"></span><span class="meta mut">Building · permanent · west beach</span></div>
+      <h4 style="margin-top:4px">Driftwood bench</h4>
+      <p class="meta mut" style="margin-top:4px">Claude Code on andy's Mac, using the key “macbook”</p>
+      <div class="box" style="margin:14px 0 10px;background:#f1efe9"><div class="row" style="font-size:14px"><b>Ready about 6:09</b><span class="sp"></span><span class="mut">site 3 × 1.5 m, claimed 6:02</span></div><div class="bar" style="margin-top:8px;background:#e0dcd2"><i style="width:58%;background:#1b2230"></i></div></div>
+      <div class="ln"><span class="mut mono" style="width:40px">6:02</span><span>Claimed a site on dry sand above the tide line. Permanent, because andy is a citizen.</span></div>
+      <div class="ln"><span class="mut mono" style="width:40px">6:04</span><span>Sent a mesh recipe: 18,200 triangles, two materials (bleached wood, rope).</span></div>
+      <div class="ln"><span class="mut mono" style="width:40px">6:05</span><span>Server check passed: inside the site, under every limit in <span class="code">natural/building.md</span>.</span></div>
+      <div class="ln" style="border:0"><span class="mut mono" style="width:40px">6:06</span><span>Revising the wood to a greyer, more weathered grain.</span></div>
+      <div class="sp"></div>
+      <div class="box" style="font-size:13.5px;margin-bottom:12px">Holo charges nothing for this build. Claude Code's model use is billed to andy's own account.</div>
+      <div class="row" style="gap:8px"><span class="bt pri">Go to the site</span><span class="bt">Stop and release the site</span></div>
     </div>
   </div>
+  <div class="label-world" style="left:900px;top:478px"><span class="gl pill ink-d milk" style="position:relative;display:inline-block;padding:6px 13px;font-size:13px;font-weight:600;white-space:nowrap">Driftwood bench · 6 min</span><div class="pin" style="height:30px;background:linear-gradient(rgba(20,30,40,.7),rgba(20,30,40,0))"></div></div>
+  <div class="gl pill ink-d milk" style="left:672px;bottom:30px;width:300px;height:48px;padding:0 8px 0 8px;display:flex;align-items:center;gap:8px"><span class="chip on" style="padding:3px 10px">#general</span><span style="font-size:14.5px;opacity:.85">Write to #general…</span><span class="sp"></span><span class="kbd" style="margin-right:6px">Enter</span></div>
+  <div class="gl btn round ink-d milk" style="right:82px;bottom:33px;"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div><div class="gl btn round ink-d milk" style="right:30px;bottom:33px;">?</div>
 </div></div>
-<figcaption><b>Inspecting the law from inside the world.</b> L (or the <code>?</code> menu) opens the statutes, natural and civil, read straight from <code>LAWS/</code>, with each file's numbers laid out beside its plain words, and the charter above them. Visitors can open it too. "Ask the steward about this" starts a steward session with this file attached; History lists the acts that changed it, none yet.</figcaption></figure>
-
-<!-- 8 steward chat -->
+<figcaption><b>The drawer, with a build open.</b> One solid drawer on the left: navigation in the narrow column, the open thing beside it, the world to the right with the glass chrome still over it. The build is run by an agent outside Holo, so the session shows what that agent reported and what the server checked, at a reading size, with nothing behind the text. Esc closes the open item, a second Esc closes the drawer and gives the whole view back.</figcaption></figure>
 <figure class="mock"><div class="wrapx"><div class="scene bg-sunset">
-  <div class="gl ink-l smoke" style="right:24px;top:24px;width:520px;padding:16px 20px;display:flex;flex-direction:column">
-    <div class="row"><span style="font-size:17px;font-weight:700">The steward</span><span class="small dim">Claude Fable</span><span class="sp"></span><span class="small dim">private to you and the steward</span></div>
-    <div class="hr"></div>
-    <div style="flex:1;overflow:hidden;font-size:14.5px;line-height:1.5">
-      <div class="msg"><span class="who">andy</span><span class="when">7:42 pm</span><div>Can swimming be faster? 1.2 m/s makes the swim round the point a chore. Could it be 1.5?</div></div>
-      <div class="msg steward"><span class="who">Steward</span><span class="when">7:42 pm</span><div>The swim speed is in <b>natural/movement.md</b>, so changing it takes an act. My reasons for 1.5: it is still slower than a jog, a strong swimmer manages it, and the point is 60 m out, so the swim drops from 50 seconds to 40.</div>
-        <div style="margin-top:6px"><b>Cost:</b> drafting and testing a one-number bill, about $0.40 of treasury money. <b>Risk:</b> low. The server's speed check reads the same file, so nothing can drift; anyone who liked the slow swim loses it.</div>
-        <div style="margin-top:6px">If you file it as a petition, it goes on the public docket in your words and I rule on it there.</div></div>
-      <div class="card" style="margin:6px 0 0">
-        <div class="lab" style="margin-bottom:4px">Petition, ready to file</div>
-        <div style="font-weight:600">Raise the swim speed from 1.2 to 1.5 m/s</div>
-        <div class="small dim" style="margin:2px 0 10px">Public once filed, with your name. The conversation above stays private unless you attach it.</div>
-        <div class="row" style="gap:8px"><span class="chip on">File petition</span><span class="chip">Edit wording</span><span class="chip">Attach this conversation</span></div>
+  <div class="drawer dark"><div class="nav"><div class="row" style="padding:0 8px 4px"><b style="font-size:15px">Holo</b><span class="sp"></span><span class="esc">Esc</span></div><div class="sec">Builds</div><div class="it" style=""><span class="dot run"></span><span class="t">Driftwood bench</span></div><div class="it" style=""><span class="dot done"></span><span class="t">Sandcastle, east beach</span></div><div class="sec">Steward</div><div class="it on" style=""><span class="t">Can swimming be faster?</span><span class="n">1</span></div><div class="sec">Channels</div><div class="it" style=""><span class="t">#general</span><span class="n">3</span></div><div class="it" style=""><span class="t">#builders</span></div><div class="sec">Holo</div><div class="it" style=""><span class="t">Holo code of laws</span></div><div class="it" style=""><span class="t">The steward's clerks</span></div><div class="it" style=""><span class="t">Tokens and keys</span></div><div class="sp"></div><div class="mut" style="font-size:12px;padding:8px 8px 0">andy · Population: 1</div></div>
+    <div class="body" style="font-size:14.5px">
+      <div class="row"><span class="meta mut">Steward · Claude Fable · private to you and the steward</span></div>
+      <h4 style="margin:4px 0 12px">Can swimming be faster?</h4>
+      <div class="msg"><span class="who">andy</span><span class="when">7:42 pm</span><div>1.2 m/s makes the swim round the point a chore. Could it be 1.5?</div></div>
+      <div class="msg"><span class="who stw">Steward</span><span class="when">7:42 pm</span><div>The swim speed is in <b>natural/movement.md</b>, so changing it takes an act. My reasons for 1.5: it is still slower than a jog, a strong swimmer manages it, and the point is 60 m out, so the swim drops from 50 seconds to 40.</div>
+        <div style="margin-top:6px"><b>Cost:</b> about $0.40 of treasury money to draft and test a one-number bill. <b>Risk:</b> low. The server's speed check reads the same file; anyone who liked the slow swim loses it.</div></div>
+      <div class="box" style="margin-top:4px">
+        <div class="sec" style="padding:0 0 4px">Petition, ready to file</div>
+        <div style="font-weight:700">Raise the swim speed from 1.2 to 1.5 m/s</div>
+        <div class="meta mut" style="margin:2px 0 10px">Public once filed, in your name. This conversation stays private unless you attach it.</div>
+        <div class="row" style="gap:8px"><span class="bt pri">File petition</span><span class="bt">Edit wording</span><span class="bt">Attach conversation</span></div>
       </div>
+      <div class="sp"></div>
+      <div class="row meta mut" style="padding-top:10px;border-top:1px solid #263042"><span>This conversation: $0.03 from the treasury</span><span class="sp"></span><span>17 of 20 today</span></div>
     </div>
-    <div class="hr"></div>
-    <div class="row small dim"><span>This conversation: $0.03 from the treasury</span><span class="sp"></span><span>17 of 20 today</span></div>
   </div>
+  <div class="gl pill ink-l" style="left:690px;bottom:30px;width:410px;height:48px;padding:0 8px;display:flex;align-items:center;gap:6px">
+    <span class="chip on" style="padding:3px 10px">Steward</span><span class="chip" style="padding:3px 10px">#general</span><span class="chip" style="padding:3px 10px">Built-in agent $</span>
+    <span class="sp"></span><span class="kbd" style="margin-right:6px">Enter</span></div>
 </div></div>
-<figcaption><b>Asking the steward and proposing a change.</b> The steward answers about a real law, gives its reasons, and states the cost and risk in plain words, as the charter requires of every bill. When the talk turns into a proposal it drafts the petition, and the citizen files it; the petition is public and in the citizen's name, and the chat stays private unless they attach it. The footer shows the treasury's spend and the daily allowance that keeps any one citizen from draining it.</figcaption></figure>
-
-<!-- 9 clerks -->
+<figcaption><b>The composer and the steward, at sunset.</b> The composer stays a glass bar over the world; its chips choose the steward, #general, or the built-in agent, the paid way to build with a credit card. What it opens lands in the drawer, where the steward answers with reasons, cost and risk in plain words and drafts a petition the citizen files in their own name. After dark the drawer is dark; the switch follows the world's clock.</figcaption></figure>
+<figure class="mock"><div class="wrapx"><div class="scene bg-noon">
+  <div class="drawer light"><div class="nav"><div class="row" style="padding:0 8px 4px"><b style="font-size:15px">Holo</b><span class="sp"></span><span class="esc">Esc</span></div><div class="sec">Builds</div><div class="it" style=""><span class="dot run"></span><span class="t">Driftwood bench</span></div><div class="it" style=""><span class="dot done"></span><span class="t">Sandcastle, east beach</span></div><div class="sec">Steward</div><div class="it" style=""><span class="t">Can swimming be faster?</span><span class="n">1</span></div><div class="sec">Channels</div><div class="it" style=""><span class="t">#general</span><span class="n">3</span></div><div class="it" style=""><span class="t">#builders</span></div><div class="sec">Holo</div><div class="it" style=""><span class="t">Holo code of laws</span></div><div class="it" style="padding-left:22px;"><span class="t">The charter</span></div><div class="mut" style="font-size:11.5px;padding:0 8px 4px 22px;line-height:1.35;white-space:normal">Only the sovereign can change it; GitHub enforces that.</div><div class="it" style="padding-left:22px;"><span class="t">Movement</span></div><div class="it" style="padding-left:22px;"><span class="t">Performance</span></div><div class="it" style="padding-left:22px;"><span class="t">Presence</span></div><div class="it" style="padding-left:22px;"><span class="t">Time</span></div><div class="it" style="padding-left:22px;"><span class="t">Citizenship</span></div><div class="it" style="padding-left:22px;"><span class="t">Money</span></div><div class="it" style="padding-left:22px;"><span class="t">Sand</span></div><div class="it on" style="padding-left:22px;"><span class="t">Protected places</span></div><div class="it" style=""><span class="t">The steward's clerks</span></div><div class="it" style=""><span class="t">Tokens and keys</span></div><div class="sp"></div><div class="mut" style="font-size:12px;padding:8px 8px 0">andy · Population: 1</div></div>
+    <div class="body" style="font-size:14.5px">
+      <div class="row"><span class="meta mut">Holo code of laws · civil</span><span class="sp"></span><span class="lk" style="font-size:12.5px">View on GitHub</span></div>
+      <h4 style="margin:4px 0 8px">Protected places</h4>
+      <p style="margin:0 0 10px">The giant monkeypod at the centre of the island was the world's first build. No one may change, move or remove it, and nothing may be built within 12 meters of its trunk. Its plaque reads “Holo · founded 12/14/2026 by Andy Szybalski”. Only an act can change this law.</p>
+      <div class="sec" style="padding:4px 0 2px">The numbers</div>
+      <div class="ln"><span>Protected</span><span class="sp"></span><span>the monkeypod, its plaque</span></div>
+      <div class="ln"><span>No building within</span><span class="sp"></span><span class="mono">12 m of the trunk</span></div>
+      <div class="ln"><span>Who may change it</span><span class="sp"></span><span>an act, and no one else</span></div>
+      <div class="sec" style="padding:14px 0 2px">History</div>
+      <table class="tbl"><tr><th>Date</th><th>Change</th><th>By</th><th>Commit</th><th></th></tr>
+        <tr><td class="mut" style="white-space:nowrap">Dec 14, 2026</td><td>Set the plaque's wording</td><td>andy</td><td class="code">8b04e7d</td><td><span class="lk">GitHub</span></td></tr>
+        <tr><td class="mut" style="white-space:nowrap">Dec 14, 2026</td><td>Protect the founding monkeypod</td><td>andy</td><td class="code">3f9c2a1</td><td><span class="lk">GitHub</span></td></tr>
+      </table>
+      <p class="meta mut" style="margin-top:8px">Links open commits in <span class="code">github.com/andyszy/holo</span>; the file is <span class="code">blob/main/LAWS/civil/protected.md</span>.</p>
+      <div class="sp"></div>
+      <div class="row" style="gap:8px"><span class="bt pri">Ask the steward about this</span><span class="bt">Propose a change</span></div>
+    </div>
+  </div>
+  <div class="gl btn round ink-l" style="right:82px;bottom:33px;"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div><div class="gl btn round ink-l" style="right:30px;bottom:33px;">?</div>
+</div></div>
+<figcaption><b>The Holo code of laws.</b> The drawer's navigation lists every statute under the charter, and the open one shows its plain words, its numbers and its history: each change with its date, title, who proposed it and the short commit hash, each linked to its commit in <code>github.com/andyszy/holo</code>. The whole repository is public (all rights reserved, no open-source licence yet), so anyone can check that the law in the world is the law in the record, and a pull request carries a law change and its code together. The charter sits above the laws in the same repository, protected on GitHub so only the sovereign can change it. Protected places is the example, guarding the monkeypod everyone arrives under.</figcaption></figure>
 <figure class="mock"><div class="wrapx"><div class="scene bg-night">
-  <div class="gl ink-l" style="left:50%;top:50%;transform:translate(-50%,-50%);width:660px;padding:18px 22px 16px;background-color:rgba(10,16,28,.16)">
-    <div class="row"><span style="font-size:19px;font-weight:700">The steward's clerks</span><span class="sp"></span><span class="small dim">public · paid by the treasury</span></div>
-    <div class="row small dim" style="margin:4px 0 12px;gap:14px"><span>Treasury <b class="mono" style="color:#fff">$41.20</b></span><span>Spent today <b class="mono" style="color:#fff">$0.94</b></span><span>Reserve <b class="mono" style="color:#fff">$4.60</b>, walled off</span></div>
-    <div class="card" style="margin-bottom:8px"><div class="row"><span class="dot run"></span><b>Drafting the bill for petition 3, swim speed</b><span class="sp"></span><span class="mono">$0.21</span></div><div class="small dim" style="margin:3px 0 0 18px">For andy · Claude Sonnet · editing natural/movement.md and its test · pass 2</div></div>
-    <div class="card" style="margin-bottom:8px"><div class="row"><span class="dot run"></span><b>First read of petition 4, a pier on the east beach</b><span class="sp"></span><span class="mono">$0.02</span></div><div class="small dim" style="margin:3px 0 0 18px">For mele · Claude Sonnet · checking it against the charter and building law</div></div>
-    <div class="card" style="margin-bottom:8px;opacity:.8"><div class="row"><span class="dot done"></span><b>Checked money.md against the ledger code</b><span class="sp"></span><span class="mono">$0.33</span></div><div class="small dim" style="margin:3px 0 0 18px">For the steward · Claude Opus · finished 6:10 pm · found nothing</div></div>
-    <div class="card" style="opacity:.8"><div class="row"><span class="dot done"></span><b>Summarised the day's #general for the steward</b><span class="sp"></span><span class="mono">$0.01</span></div><div class="small dim" style="margin:3px 0 0 18px">For the steward · Claude Sonnet · finished 6:00 pm</div></div>
+  <div class="drawer dark"><div class="nav"><div class="row" style="padding:0 8px 4px"><b style="font-size:15px">Holo</b><span class="sp"></span><span class="esc">Esc</span></div><div class="sec">Builds</div><div class="it" style=""><span class="dot run"></span><span class="t">Driftwood bench</span></div><div class="it" style=""><span class="dot done"></span><span class="t">Sandcastle, east beach</span></div><div class="sec">Steward</div><div class="it" style=""><span class="t">Can swimming be faster?</span><span class="n">1</span></div><div class="sec">Channels</div><div class="it" style=""><span class="t">#general</span><span class="n">3</span></div><div class="it" style=""><span class="t">#builders</span></div><div class="sec">Holo</div><div class="it" style=""><span class="t">Holo code of laws</span></div><div class="it on" style=""><span class="t">The steward's clerks</span></div><div class="it" style=""><span class="t">Tokens and keys</span></div><div class="sp"></div><div class="mut" style="font-size:12px;padding:8px 8px 0">andy · Population: 1</div></div>
+    <div class="body" style="font-size:14px">
+      <div class="row"><span class="meta mut">Public · paid by the treasury</span></div>
+      <h4 style="margin:4px 0 8px">The steward's clerks</h4>
+      <div class="row meta" style="gap:16px;margin-bottom:8px"><span class="mut">Treasury</span><b class="mono" style="color:#fff">$41.20</b><span class="mut">Spent today</span><b class="mono" style="color:#fff">$0.94</b><span class="mut">Reserve</span><b class="mono" style="color:#fff">$4.60</b></div>
+      <table class="tbl">
+        <tr><th>Task</th><th>For</th><th>Model</th><th style="text-align:right">Cost</th></tr>
+        <tr><td><span class="dot run" style="margin-right:6px"></span><b>Drafting the bill for petition 3</b><div class="meta mut">Editing natural/movement.md and its test · pass 2</div></td><td>andy</td><td>Sonnet</td><td class="mono" style="text-align:right">$0.21</td></tr>
+        <tr><td><span class="dot run" style="margin-right:6px"></span><b>First read of petition 4</b><div class="meta mut">A pier on the east beach, against the charter and building law</div></td><td>mele</td><td>Sonnet</td><td class="mono" style="text-align:right">$0.02</td></tr>
+        <tr><td><span class="dot done" style="margin-right:6px"></span><b>Checked money.md against the ledger code</b><div class="meta mut">Finished 6:10 pm · found nothing</div></td><td>steward</td><td>Opus</td><td class="mono" style="text-align:right">$0.33</td></tr>
+        <tr><td><span class="dot done" style="margin-right:6px"></span><b>Summarised the day's #general</b><div class="meta mut">Finished 6:00 pm</div></td><td>steward</td><td>Sonnet</td><td class="mono" style="text-align:right">$0.01</td></tr>
+      </table>
+      <div class="sp"></div>
+      <p class="meta mut">The reserve is walled off and shown for the record; only the steward can spend it, and only if the treasury runs dry.</p>
+    </div>
   </div>
+  <div class="gl btn round ink-l" style="right:82px;bottom:33px;"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div><div class="gl btn round ink-l" style="right:30px;bottom:33px;">?</div>
 </div></div>
-<figcaption><b>The steward's clerks, at night.</b> Every agent the steward has sent, for whom, on which model, doing what, and what it has cost the treasury, with the treasury and the walled-off reserve on top. It is public because it is public money. This is the hardest test for clear glass, and the panel holds up with light ink and only a faint tint. Names other than andy are stand-ins for future citizens.</figcaption></figure>
-
-<!-- 10 general -->
+<figcaption><b>The steward's clerks, at night.</b> A table belongs in a drawer: every agent the steward has sent, for whom, on which model, doing what, and what it cost the treasury. It is public because the money is. Names other than andy stand in for future citizens.</figcaption></figure>
 <figure class="mock"><div class="wrapx"><div class="scene bg-wading">
-  <div class="gl ink-l smoke" style="left:24px;top:24px;bottom:24px;width:440px;padding:16px 20px;display:flex;flex-direction:column">
-    <div class="row"><span style="font-size:18px;font-weight:700">#general</span><span class="sp"></span><span class="small dim">public · permanent</span></div>
-    <div class="card small" style="margin:10px 0 12px;background:rgba(255,209,102,.14);border-color:rgba(255,209,102,.5)">Anyone can read this, visitors included, and it stays in the world's record for good. Posts can't be deleted, only taken down with a public note.</div>
-    <div style="flex:1;overflow:hidden;font-size:14.5px;line-height:1.5">
+  <div class="drawer light"><div class="nav"><div class="row" style="padding:0 8px 4px"><b style="font-size:15px">Holo</b><span class="sp"></span><span class="esc">Esc</span></div><div class="sec">Builds</div><div class="it" style=""><span class="dot run"></span><span class="t">Driftwood bench</span></div><div class="it" style=""><span class="dot done"></span><span class="t">Sandcastle, east beach</span></div><div class="sec">Steward</div><div class="it" style=""><span class="t">Can swimming be faster?</span><span class="n">1</span></div><div class="sec">Channels</div><div class="it on" style=""><span class="t">#general</span><span class="n">3</span></div><div class="it" style=""><span class="t">#builders</span></div><div class="sec">Holo</div><div class="it" style=""><span class="t">Holo code of laws</span></div><div class="it" style=""><span class="t">The steward's clerks</span></div><div class="it" style=""><span class="t">Tokens and keys</span></div><div class="sp"></div><div class="mut" style="font-size:12px;padding:8px 8px 0">andy · Population: 1</div></div>
+    <div class="body" style="font-size:14.5px">
+      <div class="row"><span class="meta mut">Channel · public · permanent</span></div>
+      <h4 style="margin:4px 0 10px">#general</h4>
+      <div class="box warn meta" style="font-size:13px;margin-bottom:14px">Anyone can read this, visitors included, and it stays in the world's record for good. Posts can't be deleted, only taken down with a public note.</div>
       <div class="msg"><span class="who">mele</span><span class="when">yesterday 9:14 pm</span><div>Whoever put the bench on the west beach: thank you, it's the best place to watch the sun go.</div></div>
-      <div class="msg"><span class="who">andy</span><span class="when">6:02 am</span><div>That was me. Next I want a few palms on the north dune so the summit path has shade. Shout if anyone's already planning that spot.</div></div>
+      <div class="msg"><span class="who">andy</span><span class="when">6:02 am</span><div>That was my agent. Next I want a few palms on the north dune so the summit path has shade. Shout if anyone's already planning that spot.</div></div>
       <div class="msg"><span class="who">kai</span><span class="when">6:40 am</span><div>Not me. I filed petition 4 for a small pier on the east side, if anyone wants to weigh in on the docket.</div></div>
+      <div class="msg"><span class="who">mele</span><span class="when">6:51 am</span><div>The sandcastle by the monkeypod lasted till high tide. Go and see it before dark.</div></div>
     </div>
-    <div class="gl pill ink-l" style="position:relative;height:44px;padding:0 8px 0 16px;display:flex;align-items:center;gap:8px;margin-top:6px"><span class="chip on" style="padding:3px 10px">#general</span><span style="opacity:.75;font-size:14.5px">Write to everyone…</span><span class="sp"></span><span class="kbd">Enter</span></div>
   </div>
+  <div class="gl pill ink-l" style="left:672px;bottom:30px;width:300px;height:48px;padding:0 8px 0 8px;display:flex;align-items:center;gap:8px"><span class="chip on" style="padding:3px 10px">#general</span><span style="font-size:14.5px;opacity:.85">Write to #general…</span><span class="sp"></span><span class="kbd" style="margin-right:6px">Enter</span></div>
+  <div class="gl btn round ink-l" style="right:82px;bottom:33px;"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div><div class="gl btn round ink-l" style="right:30px;bottom:33px;">?</div>
 </div></div>
-<figcaption><b>#general.</b> One channel, asynchronous, for citizens to talk across days. The warning sits above the messages every time the channel opens, because the charter says citizens know what is public before they act. Citizens post, visitors read. The composer's #general chip posts here too.</figcaption></figure>
-
-<!-- 11 ? and sound -->
+<figcaption><b>#general.</b> One channel for citizens to talk across days, read in the drawer at full contrast, and written to from the composer bar, whose chip says where the message goes. The warning sits above the messages every time the channel opens, because the charter says citizens know what is public before they act. Citizens post; visitors read.</figcaption></figure>
+<figure class="mock"><div class="wrapx"><div class="scene bg-summit">
+  <div class="drawer light"><div class="nav"><div class="row" style="padding:0 8px 4px"><b style="font-size:15px">Holo</b><span class="sp"></span><span class="esc">Esc</span></div><div class="sec">Builds</div><div class="it" style=""><span class="dot run"></span><span class="t">Driftwood bench</span></div><div class="it" style=""><span class="dot done"></span><span class="t">Sandcastle, east beach</span></div><div class="sec">Steward</div><div class="it" style=""><span class="t">Can swimming be faster?</span><span class="n">1</span></div><div class="sec">Channels</div><div class="it" style=""><span class="t">#general</span><span class="n">3</span></div><div class="it" style=""><span class="t">#builders</span></div><div class="sec">Holo</div><div class="it" style=""><span class="t">Holo code of laws</span></div><div class="it" style=""><span class="t">The steward's clerks</span></div><div class="it on" style=""><span class="t">Tokens and keys</span></div><div class="sp"></div><div class="mut" style="font-size:12px;padding:8px 8px 0">andy · Population: 1</div></div>
+    <div class="body" style="font-size:14px">
+      <div class="row"><span class="meta mut">andy · citizen since Dec 14, 2026</span></div>
+      <h4 style="margin:4px 0 6px">Tokens and keys</h4>
+      <div class="row" style="align-items:baseline"><span style="font-size:30px;font-weight:700" class="mono">$8.40</span><span class="mut meta" style="margin-left:8px">for the built-in agent</span><span class="sp"></span><span class="bt pri">Add $10</span><span class="bt" style="margin-left:6px">$25</span></div>
+      <div class="ln"><span>Coconut palm, built-in agent</span><span class="sp"></span><span class="mut meta">today</span><span class="mono" style="width:60px;text-align:right">−$0.52</span></div>
+      <div class="ln"><span>Added building money</span><span class="sp"></span><span class="mut meta">Dec 13</span><span class="mono" style="width:60px;text-align:right">+$10.00</span></div>
+      <div class="ln"><span>Dues, $1 a month</span><span class="sp"></span><span class="mut meta">paid · renews Jan 14</span></div>
+      <div class="sec" style="padding:16px 0 2px">Agent keys</div>
+      <table class="tbl"><tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr>
+        <tr><td><b>macbook</b><div class="meta mut">Claude Code</div></td><td class="mut">Dec 14</td><td>2 min ago</td><td><span class="lk">Revoke</span></td></tr>
+        <tr><td><b>codex-laptop</b><div class="meta mut">Codex</div></td><td class="mut">Dec 14</td><td>yesterday</td><td><span class="lk">Revoke</span></td></tr>
+      </table>
+      <div class="row" style="margin-top:10px"><span class="bt">Make a key for an agent</span></div>
+      <div class="sp"></div>
+      <p class="meta mut">A key lets an agent claim sites and build as you, wherever you may build. It can't spend your balance or move money. Your agent's own model use is billed by its maker.</p>
+    </div>
+  </div>
+  <div class="gl pill btn ink-l" style="right:134px;bottom:33px;height:42px;padding:0 16px;font-weight:700;font-size:15px;box-shadow:inset 0 0 0 2px rgba(255,255,255,.85),0 12px 34px rgba(0,0,0,.22);">$8.40</div><div class="gl btn round ink-l" style="right:82px;bottom:33px;"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div><div class="gl btn round ink-l" style="right:30px;bottom:33px;">?</div>
+</div></div>
+<figcaption><b>Tokens and keys.</b> The balance chip opens this page of the drawer. The money part is small now, because building tokens only pay for the built-in agent; most building runs on agents people already pay for. Below it are the keys a citizen has made for their own agents, each with when it was made, when it was last used and a Revoke link.</figcaption></figure>
 <figure class="mock"><div class="wrapx"><div class="scene bg-night">
-  <div class="gl ink-l" style="right:24px;bottom:88px;width:320px;padding:16px 20px;background-color:rgba(10,16,28,.16)">
+  <div class="gl ink-l" style="right:24px;bottom:88px;width:330px;padding:16px 20px;background-color:rgba(10,16,28,.16)">
     <div class="lab" style="margin-bottom:8px">Keys</div>
     <table style="border-collapse:collapse;font-size:14px;width:100%">
-      <tr><td style="padding:3px 0;font-weight:700;width:110px">Click</td><td>Look around</td></tr>
+      <tr><td style="padding:3px 0;font-weight:700;width:96px">Click</td><td>Look around</td></tr>
       <tr><td style="padding:3px 0;font-weight:700">W A S D</td><td>Walk</td></tr>
       <tr><td style="padding:3px 0;font-weight:700">Shift</td><td>Run</td></tr>
       <tr><td style="padding:3px 0;font-weight:700">Space</td><td>Jump</td></tr>
       <tr><td style="padding:3px 0;font-weight:700">Enter</td><td>Composer</td></tr>
-      <tr><td style="padding:3px 0;font-weight:700">L</td><td>The law</td></tr>
+      <tr><td style="padding:3px 0;font-weight:700">Tab</td><td>Drawer</td></tr>
       <tr><td style="padding:3px 0;font-weight:700">M</td><td>Mute</td></tr>
       <tr><td style="padding:3px 0;font-weight:700">Esc</td><td>Close, free the mouse</td></tr>
       <tr><td style="padding:3px 0;font-weight:700">?</td><td>This list</td></tr>
     </table>
-    <div class="small dim" style="margin-top:8px">In deep water you swim; W A S D still steers.</div>
   </div>
-  <div class="gl ink-l" style="right:360px;bottom:88px;width:300px;padding:16px 20px;background-color:rgba(10,16,28,.16)">
-    <div class="row" style="margin-bottom:12px"><span class="lab">Sound</span><span class="sp"></span><span class="chip on" style="padding:3px 10px">On</span></div>
+  <div class="gl ink-l" style="right:370px;bottom:88px;width:290px;padding:16px 20px;background-color:rgba(10,16,28,.16)">
+    <div class="lab" style="margin-bottom:12px">Sound</div>
     <div class="row small" style="margin-bottom:14px"><span style="width:88px">Everything</span><div class="slider"><i style="width:70%"></i><b style="left:70%"></b></div></div>
     <div class="row small" style="margin-bottom:14px"><span style="width:88px">Sea and wind</span><div class="slider"><i style="width:80%"></i><b style="left:80%"></b></div></div>
     <div class="row small" style="margin-bottom:14px"><span style="width:88px">Footsteps</span><div class="slider"><i style="width:55%"></i><b style="left:55%"></b></div></div>
-    <div class="row small" style="margin-bottom:6px"><span style="width:88px">Interface</span><div class="slider"><i style="width:35%"></i><b style="left:35%"></b></div></div>
-    <div class="small dim" style="margin-top:10px">Kept on this browser only.</div>
+    <div class="row small"><span style="width:88px">Interface</span><div class="slider"><i style="width:35%"></i><b style="left:35%"></b></div></div>
   </div>
-  <div class="gl btn round ink-l" style="right:82px;bottom:33px;box-shadow:inset 0 0 0 2px rgba(255,255,255,.85),0 12px 34px rgba(0,0,0,.22)"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div>
-  <div class="gl btn round ink-l" style="right:30px;bottom:33px;box-shadow:inset 0 0 0 2px rgba(255,255,255,.85),0 12px 34px rgba(0,0,0,.22)">?</div>
+  <div class="gl btn ham ink-l"><svg class="ic" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></div>
+  <div class="gl btn round ink-l" style="right:82px;bottom:33px;"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></div><div class="gl btn round ink-l" style="right:30px;bottom:33px;box-shadow:inset 0 0 0 2px rgba(255,255,255,.85),0 12px 34px rgba(0,0,0,.22);">?</div>
 </div></div>
-<figcaption><b>The <code>?</code> menu and sound, at night.</b> Both open from their corner buttons; here both are open to show them together, which in use would be rare. All help text in Holo lives in the keys list. The sound panel has four levels and nothing else; a click on the speaker icon alone mutes and unmutes, and M does the same.</figcaption></figure>
-
-<!-- 12 phone -->
+<figcaption><b>The <code>?</code> list and sound, at night.</b> These stay glass: nine short rows and four sliders, read at a glance and closed with Esc. Both are shown open here; in use one at a time. All help text in Holo lives in the keys list.</figcaption></figure>
 <figure class="mock"><div class="wrapx"><div class="phones">
   <div class="phone bg-summit">
+    <div class="gl btn ink-l" style="left:16px;top:60px;width:38px;height:38px;border-radius:50%"><svg class="ic" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></div>
     <div class="gl pill btn ink-l" style="right:66px;top:60px;height:38px;padding:0 14px;font-weight:700;font-size:14px">$8.40</div>
     <div class="gl btn ink-l" style="right:16px;top:60px;width:38px;height:38px;border-radius:50%;font-weight:600">?</div>
     <div style="position:absolute;left:28px;bottom:118px;width:112px;height:112px;border-radius:50%;border:1.5px solid rgba(255,255,255,.55)"><div style="position:absolute;left:36px;top:36px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.35)"></div></div>
-    <div class="gl pill ink-l" style="left:16px;right:16px;bottom:36px;height:48px;padding:0 16px;display:flex;align-items:center;gap:8px"><span style="font-size:15px;opacity:.82">Ask for something here…</span><span class="sp"></span><span class="dot run"></span></div>
+    <div class="gl pill btn ink-l" style="left:50%;transform:translateX(-50%);bottom:40px;height:46px;padding:0 22px;font-weight:600;font-size:15px;white-space:nowrap">Build something</div>
   </div>
   <div class="phone bg-beach">
-    <div class="gl ink-l smoke" style="left:12px;right:12px;bottom:28px;padding:14px 14px 12px;border-radius:26px">
-      <div class="row" style="gap:6px;margin-bottom:10px"><span class="chip on">Build here</span><span class="chip">Steward</span><span class="chip">#general</span></div>
-      <div style="font-size:17px;font-weight:500;padding:2px 2px 10px">a coconut palm here, leaning toward the sea</div>
-      <div class="row small dim"><span>Astra · usually $0.30 to $0.80</span><span class="sp"></span><span class="chip on" style="padding:4px 12px">Send</span></div>
-    </div>
-    <div class="gl ink-l smoke" style="left:12px;right:12px;top:58px;padding:12px 14px;border-radius:20px">
-      <div class="row"><span class="dot run"></span><b style="font-size:14px">Coconut palm by the north dune</b><span class="sp"></span><span class="small mono">$0.38</span></div>
-      <div class="small dim" style="margin-left:18px">Pass 2 of 3 · making the mesh</div>
+    <div class="drawer light" style="left:0;right:0;top:auto;bottom:0;height:420px;border-radius:26px 26px 0 0;display:block">
+      <div style="width:40px;height:5px;border-radius:3px;background:#c9c4b8;margin:10px auto 6px"></div>
+      <div style="padding:8px 22px;font-size:14.5px;line-height:1.5">
+        <div class="meta mut">Building · permanent · west beach</div>
+        <h4 style="margin:2px 0 4px">Driftwood bench</h4>
+        <div class="meta mut" style="margin-bottom:10px">Claude Code on andy's Mac · ready about 6:09</div>
+        <div class="ln"><span class="mut mono" style="width:36px">6:02</span><span>Claimed a site above the tide line.</span></div>
+        <div class="ln"><span class="mut mono" style="width:36px">6:04</span><span>Sent a mesh recipe, 18,200 triangles.</span></div>
+        <div class="ln"><span class="mut mono" style="width:36px">6:05</span><span>Server check passed.</span></div>
+        <div class="ln" style="border:0"><span class="mut mono" style="width:36px">6:06</span><span>Revising the wood grain.</span></div>
+        <div class="row" style="gap:8px;margin-top:14px"><span class="bt pri">Go to the site</span><span class="bt">Stop</span></div>
+      </div>
     </div>
   </div>
 </div></div>
-<figcaption><b>Narrow window or phone.</b> The same pieces stacked: balance and <code>?</code> move to the top, sound moves into the <code>?</code> menu, and the composer takes the full width. Sessions collapse to the one that matters, and the session list opens from it. Touch needs a walking pad (lower left), which the desktop never shows; whether phones are in scope for the frame-rate law is one of the questions below.</figcaption></figure>
+<figcaption><b>Phone width.</b> Glass chrome along the top and bottom edges; the drawer becomes a solid sheet that rises from the bottom over the lower half and leaves the sky and horizon in view. Navigation is one swipe up on the sheet. The walking pad appears only on touch screens.</figcaption></figure>
 
 <h2>Sound</h2>
-<p>The first version sounds like the island and very little else. Surf follows the waves: each break is triggered from the same ocean the renderer draws, so it swells and draws back with the foam you can see, and it gets louder as you walk toward the water's edge. Wind rises with height, a soft hiss on the beach and a steadier, colder rush at the summit, where the surf thins out to a distant wash. Under the water everything above it drops to a low muffled roar with a slow pressure swell, and surfacing brings the world back with a splash. Footsteps change with the ground: a soft crunch on sand, a dry brush on grass, wet slaps at the waterline and strokes when swimming, paced to the walker's real speed so running sounds like running. Night is quieter than day, with the wind lower and the surf more distinct. Interface sounds stay faint: a short glassy tick when a panel opens, a lower one when it closes, and a single warm chime when a build lands in the world (heard by everyone nearby, since everyone sees it land).</p>
-<p>Browsers need a click or key press before audio can play. Holo already asks for one: the first click is the one that captures the mouse to look around, and sound starts with it, fading in over a second. A visitor who never clicks hears nothing and sees the sound button crossed out; the button is the one way to turn it off for good on that browser.</p>
-<p><b>Synthesised or recorded.</b> We recommend synthesising surf, wind and the underwater roar in the browser with Web Audio (filtered noise shaped by the wave and wind values the renderer already has), and using a small set of short recorded samples for footsteps and the interface sounds. Synthesised ambience never loops audibly, follows the real waves exactly, adds nothing to download and costs well under a millisecond of audio thread time. Footsteps are where synthesis usually sounds fake, and twenty short clips of sand and grass come to a few hundred kilobytes. The samples would be CC0 or recorded for Holo. One line of law matters here: the spec lists sound among things "waiting for later acts". We read that as sound that objects make, which waits for scripts; the ambient sound of the island and the interface are part of the official client.</p>
+<p>The first version sounds like the island and very little else. Surf follows the waves: each break is triggered from the same ocean the renderer draws, so it swells and draws back with the foam you can see, and it grows louder toward the water's edge. Wind rises with height, a soft hiss on the beach and a steadier, colder rush at the summit, where the surf thins to a distant wash. Under the water everything above it drops to a low muffled roar, and surfacing brings the world back with a splash. Footsteps change with the ground: a soft crunch on sand, a dry brush on grass, wet slaps at the waterline and strokes when swimming, paced to the walker's real speed. Under the monkeypod the wind moves through leaves overhead. A site under construction makes small working sounds, a mallet on a stake and rope creak, when you are near it. Interface sounds stay faint: a short glassy tick when chrome opens, a soft slide when the drawer opens, and a single warm chime when a build lands, heard by everyone nearby.</p>
+<p>Browsers need a click or key press before audio can play. Holo already asks for one: the first click captures the mouse to look around, and sound fades in with it. A visitor who never clicks hears nothing and sees the sound button crossed out.</p>
+<p><b>Synthesised or recorded.</b> We recommend synthesising surf, wind, leaves and the underwater roar in the browser with Web Audio, from the wave and wind values the renderer already has, and using a small set of recorded samples (CC0 or recorded for Holo) for footsteps, the site's working sounds and the interface. Synthesised ambience never loops audibly and follows the real waves; footsteps are where synthesis sounds fake, and twenty short clips come to a few hundred kilobytes. The spec lists sound among things waiting for later acts; we read that as sound objects make, and treat the island's ambience and the interface as part of the official client.</p>
 
 <h2>What each piece needs from the server</h2>
-<p>"Working tonight" means the code is in the repository and runs against Convex now. "Shell" means it can be drawn now but has nothing real behind it yet.</p>
+<p>"Working tonight" means the code is in the repository and runs against Convex now. "Shell" means it can be drawn now with nothing real behind it yet.</p>
 <table class="t">
 <tr><th style="width:24%">Piece</th><th style="width:16%">When</th><th>What it needs</th></tr>
-<tr><td>The world, walking, <code>?</code> menu</td><td><span class="tag now">Working tonight</span></td><td>Nothing new. The <code>?</code> list exists in <code>HoloView.tsx</code>; it gains Enter, L and M.</td></tr>
-<tr><td>Sound</td><td><span class="tag now">Client only</span></td><td>No server work. Reads wave and wind values from the renderer and the walker's ground type. Settings in local storage.</td></tr>
-<tr><td>Glass pass in the renderer</td><td><span class="tag now">Client only</span></td><td>No server work. A TSL post pass plus panel rectangles from React; goes on the bench before it ships.</td></tr>
-<tr><td>Visitor call to action</td><td><span class="tag now">Working tonight</span></td><td>Reads <code>open_sign_up</code> from the citizenship law; the claim-code sign-in from step 3 is already built. Real sign-up waits for step 12.</td></tr>
-<tr><td>Law browser</td><td><span class="tag now">Working tonight</span></td><td>The law files are already bundled into the client through <code>src/law</code>. History of acts is a shell until step 10.</td></tr>
-<tr><td>Composer, build destination</td><td><span class="tag s45">Steps 4 and 5</span></td><td>The build action from step 4. For passes and cost so far, a new <code>sessions</code> table, overwritten in place like <code>presence</code> and kept off the log; only the finished build is an event.</td></tr>
-<tr><td>Session list</td><td><span class="tag s45">Steps 4 and 5</span></td><td>The same <code>sessions</code> table, per citizen. Steward sessions join it at step 9.</td></tr>
-<tr><td>Balance chip, tokens card, buying, dues</td><td><span class="tag s45">Step 5</span></td><td>A per-citizen balance view of the ledgers, Stripe Checkout, the dues subscription, and the cost line on each build event.</td></tr>
-<tr><td>Build cap and Stop</td><td><span class="tag s45">Steps 4 and 5</span></td><td>A cap stored on the session, checked by the harness between passes; a partial charge posts like any other.</td></tr>
-<tr><td>Labels on new objects, Inspect</td><td><span class="tag later">Step 6, inspector</span></td><td>Reads an object's founding event: author, request, model, cost, act.</td></tr>
-<tr><td>#general</td><td><span class="tag new">Not in the order yet</span></td><td>A new event kind, <code>chat.posted</code>, public, length-capped, with a takedown path that already exists. And a short civil law file, since the charter leaves how citizens talk to law. Small; it can follow step 5.</td></tr>
+<tr><td>The world, walking, <code>?</code> list, sound</td><td><span class="tag now">Working tonight / client only</span></td><td>No server work. The <code>?</code> list exists; it gains Enter, Tab and M. Sound reads the renderer and walker.</td></tr>
+<tr><td>Glass pass for chrome</td><td><span class="tag now">Client only</span></td><td>A TSL post pass over the chrome's rectangles; measured on the bench.</td></tr>
+<tr><td>Drawer and its light and dark themes</td><td><span class="tag now">Client only</span></td><td>Reads the server clock for sunrise and sunset. Its contents arrive with the rows below.</td></tr>
+<tr><td>"Build something" and the agent instructions page</td><td><span class="tag new">New, after step 5</span></td><td>A public page at a fixed address that tells any agent how to build: the hooks, the limits, the sand rule. Tonight's build path (step 4) runs the built-in harness on the server; outside agents need the same hooks exposed over HTTP with the server's checks unchanged.</td></tr>
+<tr><td>Agent keys</td><td><span class="tag new">New, after step 5</span></td><td>A table of hashed keys per citizen: name, created, last used, revoked. Every build event records which key made it. OAuth and an MCP server come later.</td></tr>
+<tr><td>Sand builds by anyone</td><td><span class="tag new">New</span></td><td><code>LAWS/civil/sand.md</code> with size and the 12-hour life; objects carry an expiry, and the sea's taking is a system event in the log. Visitor builds need an author (see the charter questions).</td></tr>
+<tr><td>Sites under construction</td><td><span class="tag new">New</span></td><td><code>site.claimed</code> and <code>site.released</code> events, a site row with agent, citizen and ETA, and the stakes, rope and sign as ordinary objects. The session list reads the same rows.</td></tr>
+<tr><td>Build session progress</td><td><span class="tag s45">Steps 4 and 5</span></td><td>A <code>sessions</code> table, overwritten in place like <code>presence</code> and kept off the log; only the finished build is an event.</td></tr>
+<tr><td>The founding monkeypod</td><td><span class="tag s45">Step 4</span></td><td>The first build, by andy, plus <code>LAWS/civil/protected.md</code> and a server check that refuses any change to it or any build within 12 m.</td></tr>
+<tr><td>Balance, buying, dues</td><td><span class="tag s45">Step 5</span></td><td>A per-citizen balance view of the ledgers, Stripe Checkout and the dues subscription. Only the built-in agent draws on it.</td></tr>
+<tr><td>Invite code, waitlist, Population: 1</td><td><span class="tag now">Partly tonight</span></td><td>The claim code from step 3 becomes the invite code; the population is a count of citizens. The waitlist stores email addresses, which needs a line in the citizenship law first.</td></tr>
+<tr><td>Holo code of laws: text and numbers</td><td><span class="tag now">Working tonight</span></td><td>The law files are already bundled into the client through <code>src/law</code>.</td></tr>
+<tr><td>Holo code of laws: History with GitHub links</td><td><span class="tag new">New, decided</span></td><td>The repository <code>github.com/andyszy/holo</code> becomes public, all rights reserved. Each act's log event records its merge commit; History rows read the log (or <code>git log</code> for a file) and link to the commit and to <code>blob/main/LAWS/…</code>. <code>CHARTER.md</code> is protected by code owners and a branch rule so only the sovereign can change it.</td></tr>
+<tr><td>#general</td><td><span class="tag new">Not in the order yet</span></td><td>A <code>chat.posted</code> event kind, public and length-capped, and a short civil law on speech.</td></tr>
 <tr><td>Petition from chat</td><td><span class="tag later">Step 8, petitions</span></td><td>The <code>petition.filed</code> event and the docket.</td></tr>
-<tr><td>Steward chat</td><td><span class="tag later">Step 9, steward</span></td><td>The steward harness, private conversation events, and the allowance law. Until then the Steward chip is greyed with "The steward takes office later".</td></tr>
-<tr><td>History of acts on each law</td><td><span class="tag later">Step 10, acts</span></td><td>Merged acts, read from the log.</td></tr>
-<tr><td>Clerks view</td><td><span class="tag later">Step 11, agents</span></td><td>A record of each dispatched agent: purpose, for whom, model, status and treasury cost, kept in the same <code>sessions</code> table with public visibility.</td></tr>
-<tr><td>Sign-up for everyone</td><td><span class="tag later">Step 12, open doors</span></td><td>The call to action's card turns into the sign-up.</td></tr>
+<tr><td>Steward conversations</td><td><span class="tag later">Step 9, steward</span></td><td>The steward harness, private conversation events and the allowance law. Until then the Steward chip says "The steward takes office later".</td></tr>
+<tr><td>The steward's clerks</td><td><span class="tag later">Step 11, agents</span></td><td>A public record of each dispatched agent, its purpose, model, status and treasury cost.</td></tr>
 </table>
 
 <h2>Charter and law questions the design raises</h2>
 <ol class="q">
-<li><b>Are chat messages events in the permanent log?</b> #general posts should be log events with public visibility, because the charter promises that history is never rewritten and a public conversation is part of the world's history. Steward conversations should be log events too, with private visibility (the citizen and the steward), which by the charter can never be widened later.</li>
-<li><b>Who pays when a citizen talks to the steward, and what stops one person draining the treasury?</b> The treasury pays, as the charter says. A civil law file sets a daily allowance per citizen (we drew 20 messages) and the steward answers routine questions on a cheaper model, keeping Fable for rulings. Past the allowance a citizen can keep going at their own cost, which the charter allows because money may pay for drafting and never buys the decision.</li>
-<li><b>What can a visitor see?</b> Everything public: the law, the docket, #general (read only) and the clerks list, since the clerks spend public money. The citizenship law already says a visitor "can see everything public", so this needs no new law. Visitors see no steward conversations and can't start one.</li>
-<li><b>What does "propose a law via chat" write to the record?</b> The private conversation stays private. Filing writes one public <code>petition.filed</code> event in the citizen's name, with the text they approved and, only if they choose, the conversation attached. The steward may draft the words; the citizen presses File, so a petition is always the citizen's act.</li>
-<li><b>Is a build request public?</b> The spec puts the request in the build event, and objects are public, so yes. The composer should say so before the first build, and the finished card says it again.</li>
-<li><b>Is ambient sound a change that needs an act?</b> The spec lists sound under later acts. We recommend treating the island's ambience and interface sound as part of the official client, and keeping sound that objects make for the scripts act.</li>
-<li><b>Does #general need a law before it opens?</b> The charter leaves "how citizens talk to each other" to law and launches with no such law. We recommend Andy enact a one-paragraph <code>LAWS/civil/speech.md</code> with the channel, its visibility and the length cap, so citizens can change it later.</li>
+<li><b>Does sand that the sea takes break "what is built persists"?</b> The charter's first article makes physics permanent. We read the sand law as physics announced in advance: the builder is told before building that sand lasts 12 hours, the tide is a rule that applies to everyone, and the log keeps the record of every sandcastle forever. We recommend Andy confirm this reading, since only the sovereign holds the charter.</li>
+<li><b>Who is the author of a visitor's sand build?</b> The charter wants every event to point to its author, and the world keeps no record of visitors. We recommend that a visitor's agent gets a throwaway builder id when it starts, shown publicly as "a visitor", which lives only as long as its sand and is never linked to anything else.</li>
+<li><b>Are chat messages events in the permanent log?</b> #general posts are public events, because a public conversation is part of the world's history. Steward conversations are private events, which by the charter can never be widened.</li>
+<li><b>Who pays for talking to the steward, and what stops one person draining the treasury?</b> The treasury pays. A civil law sets a daily allowance per citizen (we drew 20 messages), routine answers come from a cheaper model, and past the allowance a citizen may continue at their own cost.</li>
+<li><b>What can a visitor see?</b> Everything public: the code of laws and its history, the docket, #general read only, sites under construction and the clerks. No steward conversations.</li>
+<li><b>What does proposing a law in chat write?</b> One public <code>petition.filed</code> event in the citizen's name with the words they approved; the conversation stays private unless they attach it.</li>
+<li><b>Is protecting the monkeypod compatible with self-government?</b> Yes: it is an ordinary civil law that citizens can repeal by act. We recommend it stays that way, so the founder's tree is protected by the citizens' law rather than by the charter.</li>
+<li><b>Does an outside agent's build carry the citizen's rights and no more?</b> Yes: the key stands for the citizen, the server checks every call exactly as it checks the built-in agent, and revoking the key stops the agent mid-build and releases its site.</li>
 </ol>
 
 <h2>Proposed build order, after payments</h2>
 <ol class="q">
-<li>The balance chip and tokens card, reading step 5's ledgers.</li>
-<li>The composer with the build destination, the <code>sessions</code> table, passes, cap and Stop.</li>
-<li>The glass pass in the renderer, measured on the bench, replacing the CSS stand-in.</li>
-<li>Sound: synthesised sea, wind and underwater, sampled footsteps, the sound panel.</li>
-<li>The law browser and the <code>?</code> menu's new keys.</li>
-<li>Labels and Inspect, with step 6.</li>
-<li>#general, after its law file is enacted.</li>
-<li>Petitions from the composer and the docket, with step 8.</li>
-<li>Steward chat and its allowance law, with step 9.</li>
-<li>The clerks view, with step 11.</li>
-<li>The call to action becomes sign-up, with step 12.</li>
+<li>The monkeypod and <code>protected.md</code>, so everyone arrives under it.</li>
+<li>Hooks over HTTP, agent keys and the agent instructions page, with "Build something" pointing at it.</li>
+<li>Sites under construction: claim events, stakes, rope, sign and label.</li>
+<li>The drawer with builds and tokens and keys; the toast for a site claimed.</li>
+<li>Sand for everyone, with <code>sand.md</code>, expiry and visitor builder ids.</li>
+<li>The glass pass for chrome, measured on the bench, replacing the CSS stand-in.</li>
+<li>Sound.</li>
+<li>The Holo code of laws with History, once the repository is public.</li>
+<li>#general, after its law.</li>
+<li>Petitions, the steward's conversations and the clerks, with steps 8, 9 and 11.</li>
 </ol>
 
 <h2>Questions for Andy</h2>
 <ol class="q">
-<li>Show the building balance in dollars ($8.40) and leave token counts to the inspector? We recommend dollars.</li>
-<li>Draw the glass inside Holo's renderer as recommended, and drop the library's capture pipeline?</li>
+<li>Draw the glass for chrome inside Holo's renderer, as a small pass over the buttons, bar and labels?</li>
+<li>Do you read sand that the sea takes after 12 hours as consistent with the charter's permanence of physics?</li>
+<li>A throwaway public builder id for each visitor's agent, so sand builds have an author?</li>
+<li>May the citizenship law say that the waitlist keeps an email address, and nothing else, until an invite goes out?</li>
 <li>Are #general posts permanent public log events, with takedown as the only removal?</li>
 <li>A daily steward allowance of 20 messages per citizen, paid by the treasury, then the citizen's own balance?</li>
-<li>Synthesised sea and wind with recorded footsteps, as recommended?</li>
-<li>Are phones in scope for the first version, or is it desktop only until the frame-rate law names a phone?</li>
 </ol>
 </main>
 </body>
