@@ -200,7 +200,14 @@ export function fixtureSource(opts: FixtureOptions): ObjectSource {
     position: palmAt,
     rotationY: 0.6,
     plaque: names.includes("plaque")
-      ? { text: "Holo · founded 12/14/2026 by Andy Szybalski", width: 0.5, style: "bronze", position: [0.75, 1.3, 0.62], rotationY: 0.4 }
+      ? {
+          // On the trunk at 1.4 m: the trunk's centre there is (0.19, -0.23), radius about 0.2 m.
+          text: "Holo · founded 12/14/2026 by Andy Szybalski",
+          width: 0.34,
+          style: "bronze",
+          position: [0.19 - Math.sin(0.5) * 0.205, 1.4, -0.23 + Math.cos(0.5) * 0.205],
+          rotationY: -0.5,
+        }
       : undefined,
   };
   const objects: Drawable[] = [];
