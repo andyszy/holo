@@ -34,11 +34,8 @@ export type Slot = { ok: true; flight: string } | { ok: false; code: "BUSY" | "S
 export const begin = internalMutation({
   args: { holder: v.string(), mode: v.union(v.literal("check"), v.literal("commit")), visitor: v.boolean() },
   handler: async (ctx, { holder, mode, visitor }): Promise<Slot> => {
-    const b = LAW.natural.building;
-    const s = LAW.civil.sand;
-    const lawFile = visitor ? "LAWS/civil/sand.md" : "LAWS/natural/building.md";
     const now = Date.now();
-    const lockMs = b.requestLockSeconds * 1000;
+    const lockMs = LAW.natural.building.requestLockSeconds * 1000;
     const flying = await ctx.db
       .query("keyUse")
       .withIndex("by_holder_kind_at", (q) => q.eq("holder", holder).eq("kind", "flight").gt("at", now - lockMs))
@@ -52,26 +49,47 @@ export const begin = internalMutation({
         retryAfterSeconds: Math.max(1, Math.min(10, Math.ceil((flying.expiresAt - now) / 1000))),
       };
     }
-    const windowMs = mode === "check" ? 60_000 : 3_600_000;
-    const limit = mode === "check" ? (visitor ? s.visitorChecksPerMinute : b.checksPerMinute) : visitor ? s.visitorCommitsPerHour : b.commitsPerHour;
-    const key = mode === "check" ? (visitor ? "visitor_checks_per_minute" : "checks_per_minute") : visitor ? "visitor_commits_per_hour" : "commits_per_hour";
-    const used = await usedSince(ctx, holder, mode, now - windowMs, limit);
-    if (used.length >= limit) {
-      const oldest = used[0]!.at;
-      return {
-        ok: false,
-        code: "SLOW_DOWN",
-        message: `One key may ask for at most ${limit} ${mode === "check" ? "checks a minute" : "commits an hour"}. Wait before sending more.`,
-        law: `${lawFile}#${key}`,
-        retryAfterSeconds: Math.max(1, Math.ceil((oldest + windowMs - now) / 1000)),
-      };
-    }
-    await record(ctx, holder, mode, 1, windowMs);
-    // An agent key's holder is its id; note the use so its citizen sees when the key last worked.
-    const keyId = visitor ? null : ctx.db.normalizeId("agentKeys", holder);
-    if (keyId) await ctx.db.patch("agentKeys", keyId, { lastUsedAt: now });
+    const over = await countUse(ctx, holder, mode, visitor, now);
+    if (over) return over;
     const flight = await ctx.db.insert("keyUse", { holder, kind: "flight", at: now, expiresAt: now + lockMs, n: 1 });
     return { ok: true, flight };
+  },
+});
+
+/** Count one check or commit against a key's limits, or say how long to wait. */
+async function countUse(ctx: MutationCtx, holder: string, mode: "check" | "commit", visitor: boolean, now: number): Promise<Extract<Slot, { ok: false }> | null> {
+  const b = LAW.natural.building;
+  const s = LAW.civil.sand;
+  const lawFile = visitor ? "LAWS/civil/sand.md" : "LAWS/natural/building.md";
+  const windowMs = mode === "check" ? 60_000 : 3_600_000;
+  const limit = mode === "check" ? (visitor ? s.visitorChecksPerMinute : b.checksPerMinute) : visitor ? s.visitorCommitsPerHour : b.commitsPerHour;
+  const key = mode === "check" ? (visitor ? "visitor_checks_per_minute" : "checks_per_minute") : visitor ? "visitor_commits_per_hour" : "commits_per_hour";
+  const used = await usedSince(ctx, holder, mode, now - windowMs, limit);
+  if (used.length >= limit) {
+    const oldest = used[0]!.at;
+    return {
+      ok: false,
+      code: "SLOW_DOWN",
+      message: `One key may ask for at most ${limit} ${mode === "check" ? "checks a minute" : "commits an hour"}. Wait before sending more.`,
+      law: `${lawFile}#${key}`,
+      retryAfterSeconds: Math.max(1, Math.ceil((oldest + windowMs - now) / 1000)),
+    };
+  }
+  await record(ctx, holder, mode, 1, windowMs);
+  // An agent key's holder is its id; note the use so its citizen sees when the key last worked.
+  const keyId = visitor ? null : ctx.db.normalizeId("agentKeys", holder);
+  if (keyId) await ctx.db.patch("agentKeys", keyId, { lastUsedAt: now });
+  return null;
+}
+
+/**
+ * Count a quick read (GET /api/v1/person) against the key's checks a minute.
+ * It takes no in-flight slot: it runs no build and holds nothing while it answers.
+ */
+export const countRead = internalMutation({
+  args: { holder: v.string(), visitor: v.boolean() },
+  handler: async (ctx, { holder, visitor }): Promise<Extract<Slot, { ok: false }> | null> => {
+    return await countUse(ctx, holder, "check", visitor, Date.now());
   },
 });
 

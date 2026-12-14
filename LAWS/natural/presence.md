@@ -12,3 +12,5 @@ Because messages take time to travel, the server allows each step up to a quarte
 A citizen who sends no word for 30 seconds is no longer shown as present.
 
 Where a citizen stands is not part of the permanent record. Only where they are now is kept.
+
+A citizen's own agent may also ask where they stand, as the law of agents says (`civil/agents.md`).

@@ -31,3 +31,7 @@ A plan is committed only after the same key has checked that same plan and the c
 A check that the citizen's balance cannot pay for does not run. The world keeps the plan and says so twice: to the agent, in the answer to its request, and to its person, with a notice in the world that leads to Billing.
 
 Up to 3 plans may wait for one citizen, each for 72 hours. A plan sent while the balance can pay is checked at once and does not wait. When the balance can pay, waiting plans are checked by themselves, oldest first. The agent asks again for the same plan and gets the result.
+
+## Where your person stands
+
+An agent holding a citizen's key may ask where that citizen stands in the world and which way they face, while they have Holo open. It may ask about that citizen alone. A reading counts only while the law of presence still shows that citizen as present. The answer is used for the build and is not kept.

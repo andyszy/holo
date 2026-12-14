@@ -44,4 +44,23 @@ describe("the quick start", () => {
   it("no longer names a bench under the monkeypod", () => {
     expect(text).not.toContain("bench under the monkeypod");
   });
+
+  it("teaches the agent to ask where its person stands before building \"here\"", () => {
+    expect(text).toContain("## Where your person stands");
+    expect(text).toContain("`GET https://holo.build/api/v1/person`");
+    expect(text).toContain('"here", "in front of me", "next to me", "over there"');
+    expect(text).toContain("Ask again every time, since people walk. Never reuse an old answer.");
+    expect(text).toContain("2 m plus half the build's widest side, and at least 3 m");
+    expect(text).toContain("never on top of them");
+    expect(text).toContain("tell your person in one sentence what moved and why");
+    expect(text).toContain("turn it to face them");
+    expect(text).toContain("offer the nearest dry place");
+    expect(text).toContain("With `here: false`");
+    expect(text).toContain("Heading 0 faces north (-z), and the heading grows as they turn left");
+  });
+
+  it("favours places near the person when the choice is left to the agent", () => {
+    expect(text).toContain("favour places near where they stand");
+  });
 });
+

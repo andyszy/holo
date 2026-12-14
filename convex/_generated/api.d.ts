@@ -35,6 +35,7 @@ import type * as log from "../log.js";
 import type * as model from "../model.js";
 import type * as office from "../office.js";
 import type * as payments from "../payments.js";
+import type * as person from "../person.js";
 import type * as petitions from "../petitions.js";
 import type * as phone from "../phone.js";
 import type * as presence from "../presence.js";
@@ -90,6 +91,7 @@ declare const fullApi: ApiFromModules<{
   model: typeof model;
   office: typeof office;
   payments: typeof payments;
+  person: typeof person;
   petitions: typeof petitions;
   phone: typeof phone;
   presence: typeof presence;

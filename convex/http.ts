@@ -13,6 +13,7 @@ import { type ActionCtx, httpAction } from "./_generated/server";
 import { HARNESS, LAW, LAW_TEXTS } from "./law";
 import { agentGuide } from "./guide";
 import { stripeWebhook } from "./payments";
+import { personAnswer, VISITOR_MESSAGE } from "./person";
 import { groundHeight } from "../src/hooks/terrain";
 
 const http = httpRouter();
@@ -266,6 +267,23 @@ http.route({
     const draft = await ctx.runQuery(internal.builds.draftFor, { id, ...(agent.visitor ? { visitorKey: agent.visitorKey } : { citizen: agent.citizen }) });
     return draft ? json(draft) : fail(404, "NO_SUCH_DRAFT", "There is no such draft of yours (drafts are kept for a law-set time).", "LAWS/natural/building.md#draft_lifetime_minutes");
   }),
+});
+
+/**
+ * Where the key's own citizen stands now, for "build it here" (LAWS/civil/agents.md,
+ * "Where your person stands"). It reads no parameter: the citizen is the key's,
+ * and the answer names no one else. Counted against the key's checks a minute;
+ * it writes nothing else and logs no place.
+ */
+route("/api/v1/person", "GET", async (ctx, req) => {
+  const agent = await agentOf(ctx, req);
+  if (agent instanceof Response) return agent;
+  const over = await ctx.runMutation(internal.limits.countRead, { holder: holderOf(agent), visitor: agent.visitor });
+  if (over) return tooMany(over.code, over.message, over.law, over.retryAfterSeconds, agent.visitor);
+  // A visitor is in nobody's record, so there is no one to look for.
+  if (agent.visitor) return json({ here: false, message: VISITOR_MESSAGE });
+  const reading = await ctx.runQuery(internal.person.readingFor, { citizen: agent.citizen });
+  return json(personAnswer(reading, Date.now()));
 });
 
 // Stripe's webhook: the only way money is recorded (convex/payments.ts).

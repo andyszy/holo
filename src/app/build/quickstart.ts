@@ -5,6 +5,7 @@
  */
 import { LAW } from "../../../convex/law";
 import { agentGuide } from "../../../convex/guide";
+import { AHEAD_METERS } from "../../../convex/person";
 import { CASTLE_RECIPE } from "./castle";
 import { EXAMPLES } from "./examples";
 
@@ -69,7 +70,22 @@ export function quickStart(origin: string): string {
     "",
     "## When your person leaves the choice to you",
     "",
-    "If your person asks you to build something based on what you know about them, suggest before you build. Think of a few things that would suit them and suit the island. Check each one against the laws you have read: where it may stand, how big it may be, and what your key allows (sand on the beach, without a citizen's key). Then tell your person what each would be and where it would go, and ask which one they want. Build the one they pick.",
+    "If your person asks you to build something based on what you know about them, suggest before you build. Think of a few things that would suit them and suit the island. Check each one against the laws you have read: where it may stand, how big it may be, and what your key allows (sand on the beach, without a citizen's key). When the person route below says where your person stands, favour places near where they stand, so they can turn round and see it. Then tell your person what each would be and where it would go, and ask which one they want. Build the one they pick.",
+    "",
+    "## Where your person stands",
+    "",
+    `With a citizen's key you can ask where your person is standing in the world right now: \`GET ${api}/person\` with your key, as \`curl -s ${api}/person -H "Authorization: Bearer $KEY"\`. It answers about your own person and no one else.`,
+    "",
+    `- While they have Holo open it answers \`"here": true\` with \`position\` \`[x, y, z]\` (y is the ground or the sea's surface under them), \`heading\` in radians, \`facing\` \`[dx, dz]\` (the way they look, one metre long), \`ahead\` \`[x, z]\` (the point ${AHEAD_METERS} m in front of them), \`swimming\`, \`wading\` and \`ageMs\`, how old the reading is. Heading 0 faces north (-z), and the heading grows as they turn left: a quarter turn (1.5708) faces west (-x), a half turn faces south (+z). You need no trigonometry: \`facing\` already says which way they look.`,
+    "- When they do not have Holo open, it answers `\"here\": false` with a `message` you can pass on.",
+    "",
+    'Ask before you choose a place whenever your person says "here", "in front of me", "next to me", "over there", or names no place at all. Ask again every time, since people walk. Never reuse an old answer.',
+    "",
+    `"Here" means in front of them, where they can see it. Put the build's centre along \`facing\`, at a distance of 2 m plus half the build's widest side, and at least 3 m, never on top of them: centre = position + distance × facing. Then check that spot exactly as for any other: the ground under the whole footprint, no built thing closer than 4 m to your build's edge, and every protected thing's \`keepClearMeters\`. If the spot fails, take the nearest spot that passes and tell your person in one sentence what moved and why ("The bench is 2 m to your left, because the ground in front of you is too steep"). When the build has a front, turn it to face them: a bench faces them, so does a door.`,
+    "",
+    "If they are swimming or wading, or the spot in front of them is water, say so and offer the nearest dry place.",
+    "",
+    "With `here: false`, ask your person where to build, or choose a place yourself and tell them where it is and how to get there: the `link` your commit returns stands them in front of it.",
     "",
     "## Start from the nearest example",
     "",

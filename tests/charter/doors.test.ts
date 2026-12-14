@@ -419,6 +419,8 @@ describe("the HTTP routes", () => {
         "POST /api/v1/builds/check",
         "POST /api/v1/builds",
         "GET /api/v1/drafts/*",
+        // Where the key's own citizen stands, for "build it here" (LAWS/civil/agents.md); it writes nothing.
+        "GET /api/v1/person",
         "POST /stripe/webhook",
       ].sort(),
     );
