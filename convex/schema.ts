@@ -114,6 +114,36 @@ export default defineSchema({
     .index("by_maker", ["maker"]),
 
   /**
+   * Each citizen's phone number (LAWS/civil/citizenship.md, "Signing in"), as
+   * its keyed hash only: the number itself is never stored. A view of the
+   * private `citizen.phone.set` events, written only by their apply in
+   * kinds.ts. One row per citizen; a new number replaces the row, and the old
+   * event stays in the log. No public query returns `hash`.
+   */
+  phones: defineTable({
+    citizen: v.id("citizens"),
+    /** keyedHash("phone", the number in E.164 form). */
+    hash: v.string(),
+    setAt: v.number(),
+    /** The `citizen.phone.set` event. */
+    event: v.id("events"),
+  })
+    .index("by_hash", ["hash"])
+    .index("by_citizen", ["citizen"]),
+
+  /**
+   * One-time proofs that someone just typed the right texted code for a number
+   * (convex/phone.ts). The proof itself goes back to the browser once and is
+   * kept only as its keyed hash, beside the number's keyed hash. Spent once,
+   * and gone within minutes either way. Bookkeeping, not the record.
+   */
+  phoneProofs: defineTable({
+    hash: v.string(),
+    phone: v.string(),
+    expiresAt: v.number(),
+  }).index("by_hash", ["hash"]),
+
+  /**
    * Each citizen's dues status: a view of `dues.paid` and `dues.lapsed`, written
    * only by their apply in kinds.ts. Kept apart from `citizens`, whose rows
    * never change. Nothing is taken away from a lapsed citizen yet.
@@ -291,13 +321,25 @@ export default defineSchema({
   /**
    * How much each key (or citizen) has asked for lately, for the per-key limits
    * in LAWS/natural/building.md and LAWS/civil/sand.md. Bookkeeping, not the
-   * record: `holder` is an agent key, visitor key, citizen id or invite id,
+   * record: `holder` is an agent key, visitor key, citizen id, invite id or
+   * the keyed hash of a phone number,
    * or "codes" for every visitor's wrong codes counted together, never who a
    * visitor is. "flight" rows mark a request in flight; rows expire.
    */
   keyUse: defineTable({
     holder: v.string(),
-    kind: v.union(v.literal("flight"), v.literal("check"), v.literal("commit"), v.literal("objects"), v.literal("code")),
+    kind: v.union(
+      v.literal("flight"),
+      v.literal("check"),
+      v.literal("commit"),
+      v.literal("objects"),
+      v.literal("code"),
+      // Sign-in texts (convex/phone.ts): "text" counts codes sent, by a number's keyed hash, an invite or a citizen;
+      // "textCheck" counts codes typed against one number; "decoy" stands in for a code never sent to a number no citizen has.
+      v.literal("text"),
+      v.literal("textCheck"),
+      v.literal("decoy"),
+    ),
     at: v.number(),
     expiresAt: v.number(),
     /** How many (objects placed); 1 otherwise. */

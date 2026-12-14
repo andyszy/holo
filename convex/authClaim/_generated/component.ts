@@ -24,10 +24,20 @@ import type { FunctionReference } from "convex/server";
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
     codes: {
+      lookup: FunctionReference<
+        "query",
+        "internal",
+        { hash: string },
+        {
+          forUser: string | null;
+          state: "open" | "used" | "revoked" | "unknown";
+        },
+        Name
+      >;
       record: FunctionReference<
         "mutation",
         "internal",
-        { hash: string },
+        { forUser?: string; hash: string },
         null,
         Name
       >;

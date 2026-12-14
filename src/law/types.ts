@@ -57,6 +57,8 @@ export interface CitizenshipLaw {
   invitesPerPaidCitizen: number;
   /** Days an invite code lasts before it runs out unused. */
   inviteLifetimeDays: number;
+  /** How many sign-in codes one phone number may be texted in an hour. */
+  signInCodesPerNumberPerHour: number;
   /** Names kept back that no citizen may take. */
   reservedNames: string[];
 }

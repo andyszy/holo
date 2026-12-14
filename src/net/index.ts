@@ -7,6 +7,8 @@ export { clockStatus, startClockSync, worldTime } from "./clock";
 export { connect } from "./connection";
 export { cancelInvite, identifyCode, makeInvite, redeemInvite, watchCitizens, watchInvites } from "./invites";
 export type { Citizen, CodeKind, Invite, Invites, RedeemError } from "./invites";
+export { checkCode, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTextsOn } from "./phone";
+export type { MyPhone, PhoneError, PhonePurpose } from "./phone";
 export { putBack, takeDown, watchRecord } from "./takedowns";
 export type { Notice, RecordBuild } from "./takedowns";
 export { claim, sendPosition, signOut, watchDraft, watchMe, watchObjects, watchPresence, watchSites } from "./world";

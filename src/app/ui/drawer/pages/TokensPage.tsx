@@ -8,6 +8,7 @@ import { FONT, MONO, plainError, shortDate, usdFromCents, usdFromMicros, whenPos
 import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, TextButton, body, pillLink, small, table, td, th } from "../parts";
 import { useNow } from "../useNow";
 import Invites from "./Invites";
+import Phone from "./Phone";
 
 /** As the account page words them. */
 const ENTRY_LABEL = {
@@ -318,6 +319,7 @@ export default function TokensPage({ me }: { me: Me }) {
     <>
       <PageHead kicker={`${me.name} · citizen since ${shortDate(me.foundedAt)}`} title="Tokens and keys" />
       {account === undefined ? null : account === null ? <Empty>Your account could not be read. Try again in a moment.</Empty> : <Money account={account} />}
+      <Phone />
       <Keys />
     </>
   );

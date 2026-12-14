@@ -7,6 +7,7 @@ waitlist_max: 5000
 invites_per_paid_citizen: 10
 invite_lifetime_days: 14
 reserved_names: [steward, sovereign, system, holo, admin, visitor, citizen, clerk, treasury, reserve, anonymous, everyone, general]
+sign_in_codes_per_number_per_hour: 5
 ---
 
 # Citizenship
@@ -18,6 +19,18 @@ A citizen's name is permanent. Once taken it belongs to that citizen for good: i
 A citizen who signs in stays signed in on that browser for up to 365 days.
 
 Anyone who has not signed in is a visitor. A visitor can see everything public and the world's clock, and can change nothing. The world keeps no record of visitors, except an email address a visitor chooses to leave on the waitlist.
+
+## Signing in
+
+A citizen signs in with their phone number. The world texts a six-digit code to that number, and typing the code signs that browser in. A new citizen gives their number when they join. A citizen who joined before this law adds one on their account page.
+
+One number belongs to one citizen. A citizen changes their number by proving the new one the same way.
+
+The world keeps a scrambled copy of the number, enough to recognise it when it is typed again. The number appears nowhere in the world, and no citizen can see it. Twilio, the company that delivers the texts, sees the number in order to send the code, and its delivery records are open to the sovereign.
+
+A code is texted only to a citizen's number, or to a person who holds an open invite or is changing their own number. A number is texted at most 5 codes an hour.
+
+A citizen who loses their number asks the sovereign, who can give them a one-time code that signs them in under their own name.
 
 ## Invites
 

@@ -255,13 +255,59 @@ export const KINDS: Record<string, KindRule> = {
     },
   },
 
-  /** The sovereign minted a claim code from the CLI. The code itself is never logged. */
+  /**
+   * The sovereign minted a claim code from the CLI. The code itself is never
+   * logged. A recovery code, for a citizen who lost their number, names the
+   * citizen it signs in as (`citizen`, `name`); the founder's claim code names no one.
+   */
   "claim.minted": {
     law: "LAWS/civil/citizenship.md",
     authors: { citizens: false, system: ["sovereign"] },
     visibility: "private",
-    async check() {},
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      if (p.citizen === undefined && p.name === undefined) return;
+      const id = typeof p.citizen === "string" ? ctx.db.normalizeId("citizens", p.citizen) : null;
+      const citizen = id ? await ctx.db.get("citizens", id) : null;
+      if (!citizen || citizen.name !== p.name) refuse("BAD_PAYLOAD", "A recovery code names the citizen it signs in as, by id and name.");
+    },
     async apply() {
+      return null;
+    },
+  },
+
+  /**
+   * A citizen set or replaced their phone number (LAWS/civil/citizenship.md,
+   * "Signing in"). Private to the citizen. The payload holds only the number's
+   * keyed hash, never the number or any part of it. The apply keeps one
+   * `phones` row per citizen; a later event replaces it, and this one stays.
+   */
+  "citizen.phone.set": {
+    law: "LAWS/civil/citizenship.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(ctx, draft) {
+      if (draft.author.kind !== "citizen") refuse("NOT_PERMITTED", "A citizen sets their own number.");
+      const p = obj(draft.payload);
+      if (typeof p.hash !== "string" || !/^[0-9a-f]{64}$/.test(p.hash) || Object.keys(p).length !== 1) {
+        refuse("BAD_PAYLOAD", "A phone number is recorded as its keyed hash and nothing else.");
+      }
+      const hash = p.hash;
+      const holder = await ctx.db
+        .query("phones")
+        .withIndex("by_hash", (q) => q.eq("hash", hash))
+        .first();
+      if (holder && holder.citizen !== draft.author.id) refuse("NUMBER_TAKEN", "That number already signs in another citizen.");
+    },
+    async apply(ctx, event) {
+      const citizen = (event.author as { kind: "citizen"; id: Id<"citizens"> }).id;
+      const hash = (event.payload as { hash: string }).hash;
+      const row = await ctx.db
+        .query("phones")
+        .withIndex("by_citizen", (q) => q.eq("citizen", citizen))
+        .unique();
+      if (row) await ctx.db.patch("phones", row._id, { hash, setAt: event.at, event: event._id });
+      else await ctx.db.insert("phones", { citizen, hash, setAt: event.at, event: event._id });
       return null;
     },
   },

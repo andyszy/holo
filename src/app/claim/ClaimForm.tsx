@@ -4,8 +4,9 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { LAW } from "../../../convex/law";
-import { claim, identifyCode, type Me, redeemInvite, signOut, watchMe } from "@/net";
+import { claim, identifyCode, type Me, type PhonePurpose, redeemInvite, signInWithPhone, signOut, watchMe, watchTextsOn } from "@/net";
 import { FONT } from "../ui/kit";
+import { phoneMessage, usePhoneCode } from "../ui/usePhoneCode";
 
 const MESSAGES: Record<string, string> = {
   INVALID_CODE: "That code doesn't open anything. Check it and try again.",
@@ -17,6 +18,8 @@ const MESSAGES: Record<string, string> = {
   NAME_RESERVED: "That name is kept back by law.",
   NAME_TAKEN: "That name belongs to another citizen.",
   NO_SERVER: "This copy of Holo isn't connected to a server.",
+  PHONE_UNPROVEN: "That code has run out. Text yourself a new one.",
+  NUMBER_TAKEN: "That number already signs in another citizen.",
 };
 
 const law = LAW.civil.citizenship;
@@ -33,17 +36,170 @@ function nameTrouble(name: string): string | null {
   return null;
 }
 
-type Step = { kind: "code" } | { kind: "name"; code: string } | { kind: "confirm"; code: string; name: string };
+type Step =
+  | { kind: "code" }
+  | { kind: "name"; code: string; proof?: string }
+  | { kind: "phone"; code: string; name: string }
+  | { kind: "confirm"; code: string; name: string; proof?: string }
+  | { kind: "signIn" };
+
+/**
+ * Type a number, have a code texted, type the code back. `onProof` spends the
+ * proof and returns an error to show, or null when it worked.
+ */
+function PhoneSteps({
+  purpose,
+  invite,
+  heading,
+  done,
+  onProof,
+  onBack,
+  backLabel,
+}: {
+  purpose: PhonePurpose;
+  invite?: string;
+  heading: string;
+  done: string;
+  onProof: (proof: string) => Promise<string | null>;
+  onBack: () => void;
+  backLabel: string;
+}) {
+  const p = usePhoneCode(purpose, invite);
+  const [spending, setSpending] = useState(false);
+  const busy = p.pending || spending;
+
+  if (p.step === "number") {
+    return (
+      <main style={styles.main}>
+        <h1 style={styles.h1}>{heading}</h1>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (p.number.trim() !== "") void p.send();
+          }}
+        >
+          <label htmlFor="claim-phone" style={styles.label}>
+            Phone number
+          </label>
+          <input
+            id="claim-phone"
+            name="claim-phone"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            maxLength={40}
+            value={p.number}
+            onChange={(e) => {
+              p.setNumber(e.target.value);
+              p.setError(null);
+            }}
+            required
+            disabled={busy}
+            aria-describedby="claim-phone-note"
+            style={{ ...styles.input, letterSpacing: 0.5 }}
+          />
+          <p id="claim-phone-note" style={styles.note}>
+            Holo keeps only a scrambled copy of your number, enough to recognise it next time, and shows it to no one.
+          </p>
+          <button type="submit" disabled={busy || p.number.trim() === ""} style={{ ...styles.button, opacity: busy || p.number.trim() === "" ? 0.55 : 1 }}>
+            {p.pending ? "Sending…" : "Text me a code"}
+          </button>
+          {p.error ? (
+            <p role="alert" style={styles.error}>
+              {p.error}
+            </p>
+          ) : null}
+          <p style={{ margin: "18px 0 0" }}>
+            <button type="button" disabled={busy} style={styles.textButton} onClick={onBack}>
+              {backLabel}
+            </button>
+          </p>
+        </form>
+      </main>
+    );
+  }
+
+  const shown = p.number.trim();
+  return (
+    <main style={styles.main}>
+      <h1 style={styles.h1}>Type the code</h1>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (p.code.length < 6 || busy) return;
+          void (async () => {
+            const proof = await p.check();
+            if (proof === null) return;
+            setSpending(true);
+            try {
+              const trouble = await onProof(proof);
+              if (trouble) p.setError(trouble);
+            } catch {
+              p.setError("Something went wrong. Try again in a moment.");
+            } finally {
+              setSpending(false);
+            }
+          })();
+        }}
+      >
+        <p style={{ margin: "0 0 16px" }}>
+          {purpose === "signIn" ? `If ${shown} belongs to a citizen, we've texted it a six-digit code.` : `We've texted a six-digit code to ${shown}.`}
+        </p>
+        <label htmlFor="claim-sms" style={styles.label}>
+          Code
+        </label>
+        <input
+          id="claim-sms"
+          name="claim-sms"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          pattern="[0-9]*"
+          maxLength={6}
+          value={p.code}
+          onChange={(e) => {
+            p.setCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+            p.setError(null);
+          }}
+          required
+          disabled={busy}
+          style={{ ...styles.input, letterSpacing: 6 }}
+        />
+        <button type="submit" disabled={busy || p.code.length < 6} style={{ ...styles.button, opacity: busy || p.code.length < 6 ? 0.55 : 1 }}>
+          {busy ? "Checking…" : done}
+        </button>
+        {p.error ? (
+          <p role="alert" style={styles.error}>
+            {p.error}
+          </p>
+        ) : p.note ? (
+          <p role="status" style={styles.note}>
+            {p.note}
+          </p>
+        ) : null}
+        <p style={{ margin: "18px 0 0", display: "flex", gap: 18, flexWrap: "wrap" }}>
+          <button type="button" disabled={busy} style={styles.textButton} onClick={() => void p.resend()}>
+            Text it again
+          </button>
+          <button type="button" disabled={busy} style={styles.textButton} onClick={p.back}>
+            Use a different number
+          </button>
+        </p>
+      </form>
+    </main>
+  );
+}
 
 export default function ClaimForm() {
   const [step, setStep] = useState<Step>({ kind: "code" });
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [me, setMe] = useState<Me | undefined>(undefined);
+  const [texts, setTexts] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   useEffect(() => watchMe(setMe), []);
+  useEffect(() => watchTextsOn(setTexts), []);
 
   if (me) {
     return (
@@ -105,7 +261,8 @@ export default function ClaimForm() {
             e.preventDefault();
             if (name === "" || trouble) return;
             setError(null);
-            setStep({ kind: "confirm", code: step.code, name });
+            // A number already proven on this visit carries over; the server says if it has run out.
+            setStep(texts && !step.proof ? { kind: "phone", code: step.code, name } : { kind: "confirm", code: step.code, name, proof: step.proof });
           }}
         >
           <label htmlFor="claim-name" style={styles.label}>
@@ -143,6 +300,42 @@ export default function ClaimForm() {
     );
   }
 
+  if (step.kind === "phone") {
+    return (
+      <PhoneSteps
+        key={`join-${step.name}`}
+        purpose="join"
+        invite={step.code}
+        heading="Your phone number"
+        done="Continue"
+        backLabel="Change name"
+        onBack={() => setStep({ kind: "name", code: step.code })}
+        onProof={async (proof) => {
+          setError(null);
+          setStep({ kind: "confirm", code: step.code, name: step.name, proof });
+          return null;
+        }}
+      />
+    );
+  }
+
+  if (step.kind === "signIn") {
+    return (
+      <PhoneSteps
+        key="sign-in"
+        purpose="signIn"
+        heading="Sign in with your phone"
+        done="Sign in"
+        backLabel="I have an invite code"
+        onBack={() => setStep({ kind: "code" })}
+        onProof={async (proof) => {
+          const result = await signInWithPhone(proof);
+          return result === "ok" ? null : phoneMessage(result);
+        }}
+      />
+    );
+  }
+
   if (step.kind === "confirm") {
     return (
       <main style={styles.main}>
@@ -155,18 +348,19 @@ export default function ClaimForm() {
             style={styles.button}
             onClick={() =>
               void run(async () => {
-                const result = await redeemInvite(step.code, step.name);
+                const result = await redeemInvite(step.code, step.name, step.proof);
                 if (result === "ok") return;
                 setError(MESSAGES[result] ?? "Something went wrong.");
-                // A name the server refused goes back to the name step; a code that stopped working, to the code step.
-                if (result === "NAME_TAKEN" || result === "NAME_RESERVED" || result === "BAD_NAME") setStep({ kind: "name", code: step.code });
+                // A name the server refused goes back to the name step, a number to the phone step, and a code that stopped working to the code step.
+                if (result === "NAME_TAKEN" || result === "NAME_RESERVED" || result === "BAD_NAME") setStep({ kind: "name", code: step.code, proof: step.proof });
+                else if (result === "PHONE_UNPROVEN" || result === "NUMBER_TAKEN") setStep({ kind: "phone", code: step.code, name: step.name });
                 else if (result !== "SLOW_DOWN" && result !== "NO_SERVER") setStep({ kind: "code" });
               })
             }
           >
             {pending ? "Joining…" : `Become ${step.name}`}
           </button>
-          <button type="button" disabled={pending} style={{ ...styles.textButton, marginTop: 14 }} onClick={() => setStep({ kind: "name", code: step.code })}>
+          <button type="button" disabled={pending} style={{ ...styles.textButton, marginTop: 14 }} onClick={() => setStep({ kind: "name", code: step.code, proof: step.proof })}>
             Change name
           </button>
         </div>
@@ -207,6 +401,22 @@ export default function ClaimForm() {
           </p>
         ) : null}
       </form>
+      {texts ? (
+        <p style={{ margin: "28px 0 0", paddingTop: 18, borderTop: "1px solid #3a4650" }}>
+          Already a citizen?{" "}
+          <button
+            type="button"
+            disabled={pending}
+            style={styles.textButton}
+            onClick={() => {
+              setError(null);
+              setStep({ kind: "signIn" });
+            }}
+          >
+            Sign in with your phone
+          </button>
+        </p>
+      ) : null}
     </main>
   );
 }

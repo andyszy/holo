@@ -61,12 +61,16 @@ export async function identifyCode(code: string): Promise<CodeKind> {
   return await conn.client.mutation(api.claim.identify, { code });
 }
 
-/** Redeem an invite with a chosen name, and keep the new citizen's session in this browser. */
-export async function redeemInvite(code: string, name: string): Promise<"ok" | RedeemError> {
+/**
+ * Redeem an invite with a chosen name, and keep the new citizen's session in
+ * this browser. `proof` comes from checking a texted code; it is needed when
+ * this copy of Holo can text.
+ */
+export async function redeemInvite(code: string, name: string, proof?: string): Promise<"ok" | RedeemError> {
   const conn = connect();
   if (!conn) return "NO_SERVER";
   await conn.ready;
-  const result = await conn.client.mutation(api.claim.redeemInvite, { code, name });
+  const result = await conn.client.mutation(api.claim.redeemInvite, { code, name, ...(proof === undefined ? {} : { proof }) });
   if (result.status === "error") return result.userError.error;
   await conn.auth.setSession(result.tokens);
   // Hand the new session to the live connection, so "who am I" updates without a reload.

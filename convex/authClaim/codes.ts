@@ -2,17 +2,21 @@ import { v } from "convex/values";
 
 import { mutation, query } from "./_generated/server";
 
-/** Store a new code's hash and revoke every code still open: one live code at a time. */
+/**
+ * Store a new code's hash and revoke every code still open for the same
+ * person: one live code at a time for the founder, and one for each citizen a
+ * recovery code is minted for.
+ */
 export const record = mutation({
-  args: { hash: v.string() },
+  args: { hash: v.string(), forUser: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx, { hash }) => {
+  handler: async (ctx, { hash, forUser }) => {
     const open = await ctx.db
       .query("codes")
       .withIndex("by_state", (q) => q.eq("state", "open"))
       .collect();
-    for (const row of open) await ctx.db.patch("codes", row._id, { state: "revoked" });
-    await ctx.db.insert("codes", { hash, state: "open", mintedAt: Date.now() });
+    for (const row of open) if (row.forUser === forUser) await ctx.db.patch("codes", row._id, { state: "revoked" });
+    await ctx.db.insert("codes", { hash, state: "open", mintedAt: Date.now(), ...(forUser === undefined ? {} : { forUser }) });
     return null;
   },
 });
@@ -27,6 +31,22 @@ export const status = query({
       .withIndex("by_hash", (q) => q.eq("hash", hash))
       .unique();
     return row?.state ?? "unknown";
+  },
+});
+
+/** The state of a code, and who a recovery code signs in as (null for the founder's claim codes). */
+export const lookup = query({
+  args: { hash: v.string() },
+  returns: v.object({
+    state: v.union(v.literal("open"), v.literal("used"), v.literal("revoked"), v.literal("unknown")),
+    forUser: v.union(v.string(), v.null()),
+  }),
+  handler: async (ctx, { hash }) => {
+    const row = await ctx.db
+      .query("codes")
+      .withIndex("by_hash", (q) => q.eq("hash", hash))
+      .unique();
+    return { state: row?.state ?? ("unknown" as const), forUser: row?.forUser ?? null };
   },
 });
 

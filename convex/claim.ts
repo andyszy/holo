@@ -12,6 +12,11 @@
  * tells the page which kind a code is; `redeemInvite` founds a new citizen
  * with the name they choose, through a second sign-in method bound to the
  * same Convex Auth core.
+ *
+ * A citizen signs in again with their phone number (convex/phone.ts) through a
+ * third method, `signInWithPhone`. One who has lost their number asks the
+ * sovereign, who mints a recovery code with `claim:mintFor`: a claim code bound
+ * to that citizen, typed into the same box, that signs in as them once.
  */
 import { v } from "convex/values";
 
@@ -19,17 +24,20 @@ import { type FunctionReference, makeFunctionReference } from "convex/server";
 
 import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, type MutationCtx, mutation } from "./_generated/server";
+import { internalMutation, type MutationCtx, mutation, type QueryCtx } from "./_generated/server";
 // The API for custom sign-in methods is marked @internal in Convex Auth 2.1 and
 // left out of its public types, so take the types from the package's own
 // internal build. The built-in methods use the same `bindMethod` at run time.
 import type { AuthCore as AuthCoreWithMethods } from "../node_modules/@convex-dev/auth/dist/internal-types/server/setup";
 import { auth } from "./auth";
+import { refuse } from "./errors";
 import { appendEvent } from "./log";
 import { inviteState, nameProblem } from "./kinds";
 import { LAW } from "./law";
 import { record, usedSince } from "./limits";
+import { phoneHolder, proofRow, recordPhone } from "./phone";
 import { keyedHash } from "./secrets";
+import { textsOn } from "./texts";
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I
 
@@ -63,23 +71,45 @@ export async function inviteHash(code: string): Promise<string | null> {
   return code.length <= 100 ? await keyedHash("invite-code", normalizeCode(code)) : null;
 }
 
+async function mintCode(ctx: MutationCtx, citizen: Doc<"citizens"> | null): Promise<string> {
+  const code = newCode();
+  const hash = await hashCode(code);
+  if (hash === null) throw new Error("Set HOLO_CLAIM_SECRET (16+ characters) on the deployment first.");
+  await ctx.runMutation(components.authClaim.codes.record, citizen ? { hash, forUser: citizen._id } : { hash });
+  await appendEvent(ctx, {
+    reality: "main",
+    author: { kind: "system", name: "sovereign" },
+    kind: "claim.minted",
+    payload: citizen ? { citizen: citizen._id, name: citizen.name } : {},
+    visibility: "private",
+  });
+  return code;
+}
+
 /** Mint a new one-time claim code. Internal: only someone with deploy access can run it. */
 export const mint = internalMutation({
   args: {},
   returns: v.object({ code: v.string() }),
-  handler: async (ctx) => {
-    const code = newCode();
-    const hash = await hashCode(code);
-    if (hash === null) throw new Error("Set HOLO_CLAIM_SECRET (16+ characters) on the deployment first.");
-    await ctx.runMutation(components.authClaim.codes.record, { hash });
-    await appendEvent(ctx, {
-      reality: "main",
-      author: { kind: "system", name: "sovereign" },
-      kind: "claim.minted",
-      payload: {},
-      visibility: "private",
-    });
-    return { code };
+  handler: async (ctx) => ({ code: await mintCode(ctx, null) }),
+});
+
+/**
+ * Mint a one-time recovery code for a citizen who lost their number
+ * (`npx convex run claim:mintFor '{"name":"bea"}'`). Typed at /claim, it signs
+ * in as that citizen, once. Minting another for the same citizen revokes the
+ * last one still open. Deploy access only; the code is printed once and kept
+ * nowhere but its hash.
+ */
+export const mintFor = internalMutation({
+  args: { name: v.string() },
+  returns: v.object({ code: v.string() }),
+  handler: async (ctx, { name }) => {
+    const citizen = await ctx.db
+      .query("citizens")
+      .withIndex("by_name", (q) => q.eq("name", name.trim()))
+      .unique();
+    if (!citizen) refuse("NO_SUCH_CITIZEN", `No citizen is named "${name}".`);
+    return { code: await mintCode(ctx, citizen) };
   },
 });
 
@@ -116,13 +146,23 @@ export const claim = authMutation({
   returns: vClaimResult,
   handler: async (ctx, { code }) => {
     const hash = code.length <= 100 ? await hashCode(code) : null;
-    const state = hash === null ? "unknown" : await ctx.runQuery(components.authClaim.codes.status, { hash });
+    const { state, forUser } = hash === null ? { state: "unknown", forUser: null } : await ctx.runQuery(components.authClaim.codes.lookup, { hash });
     if (state === "used") return { status: "error" as const, userError: { error: "CODE_USED" as const } };
     if (state !== "open" || hash === null) return { status: "error" as const, userError: { error: "INVALID_CODE" as const } };
-
-    const name = LAW.civil.citizenship.foundingCitizenName;
     // `authMutation` hands over an untyped ctx; read through the app's typed one.
     const db = (ctx as unknown as MutationCtx).db;
+
+    if (forUser !== null) {
+      // A recovery code: it signs in as the citizen it was minted for, and makes no one.
+      const id = db.normalizeId("citizens", forUser);
+      const citizen = id ? await db.get("citizens", id) : null;
+      if (!citizen) return { status: "error" as const, userError: { error: "INVALID_CODE" as const } };
+      const tokens = await ctx.convexAuth.completeSignIn({ userId: citizen._id, profile: { name: citizen.name }, authenticatedBy: components.authClaim });
+      await ctx.runMutation(components.authClaim.codes.redeem, { hash, userId: tokens.userId });
+      return { status: "complete" as const, tokens };
+    }
+
+    const name = LAW.civil.citizenship.foundingCitizenName;
     const founder = await db
       .query("citizens")
       .withIndex("by_name", (q) => q.eq("name", name))
@@ -156,7 +196,7 @@ const vCodeError = v.union(
 );
 
 /** The invite a code opens, or why it opens none. */
-async function findInvite(ctx: MutationCtx, code: string): Promise<{ invite: Doc<"invites"> } | { error: CodeError }> {
+export async function findInvite(ctx: QueryCtx, code: string): Promise<{ invite: Doc<"invites"> } | { error: CodeError }> {
   const hash = await inviteHash(code);
   const row = hash === null ? null : await ctx.db.query("invites").withIndex("by_hash", (q) => q.eq("hash", hash)).unique();
   if (row === null) return { error: "INVALID_CODE" };
@@ -189,7 +229,16 @@ const vInviteResult = v.union(
   v.object({ status: v.literal("complete"), tokens: vTokens }),
   v.object({
     status: v.literal("error"),
-    userError: v.object({ error: v.union(vCodeError, v.literal("BAD_NAME"), v.literal("NAME_RESERVED"), v.literal("NAME_TAKEN")) }),
+    userError: v.object({
+      error: v.union(
+        vCodeError,
+        v.literal("BAD_NAME"),
+        v.literal("NAME_RESERVED"),
+        v.literal("NAME_TAKEN"),
+        v.literal("PHONE_UNPROVEN"),
+        v.literal("NUMBER_TAKEN"),
+      ),
+    }),
   }),
 );
 
@@ -205,13 +254,16 @@ const { authMutation: inviteMutation } = (auth as unknown as AuthCoreWithMethods
 
 /**
  * Redeem an invite code with a name, found a new citizen and sign this browser
- * in as them, all in one transaction. The code travels in the body, never a URL.
+ * in as them, all in one transaction. When this copy of Holo can text, joining
+ * also needs a proof from `phone:finish`, and the new citizen's number is
+ * recorded in the same transaction as their founding. The code and proof
+ * travel in the body, never a URL.
  */
 export const redeemInvite = inviteMutation({
-  args: { code: v.string(), name: v.string() },
+  args: { code: v.string(), name: v.string(), proof: v.optional(v.string()) },
   returns: vInviteResult,
-  handler: async (ctx, { code, name: typed }) => {
-    const fail = (error: CodeError | NameError) => ({ status: "error" as const, userError: { error } });
+  handler: async (ctx, { code, name: typed, proof }) => {
+    const fail = (error: CodeError | NameError | "PHONE_UNPROVEN" | "NUMBER_TAKEN") => ({ status: "error" as const, userError: { error } });
     const db = ctx as unknown as MutationCtx;
     const found = await findInvite(db, code);
     if ("error" in found) return fail(found.error);
@@ -230,7 +282,53 @@ export const redeemInvite = inviteMutation({
       await record(db, invite._id, "code", 1, hour);
       return fail(problem ? problem.code : name === LAW.civil.citizenship.foundingCitizenName ? "NAME_RESERVED" : "NAME_TAKEN");
     }
+    const proven = proof === undefined ? null : await proofRow(db, proof);
+    if (proven === null && (proof !== undefined || textsOn())) return fail("PHONE_UNPROVEN");
+    if (proven && (await phoneHolder(db, proven.phone))) return fail("NUMBER_TAKEN");
     const tokens = await ctx.convexAuth.completeSignUp({ profile: { name, invite: invite._id }, authenticatedBy: components.authClaim });
+    // The number is recorded right after the founding, in the same transaction.
+    if (proven) await recordPhone(db, tokens.userId as Id<"citizens">, proven);
+    return { status: "complete" as const, tokens };
+  },
+});
+
+const vPhoneResult = v.union(
+  v.object({ status: v.literal("complete"), tokens: vTokens }),
+  v.object({
+    status: v.literal("error"),
+    userError: v.object({ error: v.union(v.literal("NO_TEXTS"), v.literal("PHONE_UNPROVEN"), v.literal("UNKNOWN_NUMBER")) }),
+  }),
+);
+
+const { authMutation: phoneMutation } = (auth as unknown as AuthCoreWithMethods<"citizens">).bindMethod({
+  name: "phone",
+  // Signing in by phone never makes a citizen; this callback throws if it is ever reached.
+  createUser: makeFunctionReference("phone:neverCreate") as unknown as FunctionReference<
+    "mutation",
+    "internal",
+    { method: { name: "phone"; profile: { name: string } } },
+    Id<"citizens">
+  >,
+});
+
+/**
+ * Sign this browser in as the citizen whose number a proof from
+ * `phone:finish` holds. The proof works once. It never makes a citizen.
+ */
+export const signInWithPhone = phoneMutation({
+  args: { proof: v.string() },
+  returns: vPhoneResult,
+  handler: async (ctx, { proof }) => {
+    const fail = (error: "NO_TEXTS" | "PHONE_UNPROVEN" | "UNKNOWN_NUMBER") => ({ status: "error" as const, userError: { error } });
+    if (!textsOn()) return fail("NO_TEXTS");
+    const db = ctx as unknown as MutationCtx;
+    const proven = await proofRow(db, proof);
+    if (proven === null) return fail("PHONE_UNPROVEN");
+    const holder = await phoneHolder(db, proven.phone);
+    const citizen = holder ? await db.db.get("citizens", holder.citizen) : null;
+    if (!citizen) return fail("UNKNOWN_NUMBER");
+    await db.db.delete("phoneProofs", proven._id);
+    const tokens = await ctx.convexAuth.completeSignIn({ userId: citizen._id, profile: { name: citizen.name }, authenticatedBy: components.authClaim });
     return { status: "complete" as const, tokens };
   },
 });
