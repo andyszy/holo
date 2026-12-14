@@ -120,8 +120,8 @@ export function attachObjects(opts: {
   if (params.get("bench") === "1") (window as unknown as { __holoObjects?: ObjectsLayer }).__holoObjects = layer;
 
   const fixtures = (params.get("fixture") ?? "").split(",").filter(Boolean);
-  // Fixtures win when asked for; the bench draws an empty world so its numbers stay comparable.
-  const fallback = params.get("bench") === "1" ? emptySource : liveSource;
+  // Fixtures win when asked for; the bench draws an empty world so its numbers stay comparable (?live=1 adds what is built).
+  const fallback = params.get("bench") === "1" && params.get("live") !== "1" ? emptySource : liveSource;
   const source = fixtures.length ? fixtureSource({ names: fixtures, ground, now: opts.now }) : (opts.source ?? fallback);
   const subs: Unsubscribe[] = [];
 
