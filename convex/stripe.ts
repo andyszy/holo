@@ -143,3 +143,12 @@ export async function verifyWebhook(
   for (const s of signatures) ok = constantTimeEqual(s, expected) || ok;
   return ok;
 }
+
+/**
+ * Which books this deployment keeps: "live" or "sandbox", from its own Stripe
+ * key, or null when no key is set (payments are not open, and nothing is
+ * counted or spendable). Every read and write of money goes through this.
+ */
+export function currentMode(): StripeMode | null {
+  return keyMode(process.env.STRIPE_SECRET_KEY);
+}

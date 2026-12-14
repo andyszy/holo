@@ -2,7 +2,7 @@
  * Charter: the log is append-only, and there is one write path.
  * History is never rewritten; a takedown is a new event that hides content and says why.
  */
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { api, internal } from "../../convex/_generated/api";
 import { world } from "../setup";
@@ -35,10 +35,10 @@ describe("static: the source", () => {
   });
 
   test("the views of the log are written only by the write path", () => {
-    const views = new Set(["clock", "citizens", "objects", "takedowns", "treasury", "reserve", "dues", "tokenBalances", "tokenEntries"]);
+    const views = new Set(["clock", "citizens", "objects", "takedowns", "treasury", "reserve", "dues", "tokenBalances", "tokenEntries", "stripePayments"]);
     const writers: Record<string, string[]> = {
       "log.ts": ["clock"],
-      "kinds.ts": ["citizens", "objects", "takedowns", "dues"],
+      "kinds.ts": ["citizens", "objects", "takedowns", "dues", "stripePayments"],
       "ledger.ts": ["treasury", "reserve"],
       "tokens.ts": ["tokenBalances", "tokenEntries"],
     };
@@ -59,6 +59,14 @@ describe("static: the source", () => {
 });
 
 describe("behaviour", () => {
+  // Money events post to the books of the deployment's mode: a made-up sandbox key here.
+  beforeEach(() => {
+    process.env.STRIPE_SECRET_KEY = "sk_test_charter_not_a_real_key";
+  });
+  afterEach(() => {
+    delete process.env.STRIPE_SECRET_KEY;
+  });
+
   test("events are numbered 1, 2, 3 per reality, with times that never go back", async () => {
     const t = world();
     await t.mutation(internal.claim.mint, {});

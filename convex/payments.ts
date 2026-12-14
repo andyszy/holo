@@ -15,11 +15,11 @@
  * Nothing here pays anyone. The only Stripe objects it creates are customers
  * and Checkout Sessions.
  */
-import { type Infer, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { type ActionCtx, httpAction, internalMutation, internalQuery, query } from "./_generated/server";
+import { type ActionCtx, httpAction, internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenAction } from "./functions";
@@ -32,21 +32,22 @@ import {
   StripeError,
   type StripeMode,
   TOKENS_PRODUCT_ID,
-  keyMode,
+  currentMode,
   stripeKey,
   stripeRequest,
   verifyWebhook,
 } from "./stripe";
+import { type ReversalPayload, reversalTerms } from "./kinds";
+import { vMode } from "./ledgerKinds";
 import { available } from "./tokens";
-import { tokenSplit } from "../src/law/money";
+import { tokenSplit, tryTokenSplit } from "../src/law/money";
 
-const vMode = v.union(v.literal("live"), v.literal("sandbox"));
 
 // ---------------------------------------------------------------------------
 // What a citizen sees
 
 const vEntry = v.object({
-  kind: v.union(v.literal("purchase"), v.literal("grant"), v.literal("draw")),
+  kind: v.union(v.literal("purchase"), v.literal("grant"), v.literal("draw"), v.literal("reversal")),
   micros: v.number(),
   balanceAfterMicros: v.number(),
   at: v.number(),
@@ -70,6 +71,8 @@ const vAccount = v.object({
   /** The two funds' balances, in cents. Citizens may read them; visitors may not. */
   treasuryCents: v.number(),
   reserveCents: v.number(),
+  /** Payments that arrived but could not be recorded. Shown to the sovereign only; null for everyone else. */
+  setAsideCount: v.union(v.number(), v.null()),
 });
 export type Account = Infer<typeof vAccount>;
 
@@ -80,27 +83,46 @@ export const account = query({
   handler: async (ctx) => {
     const me = await currentCitizen(ctx);
     if (me === null) return null;
+    const money = LAW.civil.money;
+    // Only this deployment's books (live or sandbox) are read; with no key, nothing is.
+    const mode = currentMode();
+    const base = { name: me.name, packsUsd: [...money.tokenPacksUsd], tokenSurcharge: money.tokenSurcharge };
+    if (mode === null) {
+      return {
+        ...base,
+        open: false,
+        mode: null,
+        dues: { usdPerMonth: money.duesUsdPerMonth, paidThrough: null, lapsedAt: null },
+        balanceMicros: 0,
+        recent: [],
+        treasuryCents: 0,
+        reserveCents: 0,
+        setAsideCount: null,
+      };
+    }
     const recent = await ctx.db
       .query("tokenEntries")
-      .withIndex("by_citizen", (q) => q.eq("citizen", me._id))
+      .withIndex("by_citizen_mode", (q) => q.eq("citizen", me._id).eq("mode", mode))
       .order("desc")
       .take(10);
     const dues = await ctx.db
       .query("dues")
-      .withIndex("by_citizen", (q) => q.eq("citizen", me._id))
+      .withIndex("by_citizen_mode", (q) => q.eq("citizen", me._id).eq("mode", mode))
       .unique();
-    const money = LAW.civil.money;
+    const setAside =
+      me.role === "sovereign"
+        ? (await ctx.db.query("stripeEvents").withIndex("by_set_aside", (q) => q.eq("setAside", true).eq("mode", mode)).collect()).length
+        : null;
     return {
-      name: me.name,
-      open: stripeKey() !== null,
-      mode: keyMode(process.env.STRIPE_SECRET_KEY),
+      ...base,
+      open: true,
+      mode,
       dues: { usdPerMonth: money.duesUsdPerMonth, paidThrough: dues?.paidThrough || null, lapsedAt: dues?.lapsedAt ?? null },
-      balanceMicros: await available(ctx, me._id),
-      packsUsd: [...money.tokenPacksUsd],
-      tokenSurcharge: money.tokenSurcharge,
+      balanceMicros: await available(ctx, me._id, mode),
       recent: recent.map((e) => ({ kind: e.kind, micros: e.micros, balanceAfterMicros: e.balanceAfterMicros, at: e.at })),
-      treasuryCents: await balance(ctx, "treasury"),
-      reserveCents: await balance(ctx, "reserve"),
+      treasuryCents: await balance(ctx, "treasury", mode),
+      reserveCents: await balance(ctx, "reserve", mode),
+      setAsideCount: setAside,
     };
   },
 });
@@ -108,23 +130,27 @@ export const account = query({
 // ---------------------------------------------------------------------------
 // Starting a payment
 
-/** Where Stripe may send the browser back: this deployment's own site, or a local dev server. */
-function returnOrigin(origin: string): string {
+/**
+ * Where Stripe may send the browser back: this deployment's own site
+ * (HOLO_SITE_URL). A local dev server is allowed only when that site is
+ * itself local, so production never sends anyone to localhost.
+ */
+export function returnOrigin(origin: string): string {
   let url: URL;
   try {
     url = new URL(origin);
   } catch {
     refuse("BAD_ORIGIN", "That is not a web address.");
   }
-  const local = url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
-  const site = process.env.HOLO_SITE_URL;
-  const own = site ? (() => {
-    try {
-      return new URL(site).origin === url.origin;
-    } catch {
-      return false;
-    }
-  })() : false;
+  const isLocal = (u: URL) => u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+  let site: URL | null = null;
+  try {
+    site = process.env.HOLO_SITE_URL ? new URL(process.env.HOLO_SITE_URL) : null;
+  } catch {
+    site = null;
+  }
+  const own = site !== null && site.origin === url.origin;
+  const local = site !== null && isLocal(site) && isLocal(url);
   if (!local && !own) refuse("BAD_ORIGIN", "Payments return only to this world's own site.");
   return url.origin;
 }
@@ -177,10 +203,34 @@ async function customer(
   return await ctx.runMutation(internal.payments.rememberCustomer, { citizen: citizen._id, mode, customerId: created.id });
 }
 
+/** Stripe subscription statuses that mean a citizen already has dues running or starting. */
+const LIVE_SUBSCRIPTION = ["active", "trialing", "past_due", "incomplete", "unpaid"];
+
+/** How long a dues Checkout page holds the way for one tab. */
+const HOLD_MS = 10 * 60 * 1000;
+
+/** Takes the short hold that keeps two tabs from starting two dues subscriptions. */
+export const holdDuesCheckout = internalMutation({
+  args: { citizen: v.id("citizens"), mode: vMode },
+  handler: async (ctx, { citizen, mode }) => {
+    const now = Date.now();
+    const hold = await ctx.db
+      .query("checkoutHolds")
+      .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", mode))
+      .unique();
+    if (hold && hold.until > now) {
+      refuse("CHECKOUT_OPEN", "You already have a dues payment page open. Finish it there, or try again in ten minutes.");
+    }
+    if (hold) await ctx.db.patch("checkoutHolds", hold._id, { until: now + HOLD_MS });
+    else await ctx.db.insert("checkoutHolds", { citizen, mode, until: now + HOLD_MS });
+  },
+});
+
 async function stripeOrRefuse<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (e) {
+    if (e instanceof ConvexError) throw e;
     if (e instanceof StripeError) refuse(e.status === 503 ? "NOT_OPEN" : "STRIPE", e.status === 503 ? NOT_OPEN : "Stripe could not start the payment. Try again in a moment.");
     throw e;
   }
@@ -193,18 +243,24 @@ export const startDuesCheckout = citizenAction({
     const { mode } = open();
     const back = returnOrigin(origin);
     const c = ctx.citizen;
-    const dues = await ctx.runQuery(internal.payments.duesOf, { citizen: c._id });
+    const dues = await ctx.runQuery(internal.payments.duesOf, { citizen: c._id, mode });
     if (dues && dues.paidThrough > Date.now() && dues.lapsedAt === undefined) {
       refuse("ALREADY_PAID", "Your dues are already paid. They renew each month by themselves.");
     }
+    // Two tabs cannot both get past here: the hold is taken in one transaction.
+    await ctx.runMutation(internal.payments.holdDuesCheckout, { citizen: c._id, mode });
     return await stripeOrRefuse(async () => {
+      const customerId = await customer(ctx, c, mode);
+      const subs = await stripeRequest<{ data: { status: string }[] }>("GET", "/v1/subscriptions", { customer: customerId, status: "all", limit: 20 });
+      if (subs.data.some((s) => LIVE_SUBSCRIPTION.includes(s.status))) {
+        refuse("ALREADY_SUBSCRIBED", "You already have a dues subscription. It renews each month by itself.");
+      }
       const prices = await stripeRequest<{ data: { id: string; unit_amount: number }[] }>("GET", "/v1/prices", {
         lookup_keys: [DUES_LOOKUP_KEY],
         active: true,
       });
       const price = prices.data[0];
       if (!price) refuse("NOT_OPEN", `${NOT_OPEN} (The dues price is missing.)`);
-      const customerId = await customer(ctx, c, mode);
       const session = await stripeRequest<{ url: string }>(
         "POST",
         "/v1/checkout/sessions",
@@ -236,6 +292,17 @@ export const startTokenCheckout = citizenAction({
     const back = returnOrigin(origin);
     if (!LAW.civil.money.tokenPacksUsd.includes(packUsd)) refuse("BAD_PACK", "There is no such token pack.");
     const c = ctx.citizen;
+    // The split under the law now, carried for the record. The webhook re-derives it from what Stripe charged.
+    const split = tokenSplit(packUsd * 100, LAW.civil.money.tokenSurcharge, LAW.civil.money.reserveShare);
+    const meta = {
+      citizen: c._id,
+      holo_kind: "tokens",
+      pack_usd: String(packUsd),
+      price_cents: String(split.priceCents),
+      credit_micros: String(split.creditMicros),
+      reserve_cents: String(split.reserveCents),
+      surcharge_cents: String(split.surchargeCents),
+    };
     return await stripeOrRefuse(async () => {
       const customerId = await customer(ctx, c, mode);
       const session = await stripeRequest<{ url: string }>(
@@ -251,8 +318,8 @@ export const startTokenCheckout = citizenAction({
               quantity: 1,
             },
           ],
-          metadata: { citizen: c._id, holo_kind: "tokens", pack_usd: String(packUsd) },
-          payment_intent_data: { metadata: { citizen: c._id, holo_kind: "tokens", pack_usd: String(packUsd) } },
+          metadata: meta,
+          payment_intent_data: { metadata: meta },
           success_url: `${back}/account?paid=tokens`,
           cancel_url: `${back}/account`,
         },
@@ -270,37 +337,67 @@ const vRecord = v.object({
   eventId: v.string(),
   type: v.string(),
   mode: vMode,
-  /** The Stripe object this is about (a session or invoice id), recorded once too. */
+  /** The Stripe object this is about (a session, invoice or dispute id), recorded once too. */
   objectKey: v.union(v.string(), v.null()),
   /** The citizen the server named on the session or subscription, if any. */
   citizen: v.union(v.string(), v.null()),
   customerId: v.union(v.string(), v.null()),
   /** What to append, or null to record the event as seen and do nothing. */
-  kind: v.union(v.literal("dues.paid"), v.literal("dues.lapsed"), v.literal("tokens.purchased"), v.null()),
+  kind: v.union(v.literal("dues.paid"), v.literal("dues.lapsed"), v.literal("tokens.purchased"), v.literal("payment.reversed"), v.null()),
   payload: v.any(),
   note: v.string(),
+  /** Money arrived but cannot be recorded: why. The event is kept in sight as set aside. */
+  aside: v.union(v.string(), v.null()),
+  /** The money the event is about, in cents, when there is any. */
+  amountCents: v.union(v.number(), v.null()),
+  /** For a refund or dispute: which payment, and how much Stripe reports taken back. */
+  reversal: v.union(
+    v.null(),
+    v.object({
+      paymentIntentId: v.union(v.string(), v.null()),
+      chargeId: v.union(v.string(), v.null()),
+      amountCents: v.number(),
+      /** A refund reports the running total refunded; a dispute reports its own amount. */
+      cumulative: v.boolean(),
+    }),
+  ),
 });
+type Record_ = Infer<typeof vRecord>;
+
+async function seen(ctx: QueryCtx, key: string): Promise<boolean> {
+  return (await ctx.db.query("stripeEvents").withIndex("by_event_id", (q) => q.eq("eventId", key)).first()) !== null;
+}
+
+async function markEvent(
+  ctx: MutationCtx,
+  a: Pick<Record_, "eventId" | "type" | "mode" | "amountCents">,
+  outcome: string,
+  aside?: { citizen: string | null },
+): Promise<string> {
+  await ctx.db.insert("stripeEvents", {
+    eventId: a.eventId,
+    type: a.type,
+    mode: a.mode,
+    at: Date.now(),
+    outcome,
+    ...(aside ? { setAside: true, amountCents: a.amountCents ?? undefined, citizen: aside.citizen ?? undefined } : {}),
+  });
+  return outcome;
+}
 
 /**
  * Records one verified Stripe event, once. Internal: only the webhook calls it.
- * Returns what it did.
+ * If the law refuses what it would append, this mutation throws and changes
+ * nothing; the webhook then records the event with `setAsideStripeEvent`.
  */
-export const recordStripeEvent = internalMutation({
+export const applyStripeEvent = internalMutation({
   args: vRecord,
   handler: async (ctx, a): Promise<string> => {
-    const seen = async (key: string) =>
-      (await ctx.db
-        .query("stripeEvents")
-        .withIndex("by_event_id", (q) => q.eq("eventId", key))
-        .first()) !== null;
-    if (await seen(a.eventId)) return "duplicate";
-    const at = Date.now();
-    const mark = async (outcome: string) => {
-      await ctx.db.insert("stripeEvents", { eventId: a.eventId, type: a.type, mode: a.mode, at, outcome });
-      return outcome;
-    };
-    if (a.kind === null) return await mark(`ignored: ${a.note}`);
-    if (a.objectKey !== null && (await seen(a.objectKey))) return await mark(`duplicate of ${a.objectKey}`);
+    if (await seen(ctx, a.eventId)) return "duplicate";
+    if (a.aside !== null) return await markEvent(ctx, a, `set aside: ${a.aside}`, { citizen: a.citizen });
+    if (a.kind === null) return await markEvent(ctx, a, `ignored: ${a.note}`);
+    if (a.objectKey !== null && (await seen(ctx, a.objectKey))) return await markEvent(ctx, a, `duplicate of ${a.objectKey}`);
+    if (a.kind === "payment.reversed") return await recordReversal(ctx, a);
 
     // Who: the citizen the server named, checked against the customer the server made.
     const byCustomer = a.customerId
@@ -311,20 +408,88 @@ export const recordStripeEvent = internalMutation({
       : null;
     const named = a.citizen ? ctx.db.normalizeId("citizens", a.citizen) : null;
     const citizen: Id<"citizens"> | null = named ?? byCustomer?.citizen ?? null;
-    if (citizen === null || !(await ctx.db.get("citizens", citizen))) return await mark("set aside: no citizen named");
-    if (byCustomer && byCustomer.citizen !== citizen) return await mark("set aside: the customer belongs to another citizen");
+    if (citizen === null || !(await ctx.db.get("citizens", citizen))) {
+      return await markEvent(ctx, a, "set aside: no citizen named", { citizen: a.citizen });
+    }
+    if (byCustomer && byCustomer.citizen !== citizen) {
+      return await markEvent(ctx, a, "set aside: the customer belongs to another citizen", { citizen });
+    }
 
     await appendEvent(ctx, {
       reality: "main",
-      author: { kind: "citizen", id: citizen },
+      author: { kind: "system", name: "stripe" },
       kind: a.kind,
-      payload: a.payload,
+      payload: { ...a.payload, citizen },
       visibility: "private",
     });
     if (a.objectKey !== null) {
-      await ctx.db.insert("stripeEvents", { eventId: a.objectKey, type: a.type, mode: a.mode, at, outcome: `object of ${a.eventId}` });
+      await ctx.db.insert("stripeEvents", { eventId: a.objectKey, type: a.type, mode: a.mode, at: Date.now(), outcome: `object of ${a.eventId}` });
     }
-    return await mark(`recorded ${a.kind}`);
+    return await markEvent(ctx, a, `recorded ${a.kind}`);
+  },
+});
+
+/** A refund or dispute: finds the payment the books counted and records what Stripe took back of it, never more than was paid. */
+async function recordReversal(ctx: MutationCtx, a: Record_): Promise<string> {
+  const r = a.reversal!;
+  const byIntent = r.paymentIntentId
+    ? await ctx.db
+        .query("stripePayments")
+        .withIndex("by_mode_payment_intent", (q) => q.eq("mode", a.mode).eq("paymentIntentId", r.paymentIntentId as string))
+        .first()
+    : null;
+  const row =
+    byIntent ??
+    (r.chargeId
+      ? await ctx.db
+          .query("stripePayments")
+          .withIndex("by_mode_charge", (q) => q.eq("mode", a.mode).eq("chargeId", r.chargeId as string))
+          .first()
+      : null);
+  if (!row) return await markEvent(ctx, a, "set aside: Stripe took back a payment Holo did not record", { citizen: null });
+  const total = Math.min(row.paidCents, r.cumulative ? Math.max(row.reversedCents, r.amountCents) : row.reversedCents + r.amountCents);
+  const reversedCents = total - row.reversedCents;
+  if (reversedCents <= 0) return await markEvent(ctx, a, "nothing more to reverse");
+  const terms = await reversalTerms(ctx, row, reversedCents);
+  const payload: ReversalPayload = {
+    ...(a.payload as Pick<ReversalPayload, "reason" | "stripe">),
+    citizen: row.citizen,
+    mode: row.mode,
+    payment: row._id,
+    for: row.for,
+    paidCents: row.paidCents,
+    reversedBeforeCents: row.reversedCents,
+    reversedCents,
+    ...terms,
+  };
+  await appendEvent(ctx, { reality: "main", author: { kind: "system", name: "stripe" }, kind: "payment.reversed", payload, visibility: "private" });
+  if (a.objectKey !== null) {
+    await ctx.db.insert("stripeEvents", { eventId: a.objectKey, type: a.type, mode: a.mode, at: Date.now(), outcome: `object of ${a.eventId}` });
+  }
+  return await markEvent(ctx, a, "recorded payment.reversed");
+}
+
+/** Records a Stripe event the law refused, as set aside with the reason, so the money stays in sight. Once only. */
+export const setAsideStripeEvent = internalMutation({
+  args: { eventId: v.string(), type: v.string(), mode: vMode, reason: v.string(), amountCents: v.union(v.number(), v.null()), citizen: v.union(v.string(), v.null()) },
+  handler: async (ctx, a): Promise<string> => {
+    if (await seen(ctx, a.eventId)) return "duplicate";
+    return await markEvent(ctx, a, `set aside: ${a.reason}`, { citizen: a.citizen });
+  },
+});
+
+/** Payments that arrived but were set aside, with their amounts, newest first. For the sovereign (CLI). */
+export const setAsideEvents = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const mode = currentMode();
+    if (mode === null) return [];
+    const rows = await ctx.db
+      .query("stripeEvents")
+      .withIndex("by_set_aside", (q) => q.eq("setAside", true).eq("mode", mode))
+      .order("desc")
+      .take(200);
+    return rows.map((r) => ({ eventId: r.eventId, type: r.type, at: r.at, amountCents: r.amountCents ?? null, citizen: r.citizen ?? null, outcome: r.outcome }));
   },
 });
 
@@ -359,43 +524,59 @@ async function invoicePaymentIntent(invoiceId: string): Promise<string | null> {
   return null;
 }
 
-type Plan = Omit<Infer<typeof vRecord>, "eventId" | "type" | "mode">;
+type Plan = Omit<Record_, "eventId" | "type" | "mode">;
 
-const ignore = (note: string): Plan => ({ objectKey: null, citizen: null, customerId: null, kind: null, payload: null, note });
+const ignore = (note: string): Plan => ({
+  objectKey: null,
+  citizen: null,
+  customerId: null,
+  kind: null,
+  payload: null,
+  note,
+  aside: null,
+  amountCents: null,
+  reversal: null,
+});
 
 /** Turns a verified Stripe event into what to record. Reads Stripe for charge ids; changes nothing. */
 async function plan(event: Json, mode: StripeMode): Promise<Plan> {
   const type = str(event.type) ?? "";
   const object = objOf(objOf(event.data).object);
   const eventId = str(event.id) as string;
+  // Stripe's own time for the event, so an older one never overwrites newer state.
+  const stripeAt = typeof event.created === "number" ? event.created * 1000 : Date.now();
 
   if (type === "checkout.session.completed" || type === "checkout.session.async_payment_succeeded") {
     const meta = objOf(object.metadata);
     if (object.mode !== "payment") return ignore("a subscription checkout; its invoice records the dues");
     if (meta.holo_kind !== "tokens") return ignore("not a Holo token checkout");
     if (object.payment_status !== "paid") return ignore(`payment status ${String(object.payment_status)}`);
-    if (object.currency !== "usd") return ignore("not in US dollars");
     const citizen = str(object.client_reference_id);
-    if (citizen === null || citizen !== str(meta.citizen)) return ignore("the session names no citizen");
-    const packUsd = Number(meta.pack_usd);
-    const priceCents = object.amount_total;
-    if (typeof priceCents !== "number" || priceCents !== packUsd * 100) return ignore("the amount is not the pack's price");
+    const priceCents = typeof object.amount_total === "number" ? object.amount_total : null;
+    const base = { ...ignore(""), citizen, customerId: idOf(object.customer), amountCents: priceCents };
+    if (object.currency !== "usd") return { ...base, aside: "not paid in US dollars" };
+    if (citizen === null || citizen !== str(meta.citizen)) return { ...base, aside: "the session names no citizen" };
+    // The amounts come from what Stripe charged, under the law in force now; the session's metadata is only checked against it.
     const money = LAW.civil.money;
-    const split = tokenSplit(priceCents, money.tokenSurcharge, money.reserveShare);
+    if (priceCents === null || priceCents % 100 !== 0 || !money.tokenPacksUsd.includes(priceCents / 100)) {
+      return { ...base, aside: `${priceCents ?? "no"} cents is not the price of a token pack in the law in force` };
+    }
+    if (Number(meta.pack_usd) * 100 !== priceCents) return { ...base, aside: "the amount charged is not the price of the pack on the session" };
+    const split = tryTokenSplit(priceCents, money.tokenSurcharge, money.reserveShare);
+    if (split === null) return { ...base, aside: "the law in force cannot split this payment" };
     const paymentIntentId = idOf(object.payment_intent);
     const sessionId = str(object.id) as string;
     return {
+      ...base,
       objectKey: sessionId,
-      citizen,
-      customerId: idOf(object.customer),
       kind: "tokens.purchased",
-      note: "",
       payload: {
-        packUsd,
+        packUsd: priceCents / 100,
         priceCents,
         reserveCents: split.reserveCents,
         surchargeCents: split.surchargeCents,
         creditMicros: split.creditMicros,
+        roundingMicros: split.roundingMicros,
         mode,
         stripe: { eventId, sessionId, customerId: idOf(object.customer), paymentIntentId, ...(await chargeIds(paymentIntentId)) },
       },
@@ -406,26 +587,26 @@ async function plan(event: Json, mode: StripeMode): Promise<Plan> {
     const details = objOf(objOf(object.parent).subscription_details);
     const meta = objOf(details.metadata);
     if (meta.holo_kind !== "dues") return ignore("not a Holo dues invoice");
-    if (object.currency !== "usd") return ignore("not in US dollars");
     const invoiceId = str(object.id) as string;
-    const amountCents = object.amount_paid;
-    if (typeof amountCents !== "number") return ignore("no amount paid");
+    const amountCents = typeof object.amount_paid === "number" ? object.amount_paid : null;
+    const base = { ...ignore(""), citizen: str(meta.citizen), customerId: idOf(object.customer), amountCents };
+    if (object.currency !== "usd") return { ...base, aside: "not paid in US dollars" };
+    if (amountCents === null) return { ...base, aside: "the invoice shows no amount paid" };
     const lines = objOf(object.lines).data;
     const period = objOf(Array.isArray(lines) && lines.length > 0 ? objOf(lines[0]).period : null);
     const start = typeof period.start === "number" ? period.start : (object.period_start as number);
     const end = typeof period.end === "number" ? period.end : (object.period_end as number);
     const paymentIntentId = amountCents > 0 ? await invoicePaymentIntent(invoiceId) : null;
     return {
+      ...base,
       objectKey: invoiceId,
-      citizen: str(meta.citizen),
-      customerId: idOf(object.customer),
       kind: "dues.paid",
-      note: "",
       payload: {
         amountCents,
         periodStart: start * 1000,
         periodEnd: end * 1000,
         mode,
+        stripeAt,
         stripe: {
           eventId,
           invoiceId,
@@ -441,16 +622,46 @@ async function plan(event: Json, mode: StripeMode): Promise<Plan> {
   if (type === "customer.subscription.deleted" || (type === "customer.subscription.updated" && object.status === "unpaid")) {
     const meta = objOf(object.metadata);
     if (meta.holo_kind !== "dues") return ignore("not a Holo dues subscription");
+    const ended = type === "customer.subscription.deleted";
     return {
-      objectKey: null,
+      ...ignore(""),
       citizen: str(meta.citizen),
       customerId: idOf(object.customer),
       kind: "dues.lapsed",
-      note: "",
       payload: {
-        reason: type === "customer.subscription.deleted" ? "The dues subscription was cancelled." : "The dues went unpaid.",
+        reason: ended ? "The dues subscription was cancelled." : "The dues went unpaid.",
+        ended,
         mode,
+        stripeAt,
         stripe: { eventId, subscriptionId: str(object.id), customerId: idOf(object.customer) },
+      },
+    };
+  }
+
+  // Money Stripe took back. Holo only records it; nothing here starts a refund.
+  if (type === "charge.refunded" || type === "charge.dispute.created") {
+    const refund = type === "charge.refunded";
+    const amount = refund ? object.amount_refunded : object.amount;
+    if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount <= 0) return ignore("no amount taken back");
+    const chargeId = refund ? str(object.id) : idOf(object.charge);
+    const paymentIntentId = idOf(object.payment_intent);
+    const refunds = objOf(object.refunds).data;
+    return {
+      ...ignore(""),
+      objectKey: refund ? null : str(object.id),
+      kind: "payment.reversed",
+      amountCents: amount,
+      reversal: { paymentIntentId, chargeId, amountCents: amount, cumulative: refund },
+      payload: {
+        reason: refund ? "refund" : "dispute",
+        stripe: {
+          eventId,
+          chargeId,
+          paymentIntentId,
+          ...(refund
+            ? { refundId: Array.isArray(refunds) && refunds.length > 0 ? idOf(refunds[0]) : null }
+            : { disputeId: str(object.id) }),
+        },
       },
     };
   }
@@ -465,7 +676,9 @@ const answer = (status: number, message: string) =>
  * POST /stripe/webhook. Refuses with 400 anything not signed by Stripe with
  * this deployment's STRIPE_WEBHOOK_SECRET within five minutes, and anything
  * whose live or sandbox mode disagrees with the deployment's key. The body is
- * not read as JSON until the signature checks out.
+ * not read as JSON until the signature checks out. A signed event the law
+ * will not record is set aside and answered with 200, so Stripe does not
+ * retry it for days.
  */
 export const stripeWebhook = httpAction(async (ctx, request) => {
   const account = stripeKey();
@@ -487,22 +700,33 @@ export const stripeWebhook = httpAction(async (ctx, request) => {
   const eventMode: StripeMode = event.livemode ? "live" : "sandbox";
   if (eventMode !== account.mode) return answer(400, `A ${eventMode} event cannot be recorded by a ${account.mode} deployment.`);
 
-  const outcome = await ctx.runMutation(internal.payments.recordStripeEvent, {
-    eventId,
-    type: str(event.type) ?? "unknown",
-    mode: eventMode,
-    ...(await plan(event, eventMode)),
-  });
-  console.log(`stripe webhook ${eventId} ${str(event.type)}: ${outcome}`);
+  const type = str(event.type) ?? "unknown";
+  const planned = await plan(event, eventMode);
+  let outcome: string;
+  try {
+    outcome = await ctx.runMutation(internal.payments.applyStripeEvent, { eventId, type, mode: eventMode, ...planned });
+  } catch (e) {
+    const data = e instanceof ConvexError ? (e.data as { message?: string }) : null;
+    const reason = data?.message ?? (e instanceof Error ? e.message : "it could not be recorded");
+    outcome = await ctx.runMutation(internal.payments.setAsideStripeEvent, {
+      eventId,
+      type,
+      mode: eventMode,
+      reason,
+      amountCents: planned.amountCents,
+      citizen: planned.citizen,
+    });
+  }
+  console.log(`stripe webhook ${eventId} ${type}: ${outcome}`);
   return answer(200, outcome);
 });
 
-/** A citizen's dues status, for actions. */
+/** A citizen's dues status in one mode's books, for actions. */
 export const duesOf = internalQuery({
-  args: { citizen: v.id("citizens") },
-  handler: async (ctx, { citizen }): Promise<Doc<"dues"> | null> =>
+  args: { citizen: v.id("citizens"), mode: vMode },
+  handler: async (ctx, { citizen, mode }): Promise<Doc<"dues"> | null> =>
     await ctx.db
       .query("dues")
-      .withIndex("by_citizen", (q) => q.eq("citizen", citizen))
+      .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", mode))
       .unique(),
 });

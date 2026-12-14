@@ -29,9 +29,13 @@ A citizen buys building tokens in packs of $5, $10 or $25. A payment is in whole
 - **The reserve's share.** A tenth of the whole payment, rounded up to the cent, posted first.
 - **The surcharge.** What is left, posted to the treasury.
 
-So the price is exactly the cost plus the surcharge, and the reserve's share comes out of the surcharge. If these numbers ever made the surcharge fall below zero, the law is refused until they are fixed.
+So the price is exactly the cost plus the surcharge, and the reserve's share comes out of the surcharge. The ledgers hold whole cents, so the part of the last cent of cost that buys no credit goes to no fund and no balance, and the log records it with the purchase. If these numbers ever made the surcharge fall below zero, the law is refused until they are fixed.
 
 A build draws the citizen's balance down by what the models actually charged. A build that costs more than the balance holds does not run.
+
+## Refunds and disputes
+
+Holo never starts a refund; it records what Stripe reports. When Stripe takes back some or all of a payment, the building credit that payment bought comes back in proportion, as far as the balance still holds it, and the log records any part already spent. Dues it paid for lapse. The reserve is not touched. The treasury records the whole amount taken back, even if that leaves it below zero. Nothing is ever taken back twice, or more than was paid.
 
 ## Gifts
 

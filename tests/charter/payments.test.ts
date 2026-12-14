@@ -130,7 +130,9 @@ test("a token purchase splits three ways: reserve first, surcharge to the treasu
   expect(b.treasury.reduce((s, r) => s + r.amountCents, 0) + b.reserve.reduce((s, r) => s + r.amountCents, 0)).toBe(500 - split.costCents);
   expect(b.balances.map((r) => r.micros)).toEqual([3_846_153]);
   const event = b.events.find((e) => e.kind === "tokens.purchased")!;
-  expect(event.author).toEqual({ kind: "citizen", id: andy.id });
+  // Stripe caused it, so Stripe is the author; the citizen is named in the payload.
+  expect(event.author).toEqual({ kind: "system", name: "stripe" });
+  expect(event.payload.citizen).toBe(andy.id);
   expect(event.visibility).toBe("private");
   expect(b.treasury[0]!.event).toBe(event._id);
   const account = await andy.as.query(api.payments.account, {});
@@ -260,7 +262,7 @@ test("every balance rebuilds from the log alone", async () => {
   const rebuilt = new Map<string, number>();
   for (const e of [...b.events].sort((x, y) => x.seq - y.seq)) {
     const p = e.payload as { creditMicros?: number; micros?: number; citizen?: string; modelCostMicros?: number };
-    if (e.kind === "tokens.purchased" && e.author.kind === "citizen") rebuilt.set(e.author.id, (rebuilt.get(e.author.id) ?? 0) + p.creditMicros!);
+    if (e.kind === "tokens.purchased") rebuilt.set(p.citizen!, (rebuilt.get(p.citizen!) ?? 0) + p.creditMicros!);
     else if (e.kind === "tokens.granted") rebuilt.set(p.citizen!, (rebuilt.get(p.citizen!) ?? 0) + p.micros!);
     else if (DRAW_KINDS.includes(e.kind) && e.author.kind === "citizen") {
       rebuilt.set(e.author.id, (rebuilt.get(e.author.id) ?? 0) - p.modelCostMicros!);
@@ -281,7 +283,8 @@ test("static: nothing in convex/ pays a citizen, refunds, or lowers a ledger for
   ];
   for (const { file, code } of sources) {
     expect(code, file).not.toMatch(forbidden);
-    expect(code, file).not.toMatch(/\b(payouts?|refunds?)\b/i);
+    // Holo records refunds Stripe reports; nothing here starts one.
+    expect(code, file).not.toMatch(/\b(payouts?|refunds?\.create|create_?refunds?)\b/i);
   }
   // Every POST this server makes to Stripe goes to an allowed path: customers and checkout pages.
   expect([...STRIPE_POST_PATHS]).toEqual(["/v1/customers", "/v1/checkout/sessions"]);

@@ -17,7 +17,12 @@ function day(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 }
 
-const ENTRY_LABEL = { purchase: "Bought building tokens", grant: "A gift of building credit", draw: "A build" } as const;
+const ENTRY_LABEL = {
+  purchase: "Bought building tokens",
+  grant: "A gift of building credit",
+  draw: "A build",
+  reversal: "Taken back after a refund or dispute",
+} as const;
 
 export default function AccountView() {
   const [view, setView] = useState<{ account: Account; now: number; returned: string | null } | undefined>(undefined);
@@ -155,6 +160,13 @@ export default function AccountView() {
           </ul>
         )}
       </section>
+
+      {account.setAsideCount ? (
+        <p role="status" style={styles.notice}>
+          {account.setAsideCount === 1 ? "One payment arrived" : `${account.setAsideCount} payments arrived`} that could not be
+          recorded. They are set aside: see payments:setAsideEvents.
+        </p>
+      ) : null}
 
       <p style={styles.small}>
         The treasury holds {cents(account.treasuryCents)} and the reserve {cents(account.reserveCents)}.{" "}

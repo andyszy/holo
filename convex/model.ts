@@ -30,10 +30,11 @@ export function widens(current: Visibility, next: Visibility): boolean {
 /**
  * Named actors that are not citizens. `registrar` enrolls citizens under the
  * law of citizenship, `sovereign` is the deploy-key holder acting from the CLI,
- * and `steward` is the AI steward (build step 9).
+ * `steward` is the AI steward (build step 9), and `stripe` records what
+ * Stripe reports about payments (it names the citizen in the payload).
  */
-export const SYSTEM_ACTORS = ["registrar", "sovereign", "steward"] as const;
-export const vSystemActor = v.union(v.literal("registrar"), v.literal("sovereign"), v.literal("steward"));
+export const SYSTEM_ACTORS = ["registrar", "sovereign", "steward", "stripe"] as const;
+export const vSystemActor = v.union(v.literal("registrar"), v.literal("sovereign"), v.literal("steward"), v.literal("stripe"));
 export type SystemActor = Infer<typeof vSystemActor>;
 
 export const vAuthor = v.union(

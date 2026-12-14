@@ -13,14 +13,17 @@ import { v } from "convex/values";
 
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
+import { booksMode } from "./ledger";
+import type { MoneyMode } from "./ledgerKinds";
 import { appendEvent } from "./log";
+import { currentMode } from "./stripe";
 
 /**
  * The event kinds whose `apply` may lower a balance. Each carries the cost in
  * its payload as `modelCostMicros`, so every balance can be rebuilt from the
- * log alone. When builds land, add the build's event kind here and call
- * `drawDown` from its apply.
+ * log alone.
  */
+// Whether bring-your-own-agent builds draw on this balance is undecided (Andy's back burner): add no build kind here yet.
 export const DRAW_KINDS: readonly string[] = ["tokens.drawn"];
 
 /** The event kinds whose `apply` may raise a balance, and how each is recorded. */
@@ -30,11 +33,15 @@ function dollars(micros: number): string {
   return `$${(micros / 1_000_000).toFixed(micros % 10_000 === 0 ? 2 : 4)}`;
 }
 
-/** What the citizen can spend on building now, in micro-dollars of model cost. */
-export async function available(ctx: QueryCtx, citizenId: Id<"citizens">): Promise<number> {
+/**
+ * What the citizen can spend on building now, in micro-dollars of model cost,
+ * in this deployment's books (live or sandbox). Zero when payments are not open.
+ */
+export async function available(ctx: QueryCtx, citizenId: Id<"citizens">, mode: MoneyMode | null = currentMode()): Promise<number> {
+  if (mode === null) return 0;
   const row = await ctx.db
     .query("tokenBalances")
-    .withIndex("by_citizen", (q) => q.eq("citizen", citizenId))
+    .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizenId).eq("mode", mode))
     .unique();
   return row?.micros ?? 0;
 }
@@ -42,8 +49,9 @@ export async function available(ctx: QueryCtx, citizenId: Id<"citizens">): Promi
 async function write(
   ctx: MutationCtx,
   citizen: Id<"citizens">,
+  mode: MoneyMode,
   event: Id<"events">,
-  kind: "purchase" | "grant" | "draw",
+  kind: "purchase" | "grant" | "draw" | "reversal",
   delta: number,
 ): Promise<number> {
   const logged = await ctx.db.get("events", event);
@@ -55,13 +63,13 @@ async function write(
   if (already) refuse("ALREADY_COUNTED", "That event has already changed a balance.");
   const row = await ctx.db
     .query("tokenBalances")
-    .withIndex("by_citizen", (q) => q.eq("citizen", citizen))
+    .withIndex("by_citizen_mode", (q) => q.eq("citizen", citizen).eq("mode", mode))
     .unique();
   const after = (row?.micros ?? 0) + delta;
   if (after < 0) refuse("INSUFFICIENT_BALANCE", "A building balance cannot go below zero.");
   if (row) await ctx.db.patch("tokenBalances", row._id, { micros: after, updatedBy: event });
-  else await ctx.db.insert("tokenBalances", { citizen, micros: after, updatedBy: event });
-  await ctx.db.insert("tokenEntries", { citizen, kind, micros: delta, balanceAfterMicros: after, at: logged.at, event });
+  else await ctx.db.insert("tokenBalances", { citizen, mode, micros: after, updatedBy: event });
+  await ctx.db.insert("tokenEntries", { citizen, mode, kind, micros: delta, balanceAfterMicros: after, at: logged.at, event });
   return after;
 }
 
@@ -71,10 +79,26 @@ async function write(
  */
 export async function creditTokens(
   ctx: MutationCtx,
-  args: { citizen: Id<"citizens">; micros: number; event: Id<"events">; kind: "purchase" | "grant" },
+  args: { citizen: Id<"citizens">; mode: MoneyMode; micros: number; event: Id<"events">; kind: "purchase" | "grant" },
 ): Promise<number> {
   if (!Number.isSafeInteger(args.micros) || args.micros <= 0) refuse("BAD_AMOUNT", "A credit is a positive whole number of micro-dollars.");
-  return await write(ctx, args.citizen, args.event, args.kind, args.micros);
+  return await write(ctx, args.citizen, args.mode, args.event, args.kind, args.micros);
+}
+
+/**
+ * Take back up to `micros` of credit after Stripe reversed the payment that
+ * bought it, never below zero. Called only from `payment.reversed`'s apply.
+ * Returns how much was taken.
+ */
+export async function clawBack(
+  ctx: MutationCtx,
+  args: { citizen: Id<"citizens">; mode: MoneyMode; micros: number; event: Id<"events"> },
+): Promise<number> {
+  const logged = await ctx.db.get("events", args.event);
+  if (!logged || logged.kind !== "payment.reversed") refuse("NOT_A_REVERSAL", "Only a recorded reversal takes credit back.");
+  const take = Math.min(args.micros, await available(ctx, args.citizen, args.mode));
+  if (take > 0) await write(ctx, args.citizen, args.mode, args.event, "reversal", -take);
+  return take;
 }
 
 /**
@@ -97,7 +121,8 @@ export async function drawDown(
   }
   const recorded = (logged.payload as { modelCostMicros?: unknown } | null)?.modelCostMicros;
   if (recorded !== modelCostMicros) refuse("BAD_PAYLOAD", "The event must record the cost it draws, as modelCostMicros.");
-  const have = await available(ctx, citizen);
+  const mode = booksMode();
+  const have = await available(ctx, citizen, mode);
   if (have < modelCostMicros) {
     refuse(
       "INSUFFICIENT_BALANCE",
@@ -105,7 +130,7 @@ export async function drawDown(
     );
   }
   if (modelCostMicros === 0) return have;
-  return await write(ctx, citizen, event, "draw", -modelCostMicros);
+  return await write(ctx, citizen, mode, event, "draw", -modelCostMicros);
 }
 
 /**

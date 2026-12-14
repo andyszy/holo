@@ -6,7 +6,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-import { vReserveKind, vStripeRef, vTreasuryKind } from "./ledgerKinds";
+import { vMode, vReserveKind, vStripeRef, vTreasuryKind } from "./ledgerKinds";
 import { vAuthor, vObjectMesh, vPoint, vReality, vVisibility } from "./model";
 
 export default defineSchema({
@@ -64,12 +64,20 @@ export default defineSchema({
    */
   dues: defineTable({
     citizen: v.id("citizens"),
+    /** Live or sandbox: the two are separate books and never mix. */
+    mode: vMode,
+    /** The one dues subscription this citizen has in this mode. */
+    subscriptionId: v.optional(v.string()),
+    /** That subscription was cancelled; nothing later about it reopens the dues. */
+    subscriptionEnded: v.optional(v.boolean()),
+    /** Stripe's `created` time (ms) of the newest event applied, so an older one never overwrites it. */
+    stripeAt: v.optional(v.number()),
     /** Dues are paid through this time (ms). */
     paidThrough: v.number(),
     /** Set by `dues.lapsed`, cleared by the next paid month. */
     lapsedAt: v.optional(v.number()),
     updatedBy: v.id("events"),
-  }).index("by_citizen", ["citizen"]),
+  }).index("by_citizen_mode", ["citizen", "mode"]),
 
   /**
    * Each citizen's building balance, in micro-dollars of model cost
@@ -79,22 +87,52 @@ export default defineSchema({
    */
   tokenBalances: defineTable({
     citizen: v.id("citizens"),
+    mode: vMode,
     micros: v.number(),
     updatedBy: v.id("events"),
-  }).index("by_citizen", ["citizen"]),
+  }).index("by_citizen_mode", ["citizen", "mode"]),
 
   /** Every change to a building balance, one row per event. Written only by convex/tokens.ts. */
   tokenEntries: defineTable({
     citizen: v.id("citizens"),
-    kind: v.union(v.literal("purchase"), v.literal("grant"), v.literal("draw")),
+    mode: vMode,
+    kind: v.union(v.literal("purchase"), v.literal("grant"), v.literal("draw"), v.literal("reversal")),
     /** Positive for purchases and grants, negative for draws. */
     micros: v.number(),
     balanceAfterMicros: v.number(),
     at: v.number(),
     event: v.id("events"),
   })
-    .index("by_citizen", ["citizen"])
+    .index("by_citizen_mode", ["citizen", "mode"])
     .index("by_event", ["event"]),
+
+  /**
+   * Every Stripe payment the books counted, so a refund or dispute can find it
+   * and never reverse more than was paid. A view of `tokens.purchased` and
+   * `dues.paid`, written only by their apply and `payment.reversed`'s in kinds.ts.
+   */
+  stripePayments: defineTable({
+    mode: vMode,
+    citizen: v.id("citizens"),
+    for: v.union(v.literal("tokens"), v.literal("dues")),
+    paymentIntentId: v.optional(v.string()),
+    chargeId: v.optional(v.string()),
+    paidCents: v.number(),
+    /** Building credit the payment bought (tokens only). */
+    creditMicros: v.number(),
+    reversedCents: v.number(),
+    event: v.id("events"),
+    updatedBy: v.id("events"),
+  })
+    .index("by_mode_payment_intent", ["mode", "paymentIntentId"])
+    .index("by_mode_charge", ["mode", "chargeId"]),
+
+  /** A short hold while a citizen is on a dues Checkout page, so two tabs cannot start two subscriptions. */
+  checkoutHolds: defineTable({
+    citizen: v.id("citizens"),
+    mode: vMode,
+    until: v.number(),
+  }).index("by_citizen_mode", ["citizen", "mode"]),
 
   /**
    * Stripe events already handled, so a redelivered event changes nothing.
@@ -107,7 +145,13 @@ export default defineSchema({
     at: v.number(),
     /** What it did: the kinds of log event it appended, or why nothing was recorded. */
     outcome: v.string(),
-  }).index("by_event_id", ["eventId"]),
+    /** Money that arrived but could not be recorded: kept in sight until someone sorts it out. */
+    setAside: v.optional(v.boolean()),
+    amountCents: v.optional(v.number()),
+    citizen: v.optional(v.string()),
+  })
+    .index("by_event_id", ["eventId"])
+    .index("by_set_aside", ["setAside", "mode"]),
 
   /** One Stripe customer per citizen per mode, created on first use. */
   stripeCustomers: defineTable({
@@ -253,7 +297,11 @@ export default defineSchema({
     memo: v.string(),
     /** The Stripe event behind the entry, and whether it was live or sandbox money. */
     stripe: v.optional(vStripeRef),
-  }).index("by_reality", ["reality"]),
+    /** Live or sandbox: separate books. Every sum and wall check reads one mode only. */
+    mode: vMode,
+  })
+    .index("by_reality", ["reality"])
+    .index("by_reality_mode", ["reality", "mode"]),
 
   /** Reserve ledger, walled off from the treasury. Append-only; only convex/ledger.ts inserts. */
   reserve: defineTable({
@@ -266,5 +314,9 @@ export default defineSchema({
     memo: v.string(),
     /** The Stripe event behind the entry, and whether it was live or sandbox money. */
     stripe: v.optional(vStripeRef),
-  }).index("by_reality", ["reality"]),
+    /** Live or sandbox: separate books. Every sum and wall check reads one mode only. */
+    mode: vMode,
+  })
+    .index("by_reality", ["reality"])
+    .index("by_reality_mode", ["reality", "mode"]),
 });

@@ -20,6 +20,13 @@ export interface TokenSplit {
   creditMicros: number;
   /** The credit rounded up to whole cents: the cost part of the price. */
   costCents: number;
+  /**
+   * The part of the last cent of cost that buys no credit, in micro-dollars
+   * (costCents x 10,000 - creditMicros). It stays in no fund and on no
+   * balance; it is recorded so that reserve + surcharge + credit + rounding is
+   * exactly the payment, micro-dollar for micro-dollar.
+   */
+  roundingMicros: number;
 }
 
 /** The largest credit c with c x (1 + surcharge) <= P x 10,000, checked in both directions against float error. */
@@ -43,7 +50,7 @@ export function tryTokenSplit(priceCents: number, surcharge: number, reserveShar
   const costCents = Math.ceil(creditMicros / MICROS_PER_CENT);
   const surchargeCents = priceCents - reserveCents - costCents;
   if (surchargeCents < 0) return null;
-  return { priceCents, reserveCents, surchargeCents, creditMicros, costCents };
+  return { priceCents, reserveCents, surchargeCents, creditMicros, costCents, roundingMicros: costCents * MICROS_PER_CENT - creditMicros };
 }
 
 /** Like tryTokenSplit, but throws a plain message when the law's numbers do not work. */

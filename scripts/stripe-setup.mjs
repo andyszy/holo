@@ -16,7 +16,9 @@
  *   STRIPE_SECRET_KEY=... node scripts/stripe-setup.mjs \
  *     --webhook-url https://<deployment>.convex.site/stripe/webhook --convex-env dev
  *
- * A live key also needs --live. It prints only the mode, the account id and
+ * It refuses unless --webhook-url is the deployment's own site and the key is
+ * the same kind (live or sandbox) as the one already set on the deployment.
+ * A live key also needs --live, and --live refuses a sandbox key. It prints only the mode, the account id and
  * the ids of what it found or made. It creates nothing that moves money.
  */
 import { execFileSync } from "node:child_process";
@@ -28,6 +30,8 @@ import yaml from "js-yaml";
 
 const STRIPE_VERSION = "2026-05-27.dahlia";
 const EVENTS = [
+  "charge.refunded",
+  "charge.dispute.created",
   "checkout.session.completed",
   "checkout.session.async_payment_succeeded",
   "invoice.paid",
@@ -62,6 +66,29 @@ if (!webhookUrl || !/^https:\/\/[a-z0-9-]+\.convex\.site\/stripe\/webhook$/.test
   fail("Pass --webhook-url https://<deployment>.convex.site/stripe/webhook");
 }
 if (convexEnv !== "dev" && convexEnv !== "prod") fail("Pass --convex-env dev or --convex-env prod");
+if (mode === "sandbox" && process.argv.includes("--live")) fail("--live was passed, but this is a sandbox key.");
+
+/** One value from the target Convex deployment's environment, or "" if unset. Never printed by this script. */
+function convexEnvGet(name) {
+  try {
+    // Its own process group: the Convex CLI signals its whole group when it exits.
+    return execFileSync("perl", ["-e", "setpgrp(0,0); exec @ARGV", "npx", "convex", "env", "get", name, ...(convexEnv === "prod" ? ["--prod"] : [])], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
+// The webhook must point at this deployment, and the key must be the same kind as the one it already holds.
+const site = convexEnvGet("CONVEX_SITE_URL");
+if (!site) fail(`Could not read the Convex ${convexEnv} deployment's site URL.`);
+if (webhookUrl !== `${site}/stripe/webhook`) fail(`--webhook-url must be this deployment's own: ${site}/stripe/webhook`);
+const deployedKey = convexEnvGet("STRIPE_SECRET_KEY");
+const deployedMode = /^(sk|rk)_test_/.test(deployedKey) ? "sandbox" : /^(sk|rk)_live_/.test(deployedKey) ? "live" : null;
+if (deployedMode === null) fail(`Set STRIPE_SECRET_KEY on the Convex ${convexEnv} deployment first.`);
+if (deployedMode !== mode) fail(`The Convex ${convexEnv} deployment holds a ${deployedMode} key, and this script was run with a ${mode} key.`);
 
 const lawText = readFileSync(path.join(process.cwd(), "LAWS", "civil", "money.md"), "utf8");
 const law = yaml.load(/^---\r?\n([\s\S]*?)\r?\n---/.exec(lawText)[1]);
@@ -97,7 +124,7 @@ async function stripe(method, p, params = {}) {
 }
 
 const account = await stripe("GET", "/v1/account");
-console.log(`Stripe: ${mode}, account ${account.id}`);
+console.log(`About to set up Stripe ${mode}, account ${account.id}, for ${webhookUrl}`);
 
 // Products, with fixed ids.
 for (const [id, name, description] of [
@@ -162,10 +189,7 @@ if (endpoint) {
     await stripe("POST", `/v1/webhook_endpoints/${endpoint.id}`, { enabled_events: EVENTS });
     console.log(`webhook ${endpoint.id}: events updated`);
   }
-  const names = execFileSync("npx", ["convex", "env", "list", ...(convexEnv === "prod" ? ["--prod"] : [])], { encoding: "utf8" })
-    .split("\n")
-    .map((line) => line.split("=")[0]);
-  if (!names.includes("STRIPE_WEBHOOK_SECRET")) {
+  if (!convexEnvGet("STRIPE_WEBHOOK_SECRET")) {
     console.log("The Convex deployment has no STRIPE_WEBHOOK_SECRET, and Stripe shows an endpoint's secret only once.");
     console.log("Delete this endpoint in the Stripe dashboard and run this script again.");
     process.exit(1);
@@ -178,7 +202,7 @@ if (endpoint) {
     description: `Holo (${convexEnv})`,
   });
   // The signing secret goes straight to Convex through stdin and is never printed.
-  execFileSync("npx", ["convex", "env", "set", "STRIPE_WEBHOOK_SECRET", ...(convexEnv === "prod" ? ["--prod"] : [])], {
+  execFileSync("perl", ["-e", "setpgrp(0,0); exec @ARGV", "npx", "convex", "env", "set", "STRIPE_WEBHOOK_SECRET", ...(convexEnv === "prod" ? ["--prod"] : [])], {
     input: made.secret,
     stdio: ["pipe", "ignore", "inherit"],
   });
