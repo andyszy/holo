@@ -34,6 +34,14 @@ try {
   await page.getByText(/Welcome, andy/).waitFor({ timeout: 30_000 });
   const andy = rows("citizens").find((c) => c.name === "andy")._id;
 
+  // Earlier runs leave a paid dues subscription; cancel it so the page offers dues again.
+  const known = rows("stripeCustomers").find((c) => c.citizen === andy && c.mode === "sandbox");
+  if (known) {
+    const live = json(stripeCli(["subscriptions", "list", "-d", `customer=${known.customerId}`, "-d", "status=active"])).data;
+    for (const sub of live) stripeCli(["subscriptions", "cancel", sub.id, "--confirm"]);
+    if (live.length) await waitFor(() => rows("dues").every((d) => d.lapsedAt), "earlier dues to lapse");
+  }
+
   step("The account page opens Stripe's Checkout for the $5 pack and for dues");
   await visit(page, `${BASE}/account`);
   await page.getByRole("button", { name: "Buy $5" }).click();
@@ -125,6 +133,19 @@ try {
   console.log(`webhook log: ${seen.trim()}`);
   if (books() !== booksBefore) throw new Error("replay changed the books");
   console.log("Replay changed nothing.");
+
+  step("Refund the $5 pack in the sandbox (Stripe's own refund, made with the CLI)");
+  const fund = (table) => rows(table).filter((r) => r.mode === "sandbox").sort((a, b) => a._creationTime - b._creationTime).at(-1)?.balanceAfterCents ?? 0;
+  const bal = () => rows("tokenBalances").find((b) => b.citizen === andy && b.mode === "sandbox")?.micros ?? 0;
+  const pre = { balanceMicros: bal(), treasuryCents: fund("treasury"), reserveCents: fund("reserve") };
+  const reversalsBefore = rows("events", 200).filter((e) => e.kind === "payment.reversed").length;
+  stripeCli(["refunds", "create", "-d", `payment_intent=${purchase.payload.stripe.paymentIntentId}`]);
+  const reversals = () => rows("events", 200).filter((e) => e.kind === "payment.reversed").sort((a, b) => b.seq - a.seq);
+  const reversed = await waitFor(() => reversals().length > reversalsBefore && reversals()[0], "the refund to be recorded", 90_000);
+  const post = { balanceMicros: bal(), treasuryCents: fund("treasury"), reserveCents: fund("reserve") };
+  console.log(`before the refund: ${JSON.stringify(pre)}`);
+  console.log(`after the refund:  ${JSON.stringify(post)}`);
+  console.log(`payment.reversed: ${JSON.stringify(reversed.payload)}`);
 
   step("The ledgers");
   printLedgers();

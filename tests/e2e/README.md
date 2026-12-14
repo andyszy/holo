@@ -32,6 +32,7 @@ group of its own.
 
 `payments.mjs`, in order:
 
+0. Cancels any dues subscription an earlier run left active, so the page offers dues again.
 1. Mints a claim code into `.run/claim-code.txt` (never printed) and claims `andy`
    in the browser.
 2. Clicks Buy $5 and Pay dues on the account page and checks Stripe's Checkout
@@ -45,7 +46,13 @@ group of its own.
 7. Draws $1.00 from the balance with `tokens:draw` (a stand-in for a build).
 8. Resends the token purchase's Stripe event, finds the webhook's "duplicate"
    log line, and checks the books did not change.
-9. Prints both ledgers and every Stripe event the webhook saw.
+9. Refunds the $5 pack with `stripe refunds create` (Stripe's own test tool;
+   Holo's server never starts a refund) and prints the balance, treasury and
+   reserve before and after the `payment.reversed` it records.
+10. Prints both ledgers and every Stripe event the webhook saw.
+
+Clicking Pay dues holds the way for ten minutes so two tabs cannot start two
+subscriptions, so wait that long before running the script again.
 
 Screenshots land in `.run/e2e-*.png`. Amounts are measured from the balance at
 the start, so it runs again on a deployment that already has payments.
