@@ -7,7 +7,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { vInviteGift, vMode, vReserveKind, vStripeRef, vTokenEntryKind, vTreasuryKind } from "./ledgerKinds";
-import { vAuthor, vObjectMesh, vPetitionStatus, vPoint, vReality, vVisibility } from "./model";
+import { vAuthor, vObjectMesh, vPetitionStatus, vPoint, vReality, vRuling, vVisibility } from "./model";
 
 export default defineSchema({
   /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
@@ -89,12 +89,117 @@ export default defineSchema({
     status: vPetitionStatus,
     /** Every change of status, oldest first, each with the event that made it. */
     history: v.array(v.object({ status: vPetitionStatus, at: v.number(), event: v.id("events") })),
-    /** The takedown's reason, set when a `takedown` event names the filing. The filing event itself is untouched. */
+    /** The takedown's reason, set when a `takedown` event names the filing. The filing event itself is untouched. Hides only the petitioner's words; a ruling stays. */
     takenDown: v.optional(v.string()),
+    /** The steward's ruling, copied from its `petition.ruled` event. Set once, never replaced. */
+    ruling: v.optional(vRuling),
   })
     .index("by_event", ["event"])
     .index("by_reality_number", ["reality", "number"])
+    .index("by_reality_status_number", ["reality", "status", "number"])
     .index("by_author_filed", ["author", "filedAt"]),
+
+  /**
+   * The steward's desk: at most one row, the petition it is ruling on now
+   * (convex/rulings.ts). Taking it is a mutation, so two runs can never rule at
+   * once; a row past `expiresAt` was left by a run that died and may be taken.
+   */
+  stewardClaim: defineTable({
+    number: v.number(),
+    claimedAt: v.number(),
+    expiresAt: v.number(),
+  }),
+
+  /** Failed tries at ruling on one petition, until it is ruled or given up on. */
+  rulingTries: defineTable({
+    number: v.number(),
+    tries: v.number(),
+    /** Not before this time (the growing delay after a retryable failure). */
+    nextTryAt: v.number(),
+    /** Set when the runner stopped trying; the next filing or the hourly sweep clears it. */
+    gaveUpAt: v.optional(v.number()),
+    lastCode: v.string(),
+    lastMessage: v.string(),
+  }).index("by_number", ["number"]),
+
+  /**
+   * What every call to the steward's model cost, in exact micro-dollars.
+   * Private: no public query reads it. Rows for answers name no citizen. A
+   * call that timed out is counted at its worst case for the budget and never
+   * goes on the books (nothing came back to say it was billed).
+   */
+  stewardSpend: defineTable({
+    at: v.number(),
+    /** "2026-12", UTC: the budget's calendar month. */
+    month: v.string(),
+    /** "2026-12-14", UTC. */
+    day: v.string(),
+    job: v.union(v.literal("rule"), v.literal("answer")),
+    /** The petition, for rulings. */
+    petition: v.optional(v.number()),
+    micros: v.number(),
+    /** True when `micros` is the worst case of a call that never reported what it cost. */
+    worstCase: v.boolean(),
+    model: v.string(),
+    requestId: v.union(v.string(), v.null()),
+    /** The failure, when the call failed but was billed. */
+    failure: v.optional(v.string()),
+    /** pending: a ruling's line not yet on the books; posted: on the books as its own line; daily: an answer, in its day's line; never: not billed. */
+    onBooks: v.union(v.literal("pending"), v.literal("posted"), v.literal("daily"), v.literal("never")),
+    /** The `treasury.spent` event of the line, once posted. */
+    line: v.optional(v.id("events")),
+  })
+    .index("by_job_onBooks", ["job", "onBooks"])
+    .index("by_month", ["month"]),
+
+  /** The month's running total, every call counted (worst case for timeouts). The budget reads this. */
+  stewardMonths: defineTable({ month: v.string(), micros: v.number() }).index("by_month", ["month"]),
+
+  /** Each day's private answers, summed: what the daily line on the books posts. */
+  stewardDays: defineTable({
+    day: v.string(),
+    answers: v.number(),
+    micros: v.number(),
+    posted: v.boolean(),
+    /** The day's `treasury.spent` event, when its line came to at least a cent. */
+    line: v.optional(v.id("events")),
+  })
+    .index("by_day", ["day"])
+    .index("by_posted_day", ["posted", "day"]),
+
+  /**
+   * At most one row: micro-dollars spent but not yet on the books (positive),
+   * or already paid ahead by rounding a ruling's line up to the cent (negative).
+   * The books hold whole cents; this keeps their sum exact over time.
+   */
+  stewardCarry: defineTable({ micros: v.number() }),
+
+  /**
+   * A citizen's conversations with the steward (LAWS/civil/steward.md: private
+   * to the citizen who had it). Never in the log. Only the citizen's own
+   * session reads them, through queries that take no citizen id.
+   */
+  conversations: defineTable({
+    citizen: v.id("citizens"),
+    startedAt: v.number(),
+    /** Set when the citizen starts a new one; the old one stays, readable to them. */
+    endedAt: v.optional(v.number()),
+  }).index("by_citizen_started", ["citizen", "startedAt"]),
+
+  /** One exchange: the citizen's message and the steward's checked answer, stored together. */
+  conversationTurns: defineTable({
+    conversation: v.id("conversations"),
+    citizen: v.id("citizens"),
+    at: v.number(),
+    message: v.string(),
+    reply: v.string(),
+    draftPetition: v.union(v.string(), v.null()),
+    charterClauses: v.array(v.string()),
+    lawFiles: v.array(v.string()),
+    model: v.string(),
+    /** Exact cost of the answer, shown to no one but its citizen. */
+    costMicros: v.number(),
+  }).index("by_conversation_at", ["conversation", "at"]),
 
   /**
    * The waitlist (LAWS/civil/citizenship.md): an email address and when it was
@@ -444,6 +549,8 @@ export default defineSchema({
       v.literal("text"),
       v.literal("textCheck"),
       v.literal("decoy"),
+      // A message to the steward (LAWS/civil/steward.md), by the citizen's id, counted before the model is called.
+      v.literal("steward"),
     ),
     at: v.number(),
     expiresAt: v.number(),

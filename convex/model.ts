@@ -61,11 +61,33 @@ export const vObjectMesh = v.object({
 export type ObjectMesh = Infer<typeof vObjectMesh>;
 
 /**
- * Where a petition stands on the docket (LAWS/civil/petitions.md). A closed
- * set: `filed` waits for the steward and `withdrawn` was taken back by its
- * author. The steward's rulings (build step nine) and acts (step ten) add
- * `declined`, `drafting`, `under_test` and `enacted` here, each with its own
- * event kind, and put their reasons and cost in that step's history entry.
+ * Where a petition stands on the docket (LAWS/civil/petitions.md,
+ * LAWS/civil/steward.md). A closed set: `filed` waits for the steward,
+ * `withdrawn` was taken back by its author, and the steward's ruling (a
+ * `petition.ruled` event) makes it `accepted` (waiting for its bill) or
+ * `declined`. Acts (build step ten) add `drafting`, `under_test` and `enacted`
+ * here, each with its own event kind.
  */
-export const vPetitionStatus = v.union(v.literal("filed"), v.literal("withdrawn"));
+export const vPetitionStatus = v.union(v.literal("filed"), v.literal("withdrawn"), v.literal("accepted"), v.literal("declined"));
 export type PetitionStatus = Infer<typeof vPetitionStatus>;
+
+/**
+ * The steward's ruling as the docket row keeps it: a copy of the
+ * `petition.ruled` event's payload, written only by that event's apply, so the
+ * docket reads one row per petition and still rebuilds from the log alone.
+ */
+export const vRuling = v.object({
+  /** The `petition.ruled` event. */
+  event: v.id("events"),
+  at: v.number(),
+  decision: v.union(v.literal("accepted"), v.literal("declined")),
+  changeKind: v.union(v.literal("world"), v.literal("natural_law"), v.literal("civil_law"), v.null()),
+  summary: v.string(),
+  reasons: v.string(),
+  costAndRisk: v.string(),
+  charterClauses: v.array(v.string()),
+  lawFiles: v.array(v.string()),
+  model: v.string(),
+  costMicros: v.number(),
+});
+export type RulingRow = Infer<typeof vRuling>;

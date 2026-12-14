@@ -9,7 +9,7 @@
  *   - the friends-and-family coupon (100% off dues, forever, at most 5 people)
  *     and its promotion code HOLOFRIENDS
  *   - the customer portal configuration (metadata holo=portal): change the card
- *     that pays dues, and nothing else
+ *     that pays dues, or cancel dues at the end of the paid month
  *   - one webhook endpoint for exactly --webhook-url, listening to the events
  *     convex/payments.ts handles. When it creates the endpoint, it sets
  *     STRIPE_WEBHOOK_SECRET on the named Convex deployment, through stdin,
@@ -181,14 +181,15 @@ else {
   console.log(`promotion code ${PROMO_CODE} (${made.id}): created`);
 }
 
-// The customer portal, where a citizen changes the card that pays their dues.
-// Nothing else is switched on there: no invoices, no cancelling, no changing
-// plans, no editing the customer's details. convex/billing.ts finds it by its
+// The customer portal, where a citizen changes the card that pays their dues
+// or cancels their dues at the end of the month they have paid for. Nothing
+// else is switched on there: no invoices, no changing plans, no editing the
+// customer's details. convex/billing.ts finds it by its
 // metadata. Running this again sets an existing one back to these features.
 const portalFeatures = {
   payment_method_update: { enabled: true },
   invoice_history: { enabled: false },
-  subscription_cancel: { enabled: false },
+  subscription_cancel: { enabled: true, mode: "at_period_end", proration_behavior: "none" },
   subscription_update: { enabled: false },
   customer_update: { enabled: false },
 };

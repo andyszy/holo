@@ -10,6 +10,11 @@
   ],
   "LAWS/civil/agents.md": [
    {
+    "hash": "4e6c223edf9be7fb10486401529daa4aae32ea05",
+    "date": "2026-12-14T12:18:41-10:00",
+    "subject": "Money: a dollar paid is a dollar of balance, checks paid from it, invitations carry a gift"
+   },
+   {
     "hash": "27925466aa91830681eb32592d13479e567a7e26",
     "date": "2026-12-14T09:08:09-10:00",
     "subject": "Invite codes, takedown and put-back, no model check, and a commit that reuses its check"
@@ -21,6 +26,11 @@
    }
   ],
   "LAWS/civil/citizenship.md": [
+   {
+    "hash": "4e6c223edf9be7fb10486401529daa4aae32ea05",
+    "date": "2026-12-14T12:18:41-10:00",
+    "subject": "Money: a dollar paid is a dollar of balance, checks paid from it, invitations carry a gift"
+   },
    {
     "hash": "27835e3f018d280e235447d5de0750114859cf31",
     "date": "2026-12-14T10:38:16-10:00",
@@ -48,6 +58,11 @@
    }
   ],
   "LAWS/civil/money.md": [
+   {
+    "hash": "4e6c223edf9be7fb10486401529daa4aae32ea05",
+    "date": "2026-12-14T12:18:41-10:00",
+    "subject": "Money: a dollar paid is a dollar of balance, checks paid from it, invitations carry a gift"
+   },
    {
     "hash": "ddf8a30e4431cef48d66999e04e9ea37d8bea9df",
     "date": "2026-12-14T03:41:05-10:00",
@@ -107,6 +122,7 @@
     "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
    }
   ],
+  "LAWS/civil/steward.md": [],
   "LAWS/natural/building.md": [
    {
     "hash": "9f72070d16fe752c549dfde9111a94dee5b4d8b6",
@@ -120,6 +136,11 @@
    }
   ],
   "LAWS/natural/harness/guide.md": [
+   {
+    "hash": "4e6c223edf9be7fb10486401529daa4aae32ea05",
+    "date": "2026-12-14T12:18:41-10:00",
+    "subject": "Money: a dollar paid is a dollar of balance, checks paid from it, invitations carry a gift"
+   },
    {
     "hash": "27925466aa91830681eb32592d13479e567a7e26",
     "date": "2026-12-14T09:08:09-10:00",

@@ -7,12 +7,13 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
-import { LAW } from "./law";
+import { LAW, LAW_TEXTS } from "./law";
 import { petitionsFiledInLastDay } from "./limits";
 import { booksMode, postReserve, postTreasury, splitPayment } from "./ledger";
 import type { MoneyMode } from "./ledgerKinds";
 import { type Author, type ObjectMesh, type Point, type Reality, type SystemActor, type Visibility, widens } from "./model";
 import { currentMode } from "./stripe";
+import { CAPS as STEWARD_CAPS } from "./steward/schema";
 import { available, clawBack, creditTokens, drawDown, restatedBalance } from "./tokens";
 import { checkCostMicros, MICROS_PER_CENT, priceMicros, tryTokenSplit } from "../src/law/money";
 
@@ -1291,7 +1292,106 @@ export const KINDS: Record<string, KindRule> = {
       return null;
     },
   },
+
+  /**
+   * The steward's ruling on a petition (LAWS/civil/steward.md): public and
+   * permanent, under the petition on the docket. Names the filing event and
+   * the number, and carries the ruling, the model that made it, its token
+   * usage, its cost in micro-dollars and the provider's request id. Only a
+   * petition still waiting can be ruled, so a withdrawn one never is, and a
+   * ruling is never replaced: a second one finds the petition no longer waiting.
+   */
+  "petition.ruled": {
+    law: "LAWS/civil/steward.md",
+    authors: { citizens: false, system: ["steward"] },
+    visibility: "public",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      rulingProblem(p);
+      const row = await petitionNamed(ctx, p.petition);
+      if (!row || row.reality !== draft.reality || p.number !== row.number) refuse("NO_SUCH_PETITION", "There is no such petition.");
+      if (row.status !== "filed" || row.ruling !== undefined) refuse("NOT_WAITING", `Petition ${row.number} is no longer waiting, so it cannot be ruled on.`);
+    },
+    async apply(ctx, event) {
+      const p = event.payload as RuledPayload;
+      const row = (await petitionNamed(ctx, p.petition)) as Doc<"petitions">;
+      await ctx.db.patch("petitions", row._id, {
+        status: p.decision,
+        history: [...row.history, { status: p.decision, at: event.at, event: event._id }],
+        ruling: {
+          event: event._id,
+          at: event.at,
+          decision: p.decision,
+          changeKind: p.changeKind,
+          summary: p.summary,
+          reasons: p.reasons,
+          costAndRisk: p.costAndRisk,
+          charterClauses: p.charterClauses,
+          lawFiles: p.lawFiles,
+          model: p.model,
+          costMicros: p.costMicros,
+        },
+      });
+      return null;
+    },
+  },
 };
+
+/** What a `petition.ruled` event carries. */
+export interface RuledPayload {
+  /** The `petition.filed` event. */
+  petition: string;
+  number: number;
+  decision: "accepted" | "declined";
+  changeKind: "world" | "natural_law" | "civil_law" | null;
+  summary: string;
+  reasons: string;
+  costAndRisk: string;
+  charterClauses: string[];
+  lawFiles: string[];
+  model: string;
+  usage: { inputTokens: number; cacheWrite5mTokens: number; cacheWrite1hTokens: number; cacheReadTokens: number; outputTokens: number };
+  costMicros: number;
+  requestId: string | null;
+}
+
+const RULED_KEYS = ["petition", "number", "decision", "changeKind", "summary", "reasons", "costAndRisk", "charterClauses", "lawFiles", "model", "usage", "costMicros", "requestId"];
+const USAGE_KEYS = ["inputTokens", "cacheWrite5mTokens", "cacheWrite1hTokens", "cacheReadTokens", "outputTokens"];
+
+/** Refuses a ruling's payload unless it has exactly the fields a checked ruling and its cost give, within the harness's caps. */
+function rulingProblem(p: Record<string, unknown>): void {
+  const bad = (what: string): never => refuse("BAD_PAYLOAD", `A ruling's ${what}.`);
+  const keys = Object.keys(p).sort();
+  if (keys.join() !== [...RULED_KEYS].sort().join()) bad(`fields are ${RULED_KEYS.join(", ")}`);
+  if (p.decision !== "accepted" && p.decision !== "declined") bad('decision is "accepted" or "declined"');
+  if (p.decision === "declined" ? p.changeKind !== null : !["world", "natural_law", "civil_law"].includes(p.changeKind as string)) {
+    bad("kind of change is named when it is accepted, and only then");
+  }
+  for (const [key, cap] of [
+    ["summary", STEWARD_CAPS.summary],
+    ["reasons", STEWARD_CAPS.reasons],
+    ["costAndRisk", STEWARD_CAPS.costAndRisk],
+  ] as const) {
+    const t = p[key];
+    if (typeof t !== "string" || t.trim().length === 0 || [...t].length > cap) bad(`${key} is text of 1 to ${cap} characters`);
+  }
+  for (const key of ["charterClauses", "lawFiles"] as const) {
+    const list = p[key];
+    if (!Array.isArray(list) || list.length > STEWARD_CAPS.citations || !list.every((c) => typeof c === "string" && /^[A-Za-z0-9][A-Za-z0-9./_-]{0,120}$/.test(c))) {
+      bad(`${key} is a list of at most ${STEWARD_CAPS.citations} citations`);
+    }
+  }
+  if (!(p.lawFiles as string[]).every((f) => f.startsWith("LAWS/") && Object.prototype.hasOwnProperty.call(LAW_TEXTS, f.slice(5)))) bad("law files are files under LAWS/");
+  if (typeof p.model !== "string" || !/^[a-z0-9][a-z0-9.-]{0,63}$/.test(p.model)) bad("model is a model id");
+  const u = p.usage;
+  if (typeof u !== "object" || u === null || Array.isArray(u)) bad("usage is the token counts");
+  const usage = u as Record<string, unknown>;
+  if (Object.keys(usage).sort().join() !== [...USAGE_KEYS].sort().join() || !USAGE_KEYS.every((k) => Number.isSafeInteger(usage[k]) && (usage[k] as number) >= 0)) {
+    bad("usage is the token counts");
+  }
+  if (!Number.isSafeInteger(p.costMicros) || (p.costMicros as number) < 0) bad("cost is a whole number of micro-dollars");
+  if (p.requestId !== null && (typeof p.requestId !== "string" || p.requestId.length > 200)) bad("request id is the provider's, or null");
+}
 
 /** The docket row of the petition whose filing event `raw` names, or null. */
 async function petitionNamed(ctx: QueryCtx, raw: unknown): Promise<Doc<"petitions"> | null> {

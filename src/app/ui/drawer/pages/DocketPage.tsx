@@ -10,8 +10,10 @@
 import Link from "next/link";
 import { type FormEvent, useEffect, useId, useState } from "react";
 
-import { type DocketPetition, filePetition, type Me, type Petition, type PetitionStatus, watchDocket, watchPetition, withdrawPetition } from "@/net";
+import { dollars } from "../../../../../convex/steward/prices";
+import { type DocketPetition, filePetition, type Me, type Petition, type PetitionStatus, watchDocket, watchOffice, watchPetition, withdrawPetition } from "@/net";
 import { FONT, clockTime, plainError, shortDate } from "../../kit";
+import Citations from "../Citations";
 import type { DrawerPage } from "../Drawer";
 import { maxPetitionCharacters } from "../laws";
 import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, pillLink, small } from "../parts";
@@ -26,6 +28,10 @@ export function statusWords(status: PetitionStatus): string {
   switch (status) {
     case "filed":
       return "Waiting for the steward";
+    case "accepted":
+      return "Accepted, waiting for its bill";
+    case "declined":
+      return "Declined";
     case "withdrawn":
       return "Withdrawn";
   }
@@ -36,6 +42,10 @@ function stepWords(status: PetitionStatus): string {
   switch (status) {
     case "filed":
       return "Filed";
+    case "accepted":
+      return "Accepted by the steward";
+    case "declined":
+      return "Declined by the steward";
     case "withdrawn":
       return "Withdrawn by its author";
   }
@@ -51,10 +61,10 @@ function StatusTag({ status }: { status: PetitionStatus }) {
   );
 }
 
-function FileForm({ me, onFiled }: { me: NonNullable<Me>; onFiled(number: number): void }) {
+function FileForm({ me, draft, onFiled }: { me: NonNullable<Me>; draft?: string; onFiled(number: number): void }) {
   const max = maxPetitionCharacters();
   const id = useId();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(draft ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const length = [...text.trim()].length;
@@ -159,7 +169,7 @@ function Row({ p, onOpen }: { p: DocketPetition; onOpen(): void }) {
   );
 }
 
-export default function DocketPage({ me, onNavigate }: { me: Me; onNavigate(page: DrawerPage): void }) {
+export default function DocketPage({ me, draft, onNavigate }: { me: Me; draft?: string; onNavigate(page: DrawerPage): void }) {
   const [count, setCount] = useState(PAGE);
   const [docket, setDocket] = useState<{ petitions: DocketPetition[]; more: boolean } | undefined>(undefined);
   useEffect(() => watchDocket(count, setDocket), [count]);
@@ -167,7 +177,7 @@ export default function DocketPage({ me, onNavigate }: { me: Me; onNavigate(page
   return (
     <>
       <PageHead kicker="Docket · public · permanent" title="Petitions" />
-      <div style={{ marginBottom: 26 }}>{me ? <FileForm me={me} onFiled={(number) => onNavigate({ kind: "petition", number })} /> : <VisitorLine />}</div>
+      <div style={{ marginBottom: 26 }}>{me ? <FileForm me={me} draft={draft} onFiled={(number) => onNavigate({ kind: "petition", number })} /> : <VisitorLine />}</div>
 
       <Section first>On the docket</Section>
       {docket === undefined ? null : docket.petitions.length === 0 ? (
@@ -231,10 +241,42 @@ function Withdraw({ number }: { number: number }) {
   );
 }
 
-export function PetitionPage({ number, me }: { number: number; me: Me }) {
+/** "Accepted: a change to the world", or "Declined". */
+function decisionWords(r: NonNullable<Petition["ruling"]>): string {
+  if (r.decision === "declined") return "Declined";
+  return r.changeKind === "natural_law" ? "Accepted: a change to natural law" : r.changeKind === "civil_law" ? "Accepted: a change to civil law" : "Accepted: a change to the world";
+}
+
+/** The steward's ruling, under the petition. */
+function RulingView({ ruling, onNavigate }: { ruling: NonNullable<Petition["ruling"]>; onNavigate?(page: DrawerPage): void }) {
+  return (
+    <section aria-label="The steward's ruling">
+      <Section>The steward&apos;s ruling</Section>
+      <p style={{ ...body, margin: "0 0 4px", fontWeight: 700 }}>{decisionWords(ruling)}</p>
+      <p style={body}>{ruling.summary}</p>
+      <Section>Reasons</Section>
+      <p style={{ ...body, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{ruling.reasons}</p>
+      <Section>Cost and risk</Section>
+      <p style={{ ...body, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{ruling.costAndRisk}</p>
+      {ruling.charterClauses.length + ruling.lawFiles.length > 0 ? (
+        <>
+          <Section>Cited</Section>
+          <Citations charterClauses={ruling.charterClauses} lawFiles={ruling.lawFiles} onNavigate={onNavigate} />
+        </>
+      ) : null}
+      <p style={{ ...small, marginTop: 14 }}>
+        Ruled by {ruling.model} on {shortDate(ruling.at)}. This ruling cost the treasury {dollars(ruling.costMicros)}.
+      </p>
+    </section>
+  );
+}
+
+export function PetitionPage({ number, me, onNavigate }: { number: number; me: Me; onNavigate?(page: DrawerPage): void }) {
   const now = useNow(60_000);
   const [petition, setPetition] = useState<Petition | null | undefined>(undefined);
+  const [inOffice, setInOffice] = useState(false);
   useEffect(() => watchPetition(number, setPetition), [number]);
+  useEffect(() => watchOffice(setInOffice), []);
 
   if (petition === undefined) return <PageHead kicker="Petition · public · permanent" title={`Petition ${number}`} />;
   if (petition === null) {
@@ -261,6 +303,16 @@ export function PetitionPage({ number, me }: { number: number; me: Me }) {
       ) : (
         <p style={{ ...body, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{petition.text}</p>
       )}
+
+      {petition.ruling ? (
+        <RulingView ruling={petition.ruling} onNavigate={onNavigate} />
+      ) : petition.status === "filed" ? (
+        <Panel role="status" style={{ marginTop: 6 }}>
+          {inOffice
+            ? "The steward is reading this petition. A ruling usually arrives within a minute, and this page shows it as soon as it does."
+            : "The steward takes office later. Until then this petition waits on the docket, in the order it was filed."}
+        </Panel>
+      ) : null}
 
       <Section>History</Section>
       <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>

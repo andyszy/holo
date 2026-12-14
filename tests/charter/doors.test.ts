@@ -6,12 +6,15 @@
  * - The event kinds are a closed list: who may write each, at what visibility,
  *   under which law. Money kinds have no citizen author; only the steward
  *   spends; only the sovereign and Stripe bring money in.
- * - Which source file appends which kind. The money-in, spending and bare
- *   object kinds are appended by no file at all: only `log.append`, which only
- *   the deploy key reaches.
+ * - Which source file appends which kind. The steward's books (stewardBooks.ts)
+ *   are the only code that spends from the treasury or brings money in, and
+ *   then only for the steward's tokens and the sovereign's subsidy that covers
+ *   them. Spending from the reserve and bare objects are appended by no file
+ *   at all: only `log.append`, which only the deploy key reaches.
  * - Every internal function is reached either from a listed place in the code
  *   or from nowhere but the command line. The sovereign's powers (minting
- *   codes, gifts, takedowns, money in) are in the second group.
+ *   codes, gifts, takedowns, money in) are in the second group. The crons are
+ *   a closed list.
  * - The public functions are a closed list, each with who may call it.
  * - The HTTP routes are a closed list.
  * - No public function lets the caller name the citizen it acts as.
@@ -88,6 +91,8 @@ describe("the event kinds", () => {
       // Filing and withdrawing a petition: a citizen's own, public and permanent (petitions.file, petitions.withdraw).
       "petition.filed": { citizens: true, system: [], visibility: "public", law: civil("petitions") },
       "petition.withdrawn": { citizens: true, system: [], visibility: "public", law: civil("petitions") },
+      // The steward's ruling on a petition: only the steward writes it, public and permanent (rulings.finish).
+      "petition.ruled": { citizens: false, system: ["steward"], visibility: "public", law: civil("steward") },
     });
   });
 
@@ -153,6 +158,11 @@ describe("who appends what", () => {
       "builds.ts": ["build.committed"],
       "chat.ts": ["chat.posted"],
       "petitions.ts": ["petition.filed", "petition.withdrawn"],
+      // The steward's ruling, authored as the steward (rulings.finish).
+      "rulings.ts": ["petition.ruled"],
+      // The steward's cost on the books: treasury.spent of kind "tokens", authored as the steward, and, when the
+      // treasury cannot carry it, a payment.received of source "subsidy" authored as the sovereign (next test).
+      "stewardBooks.ts": ["payment.received", "treasury.spent"],
       "tokens.ts": ["tokens.drawn", "tokens.granted", "tokens.restated"],
       "checks.ts": ["check.charged"],
       // The Stripe webhook: `a.kind` is one of the kinds its validator admits (next test).
@@ -166,11 +176,30 @@ describe("who appends what", () => {
     expect(kinds).toEqual(["dues.lapsed", "dues.paid", "invite.funded", "null", "payment.reversed", "tokens.purchased"]);
   });
 
-  test("money in, spending, and objects outside the hooks are appended by no code at all", () => {
+  test("spending from the reserve, and objects outside the hooks, are appended by no code at all", () => {
     const appended = new Set(serverSources().flatMap(({ code }) => appendedKinds(code)));
-    for (const kind of ["payment.received", "treasury.spent", "reserve.spent", "object.placed", "object.revised"]) {
+    for (const kind of ["reserve.spent", "object.placed", "object.revised"]) {
       expect(appended.has(kind), kind).toBe(false);
     }
+  });
+
+  test("the steward's books bring in only the sovereign's subsidy and spend only on tokens, each by its own author", () => {
+    const code = serverSources().find((s) => s.file === "stewardBooks.ts")!.code;
+    const calls = [...code.matchAll(/\bappendEvent\(\s*ctx\s*,\s*\{/g)].map((m) => {
+      let depth = 1;
+      let end = m.index + m[0].length;
+      for (; depth > 0 && end < code.length; end++) depth += code[end] === "{" ? 1 : code[end] === "}" ? -1 : 0;
+      return code.slice(m.index, end).replace(/\s+/g, " ");
+    });
+    expect(calls).toHaveLength(2);
+    const received = calls.find((c) => c.includes('kind: "payment.received"'))!;
+    expect(received).toContain('author: { kind: "system", name: "sovereign" }');
+    expect(received).toContain('source: "subsidy"');
+    expect(received).toContain('visibility: "public"');
+    const spent = calls.find((c) => c.includes('kind: "treasury.spent"'))!;
+    expect(spent).toContain('author: { kind: "system", name: "steward" }');
+    expect(spent).toContain('payload: { kind: "tokens"');
+    expect(spent).toContain('visibility: "public"');
   });
 });
 
@@ -207,6 +236,48 @@ describe("internal functions", () => {
     );
     // References to functions that do not exist would hide a door: every one must name a real function.
     for (const name of referenced) expect(fns.has(name), name).toBe(true);
+  });
+
+  test("the steward's internal functions are reached only from its own files and the crons", async () => {
+    const fns = await registered();
+    const steward = [...fns].filter(([n, f]) => f.isInternal && /^(rulings|stewardBooks|conversations|office)\./.test(n)).map(([n]) => n);
+    expect(steward.sort()).toEqual(
+      [
+        // A citizen's message: counted and checked, then the answer stored (from conversations.send, a citizen's own action).
+        "conversations.begin",
+        "conversations.finish",
+        // Rulings: the runner takes the desk and the oldest waiting petition, rules, and records the outcome.
+        "rulings.claim",
+        "rulings.finish",
+        "rulings.run",
+        // The hourly sweep and the daily line on the books (crons).
+        "rulings.sweep",
+        "stewardBooks.postDays",
+      ].sort(),
+    );
+    const callers = (name: string) =>
+      serverSources()
+        .filter(({ code }) => code.includes(`internal.${name}`))
+        .map((s) => s.file)
+        .sort();
+    expect(callers("conversations.begin")).toEqual(["conversations.ts"]);
+    expect(callers("conversations.finish")).toEqual(["conversations.ts"]);
+    expect(callers("rulings.claim")).toEqual(["rulings.ts"]);
+    expect(callers("rulings.finish")).toEqual(["rulings.ts"]);
+    expect(callers("rulings.run")).toEqual(["rulings.ts"]);
+    expect(callers("rulings.sweep")).toEqual(["crons.ts"]);
+    expect(callers("stewardBooks.postDays")).toEqual(["crons.ts"]);
+  });
+
+  test("the crons are exactly these", async () => {
+    const crons = (await import("../../convex/crons")).default as unknown as { crons: Record<string, { name: string; schedule: unknown }> };
+    const table = Object.fromEntries(Object.entries(crons.crons).map(([label, c]) => [label, { fn: c.name, schedule: c.schedule }]));
+    expect(table).toEqual({
+      // Wakes the steward for petitions still waiting; does nothing while it is out of office (rulings.wakeSteward).
+      "steward's hourly sweep": { fn: "rulings:sweep", schedule: { type: "hourly", minuteUTC: 17 } },
+      // Posts each earlier day's private answers as one line on the public books; does nothing while payments are closed.
+      "steward's daily line": { fn: "stewardBooks:postDays", schedule: { type: "daily", hourUTC: 0, minuteUTC: 23 } },
+    });
   });
 
   test("no browser code reaches the server except through the public API", async () => {
@@ -281,6 +352,11 @@ describe("the public functions", () => {
       "claim.signInWithPhone": WHO.phoneMutation,
       "clock.now": WHO.action,
       "clock.state": anyone,
+      // The steward's private conversation: only the caller's own, by the session, never by an id of a citizen.
+      "conversations.earlier": anyone,
+      "conversations.mine": anyone,
+      "conversations.send": citizen,
+      "conversations.startNew": citizen,
       "invites.cancel": citizen,
       "invites.make": citizen,
       "invites.mine": anyone,
@@ -288,6 +364,8 @@ describe("the public functions", () => {
       "invites.myGift": anyone,
       "invites.reveal": citizen,
       "log.page": anyone,
+      // Whether the steward is in office: read from the deployment's settings and the charter's text, nothing private.
+      "office.status": anyone,
       "payments.account": anyone,
       "payments.books": anyone,
       "payments.startDuesCheckout": citizen,
@@ -365,8 +443,10 @@ describe("nothing in the record is deleted", () => {
         "keyUse", // rate-limit counters
         "phoneProofs", // one-time proofs of a number
         "presence", // where a citizen stands now (LAWS/natural/presence.md)
+        "rulingTries", // the steward's failed tries at one petition, cleared when it is ruled or tried again
         "sandBuilds", // sand washes away (LAWS/civil/sand.md)
         "sites", // construction sites end
+        "stewardClaim", // the steward's desk while it rules on one petition; a ruling itself is an event
         "takedowns", // which takedowns stand now; both events stay in the log
         "visitorKeyMinutes", // visitor-key counters
         "visitorKeys", // a visitor key expires

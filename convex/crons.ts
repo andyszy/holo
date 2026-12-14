@@ -1,0 +1,16 @@
+/**
+ * The world's fixed schedules. Times are UTC, off the top of the hour.
+ */
+import { cronJobs } from "convex/server";
+
+import { internal } from "./_generated/api";
+
+const crons = cronJobs();
+
+// Wake the steward for any petition still waiting: one whose tries it gave up on, or every one after a month's budget ran out.
+crons.hourly("steward's hourly sweep", { minuteUTC: 17 }, internal.rulings.sweep);
+
+// One line on the public books for each earlier day's private answers to citizens (convex/stewardBooks.ts).
+crons.daily("steward's daily line", { hourUTC: 0, minuteUTC: 23 }, internal.stewardBooks.postDays);
+
+export default crons;
