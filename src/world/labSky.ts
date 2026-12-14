@@ -280,7 +280,7 @@ export class LabSky {
     const near = smoothstep(14000, 3000, dist);
     const mid = smoothstep(30000, 9000, dist);
     const ev = this.evolve;
-    const thr = float(0.5).sub(this.cover.mul(0.38));
+    const thr = float(0.5).sub(this.cover.mul(0.38)).sub(smoothstep(5000, 30000, dist).mul(0.1));
     // Coverage of the sky (km scale) and the cauliflower puffs inside it.
     // Coverage of the sky (km scale) and the cauliflower puffs inside it.
     const maskAt = (q: Node<"vec2">) =>
