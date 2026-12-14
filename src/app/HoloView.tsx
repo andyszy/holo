@@ -428,7 +428,11 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
           sites={liveSites}
           view={view}
           theme={drawer.theme}
-          onOpenBuild={(waitlist) => openBuild(waitlist ?? false)}
+          onOpenBuild={(waitlist) => {
+            // The waitlist form is glass, made to sit over the world: the drawer's page steps aside for it.
+            if (waitlist) closeDrawer();
+            openBuild(waitlist ?? false);
+          }}
         />
       )}
       {ready && (

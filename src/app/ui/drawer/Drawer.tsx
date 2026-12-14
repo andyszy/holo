@@ -7,7 +7,7 @@
  * The parent owns which page is open, the theme, and the Esc and Tab keys.
  */
 import Link from "next/link";
-import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from "react";
 
 import type { HoloView } from "../../engine";
 import { type Account, type Me, type Site, watchAccount } from "@/net";
@@ -23,7 +23,7 @@ import { LawPage, LawsPage } from "./pages/LawPages";
 import ProfilePage from "./pages/ProfilePage";
 import RecordPage from "./pages/RecordPage";
 import StewardPage from "./pages/StewardPage";
-import { C, NAV_WIDTH, PAGE_WIDTH, TextButton, rim, themeVars } from "./parts";
+import { C, NAV_WIDTH, PAGE_WIDTH, TextButton, WaitlistContext, rim, themeVars } from "./parts";
 
 export type DrawerPage =
   | { kind: "build"; siteId: string }
@@ -349,8 +349,14 @@ function keepTypingInFields(e: KeyboardEvent<HTMLDivElement>) {
 }
 
 export default function Drawer(props: DrawerProps) {
+  const { onOpenBuild } = props;
+  const openWaitlist = useCallback(() => onOpenBuild(true), [onOpenBuild]);
   if (!props.open) return null;
-  return <OpenDrawer {...props} />;
+  return (
+    <WaitlistContext.Provider value={openWaitlist}>
+      <OpenDrawer {...props} />
+    </WaitlistContext.Provider>
+  );
 }
 
 function OpenDrawer(props: DrawerProps) {

@@ -6,7 +6,6 @@
  * Payments happen on Stripe's own pages; the standalone /account page, where
  * Stripe sends people back, shows this same page.
  */
-import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import {
@@ -25,8 +24,9 @@ import {
 } from "@/net";
 import type { DrawerPage } from "../Drawer";
 import { FONT, plainError, shortDate, usdFromCents, usdFromMicros } from "../../kit";
-import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, link, pillLink, small } from "../parts";
+import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, link, JoinButtons, small } from "../parts";
 import { useNow } from "../useNow";
+import { usdPair } from "../../../../../convex/checkWords";
 import { cardLine, rowAmount, rowLabel } from "./transactions";
 
 /** Rows shown at first, and how many more each "Show more" adds. */
@@ -172,6 +172,7 @@ function Waiting() {
   const plans = waiting.plans.filter((p) => p.state !== "done");
   if (plans.length === 0) return null;
   const short = Math.max(0, waiting.neededMicros - waiting.balanceMicros);
+  const [needed, holds] = usdPair(waiting.neededMicros, waiting.balanceMicros);
   return (
     <>
       <Section>Waiting for balance</Section>
@@ -187,7 +188,7 @@ function Waiting() {
       </ul>
       <p style={{ ...small, marginTop: 10 }}>
         {short > 0
-          ? `A check needs ${usdFromMicros(waiting.neededMicros)} in your balance to start, and yours holds ${usdFromMicros(waiting.balanceMicros)}. Adding any pack lets these run, oldest first.`
+          ? `A check needs ${needed} in your balance to start, and yours holds ${holds}. Adding any pack lets these run, oldest first.`
           : "Your balance can pay now. These are being checked, oldest first."}
       </p>
     </>
@@ -257,9 +258,7 @@ export default function BillingPage({ me, onNavigate }: { me: Me; onNavigate?: N
       <>
         <PageHead kicker="Holo" title="Billing" />
         <p style={body}>Billing belongs to citizens. Holo is by invite only.</p>
-        <Link href="/claim" className="drawer-btn" style={{ ...pillLink, marginTop: 6 }}>
-          Enter invite code
-        </Link>
+        <JoinButtons style={{ marginTop: 6 }} />
       </>
     );
   }
