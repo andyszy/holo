@@ -32,6 +32,9 @@ importers:
       sculta-3d:
         specifier: 0.4.7
         version: 0.4.7
+      sharp:
+        specifier: 0.35.6
+        version: 0.35.6(@types/node@22.20.8)
       three:
         specifier: 0.187.0
         version: 0.187.0
@@ -3212,8 +3215,7 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@img/colour@1.1.0':
-    optional: true
+  '@img/colour@1.1.0': {}
 
   '@img/sharp-darwin-arm64@0.35.6':
     optionalDependencies:
@@ -5265,7 +5267,6 @@ snapshots:
       '@img/sharp-win32-ia32': 0.35.6
       '@img/sharp-win32-x64': 0.35.6
       '@types/node': 22.20.8
-    optional: true
 
   shebang-command@2.0.0:
     dependencies:
