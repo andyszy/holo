@@ -22,6 +22,11 @@
   ],
   "LAWS/civil/citizenship.md": [
    {
+    "hash": "a7ba7caf9428e0f2cbdc891118432ab8a880ef2c",
+    "date": "2026-12-14T09:30:15-10:00",
+    "subject": "Sign in with a phone number"
+   },
+   {
     "hash": "27925466aa91830681eb32592d13479e567a7e26",
     "date": "2026-12-14T09:08:09-10:00",
     "subject": "Invite codes, takedown and put-back, no model check, and a commit that reuses its check"
