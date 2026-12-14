@@ -1,0 +1,111 @@
+/**
+ * Connects people to a running world: who else is here (drawn by People.ts)
+ * and where you are (sent by sender.ts). The engine's wiring is three lines:
+ *
+ *   const people = attachPeople({ world, camera, walker, params, viewHeight: () => container.clientHeight });
+ *   ...in cleanup: people.dispose();
+ *
+ * It hooks the world's beforeRender list, so it runs once a frame after the
+ * walker has moved and before the scene is drawn.
+ *
+ * Query parameters (bench only, ?bench=1):
+ *   ?people=N     N made-up people walking about (benchCrowd.ts), for timing
+ *   ?look=NAME    draw the figure as stroll, pebble or coat (figure.ts)
+ * On the bench `window.__holoPeople.set(rows)` draws any rows a script hands
+ * it, for pictures.
+ */
+import type { PerspectiveCamera } from "three";
+
+import { watchMe, watchPresence, worldTime } from "@/net";
+import type { Walker } from "@/world/walker";
+import type { World } from "@/world/World";
+import { benchCrowd } from "./benchCrowd";
+import { isLookName } from "./figure";
+import { hereNow } from "./hereNow";
+import { createPeople, type PersonRow } from "./People";
+import { MOVING_INTERVAL_MS } from "./rates";
+import { createPresenceSender } from "./sender";
+
+export interface PeopleHookup {
+  dispose(): void;
+}
+
+declare global {
+  interface Window {
+    __holoPeople?: { set(rows: PersonRow[]): void; drawn(): number };
+  }
+}
+
+/** The layer the sea's reflection leaves out (World.ts DETAIL_LAYER). */
+const DETAIL_LAYER = 1;
+
+export function attachPeople(opts: {
+  world: World;
+  camera: PerspectiveCamera;
+  walker: Walker;
+  params: URLSearchParams;
+  /** The view's height in CSS pixels, for sizing names. */
+  viewHeight: () => number;
+}): PeopleHookup {
+  const { world, walker, params } = opts;
+  const bench = params.get("bench") === "1";
+  const lookParam = params.get("look");
+  const look = bench && isLookName(lookParam) ? lookParam : undefined;
+  // The bench has no server clock; its made-up crowd runs on this machine's.
+  const serverNowMs = bench ? () => Date.now() : () => worldTime() * 1000;
+  const people = createPeople(world.scene, {
+    groundHeight: (x, z) => world.groundHeight(x, z),
+    serverNowMs,
+    look,
+    detailLayer: DETAIL_LAYER,
+  });
+
+  const stops: (() => void)[] = [];
+  let sender: ReturnType<typeof createPresenceSender> | null = null;
+
+  if (bench) {
+    const crowdSize = Math.max(0, Math.min(200, Number(params.get("people") ?? 0) || 0));
+    if (crowdSize > 0) {
+      const crowd = benchCrowd(crowdSize, 8, 37, (x, z) => world.groundHeight(x, z));
+      people.set(crowd.rows(Date.now()));
+      const timer = setInterval(() => people.set(crowd.rows(Date.now())), MOVING_INTERVAL_MS);
+      stops.push(() => clearInterval(timer));
+    }
+    window.__holoPeople = { set: (rows) => people.set(rows), drawn: () => people.drawn };
+    stops.push(() => delete window.__holoPeople);
+  } else {
+    sender = createPresenceSender({
+      present: () => hereNow.get().count,
+      document,
+      window,
+    });
+    const s = sender;
+    stops.push(
+      watchMe((me) => {
+        people.setSelf(me?.id ?? null);
+        s.setCitizen(me !== null);
+      }),
+    );
+    stops.push(watchPresence((rows) => people.set(rows)));
+  }
+
+  let last: number | null = null;
+  const hook = (camera: PerspectiveCamera) => {
+    const now = performance.now();
+    const dt = last === null ? 1 / 60 : Math.min(0.25, (now - last) / 1000);
+    last = now;
+    sender?.tick(now, walker.feet, walker.yaw);
+    people.update(dt, camera, opts.viewHeight(), world.director.seaLight.daylight);
+  };
+  world.beforeRender.push(hook);
+
+  return {
+    dispose() {
+      const i = world.beforeRender.indexOf(hook);
+      if (i >= 0) world.beforeRender.splice(i, 1);
+      for (const stop of stops) stop();
+      sender?.dispose();
+      people.dispose();
+    },
+  };
+}

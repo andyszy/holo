@@ -1,0 +1,412 @@
+/**
+ * Everyone else, drawn in the world. The seam:
+ *
+ *   const people = createPeople(scene, { groundHeight, serverNowMs });
+ *   watchPresence((rows) => people.set(rows));   // on every change
+ *   people.setSelf(me?.id ?? null);               // never draw your own row
+ *   people.update(dt, camera, viewHeightPx, daylight);  // every frame, before render
+ *   people.dispose();
+ *
+ * Each person is a figure (figure.ts) in their own colour (palette.ts), a
+ * soft contact shadow, and their name above their head (labels.ts). They are
+ * drawn a little in the past and glide between the server's samples
+ * (track.ts); they fade in when they arrive, fade out when the server stops
+ * listing them or when their row passes the law's 30 s timeout, and blink
+ * across a jump to a new place. They walk with a gentle bob and a stride
+ * that follows their speed, turn to face their heading, and in deep water
+ * float with head and shoulders above the surface.
+ *
+ * Cost: every figure shares four instanced meshes (body, legs, arms, contact
+ * shadows) plus one instanced sprite for the names: five draw calls however
+ * many people there are. The frame loop allocates nothing: poses, matrices
+ * and buffers are written in place. Figures cast no shadow into the sun's
+ * shadow map (it is redrawn only when the sun moves; a moving figure would
+ * leave stale shadows), but they receive its shadows, so they darken under
+ * the monkeypod's shade.
+ */
+import {
+  Color,
+  DynamicDrawUsage,
+  InstancedMesh,
+  Matrix4,
+  PlaneGeometry,
+  Quaternion,
+  Vector3,
+  type BufferGeometry,
+  type Material,
+  type PerspectiveCamera,
+  type Scene,
+} from "three";
+import { float, instancedDynamicBufferAttribute, smoothstep, uv, vec3 } from "three/tsl";
+import { InstancedBufferAttribute, MeshBasicNodeMaterial } from "three/webgpu";
+
+import { skyLitMaterial } from "@/world/objects/plaque";
+import { LOOKS, type FigureLook, type LookName } from "./figure";
+import { hereNow } from "./hereNow";
+import { NameLabels } from "./labels";
+import { colorFor } from "./palette";
+import { APPEAR_SECONDS, LEAVE_SECONDS, PRESENCE_TIMEOUT_MS } from "./rates";
+import { Track, type Pose } from "./track";
+
+/** One row of `presence.here`, as the server sends it. */
+export interface PersonRow {
+  citizen: string;
+  name: string;
+  position: { x: number; y: number; z: number };
+  heading: number;
+  at: number;
+}
+
+export interface PeopleOptions {
+  /** Ground height under (x, z), metres above the sea. */
+  groundHeight: (x: number, z: number) => number;
+  /** The server's clock now, ms (synced; see src/net/clock.ts). */
+  serverNowMs: () => number;
+  /** Which figure to draw. */
+  look?: LookName;
+  /** Layer for the names and contact shadows: one the sea's reflection does not draw. */
+  detailLayer?: number;
+}
+
+export interface People {
+  set(rows: readonly PersonRow[]): void;
+  setSelf(id: string | null): void;
+  update(dt: number, camera: PerspectiveCamera, viewHeightPx: number, daylight: number): void;
+  /** How many others are being drawn now (arriving and leaving included). */
+  readonly drawn: number;
+  dispose(): void;
+}
+
+/** A missing row is held this long before fading, in case it comes straight back (a fresh start after a jump). */
+const GONE_GRACE_SECONDS = 0.35;
+/** Feet this far under the sea are swimming (the walker floats them at -1.51 m). */
+const SWIM_FEET_Y = -1.35;
+/** How far a swimmer is lifted, so head and shoulders ride above the surface. */
+const SWIM_LIFT = 0.3;
+/** Metres covered in one full stride cycle (two steps), walking. */
+const STRIDE = 1.35;
+const CONTACT_SHADOW_SIZE = 0.8;
+const CONTACT_SHADOW_STRENGTH = 0.38;
+
+interface Person {
+  id: string;
+  name: string;
+  color: Color;
+  track: Track;
+  pose: Pose;
+  /** Arrival/leaving fade, 0 to 1. */
+  fade: number;
+  here: boolean;
+  goneFor: number;
+  lastX: number;
+  lastZ: number;
+  started: boolean;
+  speed: number;
+  phase: number;
+  gait: number;
+  swim: number;
+}
+
+/** One instanced part (body, legs, arms or contact shadows) with a per-instance fade. */
+class Part {
+  readonly mesh: InstancedMesh;
+  readonly fade: InstancedBufferAttribute;
+  constructor(geometry: BufferGeometry, capacity: number, material: (fade: InstancedBufferAttribute) => Material, colored: boolean) {
+    this.fade = new InstancedBufferAttribute(new Float32Array(capacity), 1);
+    this.fade.setUsage(DynamicDrawUsage);
+    this.mesh = new InstancedMesh(geometry, material(this.fade), capacity);
+    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    if (colored) {
+      this.mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+      this.mesh.instanceColor.setUsage(DynamicDrawUsage);
+    }
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+  }
+
+  /** Upload the first `count` instances. */
+  commit(count: number): void {
+    this.mesh.count = count;
+    if (count === 0) return;
+    upload(this.mesh.instanceMatrix, count);
+    if (this.mesh.instanceColor) upload(this.mesh.instanceColor, count);
+    upload(this.fade, count);
+  }
+
+  dispose(): void {
+    this.mesh.removeFromParent();
+    this.mesh.dispose();
+    (this.mesh.material as Material).dispose();
+  }
+}
+
+function upload(a: InstancedBufferAttribute, count: number): void {
+  a.clearUpdateRanges();
+  a.addUpdateRange(0, count * a.itemSize);
+  a.needsUpdate = true;
+}
+
+/** A figure's material: lit by the world's sun and sky, faded by dithering so figures need no sorting. */
+function figureMaterial(fade: InstancedBufferAttribute): Material {
+  const m = skyLitMaterial("Person");
+  m.vertexColors = true;
+  m.roughnessNode = float(0.72);
+  m.metalnessNode = float(0);
+  m.alphaHash = true;
+  m.opacityNode = instancedDynamicBufferAttribute(fade);
+  return m;
+}
+
+/** A soft round darkening on the ground under the feet. */
+function contactShadowMaterial(fade: InstancedBufferAttribute): Material {
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  const r = uv().sub(0.5).length().mul(2);
+  const soft = smoothstep(1, 0.15, r);
+  m.colorNode = vec3(0.02, 0.025, 0.03);
+  m.opacityNode = soft.mul(soft).mul(instancedDynamicBufferAttribute(fade)).mul(CONTACT_SHADOW_STRENGTH);
+  m.polygonOffset = true;
+  m.polygonOffsetFactor = -2;
+  m.polygonOffsetUnits = -2;
+  m.fog = false;
+  return m;
+}
+
+export function createPeople(scene: Scene, options: PeopleOptions): People {
+  const look: FigureLook = LOOKS[options.look ?? "coat"]();
+  const detailLayer = options.detailLayer ?? 1;
+  const people = new Map<string, Person>();
+  const list: Person[] = [];
+  let selfId: string | null = null;
+  let selfAt = -Infinity;
+  let countClock = 0;
+  let capacity = 0;
+  let disposed = false;
+
+  let body!: Part;
+  let legs: Part | null = null;
+  let arms: Part | null = null;
+  let shadows!: Part;
+  const shadowGeometry = new PlaneGeometry(CONTACT_SHADOW_SIZE, CONTACT_SHADOW_SIZE).rotateX(-Math.PI / 2);
+  const labels = new NameLabels(scene, detailLayer);
+  const parts = () => [body, legs, arms, shadows];
+
+  const build = (cap: number) => {
+    for (const p of parts()) p?.dispose();
+    capacity = cap;
+    const figure = (geometry: BufferGeometry, n: number) => {
+      const part = new Part(geometry, n, figureMaterial, true);
+      part.mesh.receiveShadow = true;
+      part.mesh.castShadow = false;
+      scene.add(part.mesh);
+      return part;
+    };
+    body = figure(look.body, cap);
+    legs = look.leg ? figure(look.leg, cap * 2) : null;
+    arms = look.arm ? figure(look.arm, cap * 2) : null;
+    shadows = new Part(shadowGeometry, cap, contactShadowMaterial, false);
+    shadows.mesh.layers.set(detailLayer);
+    shadows.mesh.renderOrder = 1;
+    scene.add(shadows.mesh);
+  };
+  build(32);
+
+  // Frame scratch.
+  const m4 = new Matrix4();
+  const limb = new Matrix4();
+  const pivot = new Matrix4();
+  const swing = new Matrix4();
+  const splay = new Matrix4();
+  const q = new Quaternion();
+  const pos = new Vector3();
+  const one = new Vector3(1, 1, 1);
+  const up = new Vector3(0, 1, 0);
+  const normal = new Vector3();
+  const spreadScale = new Vector3();
+
+  const countHere = (now: number) => {
+    let others = 0;
+    for (const p of list) if (p.here && p.track.lastAt >= now - PRESENCE_TIMEOUT_MS) others++;
+    const self = selfAt >= now - PRESENCE_TIMEOUT_MS ? 1 : 0;
+    hereNow.set(others + self, others);
+  };
+
+  const set: People["set"] = (rows) => {
+    if (disposed) return;
+    const now = options.serverNowMs();
+    for (const p of list) p.goneFor = p.here ? -1 : p.goneFor; // -1: not seen in this list yet
+    selfAt = -Infinity;
+    for (const r of rows) {
+      if (r.citizen === selfId) {
+        selfAt = r.at;
+        continue;
+      }
+      if (r.at < now - PRESENCE_TIMEOUT_MS) continue;
+      let p = people.get(r.citizen);
+      if (!p) {
+        p = {
+          id: r.citizen,
+          name: r.name,
+          color: new Color(colorFor(r.name)),
+          track: new Track(),
+          pose: { x: r.position.x, y: r.position.y, z: r.position.z, heading: r.heading, blink: 1 },
+          fade: 0,
+          here: true,
+          goneFor: 0,
+          lastX: r.position.x,
+          lastZ: r.position.z,
+          started: false,
+          speed: 0,
+          phase: 0,
+          gait: 0,
+          swim: 0,
+        };
+        people.set(r.citizen, p);
+        list.push(p);
+      }
+      if (!p.here && p.fade <= 0.01) p.track.clear();
+      p.here = true;
+      p.goneFor = 0;
+      if (p.name !== r.name) p.name = r.name;
+      p.track.push(r.at, r.position.x, r.position.y, r.position.z, r.heading);
+    }
+    for (const p of list) if (p.goneFor === -1) {
+      p.here = false;
+      p.goneFor = 0;
+    }
+    countHere(now);
+  };
+
+  /** Both legs (or both arms) of person `p`, instance n: pivot at the hip or shoulder, then swing. */
+  const poseLimbs = (part: Part, n: number, p: Person, at: readonly number[], arm: boolean, amount: number, s: number, running: number, now: number) => {
+    for (let lr = 0; lr < 2; lr++) {
+      const sign = lr === 0 ? 1 : -1;
+      // Legs and arms swing in opposition: the right leg goes forward with the left arm.
+      let angle = amount * p.gait * (1 + 0.4 * running) * s * (arm ? -sign : sign) * (1 - p.swim);
+      // Swimming: arms reach forward and sweep, legs kick gently.
+      angle += arm ? p.swim * (0.55 + 0.25 * Math.sin(now * 0.0025 + lr)) : p.swim * 0.18 * Math.sin(now * 0.004 + lr * Math.PI);
+      pivot.makeTranslation(at[0]! * sign, at[1]!, at[2]!);
+      splay.makeRotationZ(arm ? look.armSplay * sign : 0);
+      swing.makeRotationX(angle);
+      limb.multiplyMatrices(m4, pivot).multiply(splay).multiply(swing);
+      const i = n * 2 + lr;
+      part.mesh.setMatrixAt(i, limb);
+      part.mesh.setColorAt(i, p.color);
+      (part.fade.array as Float32Array)[i] = p.fade * p.pose.blink;
+    }
+  };
+
+  const update: People["update"] = (dt, camera, viewHeightPx, daylight) => {
+    if (disposed) return;
+    const now = options.serverNowMs();
+    countClock += dt;
+    if (countClock > 1) {
+      countClock = 0;
+      countHere(now);
+    }
+    const ground = options.groundHeight;
+    if (list.length > capacity) build(Math.max(capacity * 2, list.length));
+    let n = 0;
+    labels.begin();
+    labels.setDaylight(daylight);
+    for (let k = list.length - 1; k >= 0; k--) {
+      const p = list[k]!;
+      // Silent past the law's timeout: no longer present.
+      if (p.here && p.track.lastAt < now - PRESENCE_TIMEOUT_MS) p.here = false;
+      if (!p.here) p.goneFor += dt;
+      const leaving = !p.here && p.goneFor > GONE_GRACE_SECONDS;
+      p.fade = leaving ? Math.max(0, p.fade - dt / LEAVE_SECONDS) : Math.min(1, p.fade + dt / APPEAR_SECONDS);
+      if (leaving && p.fade <= 0) {
+        people.delete(p.id);
+        list.splice(k, 1);
+        continue;
+      }
+      if (p.track.size === 0) continue;
+      const pose = p.track.sample(now - p.track.delayMs(), p.pose);
+
+      // Speed from how far the drawn figure moved, ignoring a jump's snap.
+      const step = Math.hypot(pose.x - p.lastX, pose.z - p.lastZ);
+      const inst = !p.started || step > 2 || dt <= 0 ? 0 : step / dt;
+      p.started = true;
+      p.lastX = pose.x;
+      p.lastZ = pose.z;
+      p.speed += (inst - p.speed) * Math.min(1, dt * 6);
+      const swimming = pose.y < SWIM_FEET_Y;
+      p.swim += ((swimming ? 1 : 0) - p.swim) * Math.min(1, dt * 3);
+      const walking = Math.min(1, Math.max(0, (p.speed - 0.15) / 0.9));
+      p.gait += (walking - p.gait) * Math.min(1, dt * 5);
+      const running = Math.min(1, Math.max(0, (p.speed - 2.4) / 2));
+      p.phase = (p.phase + ((p.speed * dt) / (STRIDE * (1 + 0.5 * running))) * Math.PI * 2) % (Math.PI * 200);
+
+      // Feet: the reported height, settled onto this browser's ground when walking on it.
+      const g = ground(pose.x, pose.z);
+      let y = pose.y;
+      if (!swimming && Math.abs(y - g) < 0.35) y = g;
+      const air = Math.max(0, y - g);
+      const s = Math.sin(p.phase);
+      const bob = look.bob * p.gait * (1 - p.swim) * (Math.cos(2 * p.phase) * (1 + running)) + p.swim * 0.035 * Math.sin(now * 0.0021 + p.phase);
+      const visible = p.fade * pose.blink;
+
+      // Body: stand at the feet, face the heading, lean a little into a run.
+      q.setFromAxisAngle(up, pose.heading);
+      pos.set(pose.x, y + bob + SWIM_LIFT * p.swim, pose.z);
+      m4.compose(pos, q, one);
+      if (running > 0) m4.multiply(swing.makeRotationX(-0.1 * running * p.gait));
+      body.mesh.setMatrixAt(n, m4);
+      body.mesh.setColorAt(n, p.color);
+      (body.fade.array as Float32Array)[n] = visible;
+
+      if (legs) poseLimbs(legs, n, p, look.hip, false, look.legSwing, s, running, now);
+      if (arms) poseLimbs(arms, n, p, look.shoulder, true, look.armSwing, s, running, now);
+
+      // Contact shadow on dry ground, fainter and wider as they leave it.
+      const dry = g > -0.03 && p.swim < 0.5;
+      const lift = Math.min(1, air / 0.8);
+      normal.set(ground(pose.x - 0.3, pose.z) - ground(pose.x + 0.3, pose.z), 0.6, ground(pose.x, pose.z - 0.3) - ground(pose.x, pose.z + 0.3)).normalize();
+      q.setFromUnitVectors(up, normal);
+      pos.set(pose.x, g + 0.025, pose.z);
+      const spread = 1 + lift * 0.5;
+      m4.compose(pos, q, spreadScale.set(spread, 1, spread));
+      shadows.mesh.setMatrixAt(n, m4);
+      (shadows.fade.array as Float32Array)[n] = dry ? visible * (1 - 0.7 * lift) : 0;
+
+      // The name sits a little higher the farther it is, so it clears the head as it grows.
+      const far = Math.hypot(pose.x - camera.position.x, pose.z - camera.position.z);
+      labels.add(p.name, pose.x, y + look.nameHeight + Math.min(0.35, far * 0.007) + SWIM_LIFT * p.swim, pose.z, visible);
+      n++;
+    }
+    body.commit(n);
+    legs?.commit(n * 2);
+    arms?.commit(n * 2);
+    shadows.commit(n);
+    drawn = n;
+    labels.end(camera, viewHeightPx, dt);
+  };
+
+  let drawn = 0;
+  return {
+    set,
+    setSelf(id) {
+      selfId = id;
+      const i = id ? list.findIndex((p) => p.id === id) : -1;
+      if (i >= 0) {
+        people.delete(list[i]!.id);
+        list.splice(i, 1);
+      }
+    },
+    update,
+    get drawn() {
+      return drawn;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const p of parts()) p?.dispose();
+      look.body.dispose();
+      look.leg?.dispose();
+      look.arm?.dispose();
+      shadowGeometry.dispose();
+      labels.dispose();
+      hereNow.reset();
+    },
+  };
+}
