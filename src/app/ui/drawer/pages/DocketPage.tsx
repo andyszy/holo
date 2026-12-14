@@ -248,10 +248,11 @@ export function PetitionPage({ number, me }: { number: number; me: Me }) {
   const mine = me !== null && me.name === petition.by;
   return (
     <>
-      <PageHead kicker="Petition · public · permanent" title={`Petition ${petition.number}`} aside={<StatusTag status={petition.status} />} />
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, margin: "-6px 0 14px" }}>
+      <PageHead kicker="Petition · public · permanent" title={`Petition ${petition.number}`} />
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 8px", margin: "-6px 0 14px" }}>
+        <StatusTag status={petition.status} />
         <span style={{ font: `500 13.5px/1.4 ${FONT}`, color: C.muted }}>
-          Filed by {petition.by} on {shortDate(petition.filedAt)}
+          · Filed by {petition.by} on {shortDate(petition.filedAt)}
         </span>
         {me?.role === "sovereign" ? <TakedownControl target={petition.id} down={petition.takenDown !== null} what="petition" /> : null}
       </div>
