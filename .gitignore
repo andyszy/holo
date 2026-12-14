@@ -11,3 +11,6 @@ next-env.d.ts
 .DS_Store
 .claude/scheduled_tasks.lock
 .run/
+
+# Screenshots of proposals are regenerated from the page
+proposals/**/shots/
