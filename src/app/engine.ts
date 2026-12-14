@@ -40,6 +40,7 @@ import { attachTouch } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
+import { attachPeople } from "@/world/people/hookup"; // people
 
 /** The page's hold on the world's sound. */
 export interface HoloSound {
@@ -217,6 +218,8 @@ export async function startHolo(
   const worldTime = () => (frozenTime !== null && Number.isFinite(frozenTime) ? frozenTime : serverWorldTime());
   // Objects layer: placed objects, construction sites, drafts (src/world/objects/hookup.ts).
   const objects = attachObjects({ world, camera, params, now: worldTime(), preview: options.preview });
+  // People: everyone else drawn, and where you are sent (src/world/people/hookup.ts).
+  const people = objects.preview ? null : attachPeople({ world, camera, walker, params, viewHeight: () => container.clientHeight });
   const pinned = frozenTime !== null && Number.isFinite(frozenTime);
   const still = params.get("still") === "1" || objects.preview;
   const started = performance.now();
@@ -235,6 +238,7 @@ export async function startHolo(
     stopGlass();
     stopClockSync();
     objects.dispose(); // objects layer
+    people?.dispose(); // people
     window.removeEventListener("resize", resize);
     void renderer.setAnimationLoop(null);
     walker.dispose();
