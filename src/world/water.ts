@@ -229,8 +229,11 @@ export class Water {
     const far = smoothstep(65, 340, distance);
     // Break the FFT tile's repetition: a very broad, slowly drifting variation
     // in how steep the swell and ripples are (gusts and slicks on the sea).
-    const gust = texture(this.normals, rotatedUV(restUV, 0.53).div(211).add(this.washDrift.mul(0.5))).z
-      .mul(texture(this.normals, rotatedUV(restUV, -1.21).div(137).sub(this.washDrift.yx)).z).mul(2.2).add(0.35);
+    const gustA = texture(this.normals, rotatedUV(restUV, 0.53).div(211).add(this.washDrift.mul(0.5))).z;
+    // Below high, one lookup: the second only adds aperiodicity at long range.
+    const gust = this.options.tier === "high"
+      ? gustA.mul(texture(this.normals, rotatedUV(restUV, -1.21).div(137).sub(this.washDrift.yx)).z).mul(2.2).add(0.35)
+      : gustA.mul(1.1).add(0.35);
     const swell = waveStrength.mul(mix(low ? 1.3 : 1, 0.32, far)).mul(gust);
     const gradient = ripples.mul(gust.mul(0.6).add(0.4)).sub(slope.mul(swell));
     const normal = normalize(vec3(gradient.x, 1, gradient.y));

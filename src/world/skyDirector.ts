@@ -26,8 +26,8 @@ const FOV_MARGIN = 1.22;
 const REDRAW_SECONDS = 0.05;
 /** ...or when the view has turned this far since its last picture (radians, inside the margin). */
 const REDRAW_TURN = (4 * Math.PI) / 180;
-/** Cloud deck resolution as a fraction of the drawing buffer, per axis. */
-const DECK_SCALE = 0.17;
+/** Cloud deck resolution relative to Cloud Lab's (the tier's cloud scale), per axis. */
+const DECK_SCALE = 0.95;
 
 export type CloudMode = "auto" | "lab" | "mesh";
 
@@ -192,7 +192,7 @@ export class SkyDirector {
     const fov = (2 * Math.atan(Math.tan((camera.fov * Math.PI) / 360) * FOV_MARGIN) * 180) / Math.PI;
     const w = this.weatherClock.at(t, this.weather);
     lab.setWeather(w.cover, w.cirrus, w.build, w.driftX, w.driftZ);
-    lab.renderDeck(this.renderer, camera, size.x, size.y, DECK_SCALE);
+    lab.renderDeck(this.renderer, camera, size.x, size.y, DECK_SCALE * (this.cloudSettings?.scale ?? 0.18));
 
     // Cloud Lab is the costliest thing in the frame. Its picture carries the
     // camera it was drawn with, and the sky shader maps every direction back
