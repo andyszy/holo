@@ -40,6 +40,7 @@ import { attachTouch } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
+import { attachInspect, type InspectView } from "@/world/inspect";
 
 /** The page's hold on the world's sound. */
 export interface HoloSound {
@@ -67,6 +68,8 @@ export interface HoloView {
   dayPhase(): number;
   /** Give the keyboard back to the walker (after a menu or the drawer closes). */
   focus(): void;
+  /** The inspector's picking and marking (src/world/inspect.ts). */
+  inspect: InspectView;
 }
 
 export interface HoloHandle {
@@ -227,12 +230,14 @@ export async function startHolo(
   let stopTouch = () => {};
   let stopStats = () => {};
   let stopGlass = () => {};
+  let stopInspect = () => {};
   const cleanup = () => {
     stopped = true;
     stopSound();
     stopTouch();
     stopStats();
     stopGlass();
+    stopInspect();
     stopClockSync();
     objects.dispose(); // objects layer
     window.removeEventListener("resize", resize);
@@ -376,6 +381,8 @@ export async function startHolo(
     }
   });
 
+  const inspect = attachInspect({ canvas: renderer.domElement, camera, layer: objects.layer, scene: world.scene, ground: (x, z) => world.groundHeight(x, z) });
+  stopInspect = () => inspect.dispose();
   const projected = new Vector3();
   const view: HoloView | null = objects.preview
     ? null
@@ -395,6 +402,7 @@ export async function startHolo(
         standAt: (x, z, faceX, faceZ) => walker.standAt(x, z, faceX, faceZ),
         dayPhase: () => dayPhase(worldTime(), law.time.dayLengthSeconds),
         focus: () => renderer.domElement.focus({ preventScroll: true }),
+        inspect,
       };
 
   return { stop: cleanup, backend: backendName, bench, sound: soundHandle, view };
