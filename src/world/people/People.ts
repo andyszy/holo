@@ -48,6 +48,7 @@ import type { OwnBody } from "./own";
 import { colorFor } from "./palette";
 import { APPEAR_SECONDS, LEAVE_SECONDS, PRESENCE_TIMEOUT_MS } from "./rates";
 import { PuppetDrawer, type PuppetState } from "./puppet";
+import { isletLook } from "./islet";
 import { ramblerLook } from "./rambler";
 import { sproutLook } from "./sprout";
 import { Track, type Pose } from "./track";
@@ -82,6 +83,9 @@ export interface People {
   readonly drawn: number;
   dispose(): void;
 }
+
+/** The look everyone is drawn with. Islet waits on the owner's approval: "sprout" switches back. */
+export const DEFAULT_LOOK: LookName = "islet";
 
 /** A missing row is held this long before fading, in case it comes straight back (a fresh start after a jump). */
 const GONE_GRACE_SECONDS = 0.35;
@@ -180,9 +184,9 @@ function contactShadowMaterial(fade: InstancedBufferAttribute): Material {
 }
 
 export function createPeople(scene: Scene, options: PeopleOptions): People {
-  const lookName: LookName = options.look ?? "sprout";
+  const lookName: LookName = options.look ?? DEFAULT_LOOK;
   const look: FigureLook | null = isClassicLook(lookName) ? LOOKS[lookName]() : null;
-  const puppets = look ? null : new PuppetDrawer(scene, lookName === "sprout" ? sproutLook() : ramblerLook());
+  const puppets = look ? null : new PuppetDrawer(scene, lookName === "sprout" ? sproutLook() : lookName === "islet" ? isletLook() : ramblerLook());
   const stride = puppets ? puppets.stride : STRIDE;
   const swimLift = puppets ? puppets.swimLift : SWIM_LIFT;
   const nameHeight = puppets ? puppets.nameHeight : look!.nameHeight;

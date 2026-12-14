@@ -7,8 +7,8 @@
 
 /** The camera orbits this far above the feet: about head height. */
 export const PIVOT_HEIGHT = 1.5;
-/** A swimmer's head rides this much higher than their feet would put it (sprout.ts swimLift). */
-export const SWIM_PIVOT_LIFT = 0.5;
+/** A swimmer's head rides this much higher than their feet would put it (islet.ts swimLift). */
+export const SWIM_PIVOT_LIFT = 0.4;
 /** The camera looks at a point this far above the pivot, so the person stands a little below the middle of the screen. */
 export const AIM_ABOVE = 0.25;
 /** The camera's pitch when the view from behind first opens: a little from above. */
@@ -23,10 +23,10 @@ export const MIN_DISTANCE = 0.75;
 export const GROUND_CLEARANCE = 0.3;
 /** The camera keeps this far above the sea's surface, in metres. */
 export const SEA_CLEARANCE = 0.45;
-/** A person this tall... */
-export const PERSON_HEIGHT = 1.75;
-/** ...fills about this share of the screen's height. */
-export const SCREEN_SHARE = 0.36;
+/** The tallest figure, hat and bird on top (islet.ts: 1.6 to 1.8 m, hats to about 1.96 m)... */
+export const PERSON_HEIGHT = 1.96;
+/** ...fills about this share of the screen's height, so a 1.7 m person fills about a third. */
+export const SCREEN_SHARE = 0.39;
 
 /** Wrap an angle into (-pi, pi]. */
 export function wrapAngle(a: number): number {

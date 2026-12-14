@@ -1,10 +1,11 @@
 /**
- * Painted figures ("sprout", "rambler"): a person built from a few rigid
- * pieces, each one instanced mesh shared by everyone, painted in that
+ * Painted figures ("sprout", "rambler", "islet"): a person built from a few
+ * rigid pieces, each one instanced mesh shared by everyone, painted in that
  * person's own colours and moved with a little life.
  *
  * Pieces: the torso, the head (face, hair and the thing on top), two legs,
- * two arms, and past FAR_METRES a single simple shape instead. That is five
+ * two arms, and past FAR_METRES a single simple shape instead. A look may add
+ * shins and forearms, hinged at the knee and elbow. That is five (or seven)
  * draw calls however many people there are. Every vertex is tagged with what
  * it is painted as (kit.ts); each instance carries the person's colours,
  * which head-top and hair to show, a cloth pattern, how far their eyes are
@@ -73,6 +74,10 @@ export interface Motion {
   armsUp: number;
   /** Forward lean at a full run. */
   lean: number;
+  /** Knee bend as a leg swings through (looks with shins). */
+  kneeBend?: number;
+  /** Elbow bend at rest and as an arm swings forward (looks with forearms). */
+  elbowBend?: number;
 }
 
 /** A person's colours (sRGB hex) and choices, all from their name. */
@@ -92,6 +97,10 @@ export interface Outfit {
   /** Size, about 1. */
   height: number;
   width: number;
+  /** Which clothes (0..15), a small thing on a hat (0..3), and a third colour for it. */
+  garment?: number;
+  extra?: number;
+  accent3?: number;
 }
 
 export interface PuppetLook {
@@ -106,6 +115,11 @@ export interface PuppetLook {
   arm: BufferGeometry;
   /** The whole figure, simple, for far away. */
   far: BufferGeometry;
+  /** Lower legs and forearms, pivots at the knee and elbow: offsets from the hip and shoulder. */
+  shin?: BufferGeometry;
+  forearm?: BufferGeometry;
+  knee?: [number, number, number];
+  elbow?: [number, number, number];
   neck: [number, number, number];
   hip: [number, number, number];
   shoulder: [number, number, number];
@@ -157,8 +171,9 @@ export class PuppetState {
       pack(o.hair),
       pack(o.shoe),
       pack(o.accent2),
-      o.top + o.hairStyle * 16 + o.patternId * 256,
+      o.top + o.hairStyle * 16 + o.patternId * 256 + (o.garment ?? 0) * 4096 + (o.extra ?? 0) * 65536,
       pack(o.pattern),
+      pack(o.accent3 ?? 0),
     ]);
     this.blinkIn = 1 + this.rand() * 3;
     this.lookIn = 1 + this.rand() * 4;
@@ -206,6 +221,7 @@ class Piece {
     d[i * 4] = fade;
     d[i * 4 + 1] = eyeOpen;
     d[i * 4 + 2] = k[8]!;
+    d[i * 4 + 3] = k[9]!;
     const p0 = this.pal0.array as Float32Array;
     p0[i * 4] = k[0]!;
     p0[i * 4 + 1] = k[1]!;
@@ -255,7 +271,7 @@ function inside(d: F): F {
 /**
  * Cloth patterns, by id, on the torso (p in figure space, feet at 0):
  * 1 stripes, 2 dots, 3 zigzag band, 4 diamond band, 5 stripes at the hem,
- * 6 checks. `band` is the middle height of the bands.
+ * 6 checks, 7 a big flower print. `band` is the middle height of the bands.
  */
 function patternMask(id: F, p: V3, band: number): F {
   const u = atan(p.x, p.z.negate()).mul(0.24);
@@ -276,13 +292,22 @@ function patternMask(id: F, p: V3, band: number): F {
   const cx = step(0.5, fract(u.mul(8)));
   const cy = step(0.5, fract(v.mul(8)));
   const checks = abs(cx.sub(cy)).mul(0.6);
+  // Flowers of five round petals with a hole at the heart, staggered row to row.
+  const fr = floor(v.mul(6));
+  const fu = fract(u.mul(5).add(mod(fr, 2).mul(0.5)).add(fr.mul(0.37))).sub(0.5);
+  const fv = fract(v.mul(6)).sub(0.5);
+  const fa = atan(fv, fu);
+  const fd = length(vec2(fu, fv));
+  const petal = float(0.3).add(sin(fa.mul(5).add(fr)).mul(0.11));
+  const flower = inside(fd.sub(petal).mul(1 / 6)).mul(float(1).sub(inside(fd.sub(0.07).mul(1 / 6))));
   return stripes
     .mul(is(id, 1))
     .add(dots.mul(is(id, 2)))
     .add(zig.max(frame).mul(is(id, 3)))
     .add(diamonds.mul(is(id, 4)))
     .add(hem.mul(is(id, 5)))
-    .add(checks.mul(is(id, 6))) as unknown as F;
+    .add(checks.mul(is(id, 6)))
+    .add(flower.mul(is(id, 7))) as unknown as F;
 }
 
 /** A woven look for straw and knit: strands over and under, fading out when small. */
@@ -303,13 +328,19 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
   const pal1 = instancedDynamicBufferAttribute(pal1A, "vec4") as unknown as V4;
   const slot = tag.x;
 
-  // Which top and hair to show: the others fold away to a point.
+  // Which top, hair, clothes and hat trim to show: the others fold away to a point.
   const flags = pal1.w;
   const top = mod(flags, 16);
   const hair = mod(floor(flags.div(16)), 16);
-  const pid = floor(flags.div(256));
+  const pid = mod(floor(flags.div(256)), 16);
+  const garment = mod(floor(flags.div(4096)), 16);
+  const extra = floor(flags.div(65536));
   const vid = tag.y;
-  const want = select(vid.lessThan(15.5), top, hair.add(16));
+  const want = select(
+    vid.lessThan(15.5),
+    top,
+    select(vid.lessThan(31.5), hair.add(16), select(vid.lessThan(47.5), garment.add(32), top.mul(4).add(extra).add(48))),
+  );
   const show = select(vid.lessThan(-0.5), float(1), step(abs(vid.sub(want)), float(0.5)));
   // A blink swaps the open eyes for closed ones (tag.z 1 open, 2 closed).
   const shut = step(dyn.y, float(0.5));
@@ -328,7 +359,9 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
     .add(vec3(0.018, 0.012, 0.01).mul(is(slot as unknown as F, 6)))
     .add(vec3(1, 1, 1).mul(is(slot as unknown as F, 7)))
     .add(mix(skin, vec3(0.86, 0.25, 0.24), 0.5).mul(is(slot as unknown as F, 8)))
-    .add(unpack(pal1.z as unknown as F).mul(is(slot as unknown as F, 9)));
+    .add(unpack(pal1.z as unknown as F).mul(is(slot as unknown as F, 9)))
+    .add(unpack(float(0xffc93c)).mul(is(slot as unknown as F, 11)))
+    .add(unpack(dyn.w as unknown as F).mul(is(slot as unknown as F, 12)));
 
   const base = varying(colour, "vPuppetBase") as unknown as V3;
   const slotV = varying(slot, "vPuppetSlot") as unknown as F;
@@ -380,6 +413,8 @@ export class PuppetDrawer {
   private head!: Piece;
   private legs!: Piece;
   private arms!: Piece;
+  private shins: Piece | null = null;
+  private forearms: Piece | null = null;
   private farPiece!: Piece;
   private capacity = 0;
   private n = 0;
@@ -416,6 +451,8 @@ export class PuppetDrawer {
     this.legs = piece(L.leg, capacity * 2);
     this.arms = piece(L.arm, capacity * 2);
     this.farPiece = piece(L.far, capacity);
+    this.shins = L.shin ? piece(L.shin, capacity * 2) : null;
+    this.forearms = L.forearm ? piece(L.forearm, capacity * 2) : null;
   }
 
   state(name: string): PuppetState {
@@ -522,6 +559,15 @@ export class PuppetDrawer {
       this.m.copy(this.root).multiply(this.r.makeTranslation(L.hip[0] * sign, L.hip[1] + lift, L.hip[2]));
       this.m.multiply(this.r.makeRotationX(legAngle));
       this.legs.set(n * 2 + lr, this.m, st, fade, 1);
+      if (this.shins && L.knee) {
+        // The knee folds as the leg swings through, tucks in the air, and gives on landing.
+        let bend = (M.kneeBend ?? 0) * (1 + 0.6 * run) * gait * Math.max(0, c * sign) + 0.1 * gait;
+        bend += st.air * (lr === 0 ? 0.9 : 0.5) + Math.max(0, -st.squash) * 1.6;
+        bend += f.swim * (0.35 + 0.3 * Math.sin(f.now * 0.009 + lr * Math.PI + 1));
+        this.m.multiply(this.r.makeTranslation(L.knee[0], L.knee[1], L.knee[2]));
+        this.m.multiply(this.r.makeRotationX(-bend));
+        this.shins.set(n * 2 + lr, this.m, st, fade, 1);
+      }
 
       let armAngle = -M.armSwing * (1 + 0.8 * run) * gait * legPhase;
       armAngle += 0.04 * Math.sin(t * 1.3 + lr) * still;
@@ -532,6 +578,14 @@ export class PuppetDrawer {
       this.m.multiply(this.r.makeRotationZ(splay * sign));
       this.m.multiply(this.r.makeRotationX(armAngle));
       this.arms.set(n * 2 + lr, this.m, st, fade, 1);
+      if (this.forearms && L.elbow) {
+        const forward = Math.max(0, armAngle) / Math.max(0.01, M.armSwing * (1 + 0.8 * run));
+        let bend = (M.elbowBend ?? 0) * (0.45 + 0.6 * gait * Math.min(1, forward));
+        bend += 0.9 * run * f.gait + 0.25 * st.air + f.swim * (0.4 + 0.3 * Math.sin(f.now * 0.006 + lr * Math.PI));
+        this.m.multiply(this.r.makeTranslation(L.elbow[0], L.elbow[1], L.elbow[2]));
+        this.m.multiply(this.r.makeRotationX(bend));
+        this.forearms.set(n * 2 + lr, this.m, st, fade, 1);
+      }
     }
   }
 
@@ -540,17 +594,21 @@ export class PuppetDrawer {
     this.head.commit(this.n);
     this.legs.commit(this.n * 2);
     this.arms.commit(this.n * 2);
+    this.shins?.commit(this.n * 2);
+    this.forearms?.commit(this.n * 2);
     this.farPiece.commit(this.nf);
   }
 
   private disposePieces(): void {
     if (!this.capacity) return;
-    for (const p of [this.torso, this.head, this.legs, this.arms, this.farPiece]) p.dispose();
+    for (const p of [this.torso, this.head, this.legs, this.arms, this.farPiece, this.shins, this.forearms]) p?.dispose();
+    this.shins = null;
+    this.forearms = null;
   }
 
   dispose(): void {
     this.disposePieces();
     const L = this.look;
-    for (const g of [L.torso, L.head, L.leg, L.arm, L.far]) g.dispose();
+    for (const g of [L.torso, L.head, L.leg, L.arm, L.far, L.shin, L.forearm]) g?.dispose();
   }
 }
