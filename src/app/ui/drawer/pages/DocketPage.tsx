@@ -26,6 +26,10 @@ export function statusWords(status: PetitionStatus): string {
   switch (status) {
     case "filed":
       return "Waiting for the steward";
+    case "accepted":
+      return "Accepted, waiting for its bill";
+    case "declined":
+      return "Declined";
     case "withdrawn":
       return "Withdrawn";
   }
@@ -36,6 +40,10 @@ function stepWords(status: PetitionStatus): string {
   switch (status) {
     case "filed":
       return "Filed";
+    case "accepted":
+      return "Accepted by the steward";
+    case "declined":
+      return "Declined by the steward";
     case "withdrawn":
       return "Withdrawn by its author";
   }

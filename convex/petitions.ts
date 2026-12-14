@@ -2,8 +2,9 @@
  * Petitions and the docket (LAWS/civil/petitions.md). Citizens file and
  * withdraw; anyone, visitors included, reads. Every filing is a public
  * `petition.filed` event, so it is permanent; the `petitions` table is its
- * view, with the status the later events gave it. Nothing here rules on a
- * petition: the steward does that from build step nine.
+ * view, with the status the later events gave it, and the steward's ruling
+ * once it comes (convex/rulings.ts). The ruling is copied onto the row by its
+ * event's apply, so the docket reads one row per petition.
  */
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
@@ -13,6 +14,7 @@ import { query, type QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { appendEvent } from "./log";
+import { wakeSteward } from "./rulings";
 import { noticeFor } from "./takedowns";
 
 /** A petition as the docket shows it. One that was taken down keeps its number, author, date and status, and shows no text. */
@@ -27,6 +29,21 @@ async function shown(ctx: QueryCtx, row: Doc<"petitions">) {
     filedAt: row.filedAt,
     status: row.status,
     takenDown: notice ? { reason: notice.reason, at: notice.at, by: notice.by } : null,
+    /** The steward's ruling, which a takedown of the petition leaves readable. */
+    ruling: row.ruling
+      ? {
+          at: row.ruling.at,
+          decision: row.ruling.decision,
+          changeKind: row.ruling.changeKind,
+          summary: row.ruling.summary,
+          reasons: row.ruling.reasons,
+          costAndRisk: row.ruling.costAndRisk,
+          charterClauses: row.ruling.charterClauses,
+          lawFiles: row.ruling.lawFiles,
+          model: row.ruling.model,
+          costMicros: row.ruling.costMicros,
+        }
+      : null,
   };
 }
 
@@ -82,6 +99,8 @@ export const file = citizenMutation({
       visibility: "public",
       law: "LAWS/civil/petitions.md",
     });
+    // The steward, if in office, rules on waiting petitions in filing order (convex/rulings.ts).
+    await wakeSteward(ctx);
     return { number };
   },
 });
