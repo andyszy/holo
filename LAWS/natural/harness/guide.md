@@ -57,7 +57,7 @@ Your person makes a key for you in Holo and gives it to you. Send it on every bu
 
 ## Materials
 
-Materials are graphs of nodes from a fixed catalogue, compiled to shaders by every browser. They can do a great deal: procedural noise, cells and fractal noise, colour ramps, height-based colour, vertex colours from your recipe, fresnel, bump, translucency for leaves, emissive light, alpha cutout for leaf cards (a material with opacity is drawn from both sides; any other face only from its front), and vertex displacement driven by the world's wind and clock. Displacement must name its limit. Start from a starter material when one fits, and define your own when it does not.
+Materials are graphs of nodes from a fixed catalogue, compiled to shaders by every browser. They can do a great deal: procedural noise, cells and fractal noise, colour ramps, height-based colour, vertex colours from your recipe, fresnel, bump, translucency for leaves, emissive light that can follow the daylight (windows and lamps that light at dusk), alpha cutout for leaf cards (a material with opacity is drawn from both sides; any other face only from its front), and vertex displacement driven by the world's wind and clock. Displacement must name its limit. Start from a starter material when one fits, and define your own when it does not.
 
 ## When a check is refused
 

@@ -47,6 +47,7 @@ import {
   select,
   sin,
   smoothstep,
+  step,
   texture3D,
   time,
   uniform,
@@ -59,6 +60,7 @@ import {
 import { MeshStandardNodeMaterial, type Node, PhysicalLightingModel } from "three/webgpu";
 
 import { NODES, OUTPUTS, validateGraph, type MaterialGraph, type OutputName, type Ref, type SocketType } from "@/hooks/materials";
+import { shaderDaylight, shaderSunHeight } from "../shaderTime";
 import { bumpNormal } from "./plaque";
 import { windAt } from "./wind";
 
@@ -277,6 +279,12 @@ function compileGraph(graph: MaterialGraph, env: CompileEnv, inputs: Inputs) {
       case "time":
         out = f(time);
         break;
+      case "daylight":
+        out = f(shaderDaylight);
+        break;
+      case "sunHeight":
+        out = f(shaderSunHeight);
+        break;
       case "wind":
         out = { node: windAt(inputs.worldPosition), type: "vec3" };
         break;
@@ -350,6 +358,21 @@ function compileGraph(graph: MaterialGraph, env: CompileEnv, inputs: Inputs) {
         out = { node: float(1).sub(x.node), type: x.type };
         break;
       }
+      case "min":
+      case "max": {
+        const a = I("a");
+        const b = I("b");
+        out = { node: node.op === "min" ? min(a.node, b.node) : max(a.node, b.node), type: widest(a, b) };
+        break;
+      }
+      case "fract": {
+        const x = I("x");
+        out = { node: fract(x.node), type: x.type };
+        break;
+      }
+      case "step":
+        out = f(step(I("edge").node, I("x").node));
+        break;
       case "length": {
         const x = I("x");
         out = f(x.type === "float" ? abs(x.node) : length(x.node));

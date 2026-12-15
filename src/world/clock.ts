@@ -35,6 +35,17 @@ export function sunDirection(t: number, dayLengthSeconds: number, out = new Vect
   return bodyDirection(dayPhase(t, dayLengthSeconds), SUN_DECLINATION_DEG, out);
 }
 
+/**
+ * How much daylight there is for a sun at height `sunY` (the y of the unit
+ * vector toward it): 1 once the sun is about 7 degrees up, 0 once it is about
+ * 8 degrees below the horizon, eased between. The sky, the sea and object
+ * materials (the `daylight` node) all read this one curve.
+ */
+export function daylightFromSun(sunY: number): number {
+  const t = Math.min(Math.max((sunY + 0.14) / 0.26, 0), 1);
+  return t * t * (3 - 2 * t);
+}
+
 /** Unit vector toward the moon, in world space. */
 export function moonDirection(t: number, dayLengthSeconds: number, out = new Vector3()): Vector3 {
   const phase = (dayPhase(t, dayLengthSeconds) + 1 - MOON_LAG) % 1;

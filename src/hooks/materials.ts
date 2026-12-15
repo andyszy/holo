@@ -67,6 +67,20 @@ export const NODES: Record<string, NodeSpec> = {
   time: { family: "input", inputs: {}, output: "float", meaning: "World time in seconds from the world's one clock (server time / 1000), the same on every client." },
   wind: { family: "input", inputs: {}, output: "vec3", meaning: "The world's wind vector in world space, metres per second (horizontal; y is 0)." },
   objectSeed: { family: "input", inputs: {}, output: "float", meaning: "A number in [0,1) fixed per placed object, so copies of one material vary." },
+  daylight: {
+    family: "input",
+    inputs: {},
+    output: "float",
+    meaning:
+      "How much daylight there is, from the sun's height: 1 while the sun is more than about 7 degrees above the horizon, 0 once it is more than about 8 degrees below, eased between (smoothstep of sunHeight from -0.14 to 0.12). On the world's clock it falls from 1 at about 5:30 pm to 0 at about 6:35 pm, and rises from 0 at about 5:25 am to 1 at about 6:30 am. The same on every client at the same world time. To light something at dusk, multiply its emissive by (1 - daylight).",
+  },
+  sunHeight: {
+    family: "input",
+    inputs: {},
+    output: "float",
+    meaning:
+      "The sun's height: the y of the unit vector toward the sun, 1 straight overhead, 0 on the horizon, -1 straight below. On this island it runs from about 0.95 at noon to about -0.95 at midnight. Use it for changes through the night, such as lights going out late; for dusk and dawn use daylight.",
+  },
 
   // Maths. Generic sockets broadcast a float to the other input's size.
   add: { family: "math", inputs: { a: "any", b: "any" }, output: "widest", meaning: "a + b, per component." },
@@ -589,23 +603,108 @@ export const STARTERS: Record<string, Starter> = {
     }),
   },
   "emissive-lamp": {
-    meaning: "A glowing surface that breathes slowly with the world clock: lanterns, lamps, embers.",
+    meaning: "A glowing surface that breathes slowly with the world clock: lanterns, lamps, embers. With followDaylight at 1 it is dark by day and lights at dusk.",
     params: {
       glow: color([1, 0.62, 0.25], "Colour of the light."),
       strength: num(4, 0, 20, "Brightness."),
       flicker: num(0.15, 0, 1, "How much it flickers."),
+      followDaylight: num(
+        0,
+        0,
+        1,
+        "0 glows day and night. 1 is dark while daylight is above 0.7 and full once it is below 0.3, so it comes on in the half hour after sunset and goes out after sunrise. Between 0 and 1 it dims by day without going out.",
+      ),
     },
-    build: (p) => ({
-      nodes: {
-        t: { op: "time" },
-        t3: { op: "multiply", in: { a: "t", b: 3.1 } },
-        s: { op: "sin", in: { x: "t3" } },
-        k: { op: "remap", in: { x: "s", inMin: -1, inMax: 1, outMin: 1 - n(p, "flicker"), outMax: 1 } },
-        e: { op: "multiply", in: { a: c(p, "glow"), b: "k" } },
-        e2: { op: "multiply", in: { a: "e", b: n(p, "strength") } },
-      },
-      out: { baseColor: c(p, "glow"), emissive: "e2", roughness: 0.4 },
-    }),
+    build: (p) => {
+      const graph: MaterialGraph = {
+        nodes: {
+          t: { op: "time" },
+          t3: { op: "multiply", in: { a: "t", b: 3.1 } },
+          s: { op: "sin", in: { x: "t3" } },
+          k: { op: "remap", in: { x: "s", inMin: -1, inMax: 1, outMin: 1 - n(p, "flicker"), outMax: 1 } },
+          e: { op: "multiply", in: { a: c(p, "glow"), b: "k" } },
+          e2: { op: "multiply", in: { a: "e", b: n(p, "strength") } },
+        },
+        out: { baseColor: c(p, "glow"), emissive: "e2", roughness: 0.4 },
+      };
+      const follow = n(p, "followDaylight");
+      if (follow > 0) {
+        // Left out at 0, so a lamp that does not follow daylight keeps the graph it always had.
+        Object.assign(graph.nodes, {
+          day: { op: "daylight" },
+          dayOn: { op: "smoothstep", in: { edge0: 0.3, edge1: 0.7, x: "day" } },
+          night: { op: "oneMinus", in: { x: "dayOn" } },
+          gate: { op: "mix", in: { a: 1, b: "night", t: follow } },
+          e3: { op: "multiply", in: { a: "e2", b: "gate" } },
+        });
+        graph.out.emissive = "e3";
+      }
+      return graph;
+    },
+  },
+  "lit-windows": {
+    meaning:
+      "A wall of windows that light up at night. By day the panes are dark glass in the wall. As daylight falls, panes come on a few at a time, each at its own moment (hashed from its cell and objectSeed, so copies differ). From about 8:30 pm some lit panes go dark again, about half of them by midnight, and they come back on in the small hours before dawn. The panes are laid out over the mesh's uv: columns across u from 0 to 1, rows up v from 0 to 1, each pane centred in its cell. The mesh must carry uv. In a js recipe, `box` gives every face its own 0..1 uv, so each face gets columns by rows panes, and `m.vertex(position, normal, [u, v])` sets uv by hand. Sculta meshes have no uv unless `unwrap()` packs one into an atlas, so on them the wall shows no panes; build a window wall in js, in its own slot.",
+    params: {
+      wall: color([0.55, 0.5, 0.43], "Colour of the wall between the panes."),
+      glass: color([0.05, 0.07, 0.08], "Colour of the unlit glass."),
+      light: color([1, 0.66, 0.34], "Colour of a lit pane: warm lamplight."),
+      columns: num(6, 1, 64, "Panes across u, from u = 0 to u = 1. Whole numbers end in whole panes."),
+      rows: num(3, 1, 64, "Panes up v, from v = 0 to v = 1."),
+      share: num(0.7, 0, 1, "Share of the panes that light up at night: 0 none, 1 every one."),
+      strength: num(1, 0, 20, "Brightness of a lit pane. 1 reads as a lit room at night; the light keeps its colour up to about 5 and whitens toward 20."),
+    },
+    build: (p) => {
+      const lit = c(p, "light").map((x) => x * n(p, "strength")) as Rgb;
+      return {
+        nodes: {
+          uvn: { op: "uv" },
+          ux: { op: "split", in: { x: "uvn" }, component: "x" },
+          uy: { op: "split", in: { x: "uvn" }, component: "y" },
+          seed: { op: "objectSeed" },
+          g3: { op: "combine", in: { x: "ux", y: "uy", z: "seed" } },
+          // Pane column, pane row, and a whole number from the object's seed.
+          grid: { op: "multiply", in: { a: "g3", b: [n(p, "columns"), n(p, "rows"), 61] } },
+          local: { op: "fract", in: { x: "grid" } },
+          cell: { op: "subtract", in: { a: "grid", b: "local" } },
+          // Value noise at a whole-number point is the lattice's hash there: one random number per pane.
+          hOn: { op: "noise", in: { p: "cell" }, scale: 1, seed: 0 },
+          cellB: { op: "add", in: { a: "cell", b: [0, 0, 21] } },
+          hPick: { op: "noise", in: { p: "cellB" }, scale: 1, seed: 0 },
+          cellC: { op: "add", in: { a: "cell", b: [0, 0, 42] } },
+          hBed: { op: "noise", in: { p: "cellC" }, scale: 1, seed: 0 },
+          // The pane: 60% of its cell's width and 50% of its height, centred.
+          off: { op: "subtract", in: { a: "local", b: [0.5, 0.5, 0.5] } },
+          offAbs: { op: "abs", in: { x: "off" } },
+          offN: { op: "multiply", in: { a: "offAbs", b: [1 / 0.3, 1 / 0.25, 0] } },
+          offX: { op: "split", in: { x: "offN" }, component: "x" },
+          offY: { op: "split", in: { x: "offN" }, component: "y" },
+          offMax: { op: "max", in: { a: "offX", b: "offY" } },
+          pane: { op: "step", in: { edge: "offMax", x: 1 } },
+          // Dusk: each pane comes on as daylight falls past its own threshold.
+          day: { op: "daylight" },
+          onLo: { op: "remap", in: { x: "hOn", inMin: 0, inMax: 1, outMin: 0.07, outMax: 0.87 } },
+          onHi: { op: "remap", in: { x: "hOn", inMin: 0, inMax: 1, outMin: 0.17, outMax: 0.97 } },
+          dusk: { op: "smoothstep", in: { edge0: "onLo", edge1: "onHi", x: "day" } },
+          on: { op: "oneMinus", in: { x: "dusk" } },
+          picked: { op: "step", in: { edge: "hPick", x: n(p, "share") } },
+          // Late at night some panes go dark as the sun sinks toward midnight.
+          sun: { op: "sunHeight" },
+          bedLo: { op: "remap", in: { x: "hBed", inMin: 0, inMax: 1, outMin: -1.4, outMax: -0.6 } },
+          bedHi: { op: "remap", in: { x: "hBed", inMin: 0, inMax: 1, outMin: -1.34, outMax: -0.54 } },
+          awake: { op: "smoothstep", in: { edge0: "bedLo", edge1: "bedHi", x: "sun" } },
+          bright: { op: "remap", in: { x: "hPick", inMin: 0, inMax: 1, outMin: 0.6, outMax: 1 } },
+          a1: { op: "multiply", in: { a: "on", b: "picked" } },
+          a2: { op: "multiply", in: { a: "a1", b: "awake" } },
+          a3: { op: "multiply", in: { a: "a2", b: "pane" } },
+          a4: { op: "multiply", in: { a: "a3", b: "bright" } },
+          glow: { op: "multiply", in: { a: lit, b: "a4" } },
+          col: { op: "mix", in: { a: c(p, "wall"), b: c(p, "glass"), t: "pane" } },
+          rough: { op: "mix", in: { a: 0.85, b: 0.08, t: "pane" } },
+        },
+        out: { baseColor: "col", emissive: "glow", roughness: "rough" },
+      };
+    },
   },
 };
 
