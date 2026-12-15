@@ -99,6 +99,8 @@ declare global {
       clock(seconds: number | null): void;
       steward(look: StewardLookArg): void;
       drawn(): number;
+      /** Where each shown twinkle's head was on screen last frame, CSS pixels, with its label (for scripts that point at one). */
+      points(): { label: string; x: number; y: number }[];
     };
   }
 }
@@ -379,7 +381,9 @@ export function attachBeings(opts: {
   const ndc = new Vector3();
   const ray = new Vector3();
   let shown = "";
+  let lastCamera: PerspectiveCamera | null = null;
   const pointAt = (camera: PerspectiveCamera) => {
+    lastCamera = camera;
     let words = "";
     let lx = 0;
     let ly = 0;
@@ -510,6 +514,18 @@ export function attachBeings(opts: {
         setStewardLook(look, true);
       },
       drawn: () => drawer.drawn,
+      points: () => {
+        const rect = opts.canvas.getBoundingClientRect();
+        const out: { label: string; x: number; y: number }[] = [];
+        if (!lastCamera) return out;
+        for (const b of beings.values()) {
+          if (b.bright < 0.3) continue;
+          ndc.copy(b.at).project(lastCamera);
+          if (ndc.z > 1) continue;
+          out.push({ label: b.label, x: rect.left + ((ndc.x + 1) / 2) * rect.width, y: rect.top + ((1 - ndc.y) / 2) * rect.height });
+        }
+        return out;
+      },
     };
     stops.push(() => delete window.__holoBeings);
   }
