@@ -11,12 +11,15 @@
  * What it shows is the steward's public state and nothing else (LAWS/civil/steward.md):
  * in office, at work on a ruling, or out of office once the month's budget is
  * on the public books. In office the whole disc glows softly with its own
- * light at every hour, the sunlit side brighter. Out of office that light goes
- * and only the thin sunlit part is left, pale, like a moon by day. While a
- * ruling is being made a ring of beads turns close round it. When a ruling
- * lands, one small ring goes out and fades, and one mote leaves the moon and
- * drifts down toward the island (the steward's twinkle, hookup.ts, takes it
- * from there).
+ * light at every hour, the sunlit side brighter. Two plum eyes with a glint
+ * in each look down at the island and blink now and then. While a ruling is
+ * being made the eyes lower and narrow and a ring of beads turns close round
+ * the moon. Out of office it sleeps. Its light goes and only the thin sunlit
+ * part is left, with two faint curves where the eyes have closed.
+ *
+ * When a ruling lands, one small ring goes out and fades, and one mote leaves
+ * the moon and drifts down toward the island (the steward's twinkle, hookup.ts,
+ * takes it from there).
  *
  * The body is an invented one: banded moonstone, pearl and lilac with an aqua
  * sheen that drifts across its face.
@@ -28,49 +31,13 @@ import type { Node } from "three/webgpu";
 type V3 = Node<"vec3">;
 type F = Node<"float">;
 
-// Design previews only. The face is chosen when the sky shader is built.
-let stewardFace = 0;
 let previewOffice: number | null = null;
 let previewWork: number | null = null;
 
-export function setStewardFacePreview(n: number): void {
-  stewardFace = Number.isInteger(n) && n >= 1 && n <= 4 ? n : 0;
-}
-
 export function setStewardStatePreview(inOffice: number | null, working: number | null): void {
+  if (process.env.NODE_ENV !== "development") return;
   previewOffice = inOffice;
   previewWork = working;
-}
-
-interface FaceContext {
-  x: F;
-  y: F;
-  edge: F;
-  own: F;
-  work: F;
-  t: F;
-  surface: V3;
-  bands: F;
-  fine: F;
-  pearl: V3;
-  aqua: V3;
-  lilac: V3;
-}
-
-interface Face {
-  surface: V3;
-  ink: F;
-  pigment?: V3;
-  glint?: F;
-}
-
-function stroke(distance: F, radius: number, edge: F): F {
-  return smoothstep(edge.negate(), edge, distance.sub(radius)).oneMinus();
-}
-
-/** Distance to a shallow, round-ended curve, measured up from its middle. */
-function arc(x: F, y: F, halfWidth: number, bend: F): F {
-  return vec2(max(x.abs().sub(halfWidth), 0), y.sub(x.mul(x).mul(bend))).length();
 }
 
 /** One 160 ms blink per seven seconds, displaced by up to a second either way. */
@@ -81,68 +48,19 @@ function betweenBlinks(t: F): F {
   return smoothstep(0.018, 0.08, cycle.fract().sub(0.5).mul(7).sub(offset).abs());
 }
 
-/** Morph distances, not opacity: the dot folds into a solid lid even halfway through a blink. */
-function eye(dx: F, dy: F, radius: number, aspect: number, open: F, work: F): F {
-  const dotEye = vec2(dx, dy.mul(aspect)).length().sub(radius);
-  const lid = arc(dx, dy.add(0.055), 0.14, mix(2.9, 0.85, work)).sub(0.038);
-  return mix(lid, dotEye, open);
-}
-
-function blush({ x, y, surface, own }: FaceContext, strength: number): V3 {
-  const d = vec2(x.abs().sub(0.64), y.add(0.32).mul(1.55)).length();
-  const warmth = smoothstep(0.05, 0.235, d).oneMinus().mul(strength).mul(own);
-  return mix(surface, vec3(1, 0.19, 0.26), warmth);
-}
-
-function islander(ctx: FaceContext): Face {
-  const { x, y, edge, own, work, t } = ctx;
-  const open = own.sub(work).mul(betweenBlinks(t));
-  const dy = y.add(0.07).add(work.mul(0.055));
-  const eyes = eye(x.abs().sub(0.36), dy, 0.115, 0.68, open, work);
-  const smile = arc(x, y.add(0.38), 0.135, mix(2.55, 0.65, work)).sub(0.035);
-  const catchlight = vec2(x.add(0.036).abs().sub(0.36), dy.sub(0.057)).length();
-  return {
-    surface: blush(ctx, 0.72),
-    ink: stroke(eyes.min(smile), 0, edge),
-    glint: stroke(catchlight, 0.039, edge).mul(open),
-  };
-}
-
-function dreamer(ctx: FaceContext): Face {
-  const { x, y, edge, own, work } = ctx;
-  const dy = y.add(0.045).add(work.mul(0.115)).add(own.oneMinus().mul(0.08));
-  const lids = arc(x.abs().sub(0.41), dy, 0.18, mix(2.65, 0.65, work));
-  const smile = arc(x, y.add(0.39), 0.21, mix(1.95, 0.45, work));
-  return { surface: blush(ctx, 0.33), ink: stroke(lids.min(smile), 0.038, edge) };
-}
-
-function moonstone(ctx: FaceContext): Face {
-  const { x, y, edge, own, work, surface, bands, fine, pearl, aqua, lilac } = ctx;
-  const dx = x.abs().sub(0.405);
-  const dy = y.add(work.mul(0.105)).add(bands.sub(0.5).mul(0.035));
-  const hollow = eye(dx, dy, 0.145, 1.08, own.sub(work), work);
-  const eyes = stroke(hollow, 0, edge.add(0.025));
-  const cheek = vec2(x.abs().sub(0.62), y.add(0.27).mul(1.75)).length();
-  const fleck = smoothstep(0.035, 0.24, cheek).oneMinus().mul(fine.mul(0.5).add(0.28)).mul(own);
-  const stone = mix(surface, lilac, fleck);
-  // A pale seam inside a deeper cut keeps the smile legible even across a pearl band.
-  const cut = arc(x, y.add(0.375), 0.235, mix(1.9, 0.62, work));
-  const seam = stroke(cut, 0.038, edge);
-  const rim = stroke(cut, 0.083, edge).mul(seam.oneMinus());
-  return {
-    surface: mix(stone, mix(aqua, pearl, fine).mul(1.45), seam),
-    ink: eyes.max(rim),
-    pigment: lilac.mul(bands.mul(0.15).add(0.13)),
-  };
-}
-
-function watcher({ x, y, edge, own, work, t, surface }: FaceContext): Face {
+/** Mirror one eye across the face. Fold the dot into a solid lid rather than fading it away. */
+function watcher(n: V3, edge: F, own: F, work: F, t: F): { ink: F; glint: F } {
   const open = own.sub(work.mul(0.6)).mul(betweenBlinks(t));
-  const dx = x.abs().sub(0.325);
-  const dy = y.add(0.205).add(work.mul(0.085));
-  const eyes = eye(dx, dy, 0.153, 0.88, open, work);
-  const glint = vec2(dx.add(0.035), dy.add(0.06)).length();
-  return { surface, ink: stroke(eyes, 0, edge), glint: stroke(glint, 0.053, edge).mul(open) };
+  const wrap = n.z.oneMinus().mul(0.4).add(1);
+  const dx = n.x.abs().mul(wrap).sub(0.325);
+  const dy = n.y.mul(wrap).add(0.205).add(work.mul(0.085));
+  const oval = vec2(dx, dy.mul(0.88)).length().sub(0.153);
+  const bend = dx.mul(dx).mul(mix(2.9, 0.85, work));
+  const lid = vec2(max(dx.abs().sub(0.14), 0), dy.add(0.055).sub(bend)).length().sub(0.038);
+  const ink = smoothstep(edge.negate(), edge, mix(lid, oval, open)).oneMinus();
+  const d = vec2(dx.add(0.035), dy.add(0.06)).length().sub(0.053);
+  const glint = smoothstep(edge.negate(), edge, d).oneMinus().mul(open);
+  return { ink, glint };
 }
 
 /** Height of the world's pole above the northern horizon: the island's latitude (src/world/clock.ts LATITUDE_DEG). */
@@ -187,8 +105,9 @@ export class StewardSky {
   readonly night = uniform(0);
   /** Radiance scale for the sky it sits in. */
   readonly gain = uniform(1);
-  /** How much of the sky behind the disc it hides (by day, so its colour holds against blue). */
-  readonly block = uniform(0);
+  /** The disc hides some of the blue by day and all the stars at night. The eyes can hide more. */
+  private readonly discCover = mix(0.6, 1, this.night);
+  readonly block = this.night.oneMinus().mul(0.6).div(this.discCover);
   /** Seconds, for slow motion (the beads' turn, the sheen's drift). */
   readonly time = uniform(0);
   /** Seconds since a ruling landed, or a large number. */
@@ -231,7 +150,6 @@ export class StewardSky {
     l.working += ((previewWork ?? w.working) - l.working) * (previewWork !== null && dt === 0 ? 1 : k);
     this.ownLight.value = l.inOffice;
     this.work.value = l.working * l.inOffice;
-    this.block.value = (1 - night) * 0.6 * l.inOffice;
   }
 
   /** Seconds since a ruling landed (large when none has lately). */
@@ -254,10 +172,9 @@ export class StewardSky {
   }
 
   /**
-   * The steward's light for a sky direction, in scene radiance before `gain`:
-   * rgb to add over the atmosphere, and in w how much of what lies behind it
-   * it hides (all the stars; `block` of the day sky). `cheap` is the sea's
-   * reflection: body and glow only.
+   * The steward's light for a sky direction: rgb to add over the atmosphere,
+   * and in w how much of the stars to hide. Both skies multiply w by `block`
+   * to hide the blue behind it. `cheap` is the sea's reflection, without eyes.
    */
   shade(d: V3, cheap = false): Node<"vec4"> {
     return this.shadeFn(cheap)(d) as Node<"vec4">;
@@ -268,15 +185,6 @@ export class StewardSky {
   private shadeFn(cheap: boolean): (d: V3) => unknown {
     const have = this.fns.get(cheap);
     if (have) return have;
-    let drawFace: ((ctx: FaceContext) => Face) | undefined;
-    if (!cheap) {
-      switch (stewardFace) {
-        case 1: drawFace = islander; break;
-        case 2: drawFace = dreamer; break;
-        case 3: drawFace = moonstone; break;
-        case 4: drawFace = watcher; break;
-      }
-    }
     const fn = Fn(([dIn]: [V3]) => {
       const c = max(dot(dIn, this.dir), 0.0001);
       // Coordinates across the body, in body radii (a flat projection; the body is small).
@@ -304,8 +212,6 @@ export class StewardSky {
       // Surface: soft bands of moonstone, warped by one slow noise, and a sheen that drifts.
       let surface: V3;
       let sheen: F = float(0);
-      let pale: V3 = vec3(0.86, 0.88, 0.9);
-      let catchlight: F | undefined;
       if (cheap) {
         surface = vec3(0.7, 0.86, 0.95);
       } else {
@@ -319,45 +225,38 @@ export class StewardSky {
         const pearl = vec3(0.66, 0.86, 0.98);
         const aqua = vec3(0.12, 0.8, 0.8);
         surface = mix(mix(pearl, lilac.mul(0.85), bands.mul(0.75)), aqua, fine.mul(bands).mul(0.55)) as V3;
-        if (drawFace) {
-          // Take the pixel footprint before branching; only shade features inside the disc.
-          const feather = clamp(x.fwidth().mul(0.7), 0.005, 0.04).toVar();
-          const painted = surface.toVar();
-          const ink = float(0).toVar();
-          const glint = float(0).toVar();
-          If(r2.lessThan(1), () => {
-            const wrap = limb.mul(0.4).add(1);
-            const face = drawFace({
-              x: n.x.mul(wrap), y: n.y.mul(wrap), edge: feather, own, work, t,
-              surface: painted, bands, fine, pearl, aqua, lilac,
-            });
-            painted.assign(mix(face.surface, face.pigment ?? vec3(0.043, 0.021, 0.091), face.ink));
-            ink.assign(face.ink);
-            if (face.glint) glint.assign(face.glint.mul(face.ink));
-          });
-          surface = painted;
-          sheen = sheen.mul(ink.oneMinus());
-          pale = pale.mul(ink.mul(0.83).oneMinus());
-          catchlight = glint;
-        }
       }
       // Out of office the colour drains toward a pale grey, as a moon by day.
+      const pale = vec3(0.86, 0.88, 0.9);
       const skin = mix(surface, pale, away.mul(0.7));
 
       // Sunlight: wrapped a little in office; out of office only a thin, sharp part is lit.
       const mu = dot(n, this.sunView);
-      let sunlit = mix(smoothstep(0.35, 0.8, mu), smoothstep(-0.12, 0.55, mu), own);
-      // The pole is side-lit. A little reflected skylight reveals sleeping lids in the unlit middle.
-      if (drawFace) sunlit = max(sunlit, away.mul(mix(0.24, 0.08, night)));
+      const sunlit = mix(smoothstep(0.35, 0.8, mu), smoothstep(-0.12, 0.55, mu), own);
       const lit = skin.mul(sunlit).mul(float(1).sub(night.mul(0.35))).mul(float(0.65).add(own.mul(0.35)));
       // Its own light fills the whole disc to about half, brighter toward the limb, more so while it works.
       const fill = mix(surface, glowCol, limb.mul(0.45)).mul(float(0.48).add(limb.mul(limb).mul(0.5))).mul(own).mul(float(1).add(pulse.mul(0.6)));
       const sheenLight = vec3(0.35, 0.8, 1.0).mul(sheen.mul(0.5).mul(own));
       // Its colours pushed a little apart, so the aqua and lilac survive a bright day sky.
-      let raw = lit.add(fill).add(sheenLight);
-      if (catchlight) raw = raw.add(vec3(0.92, 1, 1).mul(catchlight).mul(own).mul(sunlit.mul(0.45).add(0.8)));
+      const raw = lit.add(fill).add(sheenLight);
       const luma = dot(raw, vec3(0.2126, 0.7152, 0.0722));
-      const body = mix(vec3(luma), raw, own.mul(0.45).add(1)).max(0).mul(disc);
+      const body = mix(vec3(luma), raw, own.mul(0.45).add(1)).max(0).mul(disc).mul(this.gain).toVar();
+      const cover = disc.mul(own).mul(this.discCover).toVar();
+      if (!cheap) {
+        // Take the pixel footprint before branching. Only the middle of the moon needs the eyes.
+        const feather = clamp(x.fwidth().mul(0.7), 0.005, 0.04).toVar();
+        If(r2.lessThan(0.5), () => {
+          const { ink, glint } = watcher(n, feather, own, work, t);
+          // Lay the plum over the finished stone and hide the blue behind it. Only the glints take full gain.
+          const plum = vec3(0.052, 0.023, 0.105).mul(sunlit.mul(0.4).add(0.65)).mul(this.gain.min(1));
+          const shine = vec3(0.92, 1, 1).mul(glint).mul(sunlit.mul(0.45).add(0.8)).mul(this.gain);
+          const mark = ink.mul(disc);
+          // Asleep, leave the sliver alone. Only the lids shade the day sky or catch a little light at night.
+          const sleep = away.mul(sunlit.oneMinus());
+          body.assign(mix(body, plum.add(shine), mark.mul(own)).add(pale.mul(mark).mul(sleep).mul(night).mul(0.014)));
+          cover.assign(mix(cover, own.add(sleep.mul(0.22)), mark));
+        });
+      }
 
       // A soft halo while it is in office.
       const outside = max(r.sub(1), 0);
@@ -394,9 +293,9 @@ export class StewardSky {
       }
       const landed = glowCol.mul(ring.add(mote)).mul(own.mul(0.8).add(0.2));
 
-      const add = body.add(halo).add(beads).add(landed).mul(this.gain);
+      const add = body.add(halo.add(beads).add(landed).mul(this.gain));
       // Turned so it never lights the sky below the horizon or behind the eye.
-      return vec4(add.mul(ahead), disc);
+      return vec4(add.mul(ahead), cover);
     });
     const call = (d: V3) => fn(d);
     this.fns.set(cheap, call);
