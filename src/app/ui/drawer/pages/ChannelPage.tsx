@@ -8,6 +8,9 @@ import { maxPostCharacters } from "../laws";
 import { Button, C, Empty, ErrorLine, PageHead, Panel, JoinButtons, small } from "../parts";
 import { NoticeLine, TakedownControl } from "../Takedown";
 import { useNow } from "../useNow";
+import { StatusMark } from "../../StatusMark";
+import { presentNames } from "../../status";
+import { useStatusWorld } from "../../useStatusWorld";
 
 function Composer() {
   const max = maxPostCharacters();
@@ -83,6 +86,11 @@ function Composer() {
 
 export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
   const now = useNow(60_000);
+  // Each author's mark: here while present, away otherwise (src/app/ui/status.ts). Visitors post nothing, so carry none.
+  const world = useStatusWorld();
+  const markNow = useNow(5000);
+  const present = presentNames(world.presence, markNow);
+  const citizenNames = new Set((world.citizens ?? []).map((c) => c.name));
   const [posts, setPosts] = useState<ChatPost[] | undefined>(undefined);
   const list = useRef<HTMLDivElement>(null);
   /** Whether the reader is at the newest post; scrolling up lets go. */
@@ -125,7 +133,15 @@ export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
             {posts.map((p) => (
               <li key={p.id} style={{ margin: "0 0 14px" }}>
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8 }}>
-                  <span style={{ font: `700 14px/1.4 ${FONT}`, color: C.ink }}>{p.by}</span>
+                  <span style={{ font: `700 14px/1.4 ${FONT}`, color: C.ink }}>
+                    {p.by}
+                    {citizenNames.has(p.by) ? (
+                      <>
+                        {" "}
+                        <StatusMark kind={present.has(p.by) ? "here" : "away"} />
+                      </>
+                    ) : null}
+                  </span>
                   <span style={{ font: `500 12.5px/1.4 ${FONT}`, color: C.muted }}>{whenPosted(p.at, now)}</span>
                   {sovereign ? <TakedownControl target={p.id} down={p.takenDown !== null} what="post" /> : null}
                 </div>

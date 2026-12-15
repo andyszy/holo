@@ -22,6 +22,7 @@
  * clock to `ms` with frames `dt` seconds apart (null lets it run again), so a
  * script can step a walk frame by frame.
  */
+import type { CaptionLayout } from "../captionLayout";
 import type { PerspectiveCamera } from "three";
 
 import { watchMe, watchPresence, worldTime } from "@/net";
@@ -32,7 +33,7 @@ import { isLookName } from "./figure";
 import { holdEyeMood, probePoints } from "./puppet";
 import { hereNow } from "./hereNow";
 import type { OwnBody } from "./own";
-import { createPeople, type PersonProbe, type PersonRow } from "./People";
+import { createPeople, type PersonHead, type PersonProbe, type PersonRow } from "./People";
 import { MOVING_INTERVAL_MS } from "./rates";
 import { createPresenceSender } from "./sender";
 
@@ -41,6 +42,10 @@ export interface PeopleHookup {
   readonly figure: { stature: number; swimLift: number };
   /** Where a citizen's figure is drawn now, and how visible (People.poseOf). */
   poseOf(citizen: string, out: { x: number; y: number; z: number; heading: number }): number;
+  /** Everyone else drawn last frame (People.heads). */
+  heads(): readonly PersonHead[];
+  /** Leave these citizens' names off the scene while a caption says them (People.hideNames). */
+  hideNames(citizens: readonly string[]): void;
   dispose(): void;
 }
 
@@ -67,6 +72,8 @@ export function attachPeople(opts: {
   own?: OwnBody;
   /** The name a visitor's own figure is dressed from. */
   visitorLook?: string;
+  /** The shared pass that keeps the world's captions apart (src/world/captionLayout.ts). */
+  captions?: CaptionLayout;
 }): PeopleHookup {
   const { world, walker, params } = opts;
   const bench = params.get("bench") === "1";
@@ -82,6 +89,7 @@ export function attachPeople(opts: {
   let pinnedDt = 1 / 60;
   const serverNowMs = bench ? () => pinnedMs ?? Date.now() : () => worldTime() * 1000;
   const people = createPeople(world.scene, {
+    captions: opts.captions,
     groundHeight: (x, z) => world.groundHeight(x, z),
     waterHeight: (x, z) => world.water.surfaceHeight(x, z),
     serverNowMs,
@@ -162,6 +170,8 @@ export function attachPeople(opts: {
   return {
     figure: people.figure,
     poseOf: (citizen, out) => people.poseOf(citizen, out),
+    heads: () => people.heads(),
+    hideNames: (citizens) => people.hideNames(citizens),
     dispose() {
       const i = world.beforeRender.indexOf(hook);
       if (i >= 0) world.beforeRender.splice(i, 1);

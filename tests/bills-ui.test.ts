@@ -198,7 +198,7 @@ describe("the proclamation", () => {
       { id: 1, kind: "site", text: "s", siteId: "x" },
       { id: 2, kind: "chat", text: "c", channel: "general", count: 1, postId: null },
       { id: 3, kind: "gift", text: "g", key: "k" },
-      { id: 4, kind: "landed", text: "l", objectId: "o" },
+      { id: 4, kind: "landed", text: "l", objectIds: ["o"] },
     ];
     expect(others.map(noticePage)).toEqual([null, { kind: "channel", channel: "general" }, { kind: "billing" }, null]);
     expect(others.map(secondLabel)).toEqual([null, null, null, null]);

@@ -152,6 +152,15 @@ function hopping(f: Flight, t: number, out: P3): P3 {
 }
 
 /** Seconds a flight from `from` to its new anchor takes. */
+/**
+ * What a twinkle stands on at a point: the ground, or the sea's surface where
+ * the ground is under water, so an agent at an offshore site (a ship's) works
+ * over the water instead of on the seabed. Its stakes' circuit follows.
+ */
+export function standingHeight(ground: number, sea: number): number {
+  return Math.max(ground, sea);
+}
+
 export function flightSeconds(f: Flight): number {
   if (f.flySeconds !== undefined) return f.flySeconds;
   const a = f.anchor;

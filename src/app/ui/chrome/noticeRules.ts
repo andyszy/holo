@@ -9,8 +9,8 @@ import { standLink } from "@/hooks/review";
 import { agentCaption } from "@/world/beings/label";
 import { aboutMinutes } from "../kit";
 
-/** A notice stays this long unless it is dismissed first. */
-export const NOTICE_MS = 60_000;
+export const NOTICE_SHORT_MS = 10_000;
+export const NOTICE_LONG_MS = 30_000;
 /** How long a notice takes to fade out at the end of its time; the CSS (`notice-out`) matches. */
 export const NOTICE_FADE_MS = 150;
 /** The most notices shown at once; a new one past this pushes the oldest out. */
@@ -23,7 +23,7 @@ export const CHANNELS: readonly Channel[] = ["general"];
 
 export type Notice =
   | { id: number; kind: "site"; text: string; siteId: string }
-  | { id: number; kind: "landed"; text: string; objectId: string }
+  | { id: number; kind: "landed"; text: string; objectIds: string[] }
   /** `postId` names the post a one-post notice quotes. */
   | { id: number; kind: "chat"; text: string; channel: Channel; count: number; postId: string | null }
   /** A plan from the citizen's agent waits for balance (LAWS/civil/agents.md). `key` is the waiting plan's id. */
@@ -35,6 +35,20 @@ export type Notice =
    * `petition` the petition it carries out, and `stepIn` true when this page's code is older than the act's.
    */
   | { id: number; kind: "act"; text: string; key: string; petition: number; stepIn: boolean };
+
+/** Give people longer to read about money or a new act. */
+export function noticeMs(n: Notice): number {
+  switch (n.kind) {
+    case "site":
+    case "landed":
+    case "chat":
+      return NOTICE_SHORT_MS;
+    case "waiting":
+    case "gift":
+    case "act":
+      return NOTICE_LONG_MS;
+  }
+}
 
 /** A site was claimed: "andy's Claude claimed a site · A bench, about 10 min", by the name its agent gave. */
 export function siteNoticeText(s: Pick<Site, "by" | "called" | "title" | "doneAbout">, now: number): string {
@@ -96,6 +110,8 @@ export function noticeLines(n: Notice): { lead: string; rest: string | null } {
   switch (n.kind) {
     case "site":
       return at(" · ");
+    case "landed":
+      return at(" · ", n.text.lastIndexOf(" has landed"));
     case "act":
       return /^Act \d+ is law: /.test(n.text) ? at(": ") : { lead: n.text, rest: null };
     case "chat": {
@@ -257,10 +273,10 @@ export function withoutTakenDown(list: readonly Notice[], posts: readonly ChatPo
   return list.filter((n) => !(n.kind === "chat" && n.postId !== null && down.has(n.postId)));
 }
 
-/** A landed notice's words: the first name, and how many more landed with it. */
+/** The first name, with the size of the build underneath. */
 export function landedText(names: readonly string[]): string {
-  const [first, ...rest] = names;
-  return rest.length === 0 ? `${first} has landed` : `${first} and ${rest.length} more have landed`;
+  const lead = `${names[0]} has landed`;
+  return names.length > 1 ? `${lead} · One build, ${names.length} things` : lead;
 }
 
 /**
@@ -279,8 +295,10 @@ export function groupByBuild<T extends Pick<WorldObject, "id" | "createdBy">>(ob
   return [...groups.values()];
 }
 
+type Placed = Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">;
+
 /** An object's box in the world: its mesh's box under its placement, or its position alone when it has no mesh. */
-export function objectBounds(o: Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">): { min: Vec3; max: Vec3 } {
+export function objectBounds(o: Placed): { min: Vec3; max: Vec3 } {
   const position: Vec3 = [o.position.x, o.position.y, o.position.z];
   if (!o.mesh) return { min: position, max: position };
   return worldBounds(o.mesh.min as Vec3, o.mesh.max as Vec3, {
@@ -318,14 +336,46 @@ export function siteStandPoint(
  * the same spot as the link a build returns (src/hooks/review.ts standLink).
  * Null when the object's numbers are not finite.
  */
-export function standPoint(
-  o: Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">,
+export function standPoint(o: Placed, groundAt: (x: number, z: number) => number): { stand: [number, number]; look: [number, number] } | null {
+  return buildStandPoint([o], groundAt);
+}
+
+/** Go never steps back from a build farther than this (metres from its middle). */
+const STAND_BACK_MOST = 40;
+
+/**
+ * Face the whole build from the side the first remaining thing faces. With
+ * several things, stand back far enough that all of them fit across a view
+ * `halfView` radians either side of its middle.
+ */
+export function buildStandPoint(
+  objects: readonly Placed[],
   groundAt: (x: number, z: number) => number,
+  halfView = 0,
 ): { stand: [number, number]; look: [number, number] } | null {
-  const bounds = objectBounds(o);
-  if (![...bounds.min, ...bounds.max].every(Number.isFinite)) return null;
-  const { stand, look } = standLink(bounds, o.rotation as Vec3, groundAt);
-  return [...stand, ...look].every(Number.isFinite) ? { stand, look } : null;
+  const first = objects[0];
+  if (!first) return null;
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const o of objects) {
+    const box = objectBounds(o);
+    if (![...box.min, ...box.max].every(Number.isFinite)) return null;
+    for (const axis of [0, 1, 2] as const) {
+      min[axis] = Math.min(min[axis], box.min[axis]);
+      max[axis] = Math.max(max[axis], box.max[axis]);
+    }
+  }
+  const { stand, look } = standLink({ min, max }, first.rotation as Vec3, groundAt);
+  if (![...stand, ...look].every(Number.isFinite)) return null;
+  // Step straight back from that spot until the build fits, as far as dry ground goes.
+  const near = Math.hypot(stand[0] - look[0], stand[1] - look[1]);
+  const across = Math.hypot(max[0] - min[0], max[2] - min[2]) / 2;
+  const fits = objects.length > 1 && halfView > 0 ? across / Math.sin(Math.min(halfView, Math.PI / 2)) : 0;
+  for (let d = Math.min(fits, STAND_BACK_MOST); d > near; d -= 1) {
+    const at: [number, number] = [look[0] + ((stand[0] - look[0]) * d) / near, look[1] + ((stand[1] - look[1]) * d) / near];
+    if (groundAt(...at) > 0.05) return { stand: at, look };
+  }
+  return { stand, look };
 }
 
 /** A phone shows at most this many notice cards at once: more would cover half its screen. */
@@ -335,7 +385,7 @@ export const PHONE_MAX_NOTICES = 2;
  * How many notices fit between `top` and the chrome at the bottom (or the
  * phone's drawer sheet), from a height per notice: at least one, at most
  * `most`. The rest wait their turn: the hook keeps up to MAX_NOTICES, and an
- * older one shows again when a newer one leaves, if its minute is not up.
+ * older one shows again when a newer one leaves.
  */
 export function noticesThatFit(available: number, perNotice: number, most = MAX_NOTICES): number {
   return Math.max(1, Math.min(most, MAX_NOTICES, Math.floor(available / perNotice)));

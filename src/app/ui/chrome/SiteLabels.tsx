@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import type { Site } from "@/net";
+import { siteCaptionId } from "@/world/captionLayout";
 import type { HoloView } from "../../engine";
 import { aboutMinutes, FONT } from "../kit";
 import { caption, Z_CHROME } from "./style";
@@ -19,7 +20,9 @@ const MOST = 3;
  * soft shadow, like the caption over a twinkle (`caption` in ./style): a label
  * fixed to a place in the world is never glass. They move every frame, so they
  * are positioned by writing straight to their style from an animation-frame
- * loop, never through React state.
+ * loop, never through React state. They take part in the world's one caption
+ * layout (view.captions): a twinkle's caption at the site goes above the label,
+ * and any other caption nearer the eye lifts the label clear of it.
  */
 export default function SiteLabels({ sites, view }: { sites: Site[]; view: HoloView }) {
   const slots = useRef<(HTMLDivElement | null)[]>([]);
@@ -29,6 +32,7 @@ export default function SiteLabels({ sites, view }: { sites: Site[]; view: HoloV
   useEffect(() => {
     if (sites.length === 0) return;
     const ground = new Map<string, number>();
+    const size: { w: number; h: number }[] = [];
     let frame = 0;
     const tick = () => {
       frame = window.requestAnimationFrame(tick);
@@ -55,10 +59,21 @@ export default function SiteLabels({ sites, view }: { sites: Site[]; view: HoloV
           continue;
         }
         const words = `Under construction · ${hit.site.by} · ${aboutMinutes(hit.site.doneAbout - now)}`;
-        if (title.textContent !== hit.site.title) title.textContent = hit.site.title;
-        if (line.textContent !== words) line.textContent = words;
-        slot.style.transform = `translate(${hit.x.toFixed(1)}px, ${hit.y.toFixed(1)}px) translate(-50%, -100%)`;
+        let measure = slot.style.visibility !== "visible" || !size[i];
+        if (title.textContent !== hit.site.title) {
+          title.textContent = hit.site.title;
+          measure = true;
+        }
+        if (line.textContent !== words) {
+          line.textContent = words;
+          measure = true;
+        }
         slot.style.visibility = "visible";
+        if (measure) size[i] = { w: slot.offsetWidth, h: slot.offsetHeight };
+        const id = siteCaptionId(hit.site.x, hit.site.z);
+        view.captions.put({ id, x: hit.x, bottom: hit.y, w: size[i]!.w, h: size[i]!.h, depth: hit.distance });
+        const y = hit.y - view.captions.lift(id);
+        slot.style.transform = `translate(${hit.x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
       }
     };
     frame = window.requestAnimationFrame(tick);
