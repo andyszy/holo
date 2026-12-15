@@ -258,6 +258,18 @@ describe("a ruling", () => {
     expect((api.calls[0]!.body.system as { text: string }[])[1]!.text).toContain("**It refuses rarely.**");
   });
 
+  it("says an acceptance waits for a bill, merged only after the tests and the steward's review (LAWS/civil/bills.md)", async () => {
+    const api = mockApi(RULING);
+    await rule(petition("Let ships sail further offshore."), context(), opts(api.fetch));
+    const preamble = (api.calls[0]!.body.system as { text: string }[])[0]!.text;
+    expect(preamble).toContain(
+      "An accepted petition waits on the docket for its bill, which is merged only if it passes the world's tests and the steward's review, and nothing changes in the world or in the laws until that bill becomes an act.",
+    );
+    expect(preamble).toContain("Say so in the reasons of every acceptance");
+    // Bills are drafted and merged now, so the old line that nothing ever is has gone.
+    expect(preamble).not.toMatch(/nothing is drafted|whole of your work/);
+  });
+
   it("system prompt is byte-identical between petitions, so the cache holds", async () => {
     const api = mockApi(RULING);
     await rule(petition("One."), context(), opts(api.fetch));
