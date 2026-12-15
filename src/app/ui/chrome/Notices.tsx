@@ -6,10 +6,10 @@
  * (`panel` in ./style), with its card buttons and its close button, never
  * glass: a notice carries a sentence and sometimes two actions.
  */
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { FONT, Icon, unfocus } from "../kit";
-import { actionAriaLabel, actionLabel, NOTICE_FADE_MS, NOTICE_MS, type Notice, noticeLines, secondLabel } from "./noticeRules";
+import { actionAriaLabel, actionLabel, NOTICE_FADE_MS, type Notice, noticeLines, noticeMs, secondLabel } from "./noticeRules";
 import { dim, panel } from "./style";
 
 /** Every notice card is this wide on a computer; on a phone, the screen less its margins. */
@@ -20,20 +20,45 @@ export const NOTICE_GAP = 10;
 const SLIDE_MS = 180;
 /** Room around the column for the cards' soft shadows. */
 const SHADOW_ROOM = 24;
+/** Leave time to come back after a hover or a key press. */
+const RESUME_MS = 3_000;
 
-/** One notice: its words, its buttons, and Dismiss. It leaves by itself after NOTICE_MS. */
 function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n: Notice, second?: boolean): void; onDone(id: number): void; place(el: HTMLDivElement | null): void }) {
   const second = secondLabel(notice);
   const { lead, rest } = noticeLines(notice);
-  const [leaving, setLeaving] = useState(false);
-  useEffect(() => {
-    const fade = window.setTimeout(() => setLeaving(true), NOTICE_MS - NOTICE_FADE_MS);
-    const gone = window.setTimeout(() => onDone(notice.id), NOTICE_MS);
-    return () => {
+  const [animation, setAnimation] = useState("notice-in");
+  const ms = noticeMs(notice);
+  /** `until` is when the card leaves: its own time, or later after a hold. */
+  const timer = useRef({ until: 0, pointer: false, focus: false, stop: null as (() => void) | null });
+  const start = useCallback(() => {
+    const t = timer.current;
+    if (t.pointer || t.focus || t.stop) return;
+    const now = performance.now();
+    t.until = t.until ? Math.max(t.until, now + RESUME_MS) : now + ms;
+    const left = t.until - now;
+    const fade = window.setTimeout(() => setAnimation("notice-out"), left - NOTICE_FADE_MS);
+    const gone = window.setTimeout(() => onDone(notice.id), left);
+    t.stop = () => {
       window.clearTimeout(fade);
       window.clearTimeout(gone);
+      t.stop = null;
     };
-  }, [notice.id, onDone]);
+  }, [ms, notice.id, onDone]);
+
+  useLayoutEffect(() => {
+    const t = timer.current;
+    start();
+    return () => t.stop?.();
+  }, [start]);
+
+  function hold(by: "pointer" | "focus", inside: boolean) {
+    const t = timer.current;
+    t[by] = inside;
+    if (!inside) return start();
+    t.stop?.();
+    // A press can start during the fade.
+    setAnimation((a) => (a === "notice-out" ? "" : a));
+  }
 
   return (
     <div
@@ -41,7 +66,13 @@ function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n:
       role="group"
       aria-label={notice.text}
       data-notice={notice.kind}
-      className={leaving ? "notice-card notice-out" : "notice-card notice-in"}
+      className={`notice-card ${animation}`}
+      onPointerEnter={() => hold("pointer", true)}
+      onPointerLeave={() => hold("pointer", false)}
+      onFocus={() => hold("focus", true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) hold("focus", false);
+      }}
       style={{ ...panel, pointerEvents: "auto", width: "100%", flex: "none", padding: "14px 12px 14px 16px" }}
     >
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>

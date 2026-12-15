@@ -71,6 +71,8 @@ export interface HoloView {
   groundHeight(x: number, z: number): number;
   /** Stand at (x, z) facing (faceX, faceZ): "Go to the site". */
   standAt(x: number, z: number, faceX: number, faceZ: number): void;
+  /** Half the view's width as an angle, in radians: what fits either side of where the person looks. */
+  halfViewWidth(): number;
   /** The day's phase by the world's clock: 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset. */
   dayPhase(): number;
   /** World time in seconds, as the scene shows it: the server's clock, or the time a `?t=` link fixed. */
@@ -515,6 +517,7 @@ export async function startHolo(
         },
         groundHeight: (x, z) => world.groundHeight(x, z),
         standAt: (x, z, faceX, faceZ) => walker.standAt(x, z, faceX, faceZ),
+        halfViewWidth: () => Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect),
         dayPhase: () => dayPhase(worldTime(), law.time.dayLengthSeconds),
         worldTime: () => worldTime(),
         focus: () => renderer.domElement.focus({ preventScroll: true }),

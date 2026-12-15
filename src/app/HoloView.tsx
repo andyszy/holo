@@ -14,7 +14,7 @@ import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
 import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
-import { type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, siteStandPoint, standPoint } from "./ui/chrome/noticeRules";
+import { buildStandPoint, type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, siteStandPoint } from "./ui/chrome/noticeRules";
 import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
 import Welcome, { markWelcomed, useWelcomeStored } from "./ui/chrome/Welcome";
 import { welcomeShows, type WelcomeAction } from "./ui/chrome/welcomeRules";
@@ -241,9 +241,9 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       const page = noticePage(n);
       if (page) return openDrawer(page);
       if (!view) return;
-      const object = n.kind === "landed" ? objectNow(n.objectId) : null;
-      const spot = site ? siteStandPoint(site, view.groundHeight) : object ? standPoint(object, view.groundHeight) : null;
-      // The site has ended, or the thing was taken down since it landed: nothing to go to.
+      const objects = n.kind === "landed" ? n.objectIds.map(objectNow).filter((o) => o !== undefined) : [];
+      const spot = site ? siteStandPoint(site, view.groundHeight) : buildStandPoint(objects, view.groundHeight, view.halfViewWidth());
+      // The site has ended, or everything in the build was taken down: nothing to go to.
       if (!spot) return;
       window.clearTimeout(veilTimer.current);
       setVeil(true);
