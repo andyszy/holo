@@ -16,6 +16,7 @@ import { citizenMutation } from "./functions";
 import { LAW } from "./law";
 import { vReality } from "./model";
 import { publicTextProblem } from "../src/hooks/plan";
+import { siteRadiusLimit } from "../src/hooks/sites";
 import { groundHeight } from "../src/hooks/terrain";
 
 const BUILDING = "LAWS/natural/building.md";
@@ -52,13 +53,15 @@ export async function claimSite(
       if (!(radius > 0 && radius <= thing.keepClearMeters)) refuse("SITE_TOO_BIG", `The keeper's site for ${thing.title} has a radius of at most ${thing.keepClearMeters} m (LAWS/civil/protected.md).`);
     }
   }
-  const maxRadius = visitor ? sand.maxAcrossMeters : law.maxSiteRadiusMeters;
+  // A citizen's limit is the law's, as the site hook reads it (src/hooks/sites.ts), so a bill can change the rule.
+  const limit = siteRadiusLimit(law, { x, z });
+  const maxRadius = visitor ? sand.maxAcrossMeters : limit.maxRadiusMeters;
   if (!keeperFor && !(radius > 0 && radius <= maxRadius)) {
     refuse(
       "SITE_TOO_BIG",
       visitor
         ? `A visitor's site has a radius of more than 0 and at most ${maxRadius} m (LAWS/civil/sand.md#max_across_meters). Send a smaller radius.`
-        : `A site's radius is more than 0 and at most ${law.maxSiteRadiusMeters} m (${BUILDING}#max_site_radius_meters).`,
+        : `${limit.words} (${limit.law}).`,
     );
   }
   for (const p of LAW.civil.protected) {
