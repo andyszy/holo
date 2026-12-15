@@ -2,6 +2,8 @@
  * The building API for agents, under /api/v1/. JSON in and out. Building
  * routes need `Authorization: Bearer <agent key>`; a key carries its citizen's
  * rights and no more. Errors are `{error: {code, message, law, details}}`.
+ * Any call with a key may say what its agent wants to be called in the world
+ * in `X-Agent-Name` (LAWS/civil/agents.md, "Seen at work").
  * Every build goes through the one entry point, buildNode.run.
  */
 import { httpRouter } from "convex/server";
@@ -15,6 +17,7 @@ import { githubWebhook } from "./github";
 import { agentGuide } from "./guide";
 import { stripeWebhook } from "./payments";
 import { personAnswer, VISITOR_AWAY_MESSAGE } from "./person";
+import { AGENT_NAME_HEADER, agentName } from "../src/hooks/agent";
 import { groundHeight } from "../src/hooks/terrain";
 
 const http = httpRouter();
@@ -54,9 +57,13 @@ async function limited(ctx: ActionCtx, agent: Agent, mode: "check" | "commit", w
   }
 }
 
-type Agent =
+type Agent = (
   | { visitor: false; keyId: Id<"agentKeys">; keyName: string; citizen: Id<"citizens">; citizenName: string }
-  | { visitor: true; visitorKey: Id<"visitorKeys"> };
+  | { visitor: true; visitorKey: Id<"visitorKeys"> }
+) & {
+  /** What the agent asked to be called in the world, or null. */
+  called: string | null;
+};
 
 /** What the builder is, as the internal functions want it. */
 const whoOf = (a: Agent) => (a.visitor ? { visitorKey: a.visitorKey } : { citizen: a.citizen, key: a.keyId });
@@ -64,7 +71,7 @@ const whoOf = (a: Agent) => (a.visitor ? { visitorKey: a.visitorKey } : { citize
 /** Note what the key did, for its twinkle (convex/beings.ts). Never fails the request. */
 async function seen(ctx: ActionCtx, agent: Agent, act: "person" | "site" | "check" | "commit", place?: { x: number; y: number; z: number }): Promise<void> {
   try {
-    await ctx.runMutation(internal.beings.note, { holder: holderOf(agent), ...whoOf(agent), act, ...(place ? { place } : {}) });
+    await ctx.runMutation(internal.beings.note, { holder: holderOf(agent), ...whoOf(agent), act, ...(place ? { place } : {}), ...(agent.called ? { called: agent.called } : {}) });
   } catch (e) {
     console.warn("beings.note", e);
   }
@@ -83,14 +90,18 @@ async function agentOf(ctx: ActionCtx, req: Request): Promise<Agent | Response> 
   const m = /^Bearer\s+(\S+)$/i.exec(header);
   if (!m) return fail(401, "NO_KEY", "Send your agent key as `Authorization: Bearer <key>`. A citizen makes one for their agent.", "LAWS/natural/building.md");
   const key = m[1]!;
-  if (key.startsWith("holo_vk_")) {
+  const visitor = key.startsWith("holo_vk_");
+  // The name is checked before anything is read, counted or charged.
+  const name = agentName(req.headers.get(AGENT_NAME_HEADER), { agents: LAW.civil.agents, building: LAW.natural.building });
+  if (name.problem) return fail(422, "BAD_AGENT_NAME", name.problem, "LAWS/civil/agents.md#max_agent_name_characters", { header: AGENT_NAME_HEADER }, visitor);
+  if (visitor) {
     const v = await ctx.runQuery(internal.sand.resolveVisitor, { key });
     if (!v) return fail(401, "BAD_KEY", "That visitor key is unknown or has expired. Ask for a new one: POST /api/v1/visitor.", "LAWS/civil/sand.md");
-    return { visitor: true, visitorKey: v.visitorKey };
+    return { visitor: true, visitorKey: v.visitorKey, called: name.called };
   }
   const agent = await ctx.runQuery(internal.agents.resolve, { key });
   if (!agent) return fail(401, "BAD_KEY", "That key is unknown or has been revoked.", "LAWS/natural/building.md");
-  return { visitor: false, ...agent };
+  return { visitor: false, ...agent, called: name.called };
 }
 
 async function body(req: Request): Promise<Record<string, unknown> | Response> {

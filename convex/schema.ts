@@ -619,6 +619,8 @@ export default defineSchema({
     /** The key's citizen and their name; absent for a visitor's key. */
     citizen: v.optional(v.id("citizens")),
     name: v.optional(v.string()),
+    /** What the agent asked to be called with this act ("Claude"); absent when it gave no name. */
+    called: v.optional(v.string()),
     act: v.union(v.literal("person"), v.literal("site"), v.literal("check"), v.literal("commit")),
     /** The key's live site when it acted (already public as the site's stakes). */
     site: v.optional(v.object({ x: v.number(), z: v.number(), radius: v.number() })),

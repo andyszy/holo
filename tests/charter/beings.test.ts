@@ -4,7 +4,9 @@
  * key's twinkle is one small row holding only what is public already: whose
  * agent it is, what it did, the site it holds and where a build landed. It
  * never holds where a person stands, a visitor's agent is never noted beside
- * its person, and rows are swept. The steward's moon reads only public facts.
+ * its person, and rows are swept. An agent may say what it wants to be called
+ * (X-Agent-Name); a name that breaks the rules is refused before anything is
+ * done. The steward's moon reads only public facts.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -14,6 +16,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { LAW } from "../../convex/law";
+import { agentName } from "../../src/hooks/agent";
+import { agentLabel } from "../../src/world/beings/label";
 import { type World, world } from "../setup";
 
 const QUIET_MS = LAW.civil.agents.seenAtWorkSeconds * 1000;
@@ -49,8 +53,8 @@ test("asking where its person stands notes the agent by name, and never where an
   const seen = await t.query(api.beings.atWork, {});
   expect(seen).toHaveLength(1);
   // What any page receives: no key, no holder, no position of a person.
-  expect(Object.keys(seen[0]!).sort()).toEqual(["act", "at", "citizen", "id", "name", "place", "site"]);
-  expect(seen[0]).toMatchObject({ act: "person", name: "mika", site: null, place: null });
+  expect(Object.keys(seen[0]!).sort()).toEqual(["act", "at", "called", "citizen", "id", "name", "place", "site"]);
+  expect(seen[0]).toMatchObject({ act: "person", name: "mika", called: null, site: null, place: null });
 });
 
 test("a visitor's agent is never noted beside its person", async () => {
@@ -147,4 +151,98 @@ test("the moon goes out when the month's steward lines on the public books reach
   expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: true, budgetSpent: false });
   await spend(3, 1, Date.now());
   expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: false, budgetSpent: true });
+});
+
+// ---- What an agent asks to be called (LAWS/civil/agents.md, "Seen at work") ----
+
+const NAME_LAW = "LAWS/civil/agents.md#max_agent_name_characters";
+
+async function call(t: World, route: string, key: string, name: string | null, init: { method?: string; body?: unknown } = {}) {
+  const headers: Record<string, string> = { authorization: `Bearer ${key}` };
+  if (name !== null) headers["x-agent-name"] = name;
+  if (init.body !== undefined) headers["content-type"] = "application/json";
+  const res = await t.fetch(route, { method: init.method ?? "GET", headers, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) });
+  return { status: res.status, body: (await res.json()) as { error?: { code: string; message: string; law: string | null; beyondSand?: string } } & Record<string, unknown> };
+}
+
+const SITE = { x: 40, z: 40, radius: 4, title: "A cup", etaMinutes: 10 };
+
+/** Every row a refused call might have written: twinkles, sites, the key's counts, drafts, the books. */
+const written = (t: World) =>
+  t.run(async (ctx) => {
+    const n = async (table: "agentActs" | "sites" | "keyUse" | "drafts" | "tokenEntries" | "waitingChecks" | "events") => (await ctx.db.query(table).collect()).length;
+    return { agentActs: await n("agentActs"), sites: await n("sites"), keyUse: await n("keyUse"), drafts: await n("drafts"), tokenEntries: await n("tokenEntries"), waitingChecks: await n("waitingChecks"), events: await n("events") };
+  });
+
+test("the name follows a site title's rules, is at most the law's length, and may not name an office", () => {
+  const law = { agents: LAW.civil.agents, building: LAW.natural.building };
+  expect(LAW.civil.agents.maxAgentNameCharacters).toBe(24);
+  expect(agentName("  Claude  ", law)).toEqual({ called: "Claude" });
+  expect(agentName("x".repeat(24), law)).toEqual({ called: "x".repeat(24) });
+  expect(agentName(null, law)).toEqual({ called: null });
+  expect(agentName("   ", law)).toEqual({ called: null });
+  expect(agentName("x".repeat(25), law).problem).toMatch(/at most 24 characters/);
+  expect(agentName("Cl\u202eaude", law).problem).toMatch(/letters, digits, spaces/);
+  expect(agentName("claude.ai/agent", law).problem).toMatch(/web address/);
+  for (const office of ["Steward", "the SOVEREIGN", "stewardbot"]) expect(agentName(office, law).problem).toMatch(/steward or sovereign/);
+});
+
+test("a name sent with a site claim is kept with the act and returned by atWork", async () => {
+  const t = world();
+  const mika = await citizen(t, "mika");
+  const res = await call(t, "/api/v1/sites", mika.key.key, " Claude ", { method: "POST", body: SITE });
+  expect(res.status).toBe(201);
+  const [seen] = await t.query(api.beings.atWork, {});
+  expect(seen).toMatchObject({ act: "site", name: "mika", called: "Claude" });
+  expect(agentLabel(seen!.name, seen!.called, "checking a plan")).toBe("mika's Claude · checking a plan");
+});
+
+test("asking where its person stands carries the name too", async () => {
+  const t = world();
+  const mika = await citizen(t, "mika");
+  expect((await call(t, "/api/v1/person", mika.key.key, "Claude")).status).toBe(200);
+  expect((await t.query(api.beings.atWork, {}))[0]).toMatchObject({ act: "person", called: "Claude" });
+});
+
+test("an agent that gives no name is its person's agent", async () => {
+  const t = world();
+  const mika = await citizen(t, "mika");
+  expect((await call(t, "/api/v1/sites", mika.key.key, null, { method: "POST", body: SITE })).status).toBe(201);
+  const [seen] = await t.query(api.beings.atWork, {});
+  expect(seen).toMatchObject({ called: null });
+  expect(agentLabel(seen!.name, seen!.called, "starting a site")).toBe("mika's agent · starting a site");
+});
+
+test("a name that breaks a rule is refused before anything is written, counted or charged", async () => {
+  const t = world();
+  const mika = await citizen(t, "mika");
+  const before = await written(t);
+  for (const bad of ["x".repeat(25), "Cla\u0007ude", "Steward"]) {
+    for (const [route, method, body] of [
+      ["/api/v1/sites", "POST", SITE],
+      ["/api/v1/builds/check", "POST", { calls: [] }],
+      ["/api/v1/builds", "POST", { calls: [] }],
+      ["/api/v1/person", "GET", undefined],
+    ] as const) {
+      const res = await call(t, route, mika.key.key, bad, { method, body });
+      expect(res.status, `${route} ${bad}`).toBe(422);
+      expect(res.body.error).toMatchObject({ code: "BAD_AGENT_NAME", law: NAME_LAW });
+    }
+  }
+  expect(await written(t)).toEqual(before);
+});
+
+test("a visitor's agent is called a visitor's, with its name or without", async () => {
+  const t = world();
+  await t.mutation(internal.beings.note, { holder: "visitor-holder", act: "site", called: "Claude" });
+  const [seen] = await t.query(api.beings.atWork, {});
+  expect(seen).toMatchObject({ name: null, called: "Claude" });
+  expect(agentLabel(seen!.name, seen!.called, "checking a plan")).toBe("A visitor's Claude · checking a plan");
+  expect(agentLabel(null, null, "checking a plan")).toBe("A visitor's agent · checking a plan");
+  // A visitor's refusal says what citizenship is for, as every visitor's refusal does.
+  const key = ((await (await t.fetch("/api/v1/visitor", { method: "POST" })).json()) as { key: string }).key;
+  const res = await call(t, "/api/v1/sites", key, "Sovereign", { method: "POST", body: SITE });
+  expect(res.status).toBe(422);
+  expect(res.body.error).toMatchObject({ code: "BAD_AGENT_NAME", law: NAME_LAW });
+  expect(res.body.error!.beyondSand).toBeTruthy();
 });

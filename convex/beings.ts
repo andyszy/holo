@@ -5,8 +5,9 @@
  * Agents: one small row per key in `agentActs`, written by the building API
  * (convex/http.ts) when a key asks where its person stands, claims a site,
  * checks or commits. A row holds only what is public already: whose agent it
- * is (a citizen's name, or nothing for a visitor), what it did, the site it
- * holds and where a committed build stands. It never holds where a person
+ * is (a citizen's name, or nothing for a visitor), what the agent asked to
+ * be called with that act, what it did, the site it holds and where a
+ * committed build stands. It never holds where a person
  * stands; the page puts a twinkle beside a person only when that person is
  * drawn there from presence, which every page has. Rows are swept after a few
  * minutes, and pages fade a twinkle by its age.
@@ -42,6 +43,8 @@ export interface Acted {
   visitorKey?: Id<"visitorKeys">;
   act: Act;
   place?: { x: number; y: number; z: number };
+  /** What the agent asked to be called, already checked (src/hooks/agent.ts agentName). */
+  called?: string;
 }
 
 /** Note what a key just did, for its twinkle. */
@@ -73,6 +76,7 @@ export async function noteAct(ctx: MutationCtx, a: Acted): Promise<void> {
     at: now,
     ...(a.citizen ? { citizen: a.citizen } : {}),
     ...(name ? { name } : {}),
+    ...(a.called ? { called: a.called } : {}),
     ...(site && a.act !== "person" ? { site } : {}),
     ...(a.act === "commit" && a.place ? { place: a.place } : {}),
   };
@@ -88,6 +92,7 @@ export const note = internalMutation({
     visitorKey: v.optional(v.id("visitorKeys")),
     act: vAct,
     place: v.optional(v.object({ x: v.number(), y: v.number(), z: v.number() })),
+    called: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -122,6 +127,7 @@ export const atWork = query({
       id: v.id("agentActs"),
       citizen: v.union(v.id("citizens"), v.null()),
       name: v.union(v.string(), v.null()),
+      called: v.union(v.string(), v.null()),
       act: vAct,
       site: v.union(v.object({ x: v.number(), z: v.number(), radius: v.number() }), v.null()),
       place: v.union(v.object({ x: v.number(), y: v.number(), z: v.number() }), v.null()),
@@ -134,6 +140,7 @@ export const atWork = query({
       id: r._id,
       citizen: r.citizen ?? null,
       name: r.name ?? null,
+      called: r.called ?? null,
       act: r.act,
       site: r.site ?? null,
       place: r.place ?? null,
