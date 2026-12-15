@@ -10,6 +10,7 @@ import { AgXToneMapping, type Node, type WebGPURenderer } from "three/webgpu";
 import { mix, smoothstep, vec3 } from "three/tsl";
 
 import { CloudSky } from "./cloudSky";
+import { daylightFromSun } from "./clock";
 import { LabSky, installFilmToneMapping, nightVision } from "./labSky";
 import type { QualitySettings } from "./quality";
 import { Sky } from "./sky";
@@ -136,7 +137,7 @@ export class SkyDirector {
     this.sunY = sun.y;
     const sky = this.sky;
     sky.update(sun, moon, phase);
-    const daylight = smooth(-0.14, 0.12, sun.y);
+    const daylight = daylightFromSun(sun.y);
 
     if (!this.clouds || !this.lab) {
       // SkyMesh path: as before.
