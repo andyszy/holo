@@ -18,7 +18,7 @@ import { publicTextProblem } from "../src/hooks/plan";
 
 const PURPOSE = "agent-key";
 
-async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string): Promise<{ id: Id<"agentKeys">; key: string }> {
+export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string): Promise<{ id: Id<"agentKeys">; key: string }> {
   const clean = name.trim();
   if (clean.length < 1 || clean.length > 60) refuse("BAD_NAME", "Name the key in 1 to 60 characters, e.g. \"Claude Code on my laptop\".");
   // A key's name is shown in the record of what it built, so it follows the plaque rules.
@@ -40,15 +40,20 @@ export const mint = citizenMutation({
   handler: async (ctx, { name }) => await mintKey(ctx, ctx.citizen, name),
 });
 
+/** The caller has checked whose key it is. Release its site even on a repeat revocation. */
+export async function revokeKeyRow(ctx: MutationCtx, row: Doc<"agentKeys">): Promise<void> {
+  if (!row.revokedAt) await ctx.db.patch("agentKeys", row._id, { revokedAt: Date.now() });
+  const site = await ctx.db.query("sites").withIndex("by_key", (q) => q.eq("key", row._id)).first();
+  if (site) await ctx.db.delete("sites", site._id);
+}
+
 /** Revoke one of your keys. It stops working at once. */
 export const revoke = citizenMutation({
   args: { id: v.id("agentKeys") },
   handler: async (ctx, { id }) => {
     const row = await ctx.db.get("agentKeys", id);
     if (!row || row.citizen !== ctx.citizen._id) refuse("NO_SUCH_KEY", "You have no such key.");
-    if (!row.revokedAt) await ctx.db.patch("agentKeys", id, { revokedAt: Date.now() });
-    const site = await ctx.db.query("sites").withIndex("by_key", (q) => q.eq("key", id)).first();
-    if (site) await ctx.db.delete("sites", site._id);
+    await revokeKeyRow(ctx, row);
     return null;
   },
 });
@@ -81,9 +86,7 @@ export const revokeFor = internalMutation({
     const keyId = ctx.db.normalizeId("agentKeys", id);
     const row = keyId ? await ctx.db.get("agentKeys", keyId) : null;
     if (!row) refuse("NO_SUCH_KEY", "There is no such key.");
-    if (!row.revokedAt) await ctx.db.patch("agentKeys", row._id, { revokedAt: Date.now() });
-    const site = await ctx.db.query("sites").withIndex("by_key", (q) => q.eq("key", row._id)).first();
-    if (site) await ctx.db.delete("sites", site._id);
+    await revokeKeyRow(ctx, row);
     return null;
   },
 });

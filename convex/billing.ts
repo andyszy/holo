@@ -23,6 +23,7 @@ import { refuse } from "./errors";
 import { citizenAction } from "./functions";
 import { vMode } from "./ledgerKinds";
 import { LIVE_SUBSCRIPTION, returnOrigin } from "./payments";
+import { dollars } from "./steward/prices";
 import { NOT_OPEN, StripeError, type StripeMode, stripeKey, stripeRequest } from "./stripe";
 import { takenDownBuildNames } from "./takedowns";
 
@@ -58,7 +59,7 @@ const vRow = v.object({
     v.literal("giftIn"),
     /** One of your invitation's gifts, received by the person who joined. Nothing moves here: it was set aside or paid for already. */
     v.literal("giftGiven"),
-    /** Gifts set aside for places no one took, back in the balance. */
+    /** Unused invitation gifts or a built-in session's unused hold, back in the balance. */
     v.literal("giftBack"),
   ),
   /**
@@ -141,6 +142,9 @@ async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"e
       return { ...base, kind: "giftIn", ...(name ? { who: name } : {}) };
     }
     case "giftBack":
+      if (event.kind === "agent.settled" && typeof p.drawnMicros === "number") {
+        return { ...base, kind: "giftBack", drawKind: event.kind, note: `used ${dollars(p.drawnMicros)}` };
+      }
       return { ...base, kind: "giftBack" };
     case "reversal":
       return null;

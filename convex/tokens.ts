@@ -26,11 +26,13 @@ import { MICROS_PER_CENT, priceMicros } from "../src/law/money";
  * that records how much, so every balance can be rebuilt from the log alone.
  * - `tokens.drawn`: a build's cost recorded by hand (tests and the CLI), at cost plus the surcharge.
  * - `check.charged`: a check made with a citizen's agent key (LAWS/civil/money.md, "Checks").
+ * - `agent.reserved`: the most the citizen can spend on one built-in session.
  * - `invite.made`: an invitation's gifts set aside from its maker's balance.
  */
 export const DRAW_KINDS: Readonly<Record<string, { field: string; entry: "draw" | "setAside" }>> = {
   "tokens.drawn": { field: "chargedMicros", entry: "draw" },
   "check.charged": { field: "drawnMicros", entry: "draw" },
+  "agent.reserved": { field: "reservedMicros", entry: "draw" },
   "invite.made": { field: "setAsideMicros", entry: "setAside" },
 };
 
@@ -42,6 +44,7 @@ export const CREDIT_KINDS = {
   "invite.gift": "giftIn",
   "invite.cancelled": "giftBack",
   "invite.expired": "giftBack",
+  "agent.settled": "giftBack",
 } as const;
 
 function dollars(micros: number): string {

@@ -85,6 +85,10 @@ describe("the event kinds", () => {
       "invite.funded": { citizens: false, system: ["stripe"], visibility: "private", law: civil("money") },
       // A check by the citizen's agent, drawn from their balance after it ran (checks.chargeCheck).
       "check.charged": { citizens: true, system: [], visibility: "private", law: civil("money") },
+      // A citizen holds the session limit from their own building balance (builtinAgent.begin).
+      "agent.reserved": { citizens: true, system: [], visibility: "private", law: civil("money") },
+      // Only the unused hold goes back to that citizen (builtinAgent.settleSession).
+      "agent.settled": { citizens: true, system: [], visibility: "private", law: civil("money") },
       // The one-time restatement, dollar for dollar, in the citizen's favour (tokens.restate, command line only).
       "tokens.restated": { citizens: false, system: ["steward"], visibility: "private", law: civil("money") },
       "chat.posted": { citizens: true, system: [], visibility: "public", law: civil("speech") },
@@ -180,6 +184,8 @@ describe("who appends what", () => {
       "stewardBooks.ts": ["payment.received", "treasury.spent"],
       "tokens.ts": ["tokens.drawn", "tokens.granted", "tokens.restated"],
       "checks.ts": ["check.charged"],
+      // Only the session's start and end touch the balance.
+      "builtinAgent.ts": ["agent.reserved", "agent.settled"],
       // The Stripe webhook: `a.kind` is one of the kinds its validator admits (next test).
       "payments.ts": ["(a.kind)", "payment.reversed"],
     });
@@ -369,6 +375,14 @@ describe("the public functions", () => {
       // A petition's bills on the docket: public, like the petition (LAWS/civil/bills.md).
       "bills.forPetition": anyone,
       "builds.draft": anyone,
+      // A visitor sees only availability; a citizen sees only their own session.
+      "builtinAgent.state": anyone,
+      // Start a session with the caller's own key and balance.
+      "builtinAgent.start": citizen,
+      // Speak only to the caller's open session.
+      "builtinAgent.send": citizen,
+      // End that session and release its unused hold.
+      "builtinAgent.close": citizen,
       // A citizen's own plans waiting for balance (LAWS/civil/agents.md).
       "checks.mine": anyone,
       "chat.list": anyone,

@@ -253,6 +253,58 @@ export default defineSchema({
   stewardCarry: defineTable({ micros: v.number() }),
 
   /**
+   * A citizen's private session with the built-in agent. Only the ordinary
+   * key's row id lives here. The hold and its settlement are private events;
+   * the chat and OpenAI's identifiers never enter the log.
+   */
+  builtinSessions: defineTable({
+    citizen: v.id("citizens"),
+    status: v.union(v.literal("starting"), v.literal("open"), v.literal("closing"), v.literal("closed")),
+    key: v.id("agentKeys"),
+    /** Absent only inside begin, until the event naming this new row is appended in the same transaction. */
+    reserveEvent: v.optional(v.id("events")),
+    holdMicros: v.number(),
+    model: v.string(),
+    openaiSession: v.optional(v.string()),
+    vault: v.optional(v.string()),
+    /** The last item fully relayed, never one still in progress. */
+    cursor: v.optional(v.string()),
+    usage: v.optional(v.object({ inputTokens: v.number(), cachedTokens: v.number(), outputTokens: v.number() })),
+    consumedCents: v.optional(v.number()),
+    remoteStatus: v.optional(v.string()),
+    remoteCreatedAt: v.optional(v.number()),
+    estimateMicros: v.number(),
+    /** Sending a message replaces the polling loop. Older generations stop without writing. */
+    pumpGen: v.number(),
+    pumpFailures: v.number(),
+    startedAt: v.number(),
+    lastActivityAt: v.number(),
+    closingReason: v.optional(v.string()),
+    closedAt: v.optional(v.number()),
+    settleEvent: v.optional(v.id("events")),
+    drawnMicros: v.optional(v.number()),
+    returnedMicros: v.optional(v.number()),
+    overrunMicros: v.optional(v.number()),
+    /** Remote resources the sovereign still needs to delete. */
+    leftAtOpenAI: v.optional(v.string()),
+  })
+    .index("by_citizen_started", ["citizen", "startedAt"])
+    .index("by_status", ["status"]),
+
+  /** Private to the session's citizen. Only relayed lines have an OpenAI item id. */
+  builtinLines: defineTable({
+    session: v.id("builtinSessions"),
+    citizen: v.id("citizens"),
+    at: v.number(),
+    role: v.union(v.literal("person"), v.literal("agent"), v.literal("work"), v.literal("notice")),
+    text: v.string(),
+    final: v.boolean(),
+    itemId: v.optional(v.string()),
+  })
+    .index("by_session_at", ["session", "at"])
+    .index("by_session_item", ["session", "itemId"]),
+
+  /**
    * A citizen's conversations with the steward (LAWS/civil/steward.md: private
    * to the citizen who had it). Never in the log. Only the citizen's own
    * session reads them, through queries that take no citizen id.

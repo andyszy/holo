@@ -263,8 +263,10 @@ test("every balance rebuilds from the log alone", async () => {
   await expect(t.mutation(internal.tokens.draw, { name: "andy", modelCostMicros: 10 ** 12, memo: "a city" })).rejects.toThrow();
   const b = await books(t);
   const rebuilt = replayBalances(b.events);
-  expect(Object.keys(CREDIT_KINDS).sort()).toEqual(["invite.cancelled", "invite.expired", "invite.gift", "tokens.granted", "tokens.purchased", "tokens.restated"]);
-  expect(Object.keys(DRAW_KINDS).sort()).toEqual(["check.charged", "invite.made", "tokens.drawn"]);
+  // A built-in session gives the unused part of its hold back to the citizen.
+  expect(Object.keys(CREDIT_KINDS).sort()).toEqual(["agent.settled", "invite.cancelled", "invite.expired", "invite.gift", "tokens.granted", "tokens.purchased", "tokens.restated"]);
+  // Starting a built-in session draws the entire hold.
+  expect(Object.keys(DRAW_KINDS).sort()).toEqual(["agent.reserved", "check.charged", "invite.made", "tokens.drawn"]);
   expect(Object.fromEntries(rebuilt)).toEqual(Object.fromEntries(b.balances.map((r) => [r.citizen, r.micros])));
   // $25 + $5 paid, $2.50 given, two builds at cost plus 30%, rounded up to the micro-dollar.
   expect(rebuilt.get(andy.id)).toBe(25_000_000 + 5_000_000 + 2_500_000 - 1_604_938 - 2);

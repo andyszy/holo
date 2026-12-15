@@ -7,6 +7,7 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_CAPS, reviewOutcome, reviewProblem, SHA, STEP } from "./billKinds";
+import { settle } from "./builtin/meter";
 import { refuse } from "./errors";
 import { LAW, LAW_TEXTS } from "./law";
 import { petitionsFiledInLastDay } from "./limits";
@@ -15,6 +16,7 @@ import type { MoneyMode } from "./ledgerKinds";
 import { type Author, type ObjectMesh, type Point, type Reality, type SystemActor, type Visibility, widens } from "./model";
 import { currentMode } from "./stripe";
 import { CAPS as STEWARD_CAPS } from "./steward/schema";
+import { dollars } from "./steward/prices";
 import { available, creditTokens, drawDown, restatedBalance, settleReversal } from "./tokens";
 import { checkCostMicros, checkPriceMicros, MICROS_PER_CENT, priceMicros, tryTokenSplit } from "../src/law/money";
 
@@ -144,6 +146,10 @@ export function checkInBounds(point: unknown): Point {
 
 function sameAuthor(a: Author, b: Author): boolean {
   return a.kind === "citizen" && b.kind === "citizen" ? a.id === b.id : a.kind === "system" && b.kind === "system" && a.name === b.name;
+}
+
+export function requireBuiltinAgent(): void {
+  if (process.env.HOLO_BUILTIN_AGENT !== "1") refuse("NOT_ENABLED", "The built-in agent is not enabled.");
 }
 
 /** Why a name cannot be taken, or null if it can (by pattern and the reserved names; not whether it is taken). */
@@ -1132,6 +1138,80 @@ export const KINDS: Record<string, KindRule> = {
       if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only a citizen's balance is drawn.");
       const p = event.payload as { chargedMicros: number };
       await drawDown(ctx, { citizen: event.author.id, micros: p.chargedMicros, event: event._id });
+      return null;
+    },
+  },
+
+  /** The full limit leaves the citizen's available balance before the agent can spend anything. */
+  "agent.reserved": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(ctx, draft) {
+      requireBuiltinAgent();
+      const p = obj(draft.payload);
+      exactKeys(p, ["citizen", "session", "reservedMicros", "mode", "model"], "A session hold");
+      if (draft.author.kind !== "citizen" || p.citizen !== draft.author.id) refuse("BAD_PAYLOAD", "A hold names its own citizen.");
+      if (typeof p.session !== "string" || !ctx.db.normalizeId("builtinSessions", p.session)) refuse("BAD_PAYLOAD", "A hold names its session.");
+      if (typeof p.reservedMicros !== "number" || !Number.isSafeInteger(p.reservedMicros) || p.reservedMicros <= 0) {
+        refuse("BAD_PAYLOAD", "A hold is a positive whole number of micro-dollars.");
+      }
+      text(p, "model", 80);
+      const mode = booksMode();
+      if (p.mode !== mode) refuse("WRONG_MODE", "A session is paid for in this deployment's books.");
+      const have = await available(ctx, draft.author.id, mode);
+      if (have < p.reservedMicros) {
+        refuse("NEEDS_BALANCE", `The built-in agent holds ${dollars(p.reservedMicros)} of your balance while it works, and your balance holds ${dollars(have)}. Add to it on the Billing page.`);
+      }
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { citizen: Id<"citizens">; reservedMicros: number };
+      await drawDown(ctx, { citizen: p.citizen, micros: p.reservedMicros, event: event._id });
+      return null;
+    },
+  },
+
+  /** Return the unused hold once, in its original books. Holo bears any overrun. */
+  "agent.settled": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(ctx, draft) {
+      // No flag check: a session open when the agent is switched off must still settle.
+      const p = obj(draft.payload);
+      const id = typeof p.reserveEvent === "string" ? ctx.db.normalizeId("events", p.reserveEvent) : null;
+      const reserve = id ? await ctx.db.get("events", id) : null;
+      if (!reserve || reserve._id !== p.reserveEvent || reserve.kind !== "agent.reserved" || !sameAuthor(reserve.author, draft.author) ||
+          draft.author.kind !== "citizen" || p.citizen !== draft.author.id || reserve.reality !== draft.reality) {
+        refuse("BAD_PAYLOAD", "A settlement names its citizen's hold.");
+      }
+      const held = obj(reserve.payload);
+      if (typeof p.reservedMicros !== "number" || p.reservedMicros !== held.reservedMicros || p.session !== held.session || p.mode !== held.mode || p.model !== held.model) {
+        refuse("BAD_PAYLOAD", "The settlement must match the hold.");
+      }
+      const citizen = draft.author.id;
+      const done = await ctx.db.query("events")
+        .withIndex("by_kind_citizen", (q) => q.eq("reality", draft.reality).eq("kind", "agent.settled").eq("payload.citizen", citizen))
+        .filter((q) => q.eq(q.field("payload.reserveEvent"), reserve._id))
+        .first();
+      if (done) refuse("ALREADY_SETTLED", "That hold has already been settled.");
+      if (typeof p.costMicros !== "number" || !Number.isSafeInteger(p.costMicros) || p.costMicros < 0) {
+        refuse("BAD_PAYLOAD", "A cost is a whole number of micro-dollars, zero or more.");
+      }
+      const amounts = settle({ holdMicros: p.reservedMicros, costMicros: p.costMicros, surcharge: LAW.civil.money.tokenSurcharge });
+      exactKeys(p, ["citizen", "session", "reserveEvent", "reservedMicros", "costMicros", ...Object.keys(amounts), "consumedCents", "usage", "model", "mode"], "A settlement");
+      if (Object.entries(amounts).some(([field, value]) => p[field] !== value)) refuse("BAD_PAYLOAD", "A settlement returns exactly the unused hold.");
+      const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+      if (p.consumedCents !== null && !count(p.consumedCents)) refuse("BAD_PAYLOAD", "Spending is reported in whole cents.");
+      if (p.usage !== null) {
+        const usage = obj(p.usage);
+        exactKeys(usage, ["inputTokens", "cachedTokens", "outputTokens"], "Token usage");
+        if (!Object.values(usage).every(count)) refuse("BAD_PAYLOAD", "Usage is reported in whole tokens.");
+      }
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { citizen: Id<"citizens">; mode: MoneyMode; returnedMicros: number };
+      if (p.returnedMicros > 0) await creditTokens(ctx, { citizen: p.citizen, mode: p.mode, micros: p.returnedMicros, event: event._id, kind: "giftBack" });
       return null;
     },
   },

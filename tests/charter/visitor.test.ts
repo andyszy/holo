@@ -27,9 +27,10 @@ test("static: the only raw public actions are the clock's and phone sign-in's; e
   const withActions = serverSources().filter(({ code }) => /\baction\s*\(/.test(code)).map((s) => s.file);
   expect(withActions).toEqual(["clock.ts", "functions.ts", "phone.ts"]);
   // The citizen-only actions talk to Stripe or the steward: payments.ts starts checkouts, billing.ts reads the card
-  // and opens the portal, and conversations.ts sends a citizen's message to the steward.
+  // and opens the portal, conversations.ts sends a citizen's message to the steward, and builtinAgent.ts
+  // starts, speaks to and ends a citizen's session with the built-in agent.
   const citizenActions = serverSources().filter(({ code }) => /\bcitizenAction\s*\(/.test(code)).map((s) => s.file);
-  expect(citizenActions.sort()).toEqual(["billing.ts", "conversations.ts", "payments.ts"]);
+  expect(citizenActions.sort()).toEqual(["billing.ts", "builtinAgent.ts", "conversations.ts", "payments.ts"]);
 });
 
 test("static: a client can reach only the expected public functions", async () => {
@@ -105,6 +106,11 @@ test("static: a client can reach only the expected public functions", async () =
       // Bills on the docket, and what the review program asks first: both read-only (LAWS/civil/bills.md).
       "acts.reviewGate",
       "bills.forPetition",
+      // The built-in agent: availability for anyone, the session for its own citizen only (convex/builtinAgent.ts).
+      "builtinAgent.state",
+      "builtinAgent.start",
+      "builtinAgent.send",
+      "builtinAgent.close",
     ].sort(),
   );
 });
