@@ -21,7 +21,9 @@ import {
   spendLimitCents,
   type SessionRequest,
 } from "../convex/builtin";
+import { LAW } from "../convex/law";
 import { MICROS_PER_CENT, priceMicros } from "../src/law/money";
+import { moneyLawFrom } from "../src/law/parse";
 
 const apiKey = "sk-test-0000000000000000";
 const secret = "holo_ak_testTESTtest0123";
@@ -320,5 +322,14 @@ describe("the chat relay", () => {
     const work = lineOf({ ...command, command: `echo ${secret}`, output: `${secret} ${"x".repeat(590)}` });
     expect(work?.text).not.toContain("testTESTtest0123");
     expect(work?.text.startsWith("echo holo_ak_••••\n…")).toBe(true);
+  });
+});
+
+describe("the hold in the law", () => {
+  const money = { dues_usd_per_month: 1, token_surcharge: 0.3, reserve_share: 0.1, token_packs_usd: [5], check_usd_per_second: 0.0001 };
+  it("is $2 in LAWS/civil/money.md, and the law refuses no hold, a hold of nothing or one above $50", () => {
+    expect(LAW.civil.money.builtinAgentHoldUsd).toBe(2);
+    expect(moneyLawFrom({ ...money, builtin_agent_hold_usd: 2 }).builtinAgentHoldUsd).toBe(2);
+    for (const bad of [undefined, 0, -1, 51, "2"]) expect(() => moneyLawFrom({ ...money, builtin_agent_hold_usd: bad })).toThrow(/builtin_agent_hold_usd/);
   });
 });

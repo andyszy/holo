@@ -15,7 +15,7 @@ const remote = `${sessions}/sess_test`;
 const vault = "/v1/vaults/vault_test";
 const model = "gpt-6.3-astra";
 const surcharge = LAW.civil.money.tokenSurcharge;
-const hold = 2_000_000;
+const hold = LAW.civil.money.builtinAgentHoldUsd * 1_000_000;
 const starting = 5_000_000;
 
 function fakeAgents() {
@@ -62,7 +62,6 @@ beforeEach(() => {
   vi.stubEnv("OPENAI_API_KEY", "sk-test-not-a-real-key");
   vi.stubEnv("HOLO_SITE_URL", "https://holo.build/");
   vi.stubEnv("HOLO_OPENAI_BASE_URL", origin);
-  vi.stubEnv("HOLO_BUILTIN_CAP_USD", undefined);
   vi.stubEnv("HOLO_BUILTIN_MODEL", undefined);
   vi.stubEnv("CONVEX_CLOUD_URL", "https://holo-test.convex.cloud");
   vi.stubEnv("HOLO_CLAIM_SECRET", CLAIM_SECRET);

@@ -55,9 +55,8 @@ function settings() {
   }
   const model = process.env.HOLO_BUILTIN_MODEL?.trim() || "gpt-6.3-astra";
   if (!Object.hasOwn(PRICES, model)) refuse("NOT_CONFIGURED", "Set HOLO_BUILTIN_MODEL to a model with a known price.");
-  const cap = Number(process.env.HOLO_BUILTIN_CAP_USD?.trim() || "2");
-  const hold = cap > 0 && cap <= 50 ? holdMicros(cap) : 0;
-  if (!hold) refuse("NOT_CONFIGURED", "Set HOLO_BUILTIN_CAP_USD to a positive amount up to $50.");
+  // The law sets the hold (LAWS/civil/money.md, "The built-in agent").
+  const hold = holdMicros(LAW.civil.money.builtinAgentHoldUsd);
   return { api: openai()!, model, hold, siteHost: host("HOLO_SITE_URL"), cloudHost: host("CONVEX_CLOUD_URL") };
 }
 

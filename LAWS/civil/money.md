@@ -4,6 +4,7 @@ token_surcharge: 0.30
 reserve_share: 0.10
 token_packs_usd: [5, 10, 25]
 check_usd_per_second: 0.0001
+builtin_agent_hold_usd: 2
 ---
 
 # Money
@@ -55,6 +56,10 @@ The sovereign may give a citizen building balance, with a note saying why. No mo
 A citizen gives balance with an invitation, as the law of citizenship says. The gift leaves the giver's balance and arrives in the new citizen's, and the record shows who gave it. Nothing goes to either fund, because the money came in when the giver bought it.
 
 When Stripe takes back a payment, balance already given away counts as spent.
+
+## The built-in agent
+
+Holo's built-in agent builds with a key made for the citizen who starts it, with that citizen's rights, and the key is revoked when the session ends. While a session is open, Holo holds $2 of the citizen's building balance. What the session uses is priced at its cost plus the surcharge in force and drawn from the hold when the session ends; the rest of the hold goes back to the balance. A session never draws more than its hold, and if it uses more, Holo pays the difference. The conversation is private to the citizen.
 
 ## What no one can do
 

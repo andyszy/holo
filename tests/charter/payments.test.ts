@@ -337,7 +337,7 @@ test("the price of tokens never falls below cost for any law values the parser a
     const packs = [1 + Math.floor(rand() * 200), 201 + Math.floor(rand() * 9800)];
     let law;
     try {
-      law = moneyLawFrom({ dues_usd_per_month: 1, token_surcharge: surcharge, reserve_share: reserve, token_packs_usd: packs, check_usd_per_second: 0.0001 });
+      law = moneyLawFrom({ dues_usd_per_month: 1, token_surcharge: surcharge, reserve_share: reserve, token_packs_usd: packs, check_usd_per_second: 0.0001, builtin_agent_hold_usd: 2 });
     } catch (e) {
       expect(String(e)).toMatch(/surcharge would fall below zero|cannot be below zero|"reserve_share" must be above zero/);
       continue;
@@ -357,9 +357,9 @@ test("the price of tokens never falls below cost for any law values the parser a
   expect(accepted).toBeGreaterThan(100);
   // A negative surcharge, or a reserve share bigger than the surcharge's part, stops `pnpm law`.
   const texts = readLawTexts();
-  texts["civil/money.md"] = "---\ndues_usd_per_month: 1\ntoken_surcharge: 0.30\nreserve_share: 0.5\ntoken_packs_usd: [5]\ncheck_usd_per_second: 0.0001\n---\n";
+  texts["civil/money.md"] = "---\ndues_usd_per_month: 1\ntoken_surcharge: 0.30\nreserve_share: 0.5\ntoken_packs_usd: [5]\ncheck_usd_per_second: 0.0001\nbuiltin_agent_hold_usd: 2\n---\n";
   expect(() => lawFrom(parseLawFiles(texts))).toThrow(/surcharge would fall below zero/);
-  texts["civil/money.md"] = "---\ndues_usd_per_month: 1\ntoken_surcharge: -0.1\nreserve_share: 0\ntoken_packs_usd: [5]\ncheck_usd_per_second: 0.0001\n---\n";
+  texts["civil/money.md"] = "---\ndues_usd_per_month: 1\ntoken_surcharge: -0.1\nreserve_share: 0\ntoken_packs_usd: [5]\ncheck_usd_per_second: 0.0001\nbuiltin_agent_hold_usd: 2\n---\n";
   expect(() => lawFrom(parseLawFiles(texts))).toThrow(/cannot be below zero/);
 });
 

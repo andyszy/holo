@@ -355,5 +355,7 @@ export function moneyLawFrom(mo: Record<string, unknown>): MoneyLaw {
     }
   }
   const checkUsdPerSecond = num(mo, "check_usd_per_second", file, true);
-  return { duesUsdPerMonth, tokenSurcharge, reserveShare, tokenPacksUsd, checkUsdPerSecond };
+  const builtinAgentHoldUsd = num(mo, "builtin_agent_hold_usd", file, true);
+  if (builtinAgentHoldUsd > 50) throw new Error(`LAWS/${file}: "builtin_agent_hold_usd" must be at most 50`);
+  return { duesUsdPerMonth, tokenSurcharge, reserveShare, tokenPacksUsd, checkUsdPerSecond, builtinAgentHoldUsd };
 }
