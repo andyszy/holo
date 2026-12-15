@@ -500,12 +500,25 @@ function hashString(s: string): number {
   return (h >>> 0) / 4294967296;
 }
 
+/**
+ * The same instance matrices, number for number. Each list of objects from the
+ * server arrives with freshly made arrays, so comparing the arrays themselves
+ * would take a tree with instanced leaves down and fade it in again every
+ * time anything else in the world changed.
+ */
+function sameNumbers(a: Float32Array | undefined, b: Float32Array | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 function sameDrawable(a: Drawable, b: Drawable): boolean {
   if (a === b) return true;
   return (
     a.meshUrl === b.meshUrl &&
     a.mesh === b.mesh &&
-    a.instances === b.instances &&
+    sameNumbers(a.instances, b.instances) &&
     JSON.stringify([a.slots, a.position, a.rotationY, a.quaternion, a.scale, a.plaque]) ===
       JSON.stringify([b.slots, b.position, b.rotationY, b.quaternion, b.scale, b.plaque])
   );
