@@ -1,5 +1,5 @@
 ---
-review_reserve_usd: 2
+review_reserve_usd: 5
 max_bill_changed_lines: 1500
 ---
 
@@ -26,7 +26,7 @@ The steward may refuse a bill only on these grounds:
 
 A bill that passes the tests and the review is merged. The steward's view of whether a change is wise is advice. It is written beside the review for everyone to read, and it is never a ground to refuse a bill.
 
-When the steward refuses a bill, the refusal stays on the docket under the petition, and the petition waits for another bill.
+When the steward refuses a bill, the refusal stays on the docket under the petition, and the petition waits for another bill. A review that could not be completed decides nothing: the docket says so, and the bill waits to be reviewed again.
 
 ## What only the sovereign may change
 
@@ -54,4 +54,4 @@ Every step of a bill goes on the docket under its petition, public and permanent
 
 ## What reviews cost
 
-The steward's reviews are paid from its monthly budget (LAWS/civil/steward.md), and each review goes on the books as a line of its own. A review starts only when the month's spending, with $2 set aside for the review, stays within the budget. When the budget has no room, bills wait for the next month.
+The steward's reviews are paid from its monthly budget (LAWS/civil/steward.md), and each review goes on the books as a line of its own. A review starts only when the month's spending, with $5 set aside for the review, stays within the budget, and no review may cost more than the $5 set aside for it. When the budget has no room, bills wait for the next month.
