@@ -13,8 +13,10 @@
  *     loop where its build landed;
  *   - the steward: the moon's state, and when a ruling lands, the moon's own
  *     twinkle comes down over the island and goes back up.
- * Pointing at a twinkle or the moon shows a short label saying what it is;
- * a click or a tap on one shows it for a few seconds (label.ts says the words).
+ * Pointing at a twinkle shows a caption, text only: whose it is and a status
+ * mark ("mika's Claude" and three turning dots while it works; label.ts). A
+ * click or a tap shows the same caption for a few seconds. The moon's caption
+ * says how the steward is, in words.
  *
  * Development only (`next dev`):
  *   ?demo=beings  a loop with two agents at two sites (mika's Claude and kai's agent), the steward ruling and
@@ -33,7 +35,8 @@ import { twinkleColor, stewardTwinkleColor } from "./colors";
 import { flare, place, type Anchor, type Flight, type P3 } from "./motion";
 import { MOTE_SECONDS, stewardDirection } from "./stewardSky";
 import { TRAIL, TRAIL_STEP, TwinkleDrawer } from "./twinkles";
-import { agentLabel } from "./label";
+import { statusMarkElement, type StatusKind } from "@/app/ui/StatusMark";
+import { agentCaption, agentMark, agentWords } from "./label";
 import { pressSlop } from "../touch";
 
 /** The layer the sea's reflection leaves out (World.ts DETAIL_LAYER): twinkles are too small to mirror. */
@@ -49,8 +52,9 @@ const PERSON_HEIGHT = 1.6;
 const VISIT_DESCEND_AT = MOTE_SECONDS * 0.6;
 const VISIT_FLY_SECONDS = 6;
 const VISIT_STAY_SECONDS = 14;
-/** A pointer within this many pixels of a twinkle points at it; a finger, within a little more. */
+/** A pointer resting within this many pixels of a twinkle points at it. */
 const POINT_PIXELS = 18;
+/** A click or a tap is one moment on a light that keeps moving, so it may land a little further off. */
 const TAP_PIXELS = 30;
 /** How long a click or a tap keeps a twinkle's label up, milliseconds. */
 const HOLD_MS = 3000;
@@ -75,6 +79,8 @@ export interface BeingSpec {
   shown?: number;
   /** What pointing at it says after the name. */
   doing?: string;
+  /** Its status mark; "working" when not said. */
+  mark?: StatusKind;
   flySeconds?: number;
 }
 
@@ -87,6 +93,9 @@ interface Being {
   steward: boolean;
   /** "mika's agent · checking a plan". */
   label: string;
+  /** What its caption draws: "mika's Claude", and its mark. */
+  caption: string;
+  mark: StatusKind | null;
   /** Where its head was drawn last frame. */
   at: Vector3;
   /** The live row's act and time, so a new act restarts its flight. */
@@ -94,6 +103,8 @@ interface Being {
 }
 
 export interface BeingsHookup {
+  /** Whether a click or a tap at this point (CSS pixels) lands on a twinkle or the moon. */
+  pointsAt(x: number, y: number): boolean;
   dispose(): void;
 }
 
@@ -178,6 +189,8 @@ export function attachBeings(opts: {
       want: 1,
       steward: isSteward,
       label: "",
+      caption: "",
+      mark: null,
       at: new Vector3(from.x, from.y, from.z),
       key: "",
     };
@@ -195,6 +208,13 @@ export function attachBeings(opts: {
     b.flight.flySeconds = flySeconds;
   };
 
+  /** The steward's twinkle only shows while it visits after a ruling, so it is always at work. */
+  const stewardCaption = (b: Being) => {
+    b.label = "The steward · a ruling just landed";
+    b.caption = "the steward";
+    b.mark = "working";
+  };
+
   // Bench and demo: a list of specs.
   const set = (list: BeingSpec[]) => {
     const now = clock();
@@ -208,7 +228,12 @@ export function attachBeings(opts: {
       b.flight.landedAt = s.landedAt ?? -Infinity;
       b.flight.flySeconds = s.flySeconds;
       b.want = s.shown ?? 1;
-      b.label = s.steward ? "The steward · a ruling just landed" : agentLabel(s.name || null, s.called ?? null, s.doing);
+      if (s.steward) stewardCaption(b);
+      else {
+        b.label = agentWords(s.name || null, s.called ?? null, s.doing);
+        b.caption = agentCaption(s.name || null, s.called ?? null);
+        b.mark = s.mark ?? "working";
+      }
       if (pinned !== null) b.bright = b.want;
     }
     for (const [id, b] of beings) if (!seen.has(id)) b.want = 0;
@@ -267,7 +292,9 @@ export function attachBeings(opts: {
         a.z = anchor.z;
         a.heading = anchor.heading;
       }
-      b.label = agentLabel(r.name, r.called, r.act === "person" && r.name ? `with ${r.name}` : DOING[r.act]);
+      b.label = agentWords(r.name, r.called, r.act === "person" && r.name ? `with ${r.name}` : DOING[r.act]);
+      b.caption = agentCaption(r.name, r.called);
+      b.mark = agentMark(r.act);
       b.want = age < QUIET_SECONDS ? Math.min(1, visible * 1.5) : 0;
     }
     // The steward's moon.
@@ -288,7 +315,7 @@ export function attachBeings(opts: {
     if (!b) {
       b = make("steward", "", true, { kind: "build", x: 0, y: ground + 4, z: 0, ground }, skyPoint, visitAt + VISIT_DESCEND_AT);
       b.flight.flySeconds = VISIT_FLY_SECONDS;
-      b.label = "The steward · a ruling just landed";
+      stewardCaption(b);
     }
     if (t > VISIT_DESCEND_AT + VISIT_FLY_SECONDS + VISIT_STAY_SECONDS && b.flight.anchor.kind === "build" && b.flight.anchor.x === 0) {
       retarget(b, { kind: "build", x: skyPoint.x, y: skyPoint.y, z: skyPoint.z, ground: skyPoint.y }, now, VISIT_FLY_SECONDS);
@@ -330,6 +357,7 @@ export function attachBeings(opts: {
         landedAt: landed ? t0 + landAt : undefined,
         shown: t < DEMO_LOOP - 6 ? 1 : 0,
         doing: landed ? "just built something" : t < start + 4 ? "starting a site" : "checking a plan",
+        mark: landed ? "here" : "working",
       });
     };
     agent("demo-mika", "mika", "Claude", demoSites[0]!, 0, 17);
@@ -355,11 +383,14 @@ export function attachBeings(opts: {
     set(specs);
   };
 
-  // Pointing: a small label for the twinkle or the moon under the mouse. A click or a tap on one holds its label a few seconds.
+  // Pointing: a caption for the twinkle or the moon under the mouse. A click or a tap on one holds it a few seconds.
+  // Text only, with a soft shadow to read over sky, sea and sand: nothing about it looks like a button.
+  // What the agent is doing is said to assistive technology, not drawn.
   const label = document.createElement("div");
-  label.setAttribute("aria-hidden", "true");
-  label.className = "glass";
-  label.dataset.glass = "";
+  label.setAttribute("role", "status");
+  const captionText = document.createElement("span");
+  label.appendChild(captionText);
+  let markEl: SVGSVGElement | null = null;
   Object.assign(label.style, {
     position: "fixed",
     left: "0",
@@ -367,9 +398,13 @@ export function attachBeings(opts: {
     zIndex: "19",
     pointerEvents: "none",
     visibility: "hidden",
-    padding: "8px 13px",
-    borderRadius: "15px",
-    font: "600 13.5px/1 var(--holo-font)",
+    display: "flex",
+    alignItems: "center",
+    gap: "0.32em",
+    color: "#fff",
+    font: "600 15px/1.2 var(--holo-font)",
+    textShadow: "0 1px 2px rgba(0, 0, 0, 0.6), 0 0 10px rgba(0, 0, 0, 0.35)",
+    filter: "drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.55))",
     whiteSpace: "nowrap",
     willChange: "transform",
   });
@@ -378,7 +413,7 @@ export function attachBeings(opts: {
   let hover: { x: number; y: number } | null = null;
   let press: { id: number; x: number; y: number; mouse: boolean } | null = null;
   /** A click or a tap that has not been looked at yet. */
-  let tap: { x: number; y: number; mouse: boolean } | null = null;
+  let tap: { x: number; y: number } | null = null;
   /** The twinkle (or "moon", at a point) a click or a tap holds up, until when. */
   let held: { id: string; x: number; y: number; until: number } | null = null;
   const onMove = (e: PointerEvent) => {
@@ -395,7 +430,7 @@ export function attachBeings(opts: {
   const onUp = (e: PointerEvent) => {
     if (!press || press.id !== e.pointerId) return;
     // A press that dragged was looking about, not pointing.
-    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < pressSlop(press.mouse ? "mouse" : "touch")) tap = { x: e.clientX, y: e.clientY, mouse: press.mouse };
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < pressSlop(press.mouse ? "mouse" : "touch")) tap = { x: e.clientX, y: e.clientY };
     press = null;
   };
   const onCancel = () => {
@@ -446,9 +481,18 @@ export function attachBeings(opts: {
         ? "The steward · ruling on a petition"
         : "The steward · in office";
   };
+  /**
+   * A click or a tap that landed on a twinkle. Today it holds the caption up a
+   * few seconds; this is where a fuller card for the twinkle would open.
+   */
+  const picked = (b: Being, now: number) => {
+    held = { id: b.id, x: 0, y: 0, until: now + HOLD_MS };
+  };
   const pointAt = (camera: PerspectiveCamera) => {
     lastCamera = camera;
     let words = "";
+    let caption = "";
+    let mark: StatusKind | null = null;
     let lx = 0;
     let ly = 0;
     const now = performance.now();
@@ -456,18 +500,21 @@ export function attachBeings(opts: {
       const rect = opts.canvas.getBoundingClientRect();
       if (tap) {
         // A click or a tap holds up what it landed on; one on nothing lets the last go.
-        const hit = nearest(tap.x, tap.y, tap.mouse ? POINT_PIXELS : TAP_PIXELS, camera, rect);
-        held = hit ? { id: hit.b.id, x: 0, y: 0, until: now + HOLD_MS } : onMoon(tap.x, tap.y, camera, rect) ? { id: "moon", x: tap.x, y: tap.y, until: now + HOLD_MS } : null;
+        const hit = nearest(tap.x, tap.y, TAP_PIXELS, camera, rect);
+        if (hit) picked(hit.b, now);
+        else held = onMoon(tap.x, tap.y, camera, rect) ? { id: "moon", x: tap.x, y: tap.y, until: now + HOLD_MS } : null;
         tap = null;
       }
       if (hover) {
         const hit = nearest(hover.x, hover.y, POINT_PIXELS, camera, rect);
         if (hit) {
           words = hit.b.label;
+          caption = hit.b.caption;
+          mark = hit.b.mark;
           lx = hit.x;
           ly = hit.y - 16;
         } else if (onMoon(hover.x, hover.y, camera, rect)) {
-          words = moonWords();
+          words = caption = moonWords();
           lx = hover.x;
           ly = hover.y - 22;
         }
@@ -475,7 +522,7 @@ export function attachBeings(opts: {
       if (held && now >= held.until) held = null;
       if (!words && held) {
         if (held.id === "moon") {
-          words = moonWords();
+          words = caption = moonWords();
           lx = held.x;
           ly = held.y - 22;
         } else {
@@ -483,15 +530,23 @@ export function attachBeings(opts: {
           const s = b && b.bright > 0.05 ? screenOf(b, camera, rect) : null;
           if (b && s) {
             words = b.label;
+            caption = b.caption;
+            mark = b.mark;
             lx = s.x;
             ly = s.y - 16;
           }
         }
       }
     }
-    if (words !== shown) {
-      shown = words;
-      label.textContent = words;
+    const look = `${words}|${caption}|${mark ?? ""}`;
+    if (look !== shown) {
+      shown = look;
+      captionText.textContent = caption;
+      label.setAttribute("aria-label", words);
+      label.title = words;
+      markEl?.remove();
+      markEl = mark ? statusMarkElement(mark) : null;
+      if (markEl) label.appendChild(markEl);
       label.style.visibility = words ? "visible" : "hidden";
     }
     if (words) label.style.transform = `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px) translate(-50%, -100%)`;
@@ -599,6 +654,11 @@ export function attachBeings(opts: {
   }
 
   return {
+    pointsAt(x, y) {
+      if (!lastCamera) return false;
+      const rect = opts.canvas.getBoundingClientRect();
+      return nearest(x, y, TAP_PIXELS, lastCamera, rect) !== null || onMoon(x, y, lastCamera, rect);
+    },
     dispose() {
       const i = world.beforeRender.indexOf(hook);
       if (i >= 0) world.beforeRender.splice(i, 1);

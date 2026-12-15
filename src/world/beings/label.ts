@@ -1,10 +1,27 @@
 /**
- * What pointing at an agent's twinkle says (LAWS/civil/agents.md, "Seen at
- * work"): whose agent it is, called by the name it asked for, and what it is
- * doing. "mika's Claude · checking a plan"; with no name, "mika's agent"; for
- * a visitor's key, "A visitor's Claude" or "A visitor's agent".
+ * What pointing at an agent's twinkle shows (LAWS/civil/agents.md, "Seen at
+ * work"): a caption of whose agent it is, called by the name it asked for,
+ * and a status mark (src/app/ui/StatusMark.tsx). "mika's Claude"; with no
+ * name, "mika's agent"; for a visitor's key, "A visitor's Claude" or "A
+ * visitor's agent". What it is doing is not drawn; it stays in `words`, for
+ * assistive technology and scripts.
  */
-export function agentLabel(name: string | null, called: string | null, doing?: string): string {
-  const who = `${name ? `${name}'s` : "A visitor's"} ${called || "agent"}`;
+import type { StatusKind } from "../../app/ui/StatusMark";
+
+export type AgentAct = "person" | "site" | "check" | "commit";
+
+/** "mika's Claude". */
+export function agentCaption(name: string | null, called: string | null): string {
+  return `${name ? `${name}'s` : "A visitor's"} ${called || "agent"}`;
+}
+
+/** Claiming a site or checking a plan is work; asking after its person or having just built is being here. */
+export function agentMark(act: AgentAct): StatusKind {
+  return act === "site" || act === "check" ? "working" : "here";
+}
+
+/** The caption and what it is doing, in words: "mika's Claude · checking a plan". */
+export function agentWords(name: string | null, called: string | null, doing?: string): string {
+  const who = agentCaption(name, called);
   return doing ? `${who} · ${doing}` : who;
 }

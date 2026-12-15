@@ -348,7 +348,11 @@ export async function startHolo(
         rig.place();
       },
     };
-    stopTouch = attachTouch(container, renderer.domElement, look, (g) => gestureListeners.forEach((l) => l(g)));
+    stopTouch = attachTouch(container, renderer.domElement, look, (g) => {
+      // A click or a tap on a twinkle or the moon shows its caption (src/world/beings/hookup.ts), and nothing else.
+      if (g.kind === "click" && beings?.pointsAt(g.x, g.y)) return;
+      gestureListeners.forEach((l) => l(g));
+    });
   }
   const stats = params.get("stats") === "1" ? statsReadout(container) : null;
   if (stats) stopStats = () => stats.element.remove();

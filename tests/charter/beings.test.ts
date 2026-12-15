@@ -17,7 +17,7 @@ import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { LAW } from "../../convex/law";
 import { agentName } from "../../src/hooks/agent";
-import { agentLabel } from "../../src/world/beings/label";
+import { agentCaption, agentMark, agentWords } from "../../src/world/beings/label";
 import { type World, world } from "../setup";
 
 const QUIET_MS = LAW.civil.agents.seenAtWorkSeconds * 1000;
@@ -194,7 +194,8 @@ test("a name sent with a site claim is kept with the act and returned by atWork"
   expect(res.status).toBe(201);
   const [seen] = await t.query(api.beings.atWork, {});
   expect(seen).toMatchObject({ act: "site", name: "mika", called: "Claude" });
-  expect(agentLabel(seen!.name, seen!.called, "checking a plan")).toBe("mika's Claude · checking a plan");
+  expect(agentCaption(seen!.name, seen!.called)).toBe("mika's Claude");
+  expect(agentWords(seen!.name, seen!.called, "checking a plan")).toBe("mika's Claude · checking a plan");
 });
 
 test("asking where its person stands carries the name too", async () => {
@@ -210,7 +211,7 @@ test("an agent that gives no name is its person's agent", async () => {
   expect((await call(t, "/api/v1/sites", mika.key.key, null, { method: "POST", body: SITE })).status).toBe(201);
   const [seen] = await t.query(api.beings.atWork, {});
   expect(seen).toMatchObject({ called: null });
-  expect(agentLabel(seen!.name, seen!.called, "starting a site")).toBe("mika's agent · starting a site");
+  expect(agentCaption(seen!.name, seen!.called)).toBe("mika's agent");
 });
 
 test("a name that breaks a rule is refused before anything is written, counted or charged", async () => {
@@ -237,12 +238,19 @@ test("a visitor's agent is called a visitor's, with its name or without", async 
   await t.mutation(internal.beings.note, { holder: "visitor-holder", act: "site", called: "Claude" });
   const [seen] = await t.query(api.beings.atWork, {});
   expect(seen).toMatchObject({ name: null, called: "Claude" });
-  expect(agentLabel(seen!.name, seen!.called, "checking a plan")).toBe("A visitor's Claude · checking a plan");
-  expect(agentLabel(null, null, "checking a plan")).toBe("A visitor's agent · checking a plan");
+  expect(agentCaption(seen!.name, seen!.called)).toBe("A visitor's Claude");
+  expect(agentCaption(null, null)).toBe("A visitor's agent");
   // A visitor's refusal says what citizenship is for, as every visitor's refusal does.
   const key = ((await (await t.fetch("/api/v1/visitor", { method: "POST" })).json()) as { key: string }).key;
   const res = await call(t, "/api/v1/sites", key, "Sovereign", { method: "POST", body: SITE });
   expect(res.status).toBe(422);
   expect(res.body.error).toMatchObject({ code: "BAD_AGENT_NAME", law: NAME_LAW });
   expect(res.body.error!.beyondSand).toBeTruthy();
+});
+
+test("the caption's mark turns while the agent works and is a green dot otherwise", () => {
+  expect(agentMark("site")).toBe("working");
+  expect(agentMark("check")).toBe("working");
+  expect(agentMark("person")).toBe("here");
+  expect(agentMark("commit")).toBe("here");
 });
