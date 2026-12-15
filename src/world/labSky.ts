@@ -228,6 +228,8 @@ export class LabSky {
       const disc = smoothstep(0.99993, 0.99996, moonMu);
       const glow = exp(float(1).sub(moonMu).mul(-900)).mul(0.25);
       col.addAssign(vec3(1.0, 0.97, 0.9).mul(disc.mul(6).add(glow)).mul(this.night).mul(above.mul(0.8).add(0.2)));
+      // By day the disc hides some of the blue behind it, so its colour holds.
+      if (steward) col.mulAssign(float(1).sub(stewardLight.w.mul(steward.block).mul(open)));
       col.addAssign(stewardLight.xyz.mul(open));
       return col;
     });

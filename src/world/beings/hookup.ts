@@ -41,6 +41,7 @@ interface Being {
   flight: Flight;
   bright: number;
   want: number;
+  steward: boolean;
 }
 
 export interface BeingsHookup {
@@ -53,7 +54,7 @@ declare global {
       set(list: BeingSpec[]): void;
       /** Hold the twinkles' clock at `seconds` (null lets it run). */
       clock(seconds: number | null): void;
-      steward(look: { inOffice?: number; working?: number; ringed?: number; sinceRuling?: number }): void;
+      steward(look: { inOffice?: number; working?: number; sinceRuling?: number }): void;
       drawn(): number;
     };
   }
@@ -100,6 +101,7 @@ export function attachBeings(opts: { world: World; params: URLSearchParams; view
           flight: { seed: seedOf(s.id), anchor: s.anchor, from: s.from ?? { x: 0, y: 0, z: 0 }, since: s.since ?? now, landedAt: s.landedAt ?? -Infinity },
           bright: pinned !== null ? 1 : 0,
           want: 1,
+          steward: !!s.steward,
         };
         beings.set(s.id, b);
       }
@@ -131,14 +133,14 @@ export function attachBeings(opts: { world: World; params: URLSearchParams; view
       pos.set(p3.x, p3.y, p3.z);
       vel.set((p3.x - q3.x) * 30, (p3.y - q3.y) * 30, (p3.z - q3.z) * 30);
       const fl = flare(f, now);
-      drawer.add(pos, vel, b.color, b.bright, true, f.seed % 97, fl);
+      drawer.add(pos, vel, b.color, b.bright, true, f.seed % 97, fl, 0, b.steward);
       for (let k = 1; k <= TRAIL; k++) {
         place(f, now - k * TRAIL_STEP, q3);
         back.set(q3.x, q3.y, q3.z);
         // A piece of trail shows only while it is moving: at rest it would sit under the twinkle.
         const gap = back.distanceTo(pos);
         const a = b.bright * (1 - k / (TRAIL + 1)) * Math.min(1, gap / (0.06 * k));
-        drawer.add(back, vel, b.color, a * 0.75, false, f.seed % 97, 0, k);
+        drawer.add(back, vel, b.color, a * 0.75, false, f.seed % 97, 0, k, b.steward);
       }
     }
     drawer.end();
@@ -156,7 +158,6 @@ export function attachBeings(opts: { world: World; params: URLSearchParams; view
         const w = steward.wanted;
         if (look.inOffice !== undefined) w.inOffice = look.inOffice;
         if (look.working !== undefined) w.working = look.working;
-        if (look.ringed !== undefined) w.ringed = look.ringed;
         Object.assign(steward.look, w);
         steward.update(steward.sunWorld.value, steward.night.value, steward.gain.value, steward.time.value, 0);
         if (look.sinceRuling !== undefined) steward.setSinceRuling(look.sinceRuling);

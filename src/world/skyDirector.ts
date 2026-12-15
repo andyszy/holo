@@ -34,7 +34,7 @@ export type CloudMode = "auto" | "lab" | "mesh";
 
 /** The steward's radiance scale: by night in the sky's own units, by day as a share of the horizon's brightness. */
 const STEWARD_NIGHT_GAIN = 0.85;
-const STEWARD_DAY_GAIN = 2.2;
+const STEWARD_DAY_GAIN = 1.6;
 
 /** Light the sea should use: direction and colour of its highlight. */
 export interface SeaLight {
@@ -152,7 +152,7 @@ export class SkyDirector {
         this.seaLight.color = [0.15 * moonUp, 0.175 * moonUp, 0.225 * moonUp];
       }
       this.seaLight.daylight = daylight;
-      this.steward.update(sun, 1 - daylight, 0.9 - 0.5 * daylight, this.motion, this.motionDt);
+      this.steward.update(sun, 1 - daylight, 0.9 + 2.6 * daylight, this.motion, this.motionDt);
       return;
     }
 

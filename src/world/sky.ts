@@ -120,6 +120,7 @@ export class Sky {
       const moonUp = smoothstep(-0.02, 0.05, moonDir.y);
       color.addAssign(vec3(0.85, 0.88, 0.95).mul(disc.mul(0.9).add(halo)).mul(moonUp).mul(float(0.35).add(night.mul(0.65))));
 
+      if (steward) color.mulAssign(float(1).sub(stewardLight.w.mul(steward.block)));
       color.addAssign(stewardLight.xyz);
       return vec4(color, 1.0);
     })();

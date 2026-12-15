@@ -23,8 +23,10 @@ export const TRAIL = 5;
 /** Seconds between trail pieces. */
 export const TRAIL_STEP = 0.035;
 const SLOTS = MAX_TWINKLES * (TRAIL + 1);
-/** The sprite's size in metres, glow included: a large fist to a small head. */
-export const TWINKLE_SIZE = 0.34;
+/** The sprite's size in metres, glow included: no more than a head across. */
+export const TWINKLE_SIZE = 0.24;
+/** The steward's twinkles are a little larger, and wear a ring. */
+const STEWARD_SCALE = 1.3;
 /** It never draws smaller than this many pixels across, so one 30 m off still reads. */
 const MIN_PIXELS = 15;
 
@@ -63,35 +65,48 @@ export class TwinkleDrawer {
     m.rotationNode = instancedDynamicBufferAttribute<"float">(this.turns, "float");
     const look = instancedDynamicBufferAttribute<"vec4">(this.looks, "vec4");
     const extra = instancedDynamicBufferAttribute<"vec4">(this.extras, "vec4");
-    const head = extra.x;
+    // x: 0 a piece of trail, 1 a twinkle, 2 the steward's twinkle (which wears a ring of its own).
+    const head = extra.x.min(1);
+    const ringed = smoothstep(1.5, 1.6, extra.x);
     const seed = extra.y;
     const flare = extra.z;
+    // The sprite's radius on screen in pixels: points and core stay at least a pixel or two wide.
+    const pxR = extra.w.max(1);
     const p = uv().sub(0.5).mul(2);
     // The sprite is stretched along its motion; measure in a round space so the light stays round at rest.
     const r = p.length();
     const r2 = r.mul(r);
     const t = this.time;
-    const core = exp(r2.mul(-70));
-    const inner = exp(r2.mul(-13)).mul(0.75);
-    const glow = exp(r.mul(-3.2)).mul(0.6).mul(smoothstep(1.0, 0.75, r));
-    // Four small points that circle slowly and breathe, each in its own time.
+    const sharp = (halfWidth: number, minPx: number) => float(-0.69).div(float(halfWidth).max(float(minPx).div(pxR)).pow(2));
+    // A crisp core, a small bright middle, and a glow that ends at the sprite's edge (a head across at most).
+    const core = exp(r2.mul(sharp(0.07, 1.4))).mul(1.4);
+    const inner = exp(r2.mul(-22)).mul(0.5);
+    const glow = exp(r2.mul(-5)).mul(0.28).mul(smoothstep(1.0, 0.6, r));
+    // Four round points that circle slowly and breathe, each in its own time.
+    const pointSharp = sharp(0.055, 1.1);
     let points: F = float(0);
     for (let i = 0; i < 4; i++) {
       const ang = seed.mul(6.283).add(t.mul(0.9)).add(i * Math.PI * 0.5);
-      const rad = float(0.42).add(sin(t.mul(2.3).add(i * 1.7).add(seed)).mul(0.05)).add(flare.mul(0.28));
+      const rad = float(0.5).add(sin(t.mul(2.3).add(i * 1.7).add(seed)).mul(0.05)).add(flare.mul(0.22));
       const at = vec2(ang.cos(), ang.sin()).mul(rad);
       const d = p.sub(at);
-      const breathe = sin(t.mul(3.1).add(i * 2.1).add(seed.mul(7))).mul(0.45).add(0.55);
-      points = (points as Node<"float">).add(exp(d.dot(d).mul(-420)).mul(breathe));
+      const breathe = sin(t.mul(3.1).add(i * 2.1).add(seed.mul(7))).mul(0.3).add(0.7);
+      points = (points as Node<"float">).add(exp(d.dot(d).mul(pointSharp)).mul(breathe));
     }
+    // The steward's own: a thin ring just outside its points.
+    const ringW = sharp(0.035, 0.9);
+    const ring = exp(r.sub(0.8).mul(r.sub(0.8)).mul(ringW)).mul(0.9).mul(ringed);
     const tint = look.rgb;
     const white = vec3(1, 1, 1);
-    const coreCol = white.mul(0.65).add(tint.mul(0.35));
-    const headLight = coreCol.mul(core.mul(1.6)).add(tint.mul(inner.add(glow))).add(mix3(tint, white, 0.4).mul((points as Node<"float">).mul(float(0.9).add(flare.mul(1.2)))));
-    const trailLight = tint.mul(inner.mul(0.9).add(glow.mul(0.6))).add(coreCol.mul(core.mul(0.5)));
+    const coreCol = white.mul(0.7).add(tint.mul(0.3));
+    const headLight = coreCol.mul(core)
+      .add(tint.mul(inner.add(glow)))
+      .add(mix3(tint, white, 0.45).mul((points as Node<"float">).mul(float(1.3).add(flare.mul(1.2)))))
+      .add(tint.mul(ring));
+    const trailLight = tint.mul(inner.mul(0.9).add(glow.mul(0.6))).add(coreCol.mul(core.mul(0.4)));
     const light = headLight.mul(head).add(trailLight.mul(float(1).sub(head)));
-    // By day, a faint darker fringe just outside the glow's middle; none at night.
-    const fringe = smoothstep(0.18, 0.42, r).mul(smoothstep(0.95, 0.5, r)).mul(0.22).mul(this.day).mul(head.mul(0.7).add(0.3));
+    // By day a darker fringe round the middle keeps it against bright grass and sand; none at night.
+    const fringe = smoothstep(0.12, 0.3, r).mul(smoothstep(0.95, 0.45, r)).mul(0.38).mul(this.day).mul(head.mul(0.7).add(0.3));
     m.colorNode = light.mul(look.a).mul(this.gain);
     m.opacityNode = fringe.mul(look.a);
     m.fog = false;
@@ -122,13 +137,13 @@ export class TwinkleDrawer {
    * One twinkle (head) or one piece of its trail, at `pos`, moving with
    * `vel` (metres a second). `color` is linear. `bright` 0 to 1 fades it.
    */
-  add(pos: Vector3, vel: Vector3, color: Color, bright: number, head: boolean, seed: number, flare: number, trailIndex = 0): void {
+  add(pos: Vector3, vel: Vector3, color: Color, bright: number, head: boolean, seed: number, flare: number, trailIndex = 0, steward = false): void {
     if (this.count >= SLOTS || bright <= 0.002 || !this.camera) return;
     const cam = this.camera;
     const i = this.count++;
     const d = Math.max(0.1, pos.distanceTo(cam.position));
     const floor = (MIN_PIXELS * d) / this.pxPerMetre;
-    let size = Math.max(TWINKLE_SIZE, floor);
+    let size = Math.max(TWINKLE_SIZE * (steward ? STEWARD_SCALE : 1), floor);
     if (!head) size *= 0.82 - trailIndex * 0.1;
     // Along its motion on screen: a dart stretches it, and it turns to follow.
     this.a.copy(pos).project(cam);
@@ -151,10 +166,10 @@ export class TwinkleDrawer {
     lk[i * 4 + 2] = color.b;
     lk[i * 4 + 3] = bright;
     const ex = this.extras.array as Float32Array;
-    ex[i * 4] = head ? 1 : 0;
+    ex[i * 4] = head ? (steward ? 2 : 1) : 0;
     ex[i * 4 + 1] = seed;
     ex[i * 4 + 2] = flare;
-    ex[i * 4 + 3] = 0;
+    ex[i * 4 + 3] = ((size / Math.sqrt(stretch)) * this.pxPerMetre) / d / 2;
   }
 
   /** Upload this frame's twinkles. */
