@@ -11,6 +11,8 @@ import { api } from "../../convex/_generated/api";
 export interface Connection {
   client: ConvexClient;
   auth: AuthClient;
+  /** The deployment's address, for requests made outside the socket (see leave.ts). */
+  url: string;
   /** Resolves once a stored session (if any) has been loaded and handed to the client. */
   ready: Promise<void>;
 }
@@ -40,6 +42,6 @@ export function connect(): Connection | null {
     },
   });
   const ready = auth.init().then(() => client.setAuth(auth.fetchAccessToken));
-  connection = { client, auth, ready };
+  connection = { client, auth, url, ready };
   return connection;
 }
