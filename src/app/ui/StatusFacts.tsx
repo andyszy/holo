@@ -76,7 +76,7 @@ export function AgentRow({ line, tone }: { line: AgentLine; tone: FactsTone }) {
       <span style={{ width: 12, flex: "none", textAlign: "center" }}>
         <StatusMark kind={line.kind} />
       </span>
-      <span style={{ fontWeight: 650, flex: "none", maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{line.name}</span>
+      <span style={{ fontWeight: 650, flex: "none", maxWidth: "60%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{line.name}</span>
       <span style={{ color: tone.muted, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{line.words}</span>
     </span>
   );

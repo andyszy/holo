@@ -476,9 +476,11 @@ export function attachBeings(opts: {
     return steward.hit(ray);
   };
   /** The top of the moon's disc on screen, or null when it is behind the eye. */
+  const moonDir = new Vector3();
   const moonTop = (camera: PerspectiveCamera, rect: DOMRect) => {
-    const dir = stewardDirection(tmp);
-    const c = screenAt(tmp.copy(camera.position).addScaledVector(dir, 1000), camera, rect);
+    const dir = stewardDirection(moonDir);
+    // Any point along the moon's direction lands on the same pixel; one 10 m out stays inside the camera's far plane.
+    const c = screenAt(tmp.copy(camera.position).addScaledVector(dir, 10), camera, rect);
     if (!c) return null;
     const r = (Math.tan((STEWARD_RADIUS_DEG * Math.PI) / 180) / Math.tan((camera.fov * Math.PI) / 360)) * (rect.height / 2);
     return { x: c.x, y: c.y - r };
