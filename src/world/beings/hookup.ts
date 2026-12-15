@@ -33,7 +33,7 @@ import type { Site } from "@/world/objects/types";
 import type { World } from "@/world/World";
 import { LAW } from "../../../convex/law";
 import { twinkleColor, stewardTwinkleColor } from "./colors";
-import { flare, place, type Anchor, type Flight, type P3 } from "./motion";
+import { flare, place, standingHeight, type Anchor, type Flight, type P3 } from "./motion";
 import { MOTE_SECONDS, STEWARD_RADIUS_DEG, stewardDirection } from "./stewardSky";
 import { TRAIL, TRAIL_STEP, TwinkleDrawer } from "./twinkles";
 import type { StatusKind } from "@/app/ui/StatusMark";
@@ -171,6 +171,8 @@ export function attachBeings(opts: {
   people?: { heads(): readonly PersonHead[]; hideNames(citizens: readonly string[]): void };
 }): BeingsHookup {
   const { world, params } = opts;
+  /** The ground, or the sea's surface where the ground is under it (motion.ts standingHeight). */
+  const standOn = (x: number, z: number) => standingHeight(world.groundHeight(x, z), world.water.surfaceHeight(x, z));
   const bench = params.get("bench") === "1";
   const dev = process.env.NODE_ENV === "development";
   const demo = dev && !bench && params.get("demo") === "beings";
@@ -280,9 +282,9 @@ export function attachBeings(opts: {
       let anchor: Anchor | null = null;
       let visible = 1;
       if (r.act === "commit" && r.place) {
-        anchor = { kind: "build", x: r.place.x, y: r.place.y, z: r.place.z, ground: world.groundHeight(r.place.x, r.place.z) };
+        anchor = { kind: "build", x: r.place.x, y: r.place.y, z: r.place.z, ground: standOn(r.place.x, r.place.z) };
       } else if (r.act !== "person" && r.site) {
-        anchor = { kind: "site", x: r.site.x, z: r.site.z, radius: r.site.radius, ground: world.groundHeight(r.site.x, r.site.z) };
+        anchor = { kind: "site", x: r.site.x, z: r.site.z, radius: r.site.radius, ground: standOn(r.site.x, r.site.z) };
       } else if (r.citizen && opts.poseOf) {
         visible = opts.poseOf(r.citizen, figure);
         if (visible > 0) anchor = { kind: "person", x: figure.x, y: figure.y, z: figure.z, heading: figure.heading, height: PERSON_HEIGHT };
@@ -360,7 +362,7 @@ export function attachBeings(opts: {
       demoSitesAt = now;
       opts.setSites?.(demoSites);
     }
-    const g = (x: number, z: number) => world.groundHeight(x, z);
+    const g = standOn;
     const specs: BeingSpec[] = [];
     const agent = (id: string, name: string, called: string | undefined, s: Site, start: number, landAt: number) => {
       if (t < start) return;
@@ -644,7 +646,7 @@ export function attachBeings(opts: {
       const a = (i / benchCount) * Math.PI * 2;
       const x = 8 + Math.cos(a) * 9;
       const z = 37 + Math.sin(a) * 9;
-      const ground = world.groundHeight(x, z);
+      const ground = standOn(x, z);
       specs.push({ id: `bench-${i}`, name: `bench${i}`, steward: i === 0, anchor: { kind: "site", x, z, radius: 2, ground }, from: { x, y: ground + 4, z }, since: 0 });
     }
     set(specs);
