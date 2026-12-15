@@ -7,6 +7,7 @@ import Link from "next/link";
 import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 
 import { type DrawerTheme, FONT, MONO } from "../kit";
+import { MARK_LIGHT } from "../StatusMark";
 
 /** The theme's colours, as the custom properties the drawer's CSS reads. */
 export function themeVars(theme: DrawerTheme): CSSProperties {
@@ -20,6 +21,8 @@ export function themeVars(theme: DrawerTheme): CSSProperties {
     "--d-accent": theme.accent,
     "--d-on-accent": theme.onAccent,
     "--d-warn": theme.warn,
+    // The status marks (src/app/ui/StatusMark.tsx): darker on the light drawer so each reaches 3:1; today's on the dark one.
+    ...(theme.name === "light" ? { "--holo-mark-green": MARK_LIGHT.green, "--holo-mark-grey": MARK_LIGHT.grey, "--holo-mark-amber": MARK_LIGHT.amber } : {}),
   } as CSSProperties;
 }
 
@@ -41,6 +44,9 @@ export const C = {
   onAccent: "var(--d-on-accent)",
   warn: "var(--d-warn)",
 };
+
+/** The status facts' colours on the drawer (src/app/ui/StatusFacts.tsx), in either theme. */
+export const LIGHT_TONE = { button: "drawer" as const, muted: C.muted, link: C.accent, track: C.rule, fill: C.ink };
 
 export const NAV_WIDTH = 232;
 export const PAGE_WIDTH = 428;
@@ -141,27 +147,44 @@ export function JoinButtons({ style }: { style?: CSSProperties }) {
   );
 }
 
-/** A button that reads as a link. */
+/** A small action: a quiet outline button in the drawer's colours. Every standalone action is one. */
 export function TextButton({ children, onClick, tone = "accent", disabled = false }: { children: ReactNode; onClick: () => void; tone?: "accent" | "warn" | "muted"; disabled?: boolean }) {
+  const color = tone === "warn" ? C.warn : tone === "muted" ? C.muted : C.ink;
+  return (
+    <button
+      type="button"
+      className="drawer-btn"
+      disabled={disabled}
+      onClick={onClick}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        minHeight: 30,
+        padding: "0 12px",
+        borderRadius: 999,
+        border: `1px solid color-mix(in srgb, ${color} 34%, transparent)`,
+        color,
+        font: `600 13px/1 ${FONT}`,
+        whiteSpace: "nowrap",
+        verticalAlign: "middle",
+        cursor: "pointer",
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** A link inside a sentence that stays in Holo: underlined, the one place an underline is kept. */
+export function InlineLink({ children, onClick, disabled = false }: { children: ReactNode; onClick: () => void; disabled?: boolean }) {
   return (
     <button
       type="button"
       className="drawer-link"
       disabled={disabled}
       onClick={onClick}
-      style={{
-        padding: 0,
-        border: 0,
-        background: "none",
-        color: tone === "warn" ? C.warn : tone === "muted" ? C.muted : C.accent,
-        fontFamily: FONT,
-        fontWeight: 600,
-        fontSize: "inherit",
-        lineHeight: "inherit",
-        textDecoration: "underline",
-        textUnderlineOffset: 3,
-        cursor: "pointer",
-      }}
+      style={{ padding: 0, border: 0, background: "none", color: C.accent, fontFamily: FONT, fontWeight: 600, fontSize: "inherit", lineHeight: "inherit", textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }}
     >
       {children}
     </button>

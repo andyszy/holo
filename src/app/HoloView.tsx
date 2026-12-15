@@ -4,9 +4,11 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import type { NaturalLaw } from "@/law/types";
-import { type Account, type Me, type Site, watchAccount, watchMe, watchPopulation, watchSites } from "@/net";
+import { type Account, type Me, type Site, watchAccount, watchMe, watchSites } from "@/net";
 import type { HoloSound, HoloView as WorldView } from "./engine";
+import type { BeingPick } from "@/world/beings/hookup";
 import AccountPanel from "./ui/chrome/AccountPanel";
+import BeingCard, { type CardSubject } from "./ui/chrome/BeingCard";
 import BuildDialog from "./ui/chrome/BuildDialog";
 import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
@@ -83,7 +85,6 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
 
   const [me, setMe] = useState<Me | undefined>(undefined);
   const [account, setAccount] = useState<Account | undefined>(undefined);
-  const [population, setPopulation] = useState<number | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   /** "Now" for dropping expired sites, from the subscription and a five-second tick. */
   const [now, setNow] = useState(0);
@@ -156,7 +157,6 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
 
   useEffect(() => watchMe(setMe), []);
   useEffect(() => watchAccount(setAccount), []);
-  useEffect(() => watchPopulation(setPopulation), []);
 
   const shownChannel = drawer.open && drawer.page?.kind === "channel" ? drawer.page.channel : null;
   const { notices, addSite, dismiss, objectNow } = useNotices(sound, me, shownChannel);
@@ -266,6 +266,39 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
     inspectorNow.current = inspector;
   }, [inspector]);
 
+  // The fuller card for a person, an agent or the steward, opened by a click or a tap on one in the world.
+  // `pick` is what its caption and place follow; `subject` is what it says ("About mika" changes only that).
+  const [cardState, setCard] = useState<{ pick: BeingPick; subject: CardSubject } | null>(null);
+  // The drawer open hides the card, as it does the inspector's.
+  const card = drawer.open ? null : cardState;
+  const cardNow = useRef(card);
+  useEffect(() => {
+    cardNow.current = card;
+    view?.beings.hold(card?.pick ?? null);
+  }, [card, view]);
+  const closeCard = useCallback(() => {
+    if (document.activeElement?.closest("[data-being-card]")) view?.focus();
+    setCard(null);
+  }, [view]);
+  const cardActions = useMemo(
+    () => ({
+      showSite: (site: Site) => {
+        view?.standAt(site.x, site.z + site.radius + 4, site.x, site.z);
+        closeCard();
+      },
+      aboutPerson: (name: string) => setCard((c) => (c ? { ...c, subject: { kind: "person", citizen: null, name } } : c)),
+      openPetition: (number: number) => {
+        setCard(null);
+        openDrawer({ kind: "petition", number });
+      },
+      talk: () => {
+        setCard(null);
+        openDrawer({ kind: "steward" });
+      },
+    }),
+    [view, closeCard, openDrawer],
+  );
+
   const openBuild = useCallback((waitlist: boolean) => {
     setPanel(null);
     sound.current?.play("tick");
@@ -341,7 +374,9 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       return;
     }
     const inspect = inspectorNow.current;
-    const wasOpen = inspect.open;
+    const wasOpen = inspect.open || cardNow.current !== null;
+    // One card at a time: a click on the world puts the being's card away, and may open the inspector's.
+    setCard(null);
     if (inspect.inspectAt(x, y)) {
       setTip(null);
       return;
@@ -359,14 +394,32 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       view?.onWorldGesture((g) => {
         if (g.kind === "click") onWorldClick(g.x, g.y);
         else {
-          // Dragging to look around puts the menus, the card and the tip away.
+          // Dragging to look around puts the menus, the cards and the tip away.
           inspectorNow.current.dismiss();
+          setCard(null);
           setTip(null);
           setPanel(null);
           setBuild(null);
         }
       }),
     [view, onWorldClick],
+  );
+
+  // A click or a tap on a person, a twinkle or the moon opens its card, and puts the inspector's away.
+  useEffect(
+    () =>
+      view?.beings.onPick((pick) => {
+        if (closingPress.current || menusOpen.current) {
+          closingPress.current = false;
+          setPanel(null);
+          setBuild(null);
+          return;
+        }
+        inspectorNow.current.dismiss();
+        setTip(null);
+        setCard({ pick, subject: pick });
+      }),
+    [view],
   );
 
   // Keys: ? M Tab Enter Esc, and a walking key puts the tip away.
@@ -455,6 +508,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       {tip && <WorldTip key={tip.id} at={tip} onDone={tipDone} />}
       {ready && view && <SiteLabels sites={liveSites} view={view} />}
       {ready && inspector.card}
+      {ready && view && card ? <BeingCard key={JSON.stringify(card.subject)} subject={card.subject} view={view} me={me ?? null} sites={liveSites} actions={cardActions} onClose={closeCard} /> : null}
       {ready && drawer.loaded && (
         <Drawer
           open={drawer.open}
@@ -476,7 +530,6 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
         <>
           <div style={{ position: "fixed", left: safe.left(EDGE), top: safe.top(phone ? PHONE_CTA_TOP + 2 : EDGE), zIndex: Z_CHROME, display: "flex", gap: GAP }}>
             <DrawerPill
-              population={population}
               worldTime={view ? view.worldTime : null}
               room={pillRoom}
               expanded={drawer.open}
