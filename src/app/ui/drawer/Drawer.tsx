@@ -29,7 +29,7 @@ import { LawPage, LawsPage } from "./pages/LawPages";
 import ProfilePage from "./pages/ProfilePage";
 import RecordPage from "./pages/RecordPage";
 import StewardPage from "./pages/StewardPage";
-import { C, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, TextButton, WaitlistContext, rim, themeVars } from "./parts";
+import { C, InlineLink, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, TextButton, WaitlistContext, rim, themeVars } from "./parts";
 
 export type DrawerPage =
   | { kind: "build"; siteId: string }
@@ -204,7 +204,7 @@ function AccountRow({ page, onNavigate, onOpenBuild, me }: Pick<DrawerProps, "pa
           <Link href="/claim" className="drawer-link" style={{ color: C.accent, fontWeight: 600, textDecoration: "underline", textUnderlineOffset: 3 }}>
             Enter invite code
           </Link>{" "}
-          or <TextButton onClick={() => onOpenBuild(true)}>join the waitlist</TextButton>.
+          or <InlineLink onClick={() => onOpenBuild(true)}>join the waitlist</InlineLink>.
         </div>
       )}
     </div>
@@ -326,32 +326,26 @@ function StewardLine({ onNavigate }: { onNavigate(page: DrawerPage): void }) {
   const [open, setOpen] = useState(false);
   if (!world.sky) return null;
   const status = stewardStatus(world.sky);
-  const lead = status.desk === "petition" ? "Ruling on" : status.desk === "bill" ? "Reviewing" : status.words;
   const openPetition = (number: number) => onNavigate({ kind: "petition", number });
   return (
     <>
-      <div style={{ display: "flex", alignItems: "center", minHeight: 32, borderRadius: 9 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", minHeight: 32, borderRadius: 9 }}>
         <button
           type="button"
           className="drawer-row"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          style={{ display: "flex", alignItems: "center", gap: 9, flex: status.petition === null ? 1 : "none", minHeight: 32, padding: "5px 4px 5px 10px", border: 0, borderRadius: 9, color: C.ink, font: `500 14px/1.35 ${FONT}`, textAlign: "left", cursor: "pointer" }}
+          style={{ display: "flex", alignItems: "center", gap: 9, flex: "1 0 100%", minHeight: 32, padding: "5px 4px 5px 10px", border: 0, borderRadius: 9, color: C.ink, font: `500 14px/1.35 ${FONT}`, textAlign: "left", cursor: "pointer" }}
         >
           <span style={{ display: "flex", justifyContent: "center", width: 16, flex: "none", fontSize: 16 }}>
             <StatusMark kind={status.kind} label={status.words.toLowerCase()} />
           </span>
-          {lead}
+          {status.words}
         </button>
         {status.petition !== null ? (
-          <button
-            type="button"
-            className="drawer-link"
-            onClick={() => openPetition(status.petition!)}
-            style={{ padding: "5px 10px 5px 0", border: 0, background: "none", color: C.accent, font: `500 14px/1.35 ${FONT}`, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }}
-          >
-            {status.desk === "petition" ? `petition ${status.petition}` : "a bill"}
-          </button>
+          <span style={{ margin: "0 0 4px 35px" }}>
+            <TextButton onClick={() => openPetition(status.petition!)}>{status.desk === "petition" ? `Petition ${status.petition}` : `Bill for petition ${status.petition}`}</TextButton>
+          </span>
         ) : null}
       </div>
       {open ? (

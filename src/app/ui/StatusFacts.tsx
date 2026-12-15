@@ -18,13 +18,15 @@ import type { StatusWorld } from "./useStatusWorld";
 
 /** The colours a place gives these facts: muted text, links, the budget bar's track and fill. */
 export interface FactsTone {
+  /** Which button look the place uses: the dark card's quiet outline, or the drawer's own. */
+  button: "card" | "drawer";
   muted: string;
   link: string;
   track: string;
   fill: string;
 }
 
-export const DARK_TONE: FactsTone = { muted: "rgba(255,255,255,0.7)", link: "#fff", track: "rgba(255,255,255,0.2)", fill: "#fff" };
+export const DARK_TONE: FactsTone = { button: "card", muted: "rgba(255,255,255,0.7)", link: "#fff", track: "rgba(255,255,255,0.2)", fill: "#fff" };
 
 /** What a card or a row may ask the page to do. */
 export interface FactsActions {
@@ -39,23 +41,32 @@ export interface FactsActions {
 }
 
 const kicker = (tone: FactsTone): CSSProperties => ({ margin: "10px 0 3px", font: `700 11px/1.4 ${FONT}`, letterSpacing: "0.07em", textTransform: "uppercase", color: tone.muted });
-const linkStyle = (tone: FactsTone): CSSProperties => ({
-  padding: 0,
-  border: 0,
-  background: "none",
-  color: tone.link,
-  font: `600 14px/1.5 ${FONT}`,
-  textDecoration: "underline",
-  textUnderlineOffset: 3,
+/** The drawer's quiet outline button, small (src/app/ui/drawer/parts.tsx keeps the same look). */
+const drawerButton: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  minHeight: 30,
+  padding: "0 12px",
+  borderRadius: 999,
+  border: "1px solid color-mix(in srgb, var(--d-ink) 30%, transparent)",
+  color: "var(--d-ink)",
+  font: `600 13px/1 ${FONT}`,
+  whiteSpace: "nowrap",
   cursor: "pointer",
-});
+};
 
-export function LinkButton({ tone, onClick, children }: { tone: FactsTone; onClick(): void; children: ReactNode }) {
+/** One action, as a button in the place's own look. */
+export function ActionButton({ tone, onClick, children }: { tone: FactsTone; onClick(): void; children: ReactNode }) {
   return (
-    <button type="button" style={linkStyle(tone)} onClick={onClick}>
+    <button type="button" className={tone.button === "card" ? "card-btn" : "drawer-btn"} style={tone.button === "card" ? undefined : drawerButton} onClick={onClick}>
       {children}
     </button>
   );
+}
+
+/** The actions, in one row at the bottom, left-aligned, 8 px apart. */
+export function Actions({ children }: { children: ReactNode }) {
+  return <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 }}>{children}</div>;
 }
 
 /** One agent on a line: mark, name, and what it is doing. */
@@ -166,10 +177,10 @@ export function AgentFacts({ row, person, sites, now, tone, actions, header, fal
         </>
       ) : null}
       {(site && actions.showSite) || (person && actions.aboutPerson) ? (
-        <p style={{ margin: "10px 0 0", display: "flex", gap: 16, flexWrap: "wrap" }}>
-          {site && actions.showSite ? <LinkButton tone={tone} onClick={() => actions.showSite!(site)}>Show the site</LinkButton> : null}
-          {person && actions.aboutPerson ? <LinkButton tone={tone} onClick={() => actions.aboutPerson!(person)}>About {person}</LinkButton> : null}
-        </p>
+        <Actions>
+          {site && actions.showSite ? <ActionButton tone={tone} onClick={() => actions.showSite!(site)}>Show the site</ActionButton> : null}
+          {person && actions.aboutPerson ? <ActionButton tone={tone} onClick={() => actions.aboutPerson!(person)}>About {person}</ActionButton> : null}
+        </Actions>
       ) : null}
     </>
   );
@@ -190,13 +201,6 @@ export function StewardFacts({ world, tone, actions, header }: { world: StatusWo
             <span style={{ fontWeight: 650 }}>{status.desk === "bill" ? `The bill for petition ${status.petition}` : `Petition ${status.petition}`}</span>
             {status.title ? <span style={{ color: tone.muted }}> · {status.title}</span> : null}
           </p>
-          {actions.openPetition ? (
-            <p style={{ margin: "2px 0 0" }}>
-              <LinkButton tone={tone} onClick={() => actions.openPetition!(status.petition!)}>
-                Open it on the docket
-              </LinkButton>
-            </p>
-          ) : null}
         </>
       ) : null}
       {sky && sky.budgetCents > 0 ? (
@@ -216,6 +220,12 @@ export function StewardFacts({ world, tone, actions, header }: { world: StatusWo
             <div style={{ width: `${(share * 100).toFixed(1)}%`, height: "100%", borderRadius: 2, background: tone.fill }} />
           </div>
         </>
+      ) : null}
+      {(status.petition !== null && actions.openPetition) || actions.talk ? (
+        <Actions>
+          {status.petition !== null && actions.openPetition ? <ActionButton tone={tone} onClick={() => actions.openPetition!(status.petition!)}>Open it on the docket</ActionButton> : null}
+          {actions.talk ? <ActionButton tone={tone} onClick={() => actions.talk!()}>Talk with the steward</ActionButton> : null}
+        </Actions>
       ) : null}
     </>
   );

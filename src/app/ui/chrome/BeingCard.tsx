@@ -112,6 +112,7 @@ export default function BeingCard({
     mark = status.kind;
     markLabel = status.words.toLowerCase();
     body = <StewardFacts world={world} tone={DARK_TONE} actions={actions} />;
+    // "Talk with the steward" sits with the card's other actions (StatusFacts.tsx).
   } else if (subject.kind === "person") {
     title = subject.name;
     mark = presentNames(world.presence, now).has(subject.name) ? "here" : "away";
@@ -168,7 +169,8 @@ export default function BeingCard({
             unfocus(e);
             onClose();
           }}
-          style={{ flex: "none", display: "flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, margin: "-3px -6px 0 0", padding: 0, border: 0, borderRadius: 7, background: "none", color: "#fff", cursor: "pointer" }}
+          className="card-btn"
+          style={{ flex: "none", width: 28, height: 28, minHeight: 28, margin: "-4px -7px 0 0", padding: 0, border: 0, borderRadius: "50%" }}
         >
           <Icon size={16}>
             <path d="M6 6l12 12M18 6 6 18" />
@@ -176,18 +178,6 @@ export default function BeingCard({
         </button>
       </div>
       <div style={{ marginTop: 2, fontSize: 14 }}>{body}</div>
-      {subject.kind === "steward" && actions.talk ? (
-        <button
-          type="button"
-          onClick={(e) => {
-            unfocus(e);
-            actions.talk!();
-          }}
-          style={{ marginTop: 14, padding: "7px 16px", border: "1.5px solid rgba(255,255,255,0.85)", borderRadius: 999, background: "none", color: "#fff", font: `650 14px/1.3 ${FONT}`, cursor: "pointer" }}
-        >
-          Talk with the steward
-        </button>
-      ) : null}
     </div>
   );
 }
