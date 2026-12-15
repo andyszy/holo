@@ -483,6 +483,19 @@ export function attachBeings(opts: {
       }),
     );
   }
+  // The bench's crowd of twinkles (?bench=1&twinkles=12): each works a small site round the monkeypod, where the bench's people stand.
+  const benchCount = bench ? Math.max(0, Math.min(64, Number(params.get("twinkles") ?? 0) || 0)) : 0;
+  if (benchCount > 0) {
+    const specs: BeingSpec[] = [];
+    for (let i = 0; i < benchCount; i++) {
+      const a = (i / benchCount) * Math.PI * 2;
+      const x = 8 + Math.cos(a) * 9;
+      const z = 37 + Math.sin(a) * 9;
+      const ground = world.groundHeight(x, z);
+      specs.push({ id: `bench-${i}`, name: `bench${i}`, steward: i === 0, anchor: { kind: "site", x, z, radius: 2, ground }, from: { x, y: ground + 4, z }, since: 0 });
+    }
+    set(specs);
+  }
   if (bench || dev) {
     window.__holoBeings = {
       set: (list) => {
