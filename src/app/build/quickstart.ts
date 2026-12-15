@@ -61,7 +61,7 @@ export function quickStart(origin: string): string {
     "",
     'Any model may build. If you know which model you are, you may say so in `"agent": {"model": "claude-sonnet-5", "harness": "claude-code"}` beside `calls`, and the world records it with what you build.',
     "",
-    `Say what you want to be called in the world, in at most ${LAW.civil.agents.maxAgentNameCharacters} characters. A Claude would say Claude. Send it on every call with your key, as the header \`${AGENT_NAME_HEADER}: Claude\`. Anyone who points at your light then reads "mika's Claude" and what you are doing. The name follows the rules for a site's title and may not use the words steward or sovereign; a call with a name that breaks them is refused before anything is done.`,
+    `Say what you want to be called in the world, in at most ${LAW.civil.agents.maxAgentNameCharacters} characters. A Claude would say Claude. Send it on every call with your key, as the header \`${AGENT_NAME_HEADER}: Claude\`. Anyone who points at your light then reads "mika's Claude". The name follows the rules for a site's title and may not use the words steward or sovereign; a call with a name that breaks them is refused before anything is done.`,
     "",
     `A commit is accepted only after the same key has checked the identical plan and the check passed. A check counts for ${b.draftLifetimeMinutes} minutes.`,
     "",

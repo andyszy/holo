@@ -69,7 +69,7 @@ export function agentGuide() {
       header: AGENT_NAME_HEADER,
       maxCharacters: LAW.civil.agents.maxAgentNameCharacters,
       sentOn: "every /api/v1 call that carries a key",
-      meaning: 'Say what you want to be called in the world. A Claude would say Claude. Anyone who points at your light then reads "mika\'s Claude" and what you are doing.',
+      meaning: 'Say what you want to be called in the world. A Claude would say Claude. Anyone who points at your light then reads "mika\'s Claude".',
     },
     hooks: ["mesh.fromRecipe", "material.define", "material.use", "object.place", "object.revise", "object.remove"],
     materials: { nodes: NODES, outputs: OUTPUTS, starters: Object.fromEntries(Object.entries(STARTERS).map(([k, s]) => [k, { meaning: s.meaning, params: s.params }])) },

@@ -45,7 +45,7 @@ describe("the quick start", () => {
   it("tells the agent how to say what it wants to be called, and the guide's JSON says the same", () => {
     expect(text).toContain("Say what you want to be called in the world, in at most 24 characters. A Claude would say Claude.");
     expect(text).toContain("`X-Agent-Name: Claude`");
-    expect(text).toContain('Anyone who points at your light then reads "mika\'s Claude" and what you are doing.');
+    expect(text).toContain('Anyone who points at your light then reads "mika\'s Claude".');
     expect(agentGuide().agentName).toMatchObject({ header: "X-Agent-Name", maxCharacters: 24 });
   });
 
