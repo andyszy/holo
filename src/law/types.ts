@@ -65,6 +65,8 @@ export interface CitizenshipLaw {
   inviteCodeMaxUses: number;
   /** Building balance, in whole US dollars, that every invitation made from now on carries for each person it admits. */
   inviteGiftUsd: number;
+  /** The most the sovereign may name as the gift for each person on one of his codes, in whole US dollars. */
+  inviteGiftMaxUsd: number;
   /** How many sign-in codes one phone number may be texted in an hour. */
   signInCodesPerNumberPerHour: number;
   /** Names kept back that no citizen may take. */

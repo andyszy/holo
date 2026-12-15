@@ -133,6 +133,7 @@ export function lawFrom(files: LawFiles): Law {
     inviteLifetimeDays: num(c, "invite_lifetime_days", "civil/citizenship.md", true),
     inviteCodeMaxUses: num(c, "invite_code_max_uses", "civil/citizenship.md", true),
     inviteGiftUsd: num(c, "invite_gift_usd", "civil/citizenship.md"),
+    inviteGiftMaxUsd: num(c, "invite_gift_max_usd", "civil/citizenship.md"),
     signInCodesPerNumberPerHour: num(c, "sign_in_codes_per_number_per_hour", "civil/citizenship.md", true),
     reservedNames: c.reserved_names as string[],
   };
@@ -144,6 +145,9 @@ export function lawFrom(files: LawFiles): Law {
   }
   if (!Number.isSafeInteger(citizenship.inviteGiftUsd) || citizenship.inviteGiftUsd < 0 || citizenship.inviteGiftUsd > 1000) {
     throw new Error('LAWS/civil/citizenship.md: "invite_gift_usd" must be a whole number of dollars from 0 to 1,000');
+  }
+  if (!Number.isSafeInteger(citizenship.inviteGiftMaxUsd) || citizenship.inviteGiftMaxUsd < 1 || citizenship.inviteGiftMaxUsd > 1000) {
+    throw new Error('LAWS/civil/citizenship.md: "invite_gift_max_usd" must be a whole number of dollars from 1 to 1,000');
   }
   if (!Number.isInteger(citizenship.inviteCodeMaxUses)) {
     throw new Error('LAWS/civil/citizenship.md: "invite_code_max_uses" must be a whole number');
