@@ -20,3 +20,15 @@ export function activity(status: Session["status"], last?: Pick<Line, "role" | "
   if (status === "closed" || (last?.role === "agent" && last.final)) return null;
   return "Working…";
 }
+
+/** The note the composer's "Built-in agent" chip has always shown. */
+export const LATER_NOTE = "The built-in agent opens later.";
+
+/**
+ * What the chip does. It opens the agent's page only once the server has said
+ * the agent is on (HOLO_BUILTIN_AGENT=1); before the answer arrives, and
+ * whenever the agent is off, it shows the same note as before.
+ */
+export function chipAction(state: Pick<BuiltinAgentState, "enabled"> | null): "open" | typeof LATER_NOTE {
+  return state?.enabled === true ? "open" : LATER_NOTE;
+}

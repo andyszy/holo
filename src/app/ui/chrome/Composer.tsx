@@ -2,7 +2,8 @@
 
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
-import { postChat, watchBuiltinAgent } from "@/net";
+import { type BuiltinAgentState, postChat, watchBuiltinAgent } from "@/net";
+import { chipAction } from "../drawer/pages/agentWords";
 import { plainError, unfocus } from "../kit";
 import { caption, panel } from "./style";
 
@@ -37,10 +38,10 @@ export default function Composer({
   const [text, setText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [agentEnabled, setAgentEnabled] = useState(false);
+  const [agent, setAgent] = useState<BuiltinAgentState | null>(null);
   const field = useRef<HTMLInputElement>(null);
 
-  useEffect(() => watchBuiltinAgent((state) => setAgentEnabled(state.enabled)), []);
+  useEffect(() => watchBuiltinAgent(setAgent), []);
 
   useEffect(() => {
     field.current?.focus();
@@ -101,11 +102,12 @@ export default function Composer({
           className="card-btn"
           onClick={(e) => {
             unfocus(e);
-            if (agentEnabled) {
+            const action = chipAction(agent);
+            if (action === "open") {
               setNote(null);
               onBuiltinAgent();
             } else {
-              setNote("The built-in agent opens later.");
+              setNote(action);
             }
           }}
         >
