@@ -7,12 +7,17 @@
  *
  * Opened at one build (from the inspector's "Open its record"), it shows that
  * build: what it placed, who made it, when, the agent key and the model.
+ *
+ * A build with something still standing has a Go button, which stands the
+ * person in front of it and closes the drawer.
  */
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
-import { type Me, type RecordBuild, type ThingRecord, watchRecord, watchThingRecord } from "@/net";
+import type { HoloView } from "../../../engine";
+import { type Me, type RecordBuild, type ThingRecord, type WorldObject, watchObjects, watchRecord, watchThingRecord } from "@/net";
+import { buildStandPoint } from "../../chrome/noticeRules";
 import { FONT, whenPosted } from "../../kit";
-import { C, Empty, PageHead, TextButton } from "../parts";
+import { Button, C, Empty, PageHead, TextButton } from "../parts";
 import type { DrawerPage } from "../Drawer";
 import { NoticeLine, TakedownControl } from "../Takedown";
 import { useNow } from "../useNow";
@@ -28,13 +33,39 @@ function dateAndTime(ms: number): string {
   return `${new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}, ${new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).toLowerCase()}`;
 }
 
-export default function RecordPage({ me, event, onNavigate }: { me: Me; event?: string; onNavigate(page: DrawerPage | null): void }) {
+/** The things a build made that still stand in the world this person can see. */
+export function standingFrom(objects: readonly WorldObject[], build: string): WorldObject[] {
+  return objects.filter((o) => o.createdBy === build);
+}
+
+/** "Go": stand in front of what the build made. Absent when nothing of it stands, or the world has not loaded. */
+function GoButton({ build, objects, view, onClose }: { build: string; objects: readonly WorldObject[]; view: HoloView | null; onClose(): void }) {
+  const standing = standingFrom(objects, build);
+  if (!view || standing.length === 0) return null;
+  return (
+    <Button
+      onClick={() => {
+        const spot = buildStandPoint(standing, view.groundHeight, view.halfViewWidth());
+        if (!spot) return;
+        view.standAt(spot.stand[0], spot.stand[1], spot.look[0], spot.look[1]);
+        onClose();
+        view.focus();
+      }}
+    >
+      Go
+    </Button>
+  );
+}
+
+export default function RecordPage({ me, event, view, onNavigate, onClose }: { me: Me; event?: string; view: HoloView | null; onNavigate(page: DrawerPage | null): void; onClose(): void }) {
   const now = useNow(60_000);
   const [builds, setBuilds] = useState<RecordBuild[] | undefined>(undefined);
+  const [objects, setObjects] = useState<WorldObject[]>([]);
   useEffect(() => watchRecord(setBuilds), []);
+  useEffect(() => watchObjects(setObjects), []);
   const sovereign = me?.role === "sovereign";
 
-  if (event) return <OneBuild event={event} builds={builds} sovereign={sovereign} now={now} onNavigate={onNavigate} />;
+  if (event) return <OneBuild event={event} builds={builds} sovereign={sovereign} now={now} onNavigate={onNavigate} go={<GoButton build={event} objects={objects} view={view} onClose={onClose} />} />;
 
   return (
     <>
@@ -53,7 +84,10 @@ export default function RecordPage({ me, event, onNavigate }: { me: Me; event?: 
                 </p>
                 {b.takenDown ? <NoticeLine notice={b.takenDown} now={now} /> : null}
               </div>
-              {sovereign ? <TakedownControl target={b.id} down={b.takenDown !== null} what="build" /> : null}
+              <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 8 }}>
+                <GoButton build={b.id} objects={objects} view={view} onClose={onClose} />
+                {sovereign ? <TakedownControl target={b.id} down={b.takenDown !== null} what="build" /> : null}
+              </span>
             </li>
           ))}
         </ol>
@@ -65,7 +99,7 @@ export default function RecordPage({ me, event, onNavigate }: { me: Me; event?: 
 type Built = Extract<ThingRecord, { kind: "built" }>;
 
 /** One build. Its record from the server; while that is unavailable, its line in the newest builds, if it is there. */
-function OneBuild({ event, builds, sovereign, now, onNavigate }: { event: string; builds: RecordBuild[] | undefined; sovereign: boolean; now: number; onNavigate(page: DrawerPage | null): void }) {
+function OneBuild({ event, builds, sovereign, now, onNavigate, go }: { event: string; builds: RecordBuild[] | undefined; sovereign: boolean; now: number; onNavigate(page: DrawerPage | null): void; go: ReactNode }) {
   const [record, setRecord] = useState<ThingRecord | null | undefined>(undefined);
   useEffect(() => watchThingRecord(event, setRecord), [event]);
   const listed = builds?.find((b) => b.id === event);
@@ -106,11 +140,10 @@ function OneBuild({ event, builds, sovereign, now, onNavigate }: { event: string
         ))}
       </dl>
       {build.takenDown ? <NoticeLine notice={build.takenDown} now={now} /> : null}
-      {sovereign ? (
-        <div style={{ display: "flex", flexWrap: "wrap", marginTop: 14 }}>
-          <TakedownControl target={event} down={build.takenDown !== null} what="build" />
-        </div>
-      ) : null}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
+        {go}
+        {sovereign ? <TakedownControl target={event} down={build.takenDown !== null} what="build" /> : null}
+      </div>
       {all}
     </>
   );
