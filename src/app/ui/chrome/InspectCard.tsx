@@ -9,7 +9,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { FONT, Icon, unfocus } from "../kit";
 import { type CardFacts, placeCard } from "./inspectFacts";
-import { EDGE, menuLink, panel, Z_PANEL } from "./style";
+import { EDGE, panel, Z_PANEL } from "./style";
 
 export default function InspectCard({ facts, x, y, onClose, onOpenRecord }: { facts: CardFacts; x: number; y: number; onClose(): void; onOpenRecord(event: string): void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -57,7 +57,8 @@ export default function InspectCard({ facts, x, y, onClose, onOpenRecord }: { fa
             unfocus(e);
             onClose();
           }}
-          style={{ flex: "none", display: "flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, margin: "-3px -6px 0 0", padding: 0, border: 0, borderRadius: 7, background: "none", color: "#fff", cursor: "pointer" }}
+          className="card-x"
+          style={{ margin: "-4px -7px 0 0" }}
         >
           <Icon size={16}>
             <path d="M6 6l12 12M18 6 6 18" />
@@ -78,7 +79,8 @@ export default function InspectCard({ facts, x, y, onClose, onOpenRecord }: { fa
       {facts.record ? (
         <button
           type="button"
-          style={{ ...menuLink, width: "auto", marginTop: 6, paddingBottom: 2 }}
+          className="card-btn"
+          style={{ marginTop: 12 }}
           onClick={(e) => {
             unfocus(e);
             onOpenRecord(facts.record!);

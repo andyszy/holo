@@ -329,14 +329,14 @@ export default function BuildDialog({
                 </form>
               )
             ) : (
-              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px 14px" }}>
-                <span style={{ flex: 1, whiteSpace: "nowrap" }}>{INVITE_ONLY}</span>
-                <Link href="/claim" style={link}>
+              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <span style={{ flex: 1, whiteSpace: "nowrap", marginRight: 6 }}>{INVITE_ONLY}</span>
+                <Link href="/claim" className="card-btn">
                   Enter invite code
                 </Link>
                 <button
                   type="button"
-                  style={link}
+                  className="card-btn"
                   onClick={() => {
                     setWaitlist(true);
                     // The form replaces this row; give it the keyboard once it is there.

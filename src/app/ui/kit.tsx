@@ -9,9 +9,14 @@
  * Glass suits small things: a round button, a pill, a chip of a few words.
  * Over a large area it looks odd. Anything over the world that carries a
  * sentence, a list or more than one action is a solid card (`panel` in
- * chrome/style.ts, as the notices and the inspector's card are). A label fixed
- * to a place in the world is plain text with a soft shadow, as the captions
- * over twinkles and construction sites are.
+ * chrome/style.ts, as the notices, the inspector's card and the composer
+ * are). A label fixed to a place in the world, or a short note over it, is
+ * plain text with a soft shadow, as the captions over twinkles and
+ * construction sites and the first-visit tip are.
+ *
+ * An action looks like a button: on a dark card, the quiet outlined
+ * `card-btn` (globals.css), and in a menu, a row that fills on hover. An
+ * underline means a link in running text, or a link that leaves Holo.
  */
 import type { MouseEvent, ReactNode } from "react";
 

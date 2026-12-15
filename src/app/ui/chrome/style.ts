@@ -1,5 +1,5 @@
 /**
- * What the chrome's pieces share: the dark reading panel, its links, and the
+ * What the chrome's pieces share: the dark reading panel, its menu rows, and the
  * margins every control keeps from the edges of the screen.
  */
 import type { CSSProperties } from "react";
@@ -49,17 +49,24 @@ export const cornerPanel: CSSProperties = {
   overflowY: "auto",
 };
 
-export const menuLink: CSSProperties = {
+/**
+ * A row of a menu on a panel: full width, no underline, filled on hover (the
+ * `card-row` class). The side padding is taken back by the margin, so the row's
+ * words line up with the panel's text.
+ */
+export const menuRow: CSSProperties = {
   display: "block",
-  width: "100%",
-  padding: "7px 0",
+  boxSizing: "border-box",
+  width: "calc(100% + 16px)",
+  margin: "0 -8px",
+  padding: "7px 8px",
   border: 0,
+  borderRadius: 7,
   background: "none",
   color: "#fff",
   font: `600 14px/1.4 ${FONT}`,
   textAlign: "left",
-  textDecoration: "underline",
-  textUnderlineOffset: 3,
+  textDecoration: "none",
   cursor: "pointer",
 };
 

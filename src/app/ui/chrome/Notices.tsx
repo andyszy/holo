@@ -3,14 +3,14 @@
 /**
  * The notices: cards in the top right corner, newest on top, all one width.
  * They are the same dark, solid reading panel as the inspector's card
- * (`panel` in ./style), with its link buttons and its close button, never
+ * (`panel` in ./style), with its card buttons and its close button, never
  * glass: a notice carries a sentence and sometimes two actions.
  */
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { FONT, Icon, unfocus } from "../kit";
 import { actionLabel, NOTICE_FADE_MS, NOTICE_MS, type Notice, noticeLines, secondLabel } from "./noticeRules";
-import { dim, menuLink, panel } from "./style";
+import { dim, panel } from "./style";
 
 /** Every notice card is this wide on a computer; on a phone, the screen less its margins. */
 export const NOTICE_WIDTH = 340;
@@ -20,8 +20,6 @@ export const NOTICE_GAP = 10;
 const SLIDE_MS = 180;
 /** Room around the column for the cards' soft shadows. */
 const SHADOW_ROOM = 24;
-
-const link: CSSProperties = { ...menuLink, display: "inline-block", width: "auto", padding: "6px 0 2px" };
 
 /** One notice: its words, its buttons, and Dismiss. It leaves by itself after NOTICE_MS. */
 function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n: Notice, second?: boolean): void; onDone(id: number): void; place(el: HTMLDivElement | null): void }) {
@@ -44,7 +42,7 @@ function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n:
       aria-label={notice.text}
       data-notice={notice.kind}
       className={leaving ? "notice-card notice-out" : "notice-card notice-in"}
-      style={{ ...panel, pointerEvents: "auto", width: "100%", flex: "none", padding: "12px 12px 10px 16px" }}
+      style={{ ...panel, pointerEvents: "auto", width: "100%", flex: "none", padding: "12px 12px 14px 16px" }}
     >
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <p style={{ flex: 1, minWidth: 0, margin: "1px 0 0", overflowWrap: "anywhere", textWrap: "pretty" }}>
@@ -56,17 +54,18 @@ function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n:
           aria-label="Dismiss"
           title="Dismiss"
           onClick={() => onDone(notice.id)}
-          style={{ flex: "none", display: "flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, margin: "-2px -2px 0 0", padding: 0, border: 0, borderRadius: 7, background: "none", color: "#fff", cursor: "pointer" }}
+          className="card-x"
+          style={{ margin: "-4px -4px 0 0" }}
         >
           <Icon size={16}>
             <path d="M6 6l12 12M18 6 6 18" />
           </Icon>
         </button>
       </div>
-      <div style={{ display: "flex", flexWrap: "wrap", columnGap: 18, marginTop: 2 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
         <button
           type="button"
-          style={link}
+          className="card-btn"
           onClick={(e) => {
             unfocus(e);
             onAct(notice);
@@ -77,7 +76,7 @@ function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n:
         {second ? (
           <button
             type="button"
-            style={link}
+            className="card-btn"
             onClick={(e) => {
               unfocus(e);
               onAct(notice, true);

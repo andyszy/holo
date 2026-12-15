@@ -104,6 +104,45 @@ a.glass {
   box-shadow: none;
 }
 
+/* A quiet button on a dark solid card over the world. Every action on a card is one; an underline is kept for a link inside a sentence. */
+.card-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  background: transparent;
+  color: #fff;
+  font: 600 13px/1 var(--holo-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.card-btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.card-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.card-btn:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+@media (hover: hover) {
+  .card-btn:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.5);
+    background: rgba(255, 255, 255, 0.12);
+  }
+}
+@media (pointer: coarse) {
+  .card-btn {
+    min-height: 40px;
+  }
+}
+
 /* Drawer */
 /*
  * The solid reading drawer on the left (src/app/ui/drawer). Its colours come
@@ -303,9 +342,37 @@ a.glass {
   }
 }
 
-.notice-card button:focus-visible {
+/* A card's close button: an icon in a 28 px round hit area, filled on hover like a card button, with no border. */
+.card-x {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: #fff;
+  cursor: pointer;
+}
+
+/* A row of a menu on a dark panel (menuRow in src/app/ui/chrome/style.ts). */
+.card-row:focus-visible,
+.card-x:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
+}
+.card-row:active,
+.card-x:active {
+  background: rgba(255, 255, 255, 0.18);
+}
+@media (hover: hover) {
+  .card-row:hover,
+  .card-x:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
 }
 
 /* The world dims and comes back while "Go there" sets the person down (src/app/ui/chrome/Notices.tsx). */
