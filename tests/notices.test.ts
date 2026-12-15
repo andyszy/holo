@@ -223,6 +223,16 @@ describe("buildStandPoint", () => {
     expect(look).toEqual([5.5, 3.5]);
     expect(stand[1]).toBeGreaterThan(8);
   });
+  it("steps back until a wide build fits across a narrow view", () => {
+    const things = [cube(0, 0), cube(12, 0)];
+    const half = (21 * Math.PI) / 180;
+    const { stand, look } = buildStandPoint(things, flat, half)!;
+    // Corner to corner the build is about 14 m across, so all of it fits from 19.6 m away.
+    const across = Math.hypot(14, 2) / 2;
+    expect(Math.hypot(stand[0] - look[0], stand[1] - look[1])).toBeGreaterThanOrEqual(across / Math.sin(half) - 1e-9);
+    // One thing keeps the spot it had.
+    expect(buildStandPoint([cube(0, 0)], flat, half)).toEqual(standPoint(cube(0, 0), flat));
+  });
   it("gives nothing when the whole build is gone", () => {
     expect(buildStandPoint([], flat)).toBeNull();
   });

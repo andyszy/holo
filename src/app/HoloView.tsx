@@ -242,7 +242,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       if (page) return openDrawer(page);
       if (!view) return;
       const objects = n.kind === "landed" ? n.objectIds.map(objectNow).filter((o) => o !== undefined) : [];
-      const spot = site ? siteStandPoint(site, view.groundHeight) : buildStandPoint(objects, view.groundHeight);
+      const spot = site ? siteStandPoint(site, view.groundHeight) : buildStandPoint(objects, view.groundHeight, view.halfViewWidth());
       // The site has ended, or everything in the build was taken down: nothing to go to.
       if (!spot) return;
       window.clearTimeout(veilTimer.current);

@@ -340,10 +340,18 @@ export function standPoint(o: Placed, groundAt: (x: number, z: number) => number
   return buildStandPoint([o], groundAt);
 }
 
-/** Face the whole build from the side the first remaining thing faces. */
+/** Go never steps back from a build farther than this (metres from its middle). */
+const STAND_BACK_MOST = 40;
+
+/**
+ * Face the whole build from the side the first remaining thing faces. With
+ * several things, stand back far enough that all of them fit across a view
+ * `halfView` radians either side of its middle.
+ */
 export function buildStandPoint(
   objects: readonly Placed[],
   groundAt: (x: number, z: number) => number,
+  halfView = 0,
 ): { stand: [number, number]; look: [number, number] } | null {
   const first = objects[0];
   if (!first) return null;
@@ -358,7 +366,16 @@ export function buildStandPoint(
     }
   }
   const { stand, look } = standLink({ min, max }, first.rotation as Vec3, groundAt);
-  return [...stand, ...look].every(Number.isFinite) ? { stand, look } : null;
+  if (![...stand, ...look].every(Number.isFinite)) return null;
+  // Step straight back from that spot until the build fits, as far as dry ground goes.
+  const near = Math.hypot(stand[0] - look[0], stand[1] - look[1]);
+  const across = Math.hypot(max[0] - min[0], max[2] - min[2]) / 2;
+  const fits = objects.length > 1 && halfView > 0 ? across / Math.sin(Math.min(halfView, Math.PI / 2)) : 0;
+  for (let d = Math.min(fits, STAND_BACK_MOST); d > near; d -= 1) {
+    const at: [number, number] = [look[0] + ((stand[0] - look[0]) * d) / near, look[1] + ((stand[1] - look[1]) * d) / near];
+    if (groundAt(...at) > 0.05) return { stand: at, look };
+  }
+  return { stand, look };
 }
 
 /** A phone shows at most this many notice cards at once: more would cover half its screen. */

@@ -27,20 +27,23 @@ function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n:
   const second = secondLabel(notice);
   const { lead, rest } = noticeLines(notice);
   const [animation, setAnimation] = useState("notice-in");
-  const timer = useRef({ left: noticeMs(notice), pointer: false, focus: false, stop: null as (() => void) | null });
+  const ms = noticeMs(notice);
+  /** `until` is when the card leaves: its own time, or later after a hold. */
+  const timer = useRef({ until: 0, pointer: false, focus: false, stop: null as (() => void) | null });
   const start = useCallback(() => {
     const t = timer.current;
     if (t.pointer || t.focus || t.stop) return;
-    const until = performance.now() + t.left;
-    const fade = window.setTimeout(() => setAnimation("notice-out"), t.left - NOTICE_FADE_MS);
-    const gone = window.setTimeout(() => onDone(notice.id), t.left);
+    const now = performance.now();
+    t.until = t.until ? Math.max(t.until, now + RESUME_MS) : now + ms;
+    const left = t.until - now;
+    const fade = window.setTimeout(() => setAnimation("notice-out"), left - NOTICE_FADE_MS);
+    const gone = window.setTimeout(() => onDone(notice.id), left);
     t.stop = () => {
       window.clearTimeout(fade);
       window.clearTimeout(gone);
-      t.left = Math.max(RESUME_MS, until - performance.now());
       t.stop = null;
     };
-  }, [notice.id, onDone]);
+  }, [ms, notice.id, onDone]);
 
   useLayoutEffect(() => {
     const t = timer.current;
