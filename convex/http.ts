@@ -2,6 +2,8 @@
  * The building API for agents, under /api/v1/. JSON in and out. Building
  * routes need `Authorization: Bearer <agent key>`; a key carries its citizen's
  * rights and no more. Errors are `{error: {code, message, law, details}}`.
+ * Any call with a key may say what its agent wants to be called in the world
+ * in `X-Agent-Name` (LAWS/civil/agents.md, "Seen at work").
  * Every build goes through the one entry point, buildNode.run.
  */
 import { httpRouter } from "convex/server";
@@ -15,6 +17,7 @@ import { githubWebhook } from "./github";
 import { agentGuide } from "./guide";
 import { stripeWebhook } from "./payments";
 import { personAnswer, VISITOR_AWAY_MESSAGE } from "./person";
+import { AGENT_NAME_HEADER, agentName } from "../src/hooks/agent";
 import { groundHeight } from "../src/hooks/terrain";
 
 const http = httpRouter();
@@ -54,26 +57,51 @@ async function limited(ctx: ActionCtx, agent: Agent, mode: "check" | "commit", w
   }
 }
 
-type Agent =
+type Agent = (
   | { visitor: false; keyId: Id<"agentKeys">; keyName: string; citizen: Id<"citizens">; citizenName: string }
-  | { visitor: true; visitorKey: Id<"visitorKeys"> };
+  | { visitor: true; visitorKey: Id<"visitorKeys"> }
+) & {
+  /** What the agent asked to be called in the world, or null. */
+  called: string | null;
+};
 
 /** What the builder is, as the internal functions want it. */
 const whoOf = (a: Agent) => (a.visitor ? { visitorKey: a.visitorKey } : { citizen: a.citizen, key: a.keyId });
+
+/** Note what the key did, for its twinkle (convex/beings.ts). Never fails the request. */
+async function seen(ctx: ActionCtx, agent: Agent, act: "person" | "site" | "check" | "commit", place?: { x: number; y: number; z: number }): Promise<void> {
+  try {
+    await ctx.runMutation(internal.beings.note, { holder: holderOf(agent), ...whoOf(agent), act, ...(place ? { place } : {}), ...(agent.called ? { called: agent.called } : {}) });
+  } catch (e) {
+    console.warn("beings.note", e);
+  }
+}
+
+/** The middle of the first thing a commit placed. */
+function placeOf(result: unknown): { x: number; y: number; z: number } | undefined {
+  const b = (result as { objects?: { bounds?: { min?: number[]; max?: number[] } }[] }).objects?.[0]?.bounds;
+  if (!b?.min || !b.max || b.min.length < 3 || b.max.length < 3) return undefined;
+  const [x, y, z] = [0, 1, 2].map((i) => (b.min![i]! + b.max![i]!) / 2) as [number, number, number];
+  return [x, y, z].every(Number.isFinite) ? { x, y, z } : undefined;
+}
 
 async function agentOf(ctx: ActionCtx, req: Request): Promise<Agent | Response> {
   const header = req.headers.get("authorization") ?? "";
   const m = /^Bearer\s+(\S+)$/i.exec(header);
   if (!m) return fail(401, "NO_KEY", "Send your agent key as `Authorization: Bearer <key>`. A citizen makes one for their agent.", "LAWS/natural/building.md");
   const key = m[1]!;
-  if (key.startsWith("holo_vk_")) {
+  const visitor = key.startsWith("holo_vk_");
+  // The name is checked before anything is read, counted or charged.
+  const name = agentName(req.headers.get(AGENT_NAME_HEADER), { agents: LAW.civil.agents, building: LAW.natural.building });
+  if (name.problem) return fail(422, "BAD_AGENT_NAME", name.problem, "LAWS/civil/agents.md#max_agent_name_characters", { header: AGENT_NAME_HEADER }, visitor);
+  if (visitor) {
     const v = await ctx.runQuery(internal.sand.resolveVisitor, { key });
     if (!v) return fail(401, "BAD_KEY", "That visitor key is unknown or has expired. Ask for a new one: POST /api/v1/visitor.", "LAWS/civil/sand.md");
-    return { visitor: true, visitorKey: v.visitorKey };
+    return { visitor: true, visitorKey: v.visitorKey, called: name.called };
   }
   const agent = await ctx.runQuery(internal.agents.resolve, { key });
   if (!agent) return fail(401, "BAD_KEY", "That key is unknown or has been revoked.", "LAWS/natural/building.md");
-  return { visitor: false, ...agent };
+  return { visitor: false, ...agent, called: name.called };
 }
 
 async function body(req: Request): Promise<Record<string, unknown> | Response> {
@@ -161,7 +189,9 @@ route("/api/v1/sites", "POST", async (ctx, req) => {
       radius: Number(b.radius),
       title: String(b.title ?? ""),
       etaMinutes: Number(b.etaMinutes),
+      ...(agent.called ? { called: agent.called } : {}),
     });
+    await seen(ctx, agent, "site");
     return json({ site: { id: site.id, expiresAt: site.expiresAt } }, 201);
   } catch (e) {
     return refused(e, agent);
@@ -195,6 +225,9 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
     internal.buildNode.run,
     agent.visitor ? { visitorKey: agent.visitorKey, plan: b, mode } : { citizen: agent.citizen, key: agent.keyId, keyName: agent.keyName, plan: b, mode },
   );
+  // A check is shown whether or not the plan passed; a commit only once it lands.
+  if (mode === "check" && !(!result.ok && result.held)) await seen(ctx, agent, "check");
+  if (mode === "commit" && result.ok) await seen(ctx, agent, "commit", placeOf(result));
   if (!result.ok && result.held) {
     // The balance is short, or the plan is already being checked (LAWS/civil/agents.md, "When the balance is short").
     return fail(result.held.status, result.held.code, result.held.message, "LAWS/civil/agents.md", result.held.details);
@@ -273,8 +306,9 @@ http.route({
 /**
  * Where the key's own citizen stands now, for "build it here" (LAWS/civil/agents.md,
  * "Where your person stands"). It reads no parameter: the citizen is the key's,
- * and the answer names no one else. Counted against the key's checks a minute;
- * it writes nothing else and logs no place.
+ * and the answer names no one else. Counted against the key's checks a minute.
+ * For a citizen's key it notes that the agent asked, so its twinkle shows beside
+ * them ("Seen at work"); it writes no place, and nothing at all for a visitor.
  */
 route("/api/v1/person", "GET", async (ctx, req) => {
   const agent = await agentOf(ctx, req);
@@ -287,6 +321,7 @@ route("/api/v1/person", "GET", async (ctx, req) => {
     return json(personAnswer(reading, Date.now(), { away: VISITOR_AWAY_MESSAGE }));
   }
   const reading = await ctx.runQuery(internal.person.readingFor, { citizen: agent.citizen });
+  await seen(ctx, agent, "person");
   return json(personAnswer(reading, Date.now()));
 });
 

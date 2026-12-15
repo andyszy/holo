@@ -12,7 +12,7 @@ import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
 import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
-import { type Notice, noticePage, noticesThatFit, standPoint } from "./ui/chrome/noticeRules";
+import { type Notice, noticePage, noticesThatFit, siteNoticeText, standPoint } from "./ui/chrome/noticeRules";
 import Notices, { Veil, VEIL_MS } from "./ui/chrome/Notices";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
 import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportHeight, useViewportWidth, useWidth } from "./ui/chrome/placement";
@@ -22,7 +22,7 @@ import { EDGE, GAP, safe, typing, Z_CHROME } from "./ui/chrome/style";
 import { useInspector } from "./ui/chrome/useInspector";
 import { useNotices } from "./ui/chrome/useNotices";
 import type { DrawerPage } from "./ui/drawer/Drawer";
-import { aboutMinutes, type DrawerTheme, LIGHT, themeFor, unfocus, usdFromMicros } from "./ui/kit";
+import { type DrawerTheme, LIGHT, themeFor, unfocus, usdFromMicros } from "./ui/kit";
 
 // The drawer carries every law's text: keep it out of the world's first load.
 const Drawer = dynamic(() => import("./ui/drawer/Drawer"), { ssr: false });
@@ -55,9 +55,6 @@ interface DrawerState {
   /** The drawer's code has been asked for; keep it mounted from then on. */
   loaded: boolean;
 }
-
-const sitesToast = (s: Site, now: number): string =>
-  `${s.by === "a visitor" ? "A visitor" : s.by}'s agent claimed a site · ${s.title}, ${aboutMinutes(s.doneAbout - now)}`;
 
 export default function HoloView({ law }: { law: NaturalLaw }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -164,7 +161,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
         const seen = seenSites.current;
         if (seen) {
           const fresh = rows.filter((s) => !seen.has(s.id) && s.expiresAt > t);
-          for (const s of fresh) addSite(sitesToast(s, t), s.id);
+          for (const s of fresh) addSite(siteNoticeText(s, t), s.id);
         }
         seenSites.current = new Set([...(seen ?? []), ...rows.map((s) => s.id)]);
       }),

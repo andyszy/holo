@@ -89,6 +89,12 @@ export interface People {
   readonly figure: { stature: number; swimLift: number };
   /** Bench only: everyone drawn with a painted look, with their probe points (puppet.ts probePoints). */
   probes(): PersonProbe[];
+  /**
+   * Where a citizen's figure is drawn now (feet, facing), written into `out`,
+   * and how visible it is, 0 to 1. 0 when no figure for them is drawn here.
+   * Your own citizen id finds your own figure.
+   */
+  poseOf(citizen: string, out: { x: number; y: number; z: number; heading: number }): number;
   dispose(): void;
 }
 
@@ -499,6 +505,16 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       return drawn - (ownP && list.includes(ownP) ? 1 : 0);
     },
     figure,
+    poseOf(citizen, out) {
+      const p = citizen === selfId && ownP && list.includes(ownP) ? ownP : people.get(citizen);
+      if (!p || p.fade <= 0) return 0;
+      const g = options.groundHeight(p.pose.x, p.pose.z);
+      out.x = p.pose.x;
+      out.y = Math.abs(p.pose.y - g) < 0.35 ? g : p.pose.y;
+      out.z = p.pose.z;
+      out.heading = p.pose.heading;
+      return p.fade * p.pose.blink;
+    },
     probes() {
       const out: PersonProbe[] = [];
       for (const p of list) if (p.puppet) out.push({ name: p.name, x: p.pose.x, z: p.pose.z, probe: p.puppet.probe });

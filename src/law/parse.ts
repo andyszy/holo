@@ -258,6 +258,8 @@ export function lawFrom(files: LawFiles): Law {
     checkBeforeCommit: bool(ag, "check_before_commit", af),
     maxWaitingChecksPerCitizen: num(ag, "max_waiting_checks_per_citizen", af, true),
     waitingCheckLifetimeHours: num(ag, "waiting_check_lifetime_hours", af, true),
+    seenAtWorkSeconds: num(ag, "seen_at_work_seconds", af, true),
+    maxAgentNameCharacters: num(ag, "max_agent_name_characters", af, true),
   };
   if (!Number.isInteger(agents.maxWaitingChecksPerCitizen)) throw new Error(`LAWS/${af}: "max_waiting_checks_per_citizen" must be a whole number`);
 

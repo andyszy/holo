@@ -22,6 +22,7 @@ import {
   giftText,
   ONCE_KEPT,
   readShown,
+  siteNoticeText,
   standPoint,
   WAITING_TEXT,
   withoutTakenDown,
@@ -110,6 +111,16 @@ describe("the stack", () => {
     expect(noticesThatFit(30, 60)).toBe(1);
     expect(noticesThatFit(200, 96)).toBe(2);
     expect(noticesThatFit(2000, 60)).toBe(4);
+  });
+});
+
+describe("site notices", () => {
+  const site = { title: "A bench", doneAbout: 10 * 60_000 };
+  it("name the agent by the name it gave, or call it an agent", () => {
+    expect(siteNoticeText({ ...site, by: "andy", called: "Claude" }, 0)).toBe("andy's Claude claimed a site · A bench, about 10 min");
+    expect(siteNoticeText({ ...site, by: "andy", called: null }, 0)).toBe("andy's agent claimed a site · A bench, about 10 min");
+    expect(siteNoticeText({ ...site, by: "a visitor", called: "Claude" }, 0)).toBe("A visitor's Claude claimed a site · A bench, about 10 min");
+    expect(siteNoticeText({ ...site, by: "a visitor", called: null }, 0)).toBe("A visitor's agent claimed a site · A bench, about 10 min");
   });
 });
 

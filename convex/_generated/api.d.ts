@@ -11,6 +11,7 @@
 import type * as acts from "../acts.js";
 import type * as agents from "../agents.js";
 import type * as auth from "../auth.js";
+import type * as beings from "../beings.js";
 import type * as billKinds from "../billKinds.js";
 import type * as billing from "../billing.js";
 import type * as bills from "../bills.js";
@@ -71,6 +72,7 @@ declare const fullApi: ApiFromModules<{
   acts: typeof acts;
   agents: typeof agents;
   auth: typeof auth;
+  beings: typeof beings;
   billKinds: typeof billKinds;
   billing: typeof billing;
   bills: typeof bills;

@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildPrompt, maskKey } from "@/app/ui/chrome/buildPrompt";
+import { agentGuide } from "../convex/guide";
 import { quickStart } from "../src/app/build/quickstart";
 
 const KEY = "holo_ak_0123456789abcdefWXYZ";
@@ -39,6 +40,13 @@ describe("the quick start", () => {
   it("tells the agent to suggest and ask when the choice is left to it", () => {
     expect(text).toContain("based on what you know about them, suggest before you build");
     expect(text).toContain("ask which one they want");
+  });
+
+  it("tells the agent how to say what it wants to be called, and the guide's JSON says the same", () => {
+    expect(text).toContain("Say what you want to be called in the world, in at most 24 characters. A Claude would say Claude.");
+    expect(text).toContain("`X-Agent-Name: Claude`");
+    expect(text).toContain('Anyone who points at your light then reads "mika\'s Claude".');
+    expect(agentGuide().agentName).toMatchObject({ header: "X-Agent-Name", maxCharacters: 24 });
   });
 
   it("no longer names a bench under the monkeypod", () => {

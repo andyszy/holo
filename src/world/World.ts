@@ -126,6 +126,7 @@ export class World {
     moonDirection(t, day, this.moon);
 
     setShaderTime(motion);
+    this.director.setMotion(motion);
     this.director.update(this.sun, this.moon, phase);
     // Keep the lights a fixed distance from the island, pointing at its middle.
     if (!this.director.lab) {

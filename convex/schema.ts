@@ -601,12 +601,37 @@ export default defineSchema({
     expiresAt: v.number(),
     /** A keeper's site for a protected thing (LAWS/civil/protected.md): its id. */
     protected: v.optional(v.string()),
+    /** What the claiming agent asked to be called, already checked (src/hooks/agent.ts agentName). */
+    called: v.optional(v.string()),
   })
     .index("by_reality", ["reality"])
     .index("by_reality_expires", ["reality", "expiresAt"])
     .index("by_key", ["key"])
     .index("by_visitor_key", ["visitorKey"])
     .index("by_citizen", ["citizen"]),
+
+  /**
+   * Agents seen at work (LAWS/civil/agents.md, "Seen at work"): at most one
+   * row per key, the last thing it did that the world shows as a twinkle.
+   * Bookkeeping, not the record: rows are swept after a few minutes. It never
+   * holds where a person stands. `holder` (the key) is never sent to a page.
+   */
+  agentActs: defineTable({
+    holder: v.string(),
+    /** The key's citizen and their name; absent for a visitor's key. */
+    citizen: v.optional(v.id("citizens")),
+    name: v.optional(v.string()),
+    /** What the agent asked to be called with this act ("Claude"); absent when it gave no name. */
+    called: v.optional(v.string()),
+    act: v.union(v.literal("person"), v.literal("site"), v.literal("check"), v.literal("commit")),
+    /** The key's live site when it acted (already public as the site's stakes). */
+    site: v.optional(v.object({ x: v.number(), z: v.number(), radius: v.number() })),
+    /** Where a committed build stands (already public as the build). */
+    place: v.optional(v.object({ x: v.number(), y: v.number(), z: v.number() })),
+    at: v.number(),
+  })
+    .index("by_holder", ["holder"])
+    .index("by_at", ["at"]),
 
   /**
    * How much each key (or citizen) has asked for lately, for the per-key limits

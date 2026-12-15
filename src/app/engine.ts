@@ -44,6 +44,7 @@ import { createVisitorReporter } from "@/world/people/visitorReport";
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { hereNow } from "@/world/people/hereNow";
 import { attachPeople } from "@/world/people/hookup"; // people
+import { attachBeings, DEMO_STAND } from "@/world/beings/hookup"; // agents' twinkles and the steward
 import { ViewRig } from "@/world/view/thirdPerson";
 import { loadView, saveView, visitorLook, type ViewMode } from "@/world/view/viewChoice";
 
@@ -211,6 +212,8 @@ export async function startHolo(
   const startOk = (startAt.length === 2 || startAt.length === 4) && startAt.every((n) => Number.isFinite(n) && Math.abs(n) <= law.movement.worldRadiusMeters);
   if (params.get("start") === "beach") walker.standOnBeach(START_BEARING);
   else if (startOk) walker.standAt(startAt[0]!, startAt[1]!, startAt[2] ?? 0, startAt[3] ?? 0);
+  // The development-only twinkle demo (src/world/beings/hookup.ts) stands where its sites and the moon are in view.
+  else if (process.env.NODE_ENV === "development" && params.get("demo") === "beings") walker.standAt(...DEMO_STAND);
   else walker.standAtArrival(WORLD_SEED);
 
   const resize = () => {
@@ -264,6 +267,16 @@ export async function startHolo(
         own: bench ? undefined : rig.own,
         visitorLook: bench ? undefined : visitorLook(storage("sessionStorage")),
       });
+  // Agents at work and the steward's twinkles (src/world/beings/hookup.ts).
+  const beings = objects.preview ? null : attachBeings({
+        world,
+        params,
+        canvas: renderer.domElement,
+        viewHeight: () => container.clientHeight,
+        exposure: () => renderer.toneMappingExposure,
+        poseOf: people ? (citizen, out) => people.poseOf(citizen, out) : undefined,
+        setSites: (sites) => objects.layer.setSites(sites),
+      });
   // The view from behind frames whatever look people are drawn in.
   if (people) rig.fit(people.figure.stature, people.figure.swimLift);
   // A visitor's page tells the agent holding its visitor key where the visitor
@@ -293,6 +306,7 @@ export async function startHolo(
     stopClockSync();
     objects.dispose(); // objects layer
     people?.dispose(); // people
+    beings?.dispose();
     stopVisitorWatch();
     visitorReport?.dispose();
     window.removeEventListener("resize", resize);
@@ -334,7 +348,11 @@ export async function startHolo(
         rig.place();
       },
     };
-    stopTouch = attachTouch(container, renderer.domElement, look, (g) => gestureListeners.forEach((l) => l(g)));
+    stopTouch = attachTouch(container, renderer.domElement, look, (g) => {
+      // A click or a tap on a twinkle or the moon shows its caption (src/world/beings/hookup.ts), and nothing else.
+      if (g.kind === "click" && beings?.pointsAt(g.x, g.y)) return;
+      gestureListeners.forEach((l) => l(g));
+    });
   }
   const stats = params.get("stats") === "1" ? statsReadout(container) : null;
   if (stats) stopStats = () => stats.element.remove();

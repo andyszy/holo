@@ -1,8 +1,11 @@
 /**
  * The model an agent says it is (LAWS/civil/agents.md): optional, recorded
- * with what it builds, never checked. Pure, for the server and the tests.
+ * with what it builds, never checked. And the name it asks to be called in
+ * the world ("Seen at work"), checked like a site's title. Pure, for the
+ * server and the tests.
  */
-import type { AgentsLaw } from "../law/types";
+import type { AgentsLaw, BuildingLaw } from "../law/types";
+import { publicTextProblem } from "./plan";
 
 /** The placeholder the example plans carry; a plan that still holds it names no model. */
 export const MODEL_PLACEHOLDER = "<your model's name>";
@@ -39,4 +42,29 @@ export function planAgent(plan: unknown, law: Pick<AgentsLaw, "maxModelNameChara
   if (typeof model !== "string" || model.trim() === MODEL_PLACEHOLDER || model.includes("<")) return { model: null, harness: h };
   const n = normaliseModel(model);
   return { model: n || null, harness: h };
+}
+
+/** The header an agent says what it wants to be called in, on any /api/v1 call. */
+export const AGENT_NAME_HEADER = "X-Agent-Name";
+
+/** Words no agent may be called by: they name the world's own offices. */
+const OFFICE_WORDS = /steward|sovereign/i;
+
+/**
+ * The name an agent asks to be called (LAWS/civil/agents.md, "Seen at work"):
+ * trimmed, at most the law's length, and passing the same checks as a site's
+ * title. `called` is null when it gives none.
+ */
+export function agentName(
+  raw: string | null | undefined,
+  law: { agents: Pick<AgentsLaw, "maxAgentNameCharacters">; building: BuildingLaw },
+): { called: string | null; problem?: string } {
+  const called = (raw ?? "").trim();
+  if (!called) return { called: null };
+  const max = law.agents.maxAgentNameCharacters;
+  if (called.length > max) return { called: null, problem: `Your name in the world is at most ${max} characters.` };
+  const problem = publicTextProblem(called, law.building, "Your name in the world");
+  if (problem) return { called: null, problem };
+  if (OFFICE_WORDS.test(called)) return { called: null, problem: "Your name in the world may not use the words steward or sovereign." };
+  return { called };
 }
