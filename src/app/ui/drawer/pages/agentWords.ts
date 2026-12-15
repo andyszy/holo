@@ -26,9 +26,9 @@ export const LATER_NOTE = "The built-in agent opens later.";
 
 /**
  * What the chip does. It opens the agent's page only once the server has said
- * the agent is on (HOLO_BUILTIN_AGENT=1); before the answer arrives, and
- * whenever the agent is off, it shows the same note as before.
+ * the agent is on (HOLO_BUILTIN_AGENT=1, carried on whoAmI); before the answer
+ * arrives, and whenever the agent is off, it shows the same note as before.
  */
-export function chipAction(state: Pick<BuiltinAgentState, "enabled"> | null): "open" | typeof LATER_NOTE {
-  return state?.enabled === true ? "open" : LATER_NOTE;
+export function chipAction(on: boolean): "open" | typeof LATER_NOTE {
+  return on ? "open" : LATER_NOTE;
 }

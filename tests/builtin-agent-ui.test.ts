@@ -22,7 +22,7 @@ test("session changes take precedence over the last line", () => {
 });
 
 test("with the agent off, or before the server answers, the chip shows the note it always has and opens nothing", () => {
-  expect(chipAction(null)).toBe("The built-in agent opens later.");
-  expect(chipAction({ enabled: false })).toBe(LATER_NOTE);
-  expect(chipAction({ enabled: true })).toBe("open");
+  expect(chipAction(false)).toBe("The built-in agent opens later.");
+  expect(chipAction(false)).toBe(LATER_NOTE);
+  expect(chipAction(true)).toBe("open");
 });

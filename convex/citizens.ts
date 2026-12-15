@@ -111,11 +111,13 @@ export const whoAmI = query({
       name: v.string(),
       role: v.union(v.literal("sovereign"), v.literal("citizen")),
       foundedAt: v.number(),
+      /** Whether this deployment has the built-in agent switched on, so the composer needs no query of its own. */
+      builtinAgent: v.boolean(),
     }),
   ),
   handler: async (ctx) => {
     const me = await currentCitizen(ctx);
-    return me ? { id: me._id, name: me.name, role: me.role, foundedAt: me.foundedAt } : null;
+    return me ? { id: me._id, name: me.name, role: me.role, foundedAt: me.foundedAt, builtinAgent: process.env.HOLO_BUILTIN_AGENT === "1" } : null;
   },
 });
 

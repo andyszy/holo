@@ -2,7 +2,7 @@
 
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
-import { type BuiltinAgentState, postChat, watchBuiltinAgent } from "@/net";
+import { postChat } from "@/net";
 import { chipAction } from "../drawer/pages/agentWords";
 import { plainError, unfocus } from "../kit";
 import { caption, panel } from "./style";
@@ -18,6 +18,7 @@ const VISITOR_NOTE = "Citizens post; visitors read. Holo is by invite only.";
  */
 export default function Composer({
   citizen,
+  builtinAgent,
   style,
   measure,
   onPosted,
@@ -26,6 +27,8 @@ export default function Composer({
   onClose,
 }: {
   citizen: boolean;
+  /** Whether the server says the built-in agent is on (whoAmI); false until it answers. */
+  builtinAgent: boolean;
   /** Where the bar stands; the page works it out around the drawer and the buttons. */
   style: CSSProperties;
   measure(el: HTMLElement | null): void;
@@ -38,10 +41,7 @@ export default function Composer({
   const [text, setText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [agent, setAgent] = useState<BuiltinAgentState | null>(null);
   const field = useRef<HTMLInputElement>(null);
-
-  useEffect(() => watchBuiltinAgent(setAgent), []);
 
   useEffect(() => {
     field.current?.focus();
@@ -102,7 +102,7 @@ export default function Composer({
           className="card-btn"
           onClick={(e) => {
             unfocus(e);
-            const action = chipAction(agent);
+            const action = chipAction(builtinAgent);
             if (action === "open") {
               setNote(null);
               onBuiltinAgent();

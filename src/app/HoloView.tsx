@@ -692,6 +692,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           {composer && (
             <Composer
               citizen={citizen}
+              builtinAgent={me?.builtinAgent === true}
               style={low(composerWidth, PHONE_COMPOSER_BOTTOM)}
               measure={measureComposer}
               onPosted={() => openDrawer({ kind: "channel", channel: "general" })}
