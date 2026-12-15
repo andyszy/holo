@@ -27,6 +27,9 @@ import { aboutMinutes, type DrawerTheme, LIGHT, themeFor, unfocus, usdFromMicros
 // The drawer carries every law's text: keep it out of the world's first load.
 const Drawer = dynamic(() => import("./ui/drawer/Drawer"), { ssr: false });
 
+/** The jump button's size and height above the bottom (src/world/touch.ts); the view button sits beside it on a touch screen. */
+const TOUCH_BUTTON = 48;
+const TOUCH_BUTTON_BOTTOM = 76;
 /** The composer bar's place on a phone: above the walking pad and the jump button. */
 const PHONE_COMPOSER_BOTTOM = 150;
 /** The top row on a phone, where the drawer's pill sits; the notices start below it. */
@@ -588,19 +591,21 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
             >
               <SoundIcon silent={silent} />
             </button>
-            <button
-              type="button"
-              className="glass glass-round"
-              data-glass=""
-              aria-label={viewLabel}
-              title={viewLabel}
-              onClick={(e) => {
-                unfocus(e);
-                toggleView();
-              }}
-            >
-              <ViewIcon behind={behind} />
-            </button>
+            {!touch && (
+              <button
+                type="button"
+                className="glass glass-round"
+                data-glass=""
+                aria-label={viewLabel}
+                title={viewLabel}
+                onClick={(e) => {
+                  unfocus(e);
+                  toggleView();
+                }}
+              >
+                <ViewIcon behind={behind} />
+              </button>
+            )}
             <button
               type="button"
               className="glass glass-round"
@@ -617,6 +622,23 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
               ?
             </button>
           </div>
+
+          {/* On a touch screen the view button stands beside the jump button (src/world/touch.ts), the same size. */}
+          {touch && (
+            <button
+              type="button"
+              className="glass"
+              aria-label={viewLabel}
+              title={viewLabel}
+              style={{ position: "fixed", right: safe.right(EDGE + TOUCH_BUTTON + GAP), bottom: safe.bottom(TOUCH_BUTTON_BOTTOM), width: TOUCH_BUTTON, height: TOUCH_BUTTON, borderRadius: "50%", zIndex: Z_CHROME }}
+              onClick={(e) => {
+                unfocus(e);
+                toggleView();
+              }}
+            >
+              <ViewIcon behind={behind} />
+            </button>
+          )}
 
           {panel === "account" && !me && (
             <AccountPanel

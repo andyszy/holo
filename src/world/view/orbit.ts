@@ -5,12 +5,12 @@
  * (sin h, 0, cos h). Pitch is the camera's: negative looks down.
  */
 
-/** The camera orbits this far above the feet: about head height. */
-export const PIVOT_HEIGHT = 1.5;
-/** A swimmer's head rides this much higher than their feet would put it (islet.ts swimLift). */
-export const SWIM_PIVOT_LIFT = 0.4;
-/** The camera looks at a point this far above the pivot, so the person stands a little below the middle of the screen. */
-export const AIM_ABOVE = 0.25;
+/** The camera orbits this share of a person's stature above the feet: about the middle of the head. */
+export const PIVOT_SHARE = 0.88;
+/** The camera looks at a point this share of the stature below the pivot, so the head sits in the upper middle of the screen and the land ahead shows over it. */
+export const AIM_BELOW_SHARE = 0.265;
+/** The stature framed until the people layer says what its look's is (People.ts figure). */
+export const DEFAULT_STATURE = 1.7;
 /** The camera's pitch when the view from behind first opens: a little from above. */
 export const DEFAULT_PITCH = -0.12;
 /** How far down a drag may tilt the camera: steep, but never straight overhead. */
@@ -23,10 +23,10 @@ export const MIN_DISTANCE = 0.75;
 export const GROUND_CLEARANCE = 0.3;
 /** The camera keeps this far above the sea's surface, in metres. */
 export const SEA_CLEARANCE = 0.45;
-/** The tallest figure, hat and bird on top (islet.ts: 1.6 to 1.8 m, hats to about 1.96 m)... */
-export const PERSON_HEIGHT = 1.96;
-/** ...fills about this share of the screen's height, so a 1.7 m person fills about a third. */
-export const SCREEN_SHARE = 0.39;
+/** A person of the look's typical stature fills this share of a wide screen's height (measured in pictures at 1280 by 800)... */
+export const SCREEN_SHARE = 0.355;
+/** ...and this share of a screen taller than it is wide, a phone held upright (measured at 390 by 844). */
+export const TALL_SCREEN_SHARE = 0.3;
 
 /** Wrap an angle into (-pi, pi]. */
 export function wrapAngle(a: number): number {
@@ -40,12 +40,13 @@ export function clampPitch(pitch: number): number {
 }
 
 /**
- * How far back the camera sits so a person PERSON_HEIGHT tall fills
- * SCREEN_SHARE of the screen's height, for a vertical field of view in degrees.
+ * How far back the camera sits so a person `stature` metres tall fills
+ * SCREEN_SHARE of the screen's height (TALL_SCREEN_SHARE when the screen is
+ * taller than it is wide), for a vertical field of view in degrees.
  */
-export function frameDistance(fovDegrees: number): number {
+export function frameDistance(fovDegrees: number, aspect = 1.6, stature = DEFAULT_STATURE): number {
   const half = (Math.max(10, Math.min(120, fovDegrees)) * Math.PI) / 360;
-  return PERSON_HEIGHT / SCREEN_SHARE / (2 * Math.tan(half));
+  return stature / (aspect < 1 ? TALL_SCREEN_SHARE : SCREEN_SHARE) / (2 * Math.tan(half));
 }
 
 /**

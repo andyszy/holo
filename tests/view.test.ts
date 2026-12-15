@@ -67,13 +67,16 @@ describe("orbit limits", () => {
     expect(backDirection(0, -0.5, { x: 0, y: 0, z: 0 }).y).toBeGreaterThan(0);
   });
 
-  it("frames a 1.75 m person at about a third of the screen", () => {
-    const d = frameDistance(55);
-    const visible = 2 * d * Math.tan((55 * Math.PI) / 360);
-    expect(1.75 / visible).toBeGreaterThan(0.3);
-    expect(1.75 / visible).toBeLessThan(0.42);
+  it("frames a person of the look's stature at about a third of a wide screen, a little less of a tall one", () => {
+    const share = (fov: number, aspect: number, stature: number) => stature / (2 * frameDistance(fov, aspect, stature) * Math.tan((fov * Math.PI) / 360));
+    expect(share(55, 1.6, 1.7)).toBeGreaterThan(0.32);
+    expect(share(55, 1.6, 1.7)).toBeLessThan(0.38);
+    expect(share(80, 0.46, 1.7)).toBeGreaterThan(0.26);
+    expect(share(80, 0.46, 1.7)).toBeLessThan(0.32);
+    // A taller look stands the camera farther back, by the same share.
+    expect(frameDistance(55, 1.6, 1.8)).toBeGreaterThan(frameDistance(55, 1.6, 1.6));
     // A tall phone's wider view brings the camera in.
-    expect(frameDistance(80)).toBeLessThan(d);
+    expect(frameDistance(80, 0.46)).toBeLessThan(frameDistance(55, 1.6));
   });
 
   it("wraps angles and faces along a movement", () => {
@@ -192,9 +195,10 @@ describe("the view rig", () => {
     rig.place();
     const ray = new Raycaster();
     ray.setFromCamera(new Vector2(0, 0), camera);
-    // The middle of the screen looks at the head (a little above it), from behind it.
+    // The middle of the screen looks just under the head, from behind it, so the head stands in the upper middle.
     const head = new Vector3(walker.feet.x, walker.feet.y + 1.5, walker.feet.z);
-    expect(ray.ray.distanceToPoint(head)).toBeLessThan(0.4);
+    const chest = new Vector3(walker.feet.x, walker.feet.y + 1.05, walker.feet.z);
+    expect(ray.ray.distanceToPoint(chest)).toBeLessThan(0.15);
     expect(camera.position.distanceTo(head)).toBeGreaterThan(2);
   });
 
@@ -210,6 +214,37 @@ describe("the view rig", () => {
       expect(camera.position.y).toBeGreaterThan(slope(camera.position.x, camera.position.z));
     }
     expect(rig.distance).toBeLessThan(frameDistance(55));
+  });
+
+  it("frames whatever look it is fitted to, with no numbers of its own", () => {
+    const { camera, walker, rig } = make("third");
+    rig.fit(1.6, 0.5);
+    for (let i = 0; i < 400; i++) rig.update(1 / 60);
+    const short = rig.distance;
+    const shortY = camera.position.y;
+    rig.fit(1.8, 0.5);
+    for (let i = 0; i < 400; i++) rig.update(1 / 60);
+    expect(rig.distance / short).toBeCloseTo(1.8 / 1.6, 2);
+    expect(camera.position.y).toBeGreaterThan(shortY);
+    expect(walker.feet.y).toBe(0);
+  });
+
+  it("keeps the camera above a wave that rises under it", () => {
+    const deep = () => -10;
+    const camera = new PerspectiveCamera(55, 1.6, 0.5, 30000);
+    const walker = new Walker(camera, law, deep);
+    walker.standAt(0, 0, 0, -10);
+    let wave = 0;
+    const sea = (_x: number, z: number) => wave * Math.max(0, Math.min(1, z / 3));
+    const rig = new ViewRig(camera, walker, deep, "third", sea);
+    rig.fit(1.7, 0.4);
+    walker.pitch = PITCH_MAX; // dragged as low as it goes
+    for (let i = 0; i < 240; i++) {
+      wave = 0.6 * Math.max(0, Math.sin(i / 30));
+      walker.update(1 / 60);
+      rig.update(1 / 60);
+      expect(camera.position.y).toBeGreaterThan(sea(camera.position.x, camera.position.z) + 0.3);
+    }
   });
 });
 

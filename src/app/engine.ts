@@ -232,7 +232,17 @@ export async function startHolo(
       return null;
     }
   };
-  const rig = new ViewRig(camera, walker, (x, z) => world.groundHeight(x, z), bench || options.preview ? "first" : loadView(storage("localStorage")));
+  const rig = new ViewRig(
+    camera,
+    walker,
+    (x, z) => world.groundHeight(x, z),
+    bench || options.preview ? "first" : loadView(storage("localStorage")),
+    (x, z) => world.water.surfaceHeight(x, z),
+  );
+  // Development only: the camera, the view and the scene, for scripted measurements.
+  if (process.env.NODE_ENV === "development" && !bench) {
+    (window as unknown as { __holoDev?: object }).__holoDev = { camera, rig, walker, world };
+  }
 
   // The server keeps the one clock. The scene follows it through src/net, which
   // estimates this browser's offset and never asks the server per frame. A frozen
@@ -252,6 +262,8 @@ export async function startHolo(
         own: bench ? undefined : rig.own,
         visitorLook: bench ? undefined : visitorLook(storage("sessionStorage")),
       });
+  // The view from behind frames whatever look people are drawn in.
+  if (people) rig.fit(people.figure.stature, people.figure.swimLift);
   const pinned = frozenTime !== null && Number.isFinite(frozenTime);
   const still = params.get("still") === "1" || objects.preview;
   const started = performance.now();
@@ -280,6 +292,7 @@ export async function startHolo(
     renderer.dispose();
     renderer.domElement.remove();
     if (window.__holo === benchApi) delete window.__holo;
+    delete (window as unknown as { __holoDev?: object }).__holoDev;
   };
 
   // The glass under the chrome (src/world/glass.ts). It draws on the backends

@@ -25,7 +25,7 @@ const TOUCH: [string, string][] = [
   ["Arrow button", "Jump"],
   ["Deep water", "You swim; the pad still steers"],
   ["Speaker", "Sound on or off"],
-  ["Button by the speaker", "Your own eyes or a view from behind"],
+  ["Button beside the arrow", "Your own eyes or a view from behind"],
 ];
 
 const label = { font: "700 11.5px/1 var(--holo-font)", letterSpacing: "0.06em", textTransform: "uppercase", color: "rgba(255,255,255,0.78)" } as const;

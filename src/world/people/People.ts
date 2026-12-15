@@ -51,6 +51,7 @@ import { PuppetDrawer, type PuppetState } from "./puppet";
 import { isletLook } from "./islet";
 import { ramblerLook } from "./rambler";
 import { sproutLook } from "./sprout";
+import { NAME_GAP, headTops, statureOf } from "./tops";
 import { Track, type Pose } from "./track";
 
 /** One row of `presence.here`, as the server sends it. */
@@ -81,6 +82,8 @@ export interface People {
   update(dt: number, camera: PerspectiveCamera, viewHeightPx: number, daylight: number): void;
   /** How many others are being drawn now (arriving and leaving included). */
   readonly drawn: number;
+  /** The look's typical stature (metres, feet to crown) and how far a swimmer's body is lifted: what the view from behind frames. */
+  readonly figure: { stature: number; swimLift: number };
   dispose(): void;
 }
 
@@ -190,6 +193,9 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
   const stride = puppets ? puppets.stride : STRIDE;
   const swimLift = puppets ? puppets.swimLift : SWIM_LIFT;
   const nameHeight = puppets ? puppets.nameHeight : look!.nameHeight;
+  // A painted look's names float just over each person's own hair or hat (tops.ts).
+  const topOf = puppets ? headTops(puppets.look) : null;
+  const figure = { stature: puppets ? statureOf(puppets.look) : nameHeight - NAME_GAP, swimLift };
   const detailLayer = options.detailLayer ?? 1;
   const people = new Map<string, Person>();
   const list: Person[] = [];
@@ -421,7 +427,10 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       (shadows.fade.array as Float32Array)[n] = dry ? visible * (1 - 0.7 * lift) : 0;
 
       // The name sits a little higher the farther it is, so it clears the head as it grows.
-      if (!mine) labels.add(p.name, pose.x, y + nameHeight + Math.min(0.35, far * 0.007) + swimLift * p.swim, pose.z, visible);
+      if (!mine) {
+        const above = topOf && p.puppet ? topOf(p.puppet.outfit) + NAME_GAP : nameHeight;
+        labels.add(p.name, pose.x, y + above + Math.min(0.35, far * 0.007) + swimLift * p.swim, pose.z, visible);
+      }
       n++;
     }
     if (look) {
@@ -463,6 +472,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     get drawn() {
       return drawn - (ownP && list.includes(ownP) ? 1 : 0);
     },
+    figure,
     dispose() {
       if (disposed) return;
       disposed = true;

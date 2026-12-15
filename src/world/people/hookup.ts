@@ -13,6 +13,9 @@
  *                 In development this works on the live page too, for pictures.
  *   ?look=NAME    draw the figure as stroll, pebble, coat (figure.ts), sprout
  *                 (sprout.ts), rambler (rambler.ts) or islet (islet.ts)
+ *   ?sendlog=1    development only, not the bench: send as if signed in, to
+ *                 nowhere, and keep every send in window.__holoSendLog, so a
+ *                 script can see what would go to the server.
  * On the bench `window.__holoPeople.set(rows)` draws any rows a script hands
  * it, for pictures, and `window.__holoPeople.clock(ms, dt)` pins the people's
  * clock to `ms` with frames `dt` seconds apart (null lets it run again), so a
@@ -32,12 +35,15 @@ import { MOVING_INTERVAL_MS } from "./rates";
 import { createPresenceSender } from "./sender";
 
 export interface PeopleHookup {
+  /** The look's typical stature and swimmers' lift (People.ts figure), for the view from behind. */
+  readonly figure: { stature: number; swimLift: number };
   dispose(): void;
 }
 
 declare global {
   interface Window {
     __holoPeople?: { set(rows: PersonRow[]): void; drawn(): number; clock(ms: number | null, dt?: number): void };
+    __holoSendLog?: { at: number; x: number; y: number; z: number; heading: number }[];
   }
 }
 
@@ -102,17 +108,27 @@ export function attachPeople(opts: {
     stops.push(() => delete window.__holoPeople);
   }
   if (!bench) {
+    const sendLog = process.env.NODE_ENV === "development" && params.get("sendlog") === "1" ? [] as NonNullable<Window["__holoSendLog"]> : null;
+    if (sendLog) {
+      window.__holoSendLog = sendLog;
+      stops.push(() => delete window.__holoSendLog);
+    }
     sender = createPresenceSender({
       present: () => hereNow.get().count,
       document,
       window,
+      ...(sendLog && {
+        send: async (p: { x: number; y: number; z: number }, heading: number) => sendLog.push({ at: performance.now(), x: p.x, y: p.y, z: p.z, heading }),
+        leave: async () => {},
+      }),
     });
     const s = sender;
+    if (sendLog) s.setCitizen(true);
     stops.push(
       watchMe((me) => {
         people.setSelf(me?.id ?? null);
         if (own) own.name = me?.name ?? opts.visitorLook ?? "";
-        s.setCitizen(me !== null);
+        s.setCitizen(sendLog !== null || me !== null);
       }),
     );
     if (!devCrowd) stops.push(watchPresence((rows) => people.set(rows)));
@@ -129,6 +145,7 @@ export function attachPeople(opts: {
   world.beforeRender.push(hook);
 
   return {
+    figure: people.figure,
     dispose() {
       const i = world.beforeRender.indexOf(hook);
       if (i >= 0) world.beforeRender.splice(i, 1);
