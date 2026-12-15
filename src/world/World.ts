@@ -13,7 +13,7 @@ import { Grass } from "./grass";
 import { Ground, Scatter } from "./scatter";
 import { Island } from "./island";
 import type { QualitySettings } from "./quality";
-import { setShaderTime } from "./shaderTime";
+import { setShaderSun, setShaderTime } from "./shaderTime";
 import type { Sky } from "./sky";
 import { SkyDirector, type CloudMode } from "./skyDirector";
 import { Underwater } from "./underwater";
@@ -126,6 +126,7 @@ export class World {
     moonDirection(t, day, this.moon);
 
     setShaderTime(motion);
+    setShaderSun(this.sun.y);
     this.director.setMotion(motion);
     this.director.update(this.sun, this.moon, phase);
     // Keep the lights a fixed distance from the island, pointing at its middle.
