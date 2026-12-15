@@ -130,6 +130,22 @@ export const putBackFor = internalMutation({
 const vNotice = v.object({ reason: v.string(), at: v.number(), by: v.string(), takedown: v.id("events") });
 
 /** The public notice for something that is down, or null. */
+/**
+ * The names of the things in a citizen's own builds that stand taken down. A
+ * check or a waiting plan is named after the first thing it places
+ * (convex/buildNode.ts), so Billing and the waiting list leave these names out:
+ * a takedown hides a build's names from everyone, its builder included.
+ */
+export async function takenDownBuildNames(ctx: QueryCtx, citizen: Id<"citizens">): Promise<Set<string>> {
+  const names = new Set<string>();
+  for (const row of await ctx.db.query("takedowns").take(1000)) {
+    const event = await ctx.db.get("events", row.target);
+    if (event?.kind !== "build.committed" || event.author.kind !== "citizen" || event.author.id !== citizen) continue;
+    for (const o of (event.payload as BuildPayload).objects) if (o.name) names.add(o.name);
+  }
+  return names;
+}
+
 export async function noticeFor(ctx: QueryCtx, target: Id<"events">) {
   const row = await ctx.db
     .query("takedowns")

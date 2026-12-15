@@ -3,7 +3,8 @@
  * theme on the drawer's root), its type scale, pill buttons, quiet panels and
  * tables. Every page builds from these so the drawer reads as one thing.
  */
-import type { CSSProperties, ReactNode } from "react";
+import Link from "next/link";
+import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 
 import { type DrawerTheme, FONT, MONO } from "../kit";
 
@@ -123,6 +124,22 @@ export function Button({
 
 /** A link styled as an outlined pill. */
 export const pillLink: CSSProperties = pill;
+
+/** Opens the waitlist form. The drawer provides it; outside the drawer there is none. */
+export const WaitlistContext = createContext<(() => void) | null>(null);
+
+/** A visitor's two ways in, side by side: an invite code, or the waitlist. */
+export function JoinButtons({ style }: { style?: CSSProperties }) {
+  const openWaitlist = useContext(WaitlistContext);
+  return (
+    <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 8, ...style }}>
+      <Link href="/claim" className="drawer-btn" style={pillLink}>
+        Enter invite code
+      </Link>
+      {openWaitlist ? <Button onClick={openWaitlist}>Join the waitlist</Button> : null}
+    </span>
+  );
+}
 
 /** A button that reads as a link. */
 export function TextButton({ children, onClick, tone = "accent", disabled = false }: { children: ReactNode; onClick: () => void; tone?: "accent" | "warn" | "muted"; disabled?: boolean }) {

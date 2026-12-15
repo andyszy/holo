@@ -1,12 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { type ChatPost, type Me, postChat, watchChat } from "@/net";
 import { FONT, plainError, whenPosted } from "../../kit";
 import { maxPostCharacters } from "../laws";
-import { Button, C, Empty, ErrorLine, PageHead, Panel, pillLink, small } from "../parts";
+import { Button, C, Empty, ErrorLine, PageHead, Panel, JoinButtons, small } from "../parts";
 import { NoticeLine, TakedownControl } from "../Takedown";
 import { useNow } from "../useNow";
 
@@ -147,9 +146,7 @@ export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
         ) : (
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>Citizens post; visitors read. Holo is by invite only.</p>
-            <Link href="/claim" className="drawer-btn" style={pillLink}>
-              Enter invite code
-            </Link>
+            <JoinButtons />
           </div>
         )}
       </div>

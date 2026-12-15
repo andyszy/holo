@@ -229,6 +229,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       dismiss(n.id);
       if (n.kind === "site") openDrawer({ kind: "build", siteId: n.siteId });
       else if (n.kind === "chat") openDrawer({ kind: "channel", channel: n.channel });
+      else if (n.kind === "waiting" || n.kind === "gift") openDrawer({ kind: "billing" });
       else {
         // Taken down or gone since it landed: nothing to go to.
         const o = objectNow(n.objectId);
@@ -442,7 +443,11 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
           sites={liveSites}
           view={view}
           theme={drawer.theme}
-          onOpenBuild={(waitlist) => openBuild(waitlist ?? false)}
+          onOpenBuild={(waitlist) => {
+            // The waitlist form is glass, made to sit over the world: the drawer's page steps aside for it.
+            if (waitlist) closeDrawer();
+            openBuild(waitlist ?? false);
+          }}
         />
       )}
       {ready && (

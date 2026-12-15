@@ -3,13 +3,14 @@ dues_usd_per_month: 1
 token_surcharge: 0.30
 reserve_share: 0.10
 token_packs_usd: [5, 10, 25]
+check_usd_per_second: 0.0001
 ---
 
 # Money
 
 Dues are $1 a month.
 
-Building tokens cost what the model provider charges, plus a surcharge of 30%. The price never falls below cost.
+A dollar paid for building tokens is a dollar of building balance. Building is priced at what it costs to run, plus a surcharge of 30%, and the balance is drawn down at that price. The price never falls below cost.
 
 A tenth of every payment into the world goes first to the reserve. The rest goes to the treasury.
 
@@ -23,23 +24,37 @@ When a subscription is cancelled or goes unpaid, the log records that the dues h
 
 ## Building tokens
 
-A citizen buys building tokens in packs of $5, $10 or $25. A payment is in whole cents, and it splits three ways:
+A citizen buys building tokens in packs of $5, $10 or $25, or in the exact amount of the gifts an invitation carries. The whole payment becomes building balance, dollar for dollar.
 
-- **Cost.** The part of the price that pays the model provider. It becomes the citizen's own building balance, counted in dollars of what the provider charges, rounded down to the millionth of a dollar. It is the citizen's money for their own builds. It is not treasury money and never enters either fund.
+On the books the payment splits three ways:
+
 - **The reserve's share.** A tenth of the whole payment, rounded up to the cent, posted first.
-- **The surcharge.** What is left, posted to the treasury.
+- **The surcharge.** The surcharge's part of the price, less the reserve's share, posted to the treasury.
+- **Cost.** The rest. It pays for the computing the balance will buy, and it never enters either fund.
 
-So the price is exactly the cost plus the surcharge, and the reserve's share comes out of the surcharge. The ledgers hold whole cents, so the part of the last cent of cost that buys no credit goes to no fund and no balance, and the log records it with the purchase. If these numbers ever made the surcharge fall below zero, the law is refused until they are fixed.
+If these numbers ever made the surcharge fall below zero, the law is refused until they are fixed.
 
-A build draws the citizen's balance down by what the models actually charged. A build that costs more than the balance holds does not run.
+Whatever a citizen's building uses is priced at its cost plus the surcharge in force at that moment, rounded up to the millionth of a dollar, and drawn from their balance. Balance bought earlier spends at today's surcharge.
+
+## Checks
+
+Checking a plan runs on the world's computers. A check made with a citizen's key is priced by how long it ran: $0.0001 a second of cost, plus the surcharge. A check starts only when the balance could pay for the longest a check may run. When the balance is short the plan waits, as the law of agents says.
+
+Checks made with a visitor's key, for sand, are free.
 
 ## Refunds and disputes
 
-Holo never starts a refund; it records what Stripe reports. When Stripe takes back some or all of a payment, the building credit that payment bought comes back in proportion, as far as the balance still holds it, and the log records any part already spent. Dues it paid for lapse. The reserve is not touched. The treasury records the whole amount taken back, even if that leaves it below zero. Nothing is ever taken back twice, or more than was paid.
+Holo never starts a refund; it records what Stripe reports. When Stripe takes back some or all of a payment, the building balance that payment bought comes back in proportion, as far as the balance still holds it, and the log records any part already spent. Dues it paid for lapse. The reserve is not touched. The treasury records the whole amount taken back, even if that leaves it below zero. Nothing is ever taken back twice, or more than was paid.
 
 ## Gifts
 
-The sovereign may give a citizen building credit, with a note saying why. No money comes in, so nothing goes to either fund. This is how friends and family build for free.
+Building balance can be given.
+
+The sovereign may give a citizen building balance, with a note saying why. No money comes in, so nothing goes to either fund. This is how friends and family build for free.
+
+A citizen gives balance with an invitation, as the law of citizenship says. The gift leaves the giver's balance and arrives in the new citizen's, and the record shows who gave it. Nothing goes to either fund, because the money came in when the giver bought it.
+
+When Stripe takes back a payment, balance already given away counts as spent.
 
 ## What no one can do
 

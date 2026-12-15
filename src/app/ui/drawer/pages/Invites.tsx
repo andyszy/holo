@@ -4,14 +4,29 @@
  * The account page's invites (LAWS/civil/citizenship.md, "Invites"): how many
  * people are left of the law's number, a code made good for some of them and
  * shown once, open codes with how far each shared one is used and when they
- * run out, and everyone who joined on any of them.
+ * run out, and everyone who joined on any of them. Every invitation carries
+ * a gift for each person it admits; the words above the button say what it
+ * carries and what it takes, before it is pressed.
  */
+
+/** What the next invitation carries and costs, in words, before the button is pressed. */
+export function giftLine(a: { giftMicros: number; uses: number; sovereign: boolean; balanceMicros: number }): string | null {
+  if (a.giftMicros === 0) return null;
+  const each = usdFromMicros(a.giftMicros);
+  const total = usdFromMicros(a.giftMicros * a.uses);
+  if (a.sovereign) return `Each person who joins gets ${each} of building balance, a gift from you.`;
+  const people = a.uses === 1 ? "The person who joins gets" : "Each person who joins gets";
+  if (a.balanceMicros >= a.giftMicros * a.uses) {
+    return `${people} ${each} of building balance, a gift from you. ${total} comes out of your balance when the code is made, and whatever no one takes comes back to you.`;
+  }
+  return `${people} ${each} of building balance, a gift from you. Your balance holds ${usdFromMicros(a.balanceMicros)}, so you pay ${total} at Stripe and your balance stays as it is. Whatever no one takes comes back to your balance.`;
+}
 import { useEffect, useState } from "react";
 
 import { LAW } from "../../../../../convex/law";
-import { type Invites as InvitesData, type Me, cancelInvite, makeInvite, watchInvites, watchMe } from "@/net";
-import { INVITE_GIFT_CENTS, invitationMessage } from "../../../invite/invitation";
-import { FONT, MONO, plainError, shortDate } from "../../kit";
+import { type Invites as InvitesData, type Me, cancelInvite, makeInvite, revealInvite, startInviteCheckout, watchInvites, watchMe } from "@/net";
+import { invitationMessage } from "../../../invite/invitation";
+import { FONT, MONO, plainError, shortDate, usdFromMicros } from "../../kit";
 import { Button, C, ErrorLine, Panel, Section, TextButton, small, table, td, th } from "../parts";
 import { useNow } from "../useNow";
 
@@ -22,7 +37,7 @@ export default function Invites() {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   // The new code, held only here and only until "Done".
-  const [fresh, setFresh] = useState<{ code: string; expiresAt: number; uses: number } | null>(null);
+  const [fresh, setFresh] = useState<{ code: string; expiresAt: number; uses: number; giftCents: number | null } | null>(null);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   // How many people the next code is good for, as typed.
   const [usesText, setUsesText] = useState("1");
@@ -51,6 +66,9 @@ export default function Invites() {
   const most = Math.min(LAW.civil.citizenship.inviteCodeMaxUses, left ?? Infinity);
   const uses = Number(usesText);
   const usesOk = Number.isInteger(uses) && uses >= 1 && uses <= most;
+  const line = usesOk ? giftLine({ giftMicros: data.giftMicros, uses, sovereign: data.sovereign, balanceMicros: data.balanceMicros }) : null;
+  const mustPay = usesOk && !data.sovereign && data.giftMicros > 0 && data.balanceMicros < data.giftMicros * uses;
+  const waitingCode = data.paidWaiting[0];
 
   async function act(work: () => Promise<void>) {
     setBusy(true);
@@ -74,7 +92,7 @@ export default function Invites() {
   }
 
   // The words to paste into a text: who is inviting, then the link with the code in its fragment.
-  const message = fresh && me ? invitationMessage(window.location.origin, me.name, fresh.code, INVITE_GIFT_CENTS) : null;
+  const message = fresh && me ? invitationMessage(window.location.origin, me.name, fresh.code, fresh.giftCents) : null;
 
   async function copyInvitation(text: string) {
     try {
@@ -166,22 +184,48 @@ export default function Invites() {
             </>
           ) : null}
         </Panel>
+      ) : waitingCode ? (
+        <Panel role="status" style={{ padding: "14px 16px" }}>
+          <p style={{ margin: "0 0 12px", fontSize: 14 }}>
+            Your payment for an invitation for {waitingCode.uses === 1 ? "1 person" : `${waitingCode.uses} people`} is in. Its code is made when you ask to see it, and shown once.
+          </p>
+          <Button
+            primary
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                const made = await revealInvite(waitingCode.id);
+                setFresh({ code: made.code, expiresAt: made.expiresAt, uses: waitingCode.uses, giftCents: waitingCode.giftMicros / 10_000 || null });
+                setCopied(null);
+              })
+            }
+          >
+            {busy ? "Making…" : "Show the code"}
+          </Button>
+        </Panel>
       ) : (
+        <>
+        {line ? <p style={{ ...small, color: C.ink, margin: "0 0 12px" }}>{line}</p> : null}
+        {data.paying ? <p style={{ ...small, margin: "0 0 12px" }}>A payment for an invitation is open at Stripe. Its code shows here once Stripe confirms it.</p> : null}
         <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <Button
             primary
-            disabled={busy || left === 0 || !usesOk}
+            disabled={busy || left === 0 || !usesOk || data.paying}
             onClick={() =>
               void act(async () => {
+                if (mustPay) {
+                  await startInviteCheckout(uses);
+                  return;
+                }
                 const made = await makeInvite(uses);
-                setFresh({ code: made.code, expiresAt: made.expiresAt, uses });
+                setFresh({ code: made.code, expiresAt: made.expiresAt, uses, giftCents: data.giftMicros / 10_000 || null });
                 setCopied(null);
                 setCopiedInvitation(null);
                 setUsesText("1");
               })
             }
           >
-            {busy ? "Making…" : "Make an invite code"}
+            {busy ? (mustPay ? "Opening Stripe…" : "Making…") : mustPay ? `Pay ${usdFromMicros(data.giftMicros * uses)} and make the code` : "Make an invite code"}
           </Button>
           <label style={{ display: "inline-flex", gap: 8, alignItems: "center", font: `400 14px/1 ${FONT}`, color: C.ink }}>
             Good for
@@ -215,6 +259,7 @@ export default function Invites() {
             {uses === 1 ? "person" : "people"}
           </label>
         </div>
+        </>
       )}
       {error ? <ErrorLine>{error}</ErrorLine> : null}
 

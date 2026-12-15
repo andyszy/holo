@@ -6,14 +6,13 @@
  * carries a draft petition, "Use this as my petition" opens the docket's form
  * with it filled in; the citizen files it themselves.
  */
-import Link from "next/link";
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
 import { type Conversation, type ConversationTurn, type Me, sendToSteward, startNewConversation, watchConversation, watchEarlierConversation, watchOffice } from "@/net";
 import { FONT, plainError, shortDate, whenPosted } from "../../kit";
 import Citations from "../Citations";
 import type { DrawerPage } from "../Drawer";
-import { Button, C, ErrorLine, PageHead, Panel, Section, TextButton, body, pillLink, small } from "../parts";
+import { Button, C, ErrorLine, PageHead, Panel, Section, TextButton, body, JoinButtons, small } from "../parts";
 import { useNow } from "../useNow";
 
 /** Below this many messages left today, the page says how many. */
@@ -239,9 +238,7 @@ export default function StewardPage({ me, onNavigate }: { me: Me; onNavigate(pag
       {!me ? (
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 16 }}>
           <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>The steward talks with citizens. As a visitor you can read the docket and the laws. Holo is by invite only.</p>
-          <Link href="/claim" className="drawer-btn" style={pillLink}>
-            Enter invite code
-          </Link>
+          <JoinButtons />
         </div>
       ) : inOffice ? (
         <Talk onNavigate={onNavigate} />

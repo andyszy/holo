@@ -7,7 +7,6 @@
  * Everyone reads all of it, visitors included. A petition that was taken down
  * keeps its place, number, author and date, and shows the notice instead of its words.
  */
-import Link from "next/link";
 import { type FormEvent, useEffect, useId, useState } from "react";
 
 import { dollars } from "../../../../../convex/steward/prices";
@@ -16,7 +15,7 @@ import { FONT, clockTime, plainError, shortDate } from "../../kit";
 import Citations from "../Citations";
 import type { DrawerPage } from "../Drawer";
 import { maxPetitionCharacters } from "../laws";
-import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, pillLink, small } from "../parts";
+import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, JoinButtons, small } from "../parts";
 import { NoticeLine, TakedownControl } from "../Takedown";
 import { useNow } from "../useNow";
 
@@ -128,9 +127,7 @@ function VisitorLine() {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
       <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>Citizens file petitions. As a visitor you can read them. Holo is by invite only.</p>
-      <Link href="/claim" className="drawer-btn" style={pillLink}>
-        Enter invite code
-      </Link>
+      <JoinButtons />
     </div>
   );
 }

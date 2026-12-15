@@ -5,6 +5,7 @@ import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 
 
 import { joinWaitlist, type WaitlistResult } from "@/net";
 import { holdsMyKey, myAgentKey } from "@/net/myKey";
+import { pageVisitorKey } from "@/net/visitorKey";
 import { LAW } from "../../../../convex/law";
 import { FONT, MONO } from "../kit";
 import { INVITE_ONLY } from "./AccountPanel";
@@ -46,14 +47,21 @@ const link = {
   whiteSpace: "nowrap",
 } as const;
 
-/** Where the citizen's key stands while the panel is open. */
-type KeyState = { s: "getting" } | { s: "making" } | { s: "ready"; key: string } | { s: "full" } | { s: "error"; message: string };
+/**
+ * Where the key stands while the panel is open: the citizen's agent key, or
+ * the page's visitor key. A visitor whose key could not be made ("none") gets
+ * the line with no key, and their agent asks for its own.
+ */
+type KeyState = { s: "getting" } | { s: "making" } | { s: "ready"; key: string } | { s: "full" } | { s: "error"; message: string } | { s: "none" };
 
 /**
  * "Build something": the one line to paste to your own agent. A citizen's line
  * carries their agent key, made the first time and kept in this browser. A
- * visitor's line builds in sand, and a visitor also gets the way in (an invite
- * code) and the waitlist.
+ * visitor's line builds in sand and carries a visitor key this page got when
+ * the panel opened, so the key is ready before Copy is tapped (Safari and
+ * phones allow a clipboard write only inside the tap). While that key lasts
+ * the page tells its agent alone where the visitor stands. A visitor also gets
+ * the way in (an invite code) and the waitlist.
  */
 export default function BuildDialog({
   citizenId,
@@ -85,8 +93,28 @@ export default function BuildDialog({
 
   const key = keyState.s === "ready" ? keyState.key : null;
   // What Copy puts on the clipboard, and what the box shows: the same line with the key masked.
-  const prompt = citizen ? (key === null ? null : buildPrompt(host, key)) : buildPrompt(host, null);
-  const shown = citizen ? (key === null ? null : buildPrompt(host, maskKey(key))) : prompt;
+  const prompt = citizen
+    ? key === null
+      ? null
+      : buildPrompt(host, key)
+    : key !== null
+      ? buildPrompt(host, key, "visitor")
+      : keyState.s === "none"
+        ? buildPrompt(host, null)
+        : null;
+  const shown = key === null ? prompt : buildPrompt(host, maskKey(key), citizen ? "citizen" : "visitor");
+
+  useEffect(() => {
+    if (citizenId !== null) return;
+    // A visitor: this page's visitor key, made now (or reused while it lasts) so Copy has it at the tap.
+    let live = true;
+    void pageVisitorKey().then((r) => {
+      if (live) setKeyState(r.ok ? { s: "ready", key: r.key } : { s: "none" });
+    });
+    return () => {
+      live = false;
+    };
+  }, [citizenId]);
 
   useEffect(() => {
     if (citizenId === null) return;
@@ -199,7 +227,7 @@ export default function BuildDialog({
             }}
             style={{ flex: 1, font: `500 13.5px/1.45 ${MONO}`, userSelect: shown === null ? "none" : "all", overflowWrap: "anywhere", ...(shown === null ? quiet : null) }}
           >
-            {shown ?? (keyState.s === "getting" ? "Getting your key…" : keyState.s === "making" ? "Making your key…" : "No key yet.")}
+            {shown ?? (keyState.s === "getting" ? (citizen ? "Getting your key…" : "Getting a key…") : keyState.s === "making" ? "Making your key…" : "No key yet.")}
           </div>
           <button ref={copyButton} type="button" style={{ ...button, opacity: prompt === null ? 0.6 : 1 }} disabled={prompt === null} onClick={() => void copy()}>
             {copied ? "Copied" : "Copy"}
@@ -240,11 +268,17 @@ export default function BuildDialog({
             </p>
           )
         ) : (
-          <p style={{ margin: "12px 0 0", fontSize: 14 }}>
-            Anyone can build in sand, and the sea takes it back after {LAW.civil.sand.lifetimeHours} hours. Citizens build to last.
-          </p>
+          <>
+            <p style={{ margin: "12px 0 0", fontSize: 14 }}>
+              Anyone can build in sand, and the sea takes it back after {LAW.civil.sand.lifetimeHours} hours. Citizens build to last.
+            </p>
+            {key !== null && (
+              <p style={{ ...quiet, margin: "8px 0 0", fontSize: 13.5 }}>
+                The key in this line lets your agent see where you stand while this page is open, so it can build in front of you. No one else sees you.
+              </p>
+            )}
+          </>
         )}
-        <p style={{ ...quiet, margin: "10px 0 0", fontSize: 13.5 }}>The built-in agent, paid with building tokens, opens later.</p>
         {!citizen && (
           <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.18)", fontSize: 13.5 }}>
             {waitlist ? (

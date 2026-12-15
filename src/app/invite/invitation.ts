@@ -2,17 +2,21 @@
  * The words and the link of an invitation, as pure functions: the invite
  * panel copies them, the invitation page and its preview picture show them.
  *
- * The link is `<origin>/invite/<name>#<code>`. The code rides in the fragment,
+ * The link is `<origin>/invite/<name>/gift#<code>` for an invitation that
+ * carries the law's gift, and `<origin>/invite/<name>#<code>` for one that does
+ * not (and for every link sent before gifts). The code rides in the fragment,
  * which a browser never sends to a server, so it never lands in a log, a
  * referrer or a preview bot's request.
  */
 
+import { LAW } from "../../../convex/law";
+
 /**
- * The building credit that comes with every invitation, in cents, or null while
- * invitations carry none. The gift is decided but not yet in the money law;
- * when it is, this is the one value to set, and every word below follows.
+ * The building balance an invitation gives each person who joins on it, in
+ * cents, from the citizenship law (`invite_gift_usd`), or null when the law
+ * gives none.
  */
-export const INVITE_GIFT_CENTS: number | null = null;
+export const INVITE_GIFT_CENTS: number | null = LAW.civil.citizenship.inviteGiftUsd > 0 ? LAW.civil.citizenship.inviteGiftUsd * 100 : null;
 
 /** The site's own second line, used under every invitation and on the site's card. */
 export const TAGLINE = "An island we all build together";
@@ -32,9 +36,10 @@ export function invitationHeadline(name: string, gift?: number | null): string {
   return hasGift(gift) ? `${name} gave you ${giftAmount(gift)} to build in Holo` : `${name} invited you to Holo`;
 }
 
-/** The invitation link. The name is in the path; the code is in the fragment only. */
-export function invitationLink(origin: string, name: string, code: string): string {
-  return `${origin.replace(/\/+$/, "")}/invite/${encodeURIComponent(name)}#${encodeURIComponent(code.trim())}`;
+/** The invitation link. The name is in the path, with `/gift` when it carries one; the code is in the fragment only. */
+export function invitationLink(origin: string, name: string, code: string, gift?: number | null): string {
+  const path = `/invite/${encodeURIComponent(name)}${hasGift(gift) ? "/gift" : ""}`;
+  return `${origin.replace(/\/+$/, "")}${path}#${encodeURIComponent(code.trim())}`;
 }
 
 /** The message to paste into a text or an email: one sentence, a blank line, the link. */
@@ -42,7 +47,7 @@ export function invitationMessage(origin: string, name: string, code: string, gi
   const sentence = hasGift(gift)
     ? `${name} gave you ${giftAmount(gift)} to build beautiful things in Holo, an island we all build together.`
     : `${name} invited you to Holo, an island we all build together.`;
-  return `${sentence}\n\n${invitationLink(origin, name, code)}`;
+  return `${sentence}\n\n${invitationLink(origin, name, code, gift)}`;
 }
 
 /** The code carried in a fragment such as `location.hash`, or null when there is none. */

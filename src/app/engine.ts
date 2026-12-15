@@ -29,7 +29,7 @@ import { PerspectiveCamera, Vector2, Vector3 } from "three";
 import { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
-import { startClockSync, worldTime as serverWorldTime } from "@/net";
+import { startClockSync, watchMe, worldTime as serverWorldTime } from "@/net";
 import { dayPhase } from "@/world/clock";
 import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } from "@/world/sound";
 
@@ -40,6 +40,7 @@ import { attachTouch, type WorldGesture } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
+import { createVisitorReporter } from "@/world/people/visitorReport";
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { attachPeople } from "@/world/people/hookup"; // people
 import { ViewRig } from "@/world/view/thirdPerson";
@@ -264,6 +265,12 @@ export async function startHolo(
       });
   // The view from behind frames whatever look people are drawn in.
   if (people) rig.fit(people.figure.stature, people.figure.swimLift);
+  // A visitor's page tells the agent holding its visitor key where the visitor
+  // stands (src/world/people/visitorReport.ts). It runs after the walker moves.
+  const visitorReport = objects.preview || params.get("bench") === "1" ? null : createVisitorReporter({ document, window });
+  const stopVisitorWatch = visitorReport ? watchMe((me) => visitorReport.setVisitor(me === null)) : () => {};
+  // The heading is your figure's facing, as the citizen sender sends: never the orbiting camera's.
+  if (visitorReport) world.beforeRender.push(() => visitorReport.tick(performance.now(), walker.feet, rig.heading));
   const pinned = frozenTime !== null && Number.isFinite(frozenTime);
   const still = params.get("still") === "1" || objects.preview;
   const started = performance.now();
@@ -285,6 +292,8 @@ export async function startHolo(
     stopClockSync();
     objects.dispose(); // objects layer
     people?.dispose(); // people
+    stopVisitorWatch();
+    visitorReport?.dispose();
     window.removeEventListener("resize", resize);
     void renderer.setAnimationLoop(null);
     walker.dispose();

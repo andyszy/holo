@@ -38,6 +38,6 @@ A sand build washes away 12 hours after it was made. At most 40 stand at once; w
 
 A visitor's agent asks for a visitor key, which needs no account and no name. The key is random, the world keeps only a keyed hash of it, and it stops working after 60 minutes. The world hands out at most 30 visitor keys a minute, counted per minute for everyone together, because it stores nothing about who asked. One visitor key may ask for at most 6 checks a minute and 4 sand commits an hour, one request at a time.
 
-A visitor's construction site must be on the beach: the ground at its middle and all around its edge is between the waterline and 2.5 meters above the sea. At most 50 visitor sites stand at once, and a visitor's site ends after 15 minutes. A visitor key may claim a site, check and commit sand builds, and nothing else. The world keeps no record of which visitor built what, beyond the key's hash while the sand stands.
+A visitor's construction site must be on the beach: the ground at its middle and all around its edge is between the waterline and 2.5 meters above the sea. At most 50 visitor sites stand at once, and a visitor's site ends after 15 minutes. A visitor key may claim a site, check and commit sand builds, and ask where its own person stands, and nothing else. The world keeps no record of which visitor built what, beyond the key's hash while the sand stands.
 
 Every other kind of building needs citizenship. Holo is by invite only: enter an invite code, or join the waitlist.

@@ -131,10 +131,14 @@ console.log(`About to set up Stripe ${mode}, account ${account.id}, for ${webhoo
 // Products, with fixed ids.
 for (const [id, name, description] of [
   [DUES_PRODUCT, "Holo dues", "Citizenship dues for Holo, monthly."],
-  [TOKENS_PRODUCT, "Holo building tokens", "Prepaid model cost for building in Holo, plus the surcharge set by law."],
+  [TOKENS_PRODUCT, "Holo building tokens", "Building balance for Holo. A dollar paid is a dollar of balance. Building is priced at what it costs to run plus the surcharge set by law."],
 ]) {
   const found = await stripe("GET", `/v1/products/${id}`);
-  if (found) console.log(`product ${id}: exists`);
+  if (found && (found.name !== name || found.description !== description)) {
+    // The words a citizen reads on Stripe's page follow the money law.
+    await stripe("POST", `/v1/products/${id}`, { name, description });
+    console.log(`product ${id}: exists, words updated`);
+  } else if (found) console.log(`product ${id}: exists`);
   else {
     await stripe("POST", "/v1/products", { id, name, description });
     console.log(`product ${id}: created`);

@@ -34,6 +34,7 @@ import { groundHeight } from "../src/hooks/terrain";
 import { planAgent } from "../src/hooks/agent";
 import { type LoosePieces, loosePieces, reviewObject, standLink } from "../src/hooks/review";
 import { planHash } from "../src/server/planHash";
+import { WAITING_TRIES, failedAnswer, needsBalanceMessage } from "./checkWords";
 import { FIGURE_GREY, FIGURE_SLOT, figureFor, mergeMeshes } from "../src/server/figure";
 
 export interface MeshReport {
@@ -78,7 +79,81 @@ export type RunResult =
       /** A sand build: not an event; it washes away at expiresAt. */
       sand?: { id: string; expiresAt: number };
     }
-  | { ok: false; mode: "check" | "commit"; refusals: Refusal[]; meshes: MeshReport[]; /** For a visitor: what citizenship is for. */ beyondSand?: string };
+  | {
+      ok: false;
+      mode: "check" | "commit";
+      refusals: Refusal[];
+      meshes: MeshReport[];
+      /** For a visitor: what citizenship is for. */
+      beyondSand?: string;
+      /** A check that did not run because of the balance (LAWS/civil/agents.md, "When the balance is short"). */
+      held?: { status: 402 | 409 | 429; code: "NEEDS_BALANCE" | "WAITING_FULL" | "CHECK_RUNNING"; message: string; details: Record<string, unknown> };
+    };
+
+/** What a plan builds, in a few words, for the citizen's Billing page: its first object's name, and how many more. */
+export function planName(plan: unknown): string {
+  const calls = (plan as { calls?: unknown })?.calls;
+  const names = Array.isArray(calls)
+    ? calls.flatMap((c) => {
+        const call = c as { hook?: unknown; name?: unknown };
+        return (call?.hook === "object.place" || call?.hook === "object.revise") && typeof call.name === "string" && call.name.trim() ? [call.name.trim().slice(0, 80)] : [];
+      })
+    : [];
+  if (names.length === 0) return "A plan";
+  return names.length === 1 ? names[0]! : `${names[0]} and ${names.length - 1} more`;
+}
+
+const held = (h: NonNullable<Extract<RunResult, { ok: false }>["held"]>): RunResult => ({ ok: false, mode: "check", refusals: [], meshes: [], held: h });
+
+/**
+ * A check made with a citizen's agent key, paid from their balance
+ * (LAWS/civil/money.md, "Checks"). It starts only when the balance could pay
+ * for the longest a check may run; otherwise the plan waits (convex/checks.ts).
+ * The same key asking again for the same plan gets the stored answer.
+ */
+async function paidCheck(ctx: ActionCtx, actor: { citizen: Id<"citizens">; key: Id<"agentKeys">; keyName?: string }, plan: unknown): Promise<RunResult> {
+  const hash = planHash(plan);
+  const gate = await ctx.runMutation(internal.checks.gate, { citizen: actor.citizen, key: actor.key, planHash: hash });
+  if (gate.go === "free") return await runPlan(ctx, actor, plan, "check");
+  if (gate.go === "stored") {
+    const blob = await ctx.storage.get(gate.result);
+    if (blob) return JSON.parse(await blob.text()) as RunResult;
+  }
+  if (gate.go === "running") {
+    return held({
+      status: 409,
+      code: "CHECK_RUNNING",
+      message: "This plan is being checked right now, from when it waited for balance. Send it again in a minute for the result.",
+      details: {},
+    });
+  }
+  if (gate.go === "short") {
+    const details = { balanceMicros: gate.balanceMicros, neededMicros: gate.neededMicros, whereToAdd: "Billing, under the citizen's name in Holo" };
+    if (!gate.waiting) {
+      const stored = await ctx.storage.store(new Blob([JSON.stringify(plan)], { type: "application/json" }));
+      const q = await ctx.runMutation(internal.checks.enqueue, { citizen: actor.citizen, key: actor.key, keyName: actor.keyName ?? "", planHash: hash, plan: stored, name: planName(plan) });
+      if (!q.waiting) {
+        return held({
+          status: 429,
+          code: "WAITING_FULL",
+          message: `${q.full} plans are already waiting for your balance, the most the law keeps. This one was not saved. Add to your balance on the Billing page in Holo, then send it again.`,
+          details: { ...details, maxWaiting: q.full },
+        });
+      }
+    }
+    return held({ status: 402, code: "NEEDS_BALANCE", message: needsBalanceMessage(gate.balanceMicros, gate.neededMicros), details: { ...details, waiting: true } });
+  }
+  // The balance can pay: run it, then charge for the time it took.
+  const started = Date.now();
+  // HARDEN LATER: (b) a check whose action dies (timeout, crash) never reaches this `finally`, and a charge
+  // the log refuses is lost with it: such a check is never charged. Record the start, and charge unfinished
+  // starts from a sweep.
+  try {
+    return await runPlan(ctx, actor, plan, "check");
+  } finally {
+    await ctx.runMutation(internal.checks.charge, { citizen: actor.citizen, planHash: hash, name: planName(plan), ms: Date.now() - started });
+  }
+}
 
 /** Convex's Node runtime finds external packages only from a function's own module, while it runs. */
 async function locateSculta(): Promise<void> {
@@ -493,6 +568,47 @@ export const run = internalAction({
       return { ...result, beyondSand: `${LAW.civil.sand.needsCitizenship}.`, refusals: result.refusals.map((r) => ({ ...r, law: r.law ?? "LAWS/civil/sand.md" })) };
     }
     if (!citizen) throw new Error("A plan needs a citizen or a visitor key.");
+    if (mode === "check" && key) return await paidCheck(ctx, { citizen, key, ...(keyName ? { keyName } : {}) }, plan);
     return await runPlan(ctx, { citizen, ...(key ? { key } : {}), ...(keyName ? { keyName } : {}) }, plan, mode);
+  },
+});
+
+/**
+ * Runs a citizen's waiting plans now that balance has arrived, oldest first,
+ * each only while the balance could pay for the longest a check may run.
+ * Scheduled by convex/tokens.ts whenever a balance is raised.
+ */
+export const runWaiting = internalAction({
+  args: { citizen: v.id("citizens") },
+  handler: async (ctx, { citizen }): Promise<number> => {
+    await locateSculta();
+    let ran = 0;
+    // Each plan gets its tries, and one dropped plan costs a turn: room for all of them.
+    for (let i = 0; i < LAW.civil.agents.maxWaitingChecksPerCitizen * (WAITING_TRIES + 1); i++) {
+      const next = await ctx.runMutation(internal.checks.claimNext, { citizen });
+      if (!next) break;
+      const blob = await ctx.storage.get(next.plan);
+      if (!blob) {
+        // Its file is gone: it can never run, so it stops holding up the plans behind it.
+        await ctx.runMutation(internal.checks.drop, { id: next.id });
+        continue;
+      }
+      try {
+        const plan = JSON.parse(await blob.text()) as unknown;
+        const started = Date.now();
+        const result = await runPlan(ctx, { citizen, key: next.key, keyName: next.keyName }, plan, "check");
+        const ms = Date.now() - started;
+        const draftEnds = result.ok && result.draft ? result.draft.expiresAt : Date.now() + LAW.natural.building.draftLifetimeMinutes * 60_000;
+        const stored = await ctx.storage.store(new Blob([JSON.stringify(result)], { type: "application/json" }));
+        await ctx.runMutation(internal.checks.finish, { id: next.id, ms, result: stored, resultUntil: draftEnds });
+        ran += 1;
+      } catch (e) {
+        // A failing plan never blocks the queue: it waits again until its last try, then keeps a plain failed answer.
+        console.error(`A waiting plan failed its check (try ${next.attempts}):`, e instanceof Error ? e.message : String(e));
+        const failed = await ctx.storage.store(new Blob([JSON.stringify(failedAnswer())], { type: "application/json" }));
+        await ctx.runMutation(internal.checks.fail, { id: next.id, failed });
+      }
+    }
+    return ran;
   },
 });

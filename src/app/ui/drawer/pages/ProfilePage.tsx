@@ -5,12 +5,11 @@
  * number they sign in with, the keys their agents build with, their invites,
  * and signing out of this browser. Money is on the Billing page.
  */
-import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { type AgentKey, type Me, type MyPhone, mintKey, revokeKey, signOut, watchKeys, watchMyPhone, watchTextsOn } from "@/net";
 import { FONT, MONO, plainError, shortDate, whenPosted } from "../../kit";
-import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, TextButton, body, pillLink, small, table, td, th } from "../parts";
+import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, TextButton, body, JoinButtons, small, table, td, th } from "../parts";
 import { useNow } from "../useNow";
 import Invites from "./Invites";
 import Phone from "./Phone";
@@ -192,8 +191,8 @@ function Keys() {
       {error ? <ErrorLine>{error}</ErrorLine> : null}
 
       <p style={{ ...small, marginTop: 22 }}>
-        A key lets an agent claim sites and build as you, wherever you may build. It can&apos;t spend your balance or move money. Your agent&apos;s own model use is billed by
-        its maker.
+        A key lets an agent claim sites and build as you, wherever you may build. Each check it asks for is paid from your building balance, usually well under a
+        cent, and it can&apos;t move money anywhere else. Your agent&apos;s own model use is billed by its maker.
       </p>
     </>
   );
@@ -233,9 +232,7 @@ export default function ProfilePage({ me, onSignedOut }: { me: Me; onSignedOut()
       <>
         <PageHead kicker="Holo" title="Profile" />
         <p style={body}>Profiles belong to citizens. Holo is by invite only.</p>
-        <Link href="/claim" className="drawer-btn" style={{ ...pillLink, marginTop: 6 }}>
-          Enter invite code
-        </Link>
+        <JoinButtons style={{ marginTop: 6 }} />
       </>
     );
   }

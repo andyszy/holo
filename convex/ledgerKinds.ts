@@ -50,3 +50,42 @@ export const vStripeRef = v.object({
   eventId: v.string(),
   mode: v.union(v.literal("live"), v.literal("sandbox")),
 });
+
+/**
+ * Every way a building balance changes, one row per event (convex/tokens.ts):
+ * - purchase, grant: a pack bought; a gift from the sovereign, or the restatement;
+ * - draw: building used it (a check, a build), at cost plus the surcharge;
+ * - reversal: Stripe took back the payment that bought it;
+ * - setAside: an invitation's gifts, taken from its maker's balance when the code is made;
+ * - giftIn: an invitation's gift, arriving in the new citizen's balance;
+ * - giftBack: gifts set aside for places no one took, back with the maker.
+ */
+export const vTokenEntryKind = v.union(
+  v.literal("purchase"),
+  v.literal("grant"),
+  v.literal("draw"),
+  v.literal("reversal"),
+  v.literal("setAside"),
+  v.literal("giftIn"),
+  v.literal("giftBack"),
+);
+export type TokenEntryKind = "purchase" | "grant" | "draw" | "reversal" | "setAside" | "giftIn" | "giftBack";
+
+/**
+ * The gift an invitation carries for each place (LAWS/civil/citizenship.md).
+ * - sovereign: his gift, at no charge; nothing is set aside.
+ * - balance: set aside from the maker's balance when the code was made.
+ * - payment: paid for at Stripe before the code was made (an `invitePayments` row).
+ * `heldMicros` is what is still set aside for places not yet taken (always zero for the sovereign).
+ */
+export const vInviteGift = v.object({
+  micros: v.number(),
+  mode: vMode,
+  funding: v.union(v.literal("sovereign"), v.literal("balance"), v.literal("payment")),
+  heldMicros: v.number(),
+  payment: v.optional(v.id("invitePayments")),
+  /** Each gift as it was received: who, when, and its `invite.gift` event. */
+  given: v.array(v.object({ citizen: v.id("citizens"), at: v.number(), event: v.id("events") })),
+  /** When what was still set aside went back to the maker (cancelled or ran out), and the event that did it. */
+  returnedBy: v.optional(v.id("events")),
+});

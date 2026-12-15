@@ -163,7 +163,7 @@ test("sandbox money can never be spent, counted or shown as live money", async (
   expect(await deliver(t, tokens(andy.id, 5))).toBe("recorded tokens.purchased");
   expect(await deliver(t, invoicePaid(andy.id, 100, "sub_a", 1_900_000_100))).toBe("recorded dues.paid");
   const sandbox = await andy.as.query(api.payments.account, {});
-  expect(sandbox).toMatchObject({ mode: "sandbox", balanceMicros: 3_846_153, treasuryCents: 155, reserveCents: 60 });
+  expect(sandbox).toMatchObject({ mode: "sandbox", balanceMicros: 5_000_000, treasuryCents: 155, reserveCents: 60 });
 
   // The same deployment switched to a live key sees none of it.
   process.env.STRIPE_SECRET_KEY = LIVE;
@@ -191,7 +191,7 @@ test("sandbox money can never be spent, counted or shown as live money", async (
 
   // Back in sandbox: the sandbox books are as they were, and the sandbox wall still stands.
   process.env.STRIPE_SECRET_KEY = SANDBOX;
-  expect(await andy.as.query(api.payments.account, {})).toMatchObject({ balanceMicros: 3_846_153, treasuryCents: 155, reserveCents: 60 });
+  expect(await andy.as.query(api.payments.account, {})).toMatchObject({ balanceMicros: 5_000_000, treasuryCents: 155, reserveCents: 60 });
   await expect(
     t.mutation(internal.log.append, { reality: "main", author: steward, kind: "reserve.spent", payload: { kind: "emergency_compute", amountCents: 5, memo: "x" }, visibility: "public" }),
   ).rejects.toThrow(/RESERVE_WALLED/);
@@ -222,7 +222,7 @@ test("a refund before spending takes the credit back; the reserve is untouched a
   ]);
   const event = b.events.find((e) => e.kind === "payment.reversed")!;
   expect(event.author).toEqual({ kind: "system", name: "stripe" });
-  expect(event.payload).toMatchObject({ citizen: andy.id, for: "tokens", reason: "refund", reversedCents: 500, clawbackMicros: 3_846_153, shortfallMicros: 0 });
+  expect(event.payload).toMatchObject({ citizen: andy.id, for: "tokens", reason: "refund", reversedCents: 500, clawbackMicros: 5_000_000, shortfallMicros: 0 });
 });
 
 test("after a refund leaves the treasury in debt, the next payment is still recorded", async () => {
@@ -238,7 +238,7 @@ test("after a refund leaves the treasury in debt, the next payment is still reco
     ["reversal", 500, -435],
     ["surcharge", 65, -370],
   ]);
-  expect(b.balances.map((r) => r.micros)).toEqual([3_846_153]);
+  expect(b.balances.map((r) => r.micros)).toEqual([5_000_000]);
 });
 
 test("a refund after the credit was spent takes what is left and records the shortfall", async () => {
@@ -246,11 +246,12 @@ test("a refund after the credit was spent takes what is left and records the sho
   const andy = await signedInAndy(t);
   const purchase = tokens(andy.id, 5);
   await deliver(t, purchase);
+  // 3,000,000 of cost draws 3,900,000 at cost plus 30%.
   await t.mutation(internal.tokens.draw, { name: "andy", modelCostMicros: 3_000_000, memo: "a house" });
   await deliver(t, refunded(purchase.data.object.payment_intent, 500));
   const b = await books(t);
   expect(b.balances.map((r) => r.micros)).toEqual([0]);
-  expect(b.events.find((e) => e.kind === "payment.reversed")?.payload).toMatchObject({ clawbackMicros: 3_846_153, shortfallMicros: 3_000_000 });
+  expect(b.events.find((e) => e.kind === "payment.reversed")?.payload).toMatchObject({ clawbackMicros: 5_000_000, shortfallMicros: 3_900_000 });
 });
 
 test("the same reversal twice, or a refund and then a dispute, never takes back more than was paid", async () => {
@@ -275,7 +276,7 @@ test("a partial refund reverses in proportion, and the rest later adds up to exa
   await deliver(t, purchase);
   const pi = purchase.data.object.payment_intent;
   await deliver(t, refunded(pi, 250));
-  expect((await books(t)).balances.map((r) => r.micros)).toEqual([3_846_153 - 1_923_076]);
+  expect((await books(t)).balances.map((r) => r.micros)).toEqual([2_500_000]);
   await deliver(t, refunded(pi, 500)); // Stripe reports the running total
   const b = await books(t);
   expect(b.balances.map((r) => r.micros)).toEqual([0]);
@@ -396,23 +397,24 @@ test("two tabs cannot both open a dues checkout, and an existing subscription re
 
 // 5 -----------------------------------------------------------------------
 
-test("every micro-dollar of a pack is explained: reserve + surcharge + credit + rounding = the payment", () => {
+test("every cent of a pack is explained: reserve + surcharge + cost = the payment, and the balance is the whole payment", () => {
   const { tokenSurcharge, reserveShare, tokenPacksUsd } = LAW.civil.money;
   const prices = [...tokenPacksUsd.map((p) => p * 100), ...Array.from({ length: 100_000 }, (_, i) => i + 1)];
   for (const cents of prices) {
     const s = tryTokenSplit(cents, tokenSurcharge, reserveShare);
     if (s === null) continue;
-    expect(s.reserveCents * MICROS_PER_CENT + s.surchargeCents * MICROS_PER_CENT + s.creditMicros + s.roundingMicros).toBe(cents * MICROS_PER_CENT);
-    expect(s.roundingMicros).toBeGreaterThanOrEqual(0);
-    expect(s.roundingMicros).toBeLessThan(MICROS_PER_CENT);
+    expect(s.reserveCents + s.surchargeCents + s.costCents).toBe(cents);
+    expect(s.creditMicros).toBe(cents * MICROS_PER_CENT);
   }
 });
 
-test("a recorded purchase carries its rounding", async () => {
+test("a recorded purchase credits the amount paid, and its split is the old one", async () => {
   const t = world();
   const andy = await signedInAndy(t);
   await deliver(t, tokens(andy.id, 5));
-  expect((await books(t)).events.find((e) => e.kind === "tokens.purchased")?.payload.roundingMicros).toBe(385 * MICROS_PER_CENT - 3_846_153);
+  const p = (await books(t)).events.find((e) => e.kind === "tokens.purchased")?.payload;
+  expect(p).toMatchObject({ priceCents: 500, reserveCents: 50, surchargeCents: 65, creditMicros: 5_000_000 });
+  expect(p.roundingMicros).toBeUndefined();
 });
 
 // 6 -----------------------------------------------------------------------
@@ -483,6 +485,6 @@ test("the same event delivered twice at once is recorded once", async () => {
   const outcomes = await Promise.all([deliver(t, event), deliver(t, event)]);
   expect(outcomes.sort()).toEqual(["duplicate", "recorded tokens.purchased"]);
   const b = await books(t);
-  expect(b.balances.map((r) => r.micros)).toEqual([3_846_153]);
+  expect(b.balances.map((r) => r.micros)).toEqual([5_000_000]);
   expect(b.events.filter((e) => e.kind === "tokens.purchased")).toHaveLength(1);
 });
