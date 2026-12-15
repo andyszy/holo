@@ -52,7 +52,7 @@ export interface Notices {
   /** HoloView adds a notice for each new claim. */
   addSite(text: string, siteId: string): void;
   dismiss(id: number): void;
-  /** The object a landed notice names, if it is still in the world. */
+  /** Look up one part of a build while it is still in the world. */
   objectNow(id: string): WorldObject | undefined;
 }
 
@@ -122,7 +122,12 @@ export function useNotices(sound: { current: HoloSound | null }, me: Me | undefi
         const fresh = rows.filter((o) => !known.has(o.id) && o.visibility === "public" && o.name);
         const groups = groupByBuild(fresh);
         if (groups.length > 0) {
-          const added = groups.map((g): Notice => ({ id: nextId.current++, kind: "landed", objectId: g[0]!.id, text: landedText(g.map((o) => o.name!)) }));
+          const added = groups.map((g): Notice => ({
+            id: nextId.current++,
+            kind: "landed",
+            objectIds: g.map((o) => o.id),
+            text: landedText(g.map((o) => o.name!)),
+          }));
           setNotices((q) => added.reduce((list, n) => pushNotice(list, n), q));
           sound.current?.play("chime");
         }
