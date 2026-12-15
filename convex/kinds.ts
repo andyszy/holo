@@ -26,6 +26,15 @@ export function inviteGiftMicros(): number {
 }
 
 /**
+ * Why a gift the sovereign names for each person on his code is refused, or
+ * null when it is good: whole dollars from 1 to the law's most.
+ */
+export function sovereignGiftProblem(usd: unknown): string | null {
+  const most = LAW.civil.citizenship.inviteGiftMaxUsd;
+  return typeof usd === "number" && Number.isSafeInteger(usd) && usd >= 1 && usd <= most ? null : `A gift for each person is a whole number of dollars from $1 to $${most}.`;
+}
+
+/**
  * The longest a check may run, for its price: a request holds its key for at
  * most the building law's lock, so no check is charged for longer.
  */
@@ -367,7 +376,8 @@ export const KINDS: Record<string, KindRule> = {
         if (gift !== undefined || p.setAsideMicros !== undefined) refuse("BAD_PAYLOAD", "No gift can be carried while payments are not open.");
       } else {
         if (gift === undefined || gift === null || typeof gift !== "object") refuse("BAD_PAYLOAD", "An invitation carries its gift.");
-        const funding = maker.role === "sovereign" ? "sovereign" : gift.funding;
+        // Only the sovereign's invitations carry the sovereign's gift.
+        const funding = maker.role === "sovereign" ? "sovereign" : gift.funding === "sovereign" ? null : gift.funding;
         if (gift.funding !== funding || (funding !== "balance" && funding !== "payment" && funding !== "sovereign")) {
           refuse("BAD_PAYLOAD", "The sovereign's invitations carry the sovereign's gift; a citizen's are paid from their balance or at Stripe.");
         }
@@ -380,7 +390,11 @@ export const KINDS: Record<string, KindRule> = {
           if (uses !== paid.uses || gift.micros !== paid.giftMicros) refuse("BAD_PAYLOAD", "A paid invitation's code is good for the places that were paid for.");
           if (p.setAsideMicros !== undefined) refuse("BAD_PAYLOAD", "A paid invitation sets nothing aside from the balance.");
         } else {
-          if (gift.micros !== lawGift) refuse("BAD_PAYLOAD", "An invitation carries the gift the law sets.");
+          // The sovereign may name his gift for each person; a citizen's is the law's.
+          if (funding === "sovereign") {
+            const problem = sovereignGiftProblem(typeof gift.micros === "number" ? gift.micros / 1_000_000 : NaN);
+            if (problem) refuse("BAD_GIFT", problem);
+          } else if (gift.micros !== lawGift) refuse("BAD_PAYLOAD", "An invitation carries the gift the law sets.");
           if (gift.payment !== undefined) refuse("BAD_PAYLOAD", "Only a paid invitation names a payment.");
           const setAside = funding === "balance" ? uses * lawGift : undefined;
           if (p.setAsideMicros !== setAside) refuse("BAD_PAYLOAD", "A citizen's invitation sets aside its gifts from their balance.");

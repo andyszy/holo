@@ -368,6 +368,8 @@ describe("the public functions", () => {
       // Agents seen at work and the steward's moon, from public facts only (convex/beings.ts).
       "beings.atWork": anyone,
       "beings.sky": anyone,
+      // A signed-in citizen's own keys, quiet or at work; empty for anyone else.
+      "beings.mine": anyone,
       // A citizen's own transactions, the card that pays their dues, and Stripe's page to change it (convex/billing.ts).
       "billing.paymentMethod": citizen,
       "billing.startCardPortal": citizen,
@@ -466,6 +468,8 @@ describe("the HTTP routes", () => {
         // A visitor's page says where the visitor stands, for the key it put in their line, and nothing else (LAWS/natural/presence.md).
         "PUT /api/v1/visitor/where",
         "DELETE /api/v1/visitor/where",
+        // A watch link's page asks what its code shows: a visitor key's site or sand build, which anyone can see (convex/watch.ts).
+        "POST /api/v1/watch",
         "POST /stripe/webhook",
         // GitHub's signed webhook for bills (convex/github.ts): the docket's only source for them.
         "POST /github",
@@ -504,6 +508,7 @@ describe("nothing in the record is deleted", () => {
         "visitorKeys", // a visitor key expires
         "waitingChecks", // a plan waiting for balance, for at most the law's hours; its charge stays in the log
         "waitlist", // deleted when its owner asks (LAWS/civil/citizenship.md)
+        "watchMinutes", // watch-link lookup counters
       ].sort(),
     );
   });

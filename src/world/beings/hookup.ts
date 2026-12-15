@@ -13,10 +13,11 @@
  *     loop where its build landed;
  *   - the steward: the moon's state, and when a ruling lands, the moon's own
  *     twinkle comes down over the island and goes back up.
- * Pointing at a twinkle shows a caption, text only: whose it is and a status
- * mark ("mika's Claude" and three turning dots while it works; label.ts). A
- * click or a tap shows the same caption for a few seconds. The moon's caption
- * says how the steward is, in words.
+ * Pointing at a person, a twinkle or the moon shows a caption, text only,
+ * stacked over it (caption.ts): the name ("mika", "mika's Claude", "the
+ * steward"), for the steward its state in words, and the status mark nearest
+ * the thing. A click or a tap is the page's: `pickAt` says what it landed on,
+ * the page opens its card, and `hold` keeps that caption up while it is open.
  *
  * Development only (`next dev`):
  *   ?demo=beings  a loop with two agents at two sites (mika's Claude and kai's agent), the steward ruling and
@@ -32,12 +33,14 @@ import type { Site } from "@/world/objects/types";
 import type { World } from "@/world/World";
 import { LAW } from "../../../convex/law";
 import { twinkleColor, stewardTwinkleColor } from "./colors";
-import { flare, place, type Anchor, type Flight, type P3 } from "./motion";
-import { MOTE_SECONDS, stewardDirection } from "./stewardSky";
+import { flare, place, standingHeight, type Anchor, type Flight, type P3 } from "./motion";
+import { MOTE_SECONDS, STEWARD_RADIUS_DEG, stewardDirection } from "./stewardSky";
 import { TRAIL, TRAIL_STEP, TwinkleDrawer } from "./twinkles";
-import { statusMarkElement, type StatusKind } from "@/app/ui/StatusMark";
-import { agentCaption, agentMark, agentWords, moonCaption } from "./label";
-import { pressSlop } from "../touch";
+import type { StatusKind } from "@/app/ui/StatusMark";
+import type { PersonHead } from "@/world/people/People";
+import { siteCaptionId, type CaptionLayout } from "../captionLayout";
+import { makeCaption, type Caption } from "./caption";
+import { agentActWords, agentCaption, agentMark, agentWords, moonState } from "./label";
 
 /** The layer the sea's reflection leaves out (World.ts DETAIL_LAYER): twinkles are too small to mirror. */
 const DETAIL_LAYER = 1;
@@ -52,12 +55,14 @@ const PERSON_HEIGHT = 1.6;
 const VISIT_DESCEND_AT = MOTE_SECONDS * 0.6;
 const VISIT_FLY_SECONDS = 6;
 const VISIT_STAY_SECONDS = 14;
-/** A pointer resting within this many pixels of a twinkle points at it. */
+/** A pointer resting within this many pixels of a twinkle points at it (more on a coarse pointer). */
 const POINT_PIXELS = 18;
+const POINT_PIXELS_COARSE = 26;
+/** Once a caption is up it stays while the pointer is within this many pixels of the thing, so a moving light does not flicker. */
+const KEEP_PIXELS = 28;
+const KEEP_PIXELS_COARSE = 38;
 /** A click or a tap is one moment on a light that keeps moving, so it may land a little further off. */
 const TAP_PIXELS = 30;
-/** How long a click or a tap keeps a twinkle's label up, milliseconds. */
-const HOLD_MS = 3000;
 
 /** Where ?demo=beings stands the eye, unless ?start= says otherwise: south of its two sites, facing north to the moon. */
 export const DEMO_STAND = [-5, -31, -5, -60] as const;
@@ -102,9 +107,30 @@ interface Being {
   key: string;
 }
 
+/**
+ * What a click or a tap landed on: an agent's twinkle (with what its caption
+ * says, for a card that has no server row, as in the demo), a person, or the
+ * steward (its moon, or its own twinkle while it visits).
+ */
+export type BeingPick =
+  | { kind: "agent"; id: string; title: string; words: string; mark: StatusKind }
+  | { kind: "person"; citizen: string; name: string }
+  | { kind: "steward"; twinkle: string | null };
+
 export interface BeingsHookup {
-  /** Whether a click or a tap at this point (CSS pixels) lands on a twinkle or the moon. */
-  pointsAt(x: number, y: number): boolean;
+  /** What a click or a tap at this point (CSS pixels) lands on: a twinkle, a person or the moon; null for none. */
+  pickAt(x: number, y: number): BeingPick | null;
+  /** Keep this pick's caption up while the page's card is open on it; null lets it go. */
+  hold(pick: BeingPick | null): void;
+  /**
+   * Where the held caption was last frame (CSS pixels): its centre line `x`, its
+   * top, and the point its mark sits over, so a card can hang above it or, near
+   * the top of the screen, below the thing. Null when it is off the screen.
+   */
+  /** Where the card hangs; `span`, the card's size, so it also clears any caption it would cover. */
+  anchor(span?: { w: number; h: number }): { x: number; top: number; under: number } | null;
+  /** Whether a pick is still drawn on the screen. */
+  onScreen(pick: BeingPick): boolean;
   dispose(): void;
 }
 
@@ -133,13 +159,6 @@ function seedOf(id: string): number {
   return h % 100000;
 }
 
-const DOING: Record<AgentAtWork["act"], string> = {
-  person: "with its person",
-  site: "starting a site",
-  check: "checking a plan",
-  commit: "just built something",
-};
-
 export function attachBeings(opts: {
   world: World;
   params: URLSearchParams;
@@ -150,8 +169,14 @@ export function attachBeings(opts: {
   poseOf?: (citizen: string, out: { x: number; y: number; z: number; heading: number }) => number;
   /** Draw these construction sites instead of the server's (the demo). */
   setSites?: (sites: Site[]) => void;
+  /** Everyone drawn (People.heads), for their captions and for picking them, and leaving a name off while its caption shows. */
+  people?: { heads(): readonly PersonHead[]; hideNames(citizens: readonly string[]): void };
+  /** The one layout pass that keeps the world's captions apart (src/world/captionLayout.ts). */
+  captions?: CaptionLayout;
 }): BeingsHookup {
   const { world, params } = opts;
+  /** The ground, or the sea's surface where the ground is under it (motion.ts standingHeight). */
+  const standOn = (x: number, z: number) => standingHeight(world.groundHeight(x, z), world.water.surfaceHeight(x, z));
   const bench = params.get("bench") === "1";
   const dev = process.env.NODE_ENV === "development";
   const demo = dev && !bench && params.get("demo") === "beings";
@@ -261,9 +286,9 @@ export function attachBeings(opts: {
       let anchor: Anchor | null = null;
       let visible = 1;
       if (r.act === "commit" && r.place) {
-        anchor = { kind: "build", x: r.place.x, y: r.place.y, z: r.place.z, ground: world.groundHeight(r.place.x, r.place.z) };
+        anchor = { kind: "build", x: r.place.x, y: r.place.y, z: r.place.z, ground: standOn(r.place.x, r.place.z) };
       } else if (r.act !== "person" && r.site) {
-        anchor = { kind: "site", x: r.site.x, z: r.site.z, radius: r.site.radius, ground: world.groundHeight(r.site.x, r.site.z) };
+        anchor = { kind: "site", x: r.site.x, z: r.site.z, radius: r.site.radius, ground: standOn(r.site.x, r.site.z) };
       } else if (r.citizen && opts.poseOf) {
         visible = opts.poseOf(r.citizen, figure);
         if (visible > 0) anchor = { kind: "person", x: figure.x, y: figure.y, z: figure.z, heading: figure.heading, height: PERSON_HEIGHT };
@@ -292,7 +317,7 @@ export function attachBeings(opts: {
         a.z = anchor.z;
         a.heading = anchor.heading;
       }
-      b.label = agentWords(r.name, r.called, r.act === "person" && r.name ? `with ${r.name}` : DOING[r.act]);
+      b.label = agentWords(r.name, r.called, agentActWords(r.act, r.name));
       b.caption = agentCaption(r.name, r.called);
       b.mark = agentMark(r.act);
       b.want = age < QUIET_SECONDS ? Math.min(1, visible * 1.5) : 0;
@@ -300,7 +325,8 @@ export function attachBeings(opts: {
     // The steward's moon.
     if (sky) {
       steward.wanted.inOffice = sky.inOffice ? 1 : 0;
-      steward.wanted.working = sky.ruling ? 1 : 0;
+      // The ring of beads turns while it rules on a petition or reviews a bill.
+      steward.wanted.working = sky.ruling || sky.reviewing ? 1 : 0;
       steward.setSinceRuling(sky.lastRuling === null ? 1000 : Math.max(0, server - sky.lastRuling / 1000));
     }
   };
@@ -340,7 +366,7 @@ export function attachBeings(opts: {
       demoSitesAt = now;
       opts.setSites?.(demoSites);
     }
-    const g = (x: number, z: number) => world.groundHeight(x, z);
+    const g = standOn;
     const specs: BeingSpec[] = [];
     const agent = (id: string, name: string, called: string | undefined, s: Site, start: number, landAt: number) => {
       if (t < start) return;
@@ -356,7 +382,7 @@ export function attachBeings(opts: {
         since: landed ? t0 + landAt : t0 + start,
         landedAt: landed ? t0 + landAt : undefined,
         shown: t < DEMO_LOOP - 6 ? 1 : 0,
-        doing: landed ? "just built something" : t < start + 4 ? "starting a site" : "checking a plan",
+        doing: agentActWords(landed ? "commit" : t < start + 4 ? "site" : "check", name),
         mark: landed ? "here" : "working",
       });
     };
@@ -383,71 +409,32 @@ export function attachBeings(opts: {
     set(specs);
   };
 
-  // Pointing: a caption for the twinkle or the moon under the mouse. A click or a tap on one holds it a few seconds.
-  // Text only, with a soft shadow to read over sky, sea and sand: nothing about it looks like a button.
-  // What the agent is doing is said to assistive technology, not drawn.
-  const label = document.createElement("div");
-  label.setAttribute("role", "status");
-  const captionText = document.createElement("span");
-  label.appendChild(captionText);
-  let markEl: SVGSVGElement | null = null;
-  Object.assign(label.style, {
-    position: "fixed",
-    left: "0",
-    top: "0",
-    zIndex: "19",
-    pointerEvents: "none",
-    visibility: "hidden",
-    display: "flex",
-    alignItems: "center",
-    gap: "0.32em",
-    color: "#fff",
-    font: "600 15px/1.2 var(--holo-font)",
-    textShadow: "0 1px 2px rgba(0, 0, 0, 0.6), 0 0 10px rgba(0, 0, 0, 0.35)",
-    filter: "drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.55))",
-    whiteSpace: "nowrap",
-    willChange: "transform",
-  });
-  document.body.appendChild(label);
+  // Pointing: a caption for the person, twinkle or moon under the mouse. Text only, with a soft shadow to read over
+  // sky, sea and sand, stacked over what it names: the name on top, for the steward a smaller line of its state,
+  // then the mark, centred, closest to the head (or the twinkle, or the moon). Nothing about it looks like a button.
+  // A click or a tap opens the page's card instead (pickAt, hold): its caption stays up while the card is open.
+  const hoverCaption = makeCaption();
+  const heldCaption = makeCaption();
   // These only watch: they never take the pointer or stop an event, so looking about and walking go on as before.
   let hover: { x: number; y: number } | null = null;
-  let press: { id: number; x: number; y: number; mouse: boolean } | null = null;
-  /** A click or a tap that has not been looked at yet. */
-  let tap: { x: number; y: number } | null = null;
-  /** The twinkle (or "moon", at a point) a click or a tap holds up, until when. */
-  let held: { id: string; x: number; y: number; until: number } | null = null;
+  /** What the page's card is open on, whose caption stays up. */
+  let held: BeingPick | null = null;
   const onMove = (e: PointerEvent) => {
     if (e.pointerType === "mouse") hover = { x: e.clientX, y: e.clientY };
   };
   const onLeave = (e: PointerEvent) => {
     if (e.pointerType === "mouse") hover = null;
   };
-  const onDown = (e: PointerEvent) => {
-    const mouse = e.pointerType === "mouse";
-    if (mouse && e.button !== 0) return;
-    press = { id: e.pointerId, x: e.clientX, y: e.clientY, mouse };
-  };
-  const onUp = (e: PointerEvent) => {
-    if (!press || press.id !== e.pointerId) return;
-    // A press that dragged was looking about, not pointing.
-    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < pressSlop(press.mouse ? "mouse" : "touch")) tap = { x: e.clientX, y: e.clientY };
-    press = null;
-  };
-  const onCancel = () => {
-    press = null;
-  };
   opts.canvas.addEventListener("pointermove", onMove);
   opts.canvas.addEventListener("pointerleave", onLeave);
-  opts.canvas.addEventListener("pointerdown", onDown);
-  opts.canvas.addEventListener("pointerup", onUp);
-  opts.canvas.addEventListener("pointercancel", onCancel);
   const ndc = new Vector3();
   const ray = new Vector3();
-  let shown = "";
+  const tmp = new Vector3();
   let lastCamera: PerspectiveCamera | null = null;
-  /** Where a being's head is on screen, or null when it is behind the eye. */
-  const screenOf = (b: Being, camera: PerspectiveCamera, rect: DOMRect) => {
-    ndc.copy(b.at).project(camera);
+  let lastRect: DOMRect | null = null;
+  /** Where a point in the world is on screen, or null when it is behind the eye. */
+  const screenAt = (v: Vector3, camera: PerspectiveCamera, rect: DOMRect) => {
+    ndc.copy(v).project(camera);
     if (ndc.z > 1) return null;
     return { x: rect.left + ((ndc.x + 1) / 2) * rect.width, y: rect.top + ((1 - ndc.y) / 2) * rect.height };
   };
@@ -457,7 +444,7 @@ export function attachBeings(opts: {
     let found: { b: Being; x: number; y: number } | null = null;
     for (const b of beings.values()) {
       if (b.bright < 0.3 || !b.label) continue;
-      const s = screenOf(b, camera, rect);
+      const s = screenAt(b.at, camera, rect);
       if (!s) continue;
       const d2 = (s.x - x) ** 2 + (s.y - y) ** 2;
       if (d2 < best) {
@@ -467,81 +454,146 @@ export function attachBeings(opts: {
     }
     return found;
   };
+  /** Where a person's head and feet are on screen. */
+  const personOnScreen = (h: PersonHead, camera: PerspectiveCamera, rect: DOMRect) => {
+    const top = screenAt(tmp.set(h.x, h.top, h.z), camera, rect);
+    if (!top) return null;
+    const feet = screenAt(tmp.set(h.x, h.feet, h.z), camera, rect);
+    return feet ? { x: top.x, top: top.y, feet: feet.y } : null;
+  };
+  /** The person whose figure is under a point, nearest the eye's line first. */
+  const personAt = (x: number, y: number, slop: number, camera: PerspectiveCamera, rect: DOMRect) => {
+    if (!opts.people) return null;
+    let best = Infinity;
+    let found: PersonHead | null = null;
+    for (const h of opts.people.heads()) {
+      if (h.visible < 0.3) continue;
+      const s = personOnScreen(h, camera, rect);
+      if (!s) continue;
+      const tall = Math.max(8, s.feet - s.top);
+      const half = Math.max(slop * 0.6, tall * 0.28);
+      if (Math.abs(x - s.x) > half || y < s.top - slop || y > s.feet + slop * 0.3) continue;
+      const d = Math.abs(x - s.x) + Math.abs(y - (s.top + s.feet) / 2) * 0.5;
+      if (d < best) {
+        best = d;
+        found = h;
+      }
+    }
+    return found;
+  };
   const onMoon = (x: number, y: number, camera: PerspectiveCamera, rect: DOMRect) => {
     ray.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1, 0.5).unproject(camera).sub(camera.position).normalize();
     return steward.hit(ray);
   };
-  /** The moon's caption: text only, like a twinkle's, in words since the moon has no mark. */
-  const moonWords = () => moonCaption(steward.wanted, sky?.budgetSpent ?? false);
-  /**
-   * A click or a tap that landed on a twinkle. Today it holds the caption up a
-   * few seconds; this is where a fuller card for the twinkle would open.
-   */
-  const picked = (b: Being, now: number) => {
-    held = { id: b.id, x: 0, y: 0, until: now + HOLD_MS };
+  /** The top of the moon's disc on screen, or null when it is behind the eye. */
+  const moonDir = new Vector3();
+  const moonTop = (camera: PerspectiveCamera, rect: DOMRect) => {
+    const dir = stewardDirection(moonDir);
+    // Any point along the moon's direction lands on the same pixel; one 10 m out stays inside the camera's far plane.
+    const c = screenAt(tmp.copy(camera.position).addScaledVector(dir, 10), camera, rect);
+    if (!c) return null;
+    const r = (Math.tan((STEWARD_RADIUS_DEG * Math.PI) / 180) / Math.tan((camera.fov * Math.PI) / 360)) * (rect.height / 2);
+    return { x: c.x, y: c.y - r };
   };
+  /** The moon's centre and radius on screen, or null when it is behind the eye. */
+  const moonDisc = (camera: PerspectiveCamera, rect: DOMRect) => {
+    const c = screenAt(tmp.copy(camera.position).addScaledVector(stewardDirection(moonDir), 10), camera, rect);
+    if (!c) return null;
+    return { x: c.x, y: c.y, r: (Math.tan((STEWARD_RADIUS_DEG * Math.PI) / 180) / Math.tan((camera.fov * Math.PI) / 360)) * (rect.height / 2) };
+  };
+  /** Whether the pointer at (x, y) is still within `keep` pixels of what it already points at, measured where it is this frame. */
+  const stillUnder = (pick: BeingPick, x: number, y: number, keep: number, camera: PerspectiveCamera, rect: DOMRect): boolean => {
+    if (pick.kind === "person") {
+      const h = opts.people?.heads().find((p) => p.citizen === pick.citizen);
+      const s = h && h.visible > 0.05 ? personOnScreen(h, camera, rect) : null;
+      if (!s) return false;
+      const half = Math.max(keep * 0.6, Math.max(8, s.feet - s.top) * 0.28) + (keep - POINT_PIXELS) * 0.5;
+      return Math.abs(x - s.x) <= half && y >= s.top - keep && y <= s.feet + keep * 0.3;
+    }
+    if (pick.kind === "steward" && pick.twinkle === null) {
+      const m = moonDisc(camera, rect);
+      return !!m && Math.hypot(x - m.x, y - m.y) <= m.r + (keep - POINT_PIXELS);
+    }
+    const b = beings.get(pick.kind === "agent" ? pick.id : (pick.twinkle ?? ""));
+    const s = b && b.bright > 0.05 ? screenAt(b.at, camera, rect) : null;
+    return !!s && Math.hypot(x - s.x, y - s.y) <= keep;
+  };
+  /** What the resting pointer pointed at last frame; kept while it stays near (KEEP_PIXELS). */
+  let hovered: BeingPick | null = null;
+  const coarse = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+  const pointPixels = coarse ? POINT_PIXELS_COARSE : POINT_PIXELS;
+  const keepPixels = coarse ? KEEP_PIXELS_COARSE : KEEP_PIXELS;
+  /** The steward's state, as the moon shows it. */
+  const reviewingNow = () => !!sky && !sky.ruling && sky.reviewing !== null;
+  const moonNow = () => moonState(steward.wanted, sky?.budgetSpent ?? false, reviewingNow());
+
+  /** What a caption says for a pick, and the point (CSS pixels) its mark sits over; null when it is not on screen. */
+  type Placed = Caption & { x: number; y: number; id: string; depth: number; over?: string };
+  const captionFor = (pick: BeingPick, camera: PerspectiveCamera, rect: DOMRect): Placed | null => {
+    if (pick.kind === "person") {
+      const h = opts.people?.heads().find((p) => p.citizen === pick.citizen);
+      const s = h && h.visible > 0.05 ? personOnScreen(h, camera, rect) : null;
+      const depth = h ? camera.position.distanceTo(tmp.set(h.x, h.top, h.z)) : 0;
+      return s && h ? { name: h.name, line: "", mark: "here", words: `${h.name} · in the world`, x: s.x, y: s.top, id: `person:${h.citizen}`, depth } : null;
+    }
+    if (pick.kind === "steward" && pick.twinkle === null) {
+      const top = moonTop(camera, rect);
+      const m = moonNow();
+      return top ? { name: "the steward", line: m.line, mark: m.mark, words: `the steward · ${m.line}`, x: top.x, y: top.y, id: "moon", depth: 1e9 } : null;
+    }
+    const b = beings.get(pick.kind === "agent" ? pick.id : (pick.twinkle ?? ""));
+    const s = b && b.bright > 0.05 ? screenAt(b.at, camera, rect) : null;
+    if (!b || !s) return null;
+    const a = b.flight.anchor;
+    // A twinkle is a point of light: its mark sits a little over it. At its site, its caption goes above the site's label.
+    return { name: b.caption, line: "", mark: b.mark, words: b.label, x: s.x, y: s.y - 6, id: `being:${b.id}`, depth: camera.position.distanceTo(b.at), over: a.kind === "site" ? siteCaptionId(a.x, a.z) : undefined };
+  };
+  /** Draw a caption where the shared layout puts it, and hand its box to the layout for the next frame. */
+  const showPlaced = (layer: ReturnType<typeof makeCaption>, c: Placed, vw: number) => {
+    const out = layer.show(c, vw, opts.captions?.lift(c.id) ?? 0);
+    opts.captions?.put({ id: c.id, x: out.x, bottom: out.bottom, w: out.w, h: out.h, depth: c.depth, over: c.over });
+    return out;
+  };
+
+  /** What is under a point, for a click or a tap (TAP_PIXELS) or a resting pointer (POINT_PIXELS). */
+  const pickUnder = (x: number, y: number, pixels: number, camera: PerspectiveCamera, rect: DOMRect): BeingPick | null => {
+    const hit = nearest(x, y, pixels, camera, rect);
+    if (hit) return hit.b.steward ? { kind: "steward", twinkle: hit.b.id } : { kind: "agent", id: hit.b.id, title: hit.b.caption, words: hit.b.label, mark: hit.b.mark ?? "working" };
+    const person = personAt(x, y, pixels, camera, rect);
+    if (person) return { kind: "person", citizen: person.citizen, name: person.name };
+    return onMoon(x, y, camera, rect) ? { kind: "steward", twinkle: null } : null;
+  };
+  const samePick = (a: BeingPick | null, b: BeingPick | null) =>
+    !!a && !!b && a.kind === b.kind && (a.kind === "agent" ? a.id === (b as typeof a).id : a.kind === "person" ? a.citizen === (b as typeof a).citizen : a.twinkle === (b as typeof a).twinkle);
+  /** Where the held caption was drawn last frame, for the card. */
+  let heldTop: { x: number; top: number; under: number } | null = null;
+  let heldId: string | null = null;
+
   const pointAt = (camera: PerspectiveCamera) => {
     lastCamera = camera;
-    let words = "";
-    let caption = "";
-    let mark: StatusKind | null = null;
-    let lx = 0;
-    let ly = 0;
-    const now = performance.now();
-    if (hover || tap || held) {
-      const rect = opts.canvas.getBoundingClientRect();
-      if (tap) {
-        // A click or a tap holds up what it landed on; one on nothing lets the last go.
-        const hit = nearest(tap.x, tap.y, TAP_PIXELS, camera, rect);
-        if (hit) picked(hit.b, now);
-        else held = onMoon(tap.x, tap.y, camera, rect) ? { id: "moon", x: tap.x, y: tap.y, until: now + HOLD_MS } : null;
-        tap = null;
-      }
-      if (hover) {
-        const hit = nearest(hover.x, hover.y, POINT_PIXELS, camera, rect);
-        if (hit) {
-          words = hit.b.label;
-          caption = hit.b.caption;
-          mark = hit.b.mark;
-          lx = hit.x;
-          ly = hit.y - 16;
-        } else if (onMoon(hover.x, hover.y, camera, rect)) {
-          words = caption = moonWords();
-          lx = hover.x;
-          ly = hover.y - 22;
-        }
-      }
-      if (held && now >= held.until) held = null;
-      if (!words && held) {
-        if (held.id === "moon") {
-          words = caption = moonWords();
-          lx = held.x;
-          ly = held.y - 22;
-        } else {
-          const b = beings.get(held.id);
-          const s = b && b.bright > 0.05 ? screenOf(b, camera, rect) : null;
-          if (b && s) {
-            words = b.label;
-            caption = b.caption;
-            mark = b.mark;
-            lx = s.x;
-            ly = s.y - 16;
-          }
-        }
-      }
+    const rect = opts.canvas.getBoundingClientRect();
+    lastRect = rect;
+    const hidden: string[] = [];
+    const vw = window.innerWidth;
+    const heldNow = held ? captionFor(held, camera, rect) : null;
+    if (heldNow) {
+      const top = showPlaced(heldCaption, heldNow, vw);
+      heldTop = { x: top.x, top: top.y, under: heldNow.y };
+      heldId = heldNow.id;
+    } else {
+      heldCaption.hide();
+      heldTop = null;
     }
-    const look = `${words}|${caption}|${mark ?? ""}`;
-    if (look !== shown) {
-      shown = look;
-      captionText.textContent = caption;
-      label.setAttribute("aria-label", words);
-      label.title = words;
-      markEl?.remove();
-      markEl = mark ? statusMarkElement(mark) : null;
-      if (markEl) label.appendChild(markEl);
-      label.style.visibility = words ? "visible" : "hidden";
-    }
-    if (words) label.style.transform = `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px) translate(-50%, -100%)`;
+    if (held?.kind === "person" && heldNow) hidden.push(held.citizen);
+    // Tested every frame against where things are now; what the pointer already points at holds until it is KEEP_PIXELS off.
+    if (!hover) hovered = null;
+    else if (!hovered || !stillUnder(hovered, hover.x, hover.y, keepPixels, camera, rect)) hovered = pickUnder(hover.x, hover.y, pointPixels, camera, rect);
+    const hoverNow = hovered && !samePick(hovered, held) ? captionFor(hovered, camera, rect) : null;
+    if (hoverNow) {
+      showPlaced(hoverCaption, hoverNow, vw);
+      if (hovered?.kind === "person") hidden.push(hovered.citizen);
+    } else hoverCaption.hide();
+    opts.people?.hideNames(hidden);
   };
 
   const hook = (camera: PerspectiveCamera) => {
@@ -596,7 +648,7 @@ export function attachBeings(opts: {
           visitAt = clock() - Math.max(0, serverSeconds() - s.lastRuling / 1000);
         }
         // The first answer shows the state at once, without easing in.
-        if (sky === null) setStewardLook({ inOffice: s.inOffice ? 1 : 0, working: s.ruling ? 1 : 0 }, true);
+        if (sky === null) setStewardLook({ inOffice: s.inOffice ? 1 : 0, working: s.ruling || s.reviewing ? 1 : 0 }, true);
         lastRuling = s.lastRuling ?? 0;
         sky = s;
       }),
@@ -610,7 +662,7 @@ export function attachBeings(opts: {
       const a = (i / benchCount) * Math.PI * 2;
       const x = 8 + Math.cos(a) * 9;
       const z = 37 + Math.sin(a) * 9;
-      const ground = world.groundHeight(x, z);
+      const ground = standOn(x, z);
       specs.push({ id: `bench-${i}`, name: `bench${i}`, steward: i === 0, anchor: { kind: "site", x, z, radius: 2, ground }, from: { x, y: ground + 4, z }, since: 0 });
     }
     set(specs);
@@ -646,10 +698,21 @@ export function attachBeings(opts: {
   }
 
   return {
-    pointsAt(x, y) {
-      if (!lastCamera) return false;
-      const rect = opts.canvas.getBoundingClientRect();
-      return nearest(x, y, TAP_PIXELS, lastCamera, rect) !== null || onMoon(x, y, lastCamera, rect);
+    pickAt(x, y) {
+      if (!lastCamera) return null;
+      return pickUnder(x, y, TAP_PIXELS, lastCamera, opts.canvas.getBoundingClientRect());
+    },
+    hold(pick) {
+      held = pick;
+      if (!pick) heldTop = null;
+    },
+    anchor(span) {
+      // The card stands over whatever stack ended up on top of its caption, clear of any caption it would cover.
+      const top = heldTop && heldId ? opts.captions?.topOver(heldId, span) : null;
+      return heldTop && top != null ? { ...heldTop, top: Math.min(heldTop.top, top) } : heldTop;
+    },
+    onScreen(pick) {
+      return !!(lastCamera && lastRect && captionFor(pick, lastCamera, lastRect));
     },
     dispose() {
       const i = world.beforeRender.indexOf(hook);
@@ -657,10 +720,9 @@ export function attachBeings(opts: {
       for (const stop of stops) stop();
       opts.canvas.removeEventListener("pointermove", onMove);
       opts.canvas.removeEventListener("pointerleave", onLeave);
-      opts.canvas.removeEventListener("pointerdown", onDown);
-      opts.canvas.removeEventListener("pointerup", onUp);
-      opts.canvas.removeEventListener("pointercancel", onCancel);
-      label.remove();
+      hoverCaption.remove();
+      heldCaption.remove();
+      opts.people?.hideNames([]);
       drawer.dispose();
     },
   };

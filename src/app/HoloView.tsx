@@ -1,21 +1,26 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 
 import type { NaturalLaw } from "@/law/types";
-import { type Account, type Me, type Site, watchAccount, watchMe, watchPopulation, watchSites } from "@/net";
+import { type Account, type Me, type Site, type WorldObject, watchAccount, watchMe, watchSites } from "@/net";
+import { lookUpWatch, WATCH_POLL_FOR_MS, WATCH_POLL_MS, type WatchAnswer, watchCodeFrom } from "@/net/watch";
+import { ABOUT_HOLO, aboutForAgents } from "./about";
 import type { HoloSound, HoloView as WorldView } from "./engine";
+import type { BeingPick } from "@/world/beings/hookup";
 import AccountPanel from "./ui/chrome/AccountPanel";
+import BeingCard, { type CardSubject } from "./ui/chrome/BeingCard";
 import BuildDialog from "./ui/chrome/BuildDialog";
 import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
 import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
-import { type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, standPoint } from "./ui/chrome/noticeRules";
+import { buildStandPoint, type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, siteStandPoint } from "./ui/chrome/noticeRules";
 import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
 import Welcome, { markWelcomed, useWelcomeStored } from "./ui/chrome/Welcome";
 import { welcomeShows, type WelcomeAction } from "./ui/chrome/welcomeRules";
+import { watchActions, watchCard, watchGoesOn } from "./ui/chrome/watchRules";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
 import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportHeight, useViewportWidth, useWidth } from "./ui/chrome/placement";
 import SiteLabels from "./ui/chrome/SiteLabels";
@@ -46,11 +51,12 @@ const PHONE_NOTICE_FLOOR = PHONE_COMPOSER_BOTTOM + 48 + GAP;
 /** The phone's drawer sheet covers this share of the screen's height (globals.css). */
 const PHONE_SHEET = 0.62;
 /**
- * One notice card's height with the gap under it, as measured at 1440x900 and
- * 390x844: 76 px with no detail, 94 with one line of it, 114 with two. The
- * tallest common card is the estimate, so the stack never runs into the chrome below.
+ * One notice card's height, as measured at 1440x900 and 390x844: 48 px with no
+ * detail, 70 with one line of it, 89 with two and 109 with three. The tallest
+ * common card and the gap under it are the estimate, so the stack never runs
+ * into the chrome below.
  */
-const NOTICE_HEIGHT = 114 + NOTICE_GAP;
+const NOTICE_HEIGHT = 89 + NOTICE_GAP;
 /** The visitor's welcome card on a computer; on a phone it takes the screen's width less its margins. */
 const WELCOME_WIDTH = 430;
 
@@ -63,7 +69,13 @@ interface DrawerState {
   loaded: boolean;
 }
 
-export default function HoloView({ law }: { law: NaturalLaw }) {
+const noSubscription = () => () => {};
+
+/**
+ * The world. `origin` is the site's address, for the line about Holo in the
+ * server-rendered page. `watch` is set on a watch link's page (src/app/token/page.tsx).
+ */
+export default function HoloView({ law, origin, watch = false }: { law: NaturalLaw; origin?: string; watch?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const sound = useRef<HoloSound | null>(null);
   const [view, setView] = useState<WorldView | null>(null);
@@ -82,7 +94,6 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
 
   const [me, setMe] = useState<Me | undefined>(undefined);
   const [account, setAccount] = useState<Account | undefined>(undefined);
-  const [population, setPopulation] = useState<number | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   /** "Now" for dropping expired sites, from the subscription and a five-second tick. */
   const [now, setNow] = useState(0);
@@ -153,9 +164,40 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
     };
   }, [law]);
 
+  // React has taken over the page: the line about Holo for readers without JavaScript goes.
+  const hydrated = useSyncExternalStore(noSubscription, () => true, () => false);
+
+  // A watch link (src/net/watch.ts): the code is read from the address once, then taken out of it,
+  // and kept in this ref only. Strict mode runs the effect twice; the ref keeps the first reading.
+  const watchCode = useRef<string | null | undefined>(undefined);
+  const [watchAnswer, setWatchAnswer] = useState<WatchAnswer | null | "unreachable">(null);
+  const [watchOpen, setWatchOpen] = useState(true);
+  useEffect(() => {
+    if (!watch) return;
+    if (watchCode.current === undefined) {
+      watchCode.current = watchCodeFrom(window.location.pathname);
+      window.history.replaceState(null, "", "/");
+    }
+    const code = watchCode.current;
+    let stopped = false;
+    let timer = 0;
+    const until = Date.now() + WATCH_POLL_FOR_MS;
+    const ask = async () => {
+      const found = code ? await lookUpWatch(code) : ({ status: "ended" } as const);
+      if (stopped) return;
+      // A failed ask keeps what the page already knew.
+      setWatchAnswer((was) => found ?? (was && was !== "unreachable" ? was : "unreachable"));
+      if (watchGoesOn(found ?? "unreachable") && Date.now() < until) timer = window.setTimeout(() => void ask(), WATCH_POLL_MS);
+    };
+    void ask();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [watch]);
+
   useEffect(() => watchMe(setMe), []);
   useEffect(() => watchAccount(setAccount), []);
-  useEffect(() => watchPopulation(setPopulation), []);
 
   const shownChannel = drawer.open && drawer.page?.kind === "channel" ? drawer.page.channel : null;
   const { notices, addSite, dismiss, objectNow } = useNotices(sound, me, shownChannel);
@@ -227,33 +269,62 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
     [drawer, view],
   );
 
-  // "Go there": the world dims, the person is set down beside the thing facing it, and the world comes back.
+  // "Go": dim the world while the person moves.
   const [veil, setVeil] = useState(false);
   const veilTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(veilTimer.current), []);
   const actOnNotice = useCallback(
     (n: Notice, second = false) => {
+      const site = n.kind === "site" ? liveSites.find((s) => s.id === n.siteId && s.expiresAt > Date.now()) : null;
       dismiss(n.id);
       // "Step in again": reload, so the code of the act just proclaimed arrives.
       if (second && n.kind === "act") return window.location.reload();
       const page = noticePage(n);
-      if (page) openDrawer(page);
-      else if (n.kind === "landed") {
-        // Taken down or gone since it landed: nothing to go to.
-        const o = objectNow(n.objectId);
-        const spot = o && view ? standPoint(o, view.groundHeight) : null;
-        if (!spot || !view) return;
-        window.clearTimeout(veilTimer.current);
-        setVeil(true);
-        veilTimer.current = window.setTimeout(() => {
-          view.standAt(spot.stand[0], spot.stand[1], spot.look[0], spot.look[1]);
-          view.focus();
-          setVeil(false);
-        }, VEIL_MS);
-      }
+      if (page) return openDrawer(page);
+      if (!view) return;
+      const objects = n.kind === "landed" ? n.objectIds.map(objectNow).filter((o) => o !== undefined) : [];
+      const spot = site ? siteStandPoint(site, view.groundHeight) : buildStandPoint(objects, view.groundHeight, view.halfViewWidth());
+      // The site has ended, or everything in the build was taken down: nothing to go to.
+      if (!spot) return;
+      window.clearTimeout(veilTimer.current);
+      setVeil(true);
+      veilTimer.current = window.setTimeout(() => {
+        view.standAt(spot.stand[0], spot.stand[1], spot.look[0], spot.look[1]);
+        view.focus();
+        setVeil(false);
+      }, VEIL_MS);
     },
-    [dismiss, objectNow, openDrawer, view],
+    [dismiss, liveSites, objectNow, openDrawer, view],
   );
+
+  // Stand the person where their agent works: beside its site, or beside its build. Once for each place,
+  // and not again when the build lands on the site they already stand by.
+  const watchStood = useRef<string | null>(null);
+  useEffect(() => {
+    if (!view || !ready || watchAnswer === null || watchAnswer === "unreachable") return;
+    let place: string;
+    let spot: ReturnType<typeof siteStandPoint>;
+    if (watchAnswer.status === "site") {
+      const s = watchAnswer.site;
+      place = `site ${s.x} ${s.z}`;
+      spot = siteStandPoint(s, view.groundHeight);
+    } else if (watchAnswer.status === "built") {
+      if (watchStood.current?.startsWith("site")) return;
+      place = "built";
+      const o = watchAnswer.object;
+      spot = buildStandPoint([{ position: o.position, rotation: o.rotation, scale: o.scale, mesh: o.mesh } as Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">], view.groundHeight, view.halfViewWidth());
+    } else return;
+    if (!spot || watchStood.current === place) return;
+    watchStood.current = place;
+    const to = spot;
+    window.clearTimeout(veilTimer.current);
+    setVeil(true);
+    veilTimer.current = window.setTimeout(() => {
+      view.standAt(to.stand[0], to.stand[1], to.look[0], to.look[1]);
+      view.focus();
+      setVeil(false);
+    }, VEIL_MS);
+  }, [view, ready, watchAnswer]);
 
   const closeDrawer = useCallback(() => setDrawer((d) => ({ ...d, open: false, page: null })), []);
   const navigate = useCallback((page: DrawerPage | null) => setDrawer((d) => ({ ...d, page })), []);
@@ -264,6 +335,39 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   useEffect(() => {
     inspectorNow.current = inspector;
   }, [inspector]);
+
+  // The fuller card for a person, an agent or the steward, opened by a click or a tap on one in the world.
+  // `pick` is what its caption and place follow; `subject` is what it says ("About mika" changes only that).
+  const [cardState, setCard] = useState<{ pick: BeingPick; subject: CardSubject } | null>(null);
+  // The drawer open hides the card, as it does the inspector's.
+  const card = drawer.open ? null : cardState;
+  const cardNow = useRef(card);
+  useEffect(() => {
+    cardNow.current = card;
+    view?.beings.hold(card?.pick ?? null);
+  }, [card, view]);
+  const closeCard = useCallback(() => {
+    if (document.activeElement?.closest("[data-being-card]")) view?.focus();
+    setCard(null);
+  }, [view]);
+  const cardActions = useMemo(
+    () => ({
+      showSite: (site: Site) => {
+        view?.standAt(site.x, site.z + site.radius + 4, site.x, site.z);
+        closeCard();
+      },
+      aboutPerson: (name: string) => setCard((c) => (c ? { ...c, subject: { kind: "person", citizen: null, name } } : c)),
+      openPetition: (number: number) => {
+        setCard(null);
+        openDrawer({ kind: "petition", number });
+      },
+      talk: () => {
+        setCard(null);
+        openDrawer({ kind: "steward" });
+      },
+    }),
+    [view, closeCard, openDrawer],
+  );
 
   const openBuild = useCallback((waitlist: boolean) => {
     setPanel(null);
@@ -287,7 +391,10 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   // Closing the last open thing gives the keyboard back to the walker.
   const anyOpen = build !== null || panel !== null || composer || drawer.open;
   // The welcome card stands aside while anything else is open, and comes back when it closes, until it is put away.
-  const showWelcome = welcomeShows({ ready, me, stored: welcomeStored, busy: anyOpen });
+  // On a watch link the watch card takes the welcome card's place for this visit.
+  const showWelcome = !watch && welcomeShows({ ready, me, stored: welcomeStored, busy: anyOpen });
+  const watchWords = watch ? watchCard(watchAnswer) : null;
+  const showWatch = ready && watchOpen && watchWords !== null && me !== undefined && !anyOpen;
   const actOnWelcome = useCallback(
     (a: WelcomeAction) => {
       markWelcomed();
@@ -340,7 +447,9 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       return;
     }
     const inspect = inspectorNow.current;
-    const wasOpen = inspect.open;
+    const wasOpen = inspect.open || cardNow.current !== null;
+    // One card at a time: a click on the world puts the being's card away, and may open the inspector's.
+    setCard(null);
     if (inspect.inspectAt(x, y)) {
       setTip(null);
       return;
@@ -358,14 +467,32 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       view?.onWorldGesture((g) => {
         if (g.kind === "click") onWorldClick(g.x, g.y);
         else {
-          // Dragging to look around puts the menus, the card and the tip away.
+          // Dragging to look around puts the menus, the cards and the tip away.
           inspectorNow.current.dismiss();
+          setCard(null);
           setTip(null);
           setPanel(null);
           setBuild(null);
         }
       }),
     [view, onWorldClick],
+  );
+
+  // A click or a tap on a person, a twinkle or the moon opens its card, and puts the inspector's away.
+  useEffect(
+    () =>
+      view?.beings.onPick((pick) => {
+        if (closingPress.current || menusOpen.current) {
+          closingPress.current = false;
+          setPanel(null);
+          setBuild(null);
+          return;
+        }
+        inspectorNow.current.dismiss();
+        setTip(null);
+        setCard({ pick, subject: pick });
+      }),
+    [view],
   );
 
   // Keys: ? M Tab Enter Esc, and a walking key puts the tip away.
@@ -450,10 +577,16 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   return (
     <>
       <div ref={ref} className="holo-root" />
+      {origin && !hydrated && (
+        <p className="holo-about">
+          {ABOUT_HOLO} It needs a recent browser with JavaScript to show the world. {aboutForAgents(origin)}
+        </p>
+      )}
       <Veil on={veil} />
       {tip && <WorldTip key={tip.id} at={tip} onDone={tipDone} />}
       {ready && view && <SiteLabels sites={liveSites} view={view} />}
       {ready && inspector.card}
+      {ready && view && card ? <BeingCard key={JSON.stringify(card.subject)} subject={card.subject} view={view} me={me ?? null} sites={liveSites} actions={cardActions} onClose={closeCard} /> : null}
       {ready && drawer.loaded && (
         <Drawer
           open={drawer.open}
@@ -475,7 +608,6 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
         <>
           <div style={{ position: "fixed", left: safe.left(EDGE), top: safe.top(phone ? PHONE_CTA_TOP + 2 : EDGE), zIndex: Z_CHROME, display: "flex", gap: GAP }}>
             <DrawerPill
-              population={population}
               worldTime={view ? view.worldTime : null}
               room={pillRoom}
               expanded={drawer.open}
@@ -569,9 +701,10 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
             />
           )}
 
-          {showWelcome && (
+          {(showWelcome || showWatch) && (
             <Welcome
               phone={phone}
+              {...(showWatch && watchWords ? { lead: watchWords.lead, body: watchWords.body, actions: watchActions(watchAnswer, citizen, phone) } : {})}
               style={
                 phone
                   ? { position: "fixed", left: safe.left(EDGE), right: safe.right(EDGE), bottom: safe.bottom(PHONE_COMPOSER_BOTTOM), zIndex: Z_CHROME }
@@ -585,7 +718,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
                     }
               }
               onAct={actOnWelcome}
-              onClose={markWelcomed}
+              onClose={showWatch ? () => setWatchOpen(false) : markWelcomed}
             />
           )}
 

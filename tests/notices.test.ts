@@ -1,13 +1,15 @@
 /**
  * The notices' plain rules (src/app/ui/chrome/noticeRules.ts): what they say,
- * which chat posts raise one, how they stack, and where "Go there" stands a person.
+ * which chat posts raise one, how they stack, and where "Go" puts a person.
  */
 import { describe, expect, it } from "vitest";
 
 import type { ChatPost, WorldObject } from "@/net";
 import {
+  actionAriaLabel,
   actionLabel,
   addChat,
+  buildStandPoint,
   chatText,
   firstLine,
   freshPosts,
@@ -16,6 +18,8 @@ import {
   MAX_NOTICES,
   type Notice,
   noticeLines,
+  noticeMs,
+  noticePage,
   noticesThatFit,
   objectBounds,
   PHONE_MAX_NOTICES,
@@ -25,8 +29,10 @@ import {
   ONCE_KEPT,
   readShown,
   siteNoticeText,
+  siteStandPoint,
   standPoint,
   WAITING_TEXT,
+  withoutGoneSites,
   withoutTakenDown,
   writeShown,
 } from "@/app/ui/chrome/noticeRules";
@@ -88,7 +94,8 @@ describe("chat notices", () => {
     const list = addChat([], 1, "general", [post("a", "Ana", "1"), post("b", "Bo", "2"), post("c", "Ana", "3")]);
     expect(list).toHaveLength(1);
     expect(list[0]!.text).toBe("3 new posts in #general");
-    expect(actionLabel(list[0]!)).toBe("Open #general");
+    expect(actionLabel(list[0]!)).toBe("Open");
+    expect(actionAriaLabel(list[0]!)).toBe("Open #general");
   });
   it("fold a later post into the channel's notice still showing", () => {
     const one = addChat([], 1, "general", [post("a", "Ana", "hi")]);
@@ -99,6 +106,19 @@ describe("chat notices", () => {
     const list = addChat([], 1, "general", [post("a", "Ana", "hi")]);
     expect(withoutTakenDown(list, [post("a", "Ana", "", "spam")])).toEqual([]);
     expect(withoutTakenDown(list, [post("a", "Ana", "hi")])).toEqual(list);
+  });
+});
+
+describe("noticeMs", () => {
+  it("gives world notices ten seconds", () => {
+    expect(noticeMs({ id: 1, kind: "site", siteId: "s", text: "A claim" })).toBe(10_000);
+    expect(noticeMs({ id: 2, kind: "landed", objectIds: ["o"], text: "A bench has landed" })).toBe(10_000);
+    expect(noticeMs({ id: 3, kind: "chat", channel: "general", count: 1, postId: "p", text: "Hello" })).toBe(10_000);
+  });
+  it("gives money and acts thirty seconds", () => {
+    expect(noticeMs({ id: 4, kind: "waiting", key: "w", text: WAITING_TEXT })).toBe(30_000);
+    expect(noticeMs({ id: 5, kind: "gift", key: "g", text: giftText("ana", 5_000_000) })).toBe(30_000);
+    expect(noticeMs({ id: 6, kind: "act", key: "a", petition: 1, stepIn: false, text: "Act 1 is law." })).toBe(30_000);
   });
 });
 
@@ -122,6 +142,21 @@ describe("the stack", () => {
 
 describe("site notices", () => {
   const site = { title: "A bench", doneAbout: 10 * 60_000 };
+  const claim: Notice = { id: 1, kind: "site", siteId: "s1", text: "A bench" };
+  it("offer Go without opening the drawer", () => {
+    expect(actionLabel(claim)).toBe("Go");
+    expect(actionAriaLabel(claim)).toBe("Go to the site");
+    expect(noticePage(claim)).toBeNull();
+  });
+  it("drop every gone claim and keep live claims and other notices in order", () => {
+    const landed: Notice = { id: 2, kind: "landed", objectIds: ["o"], text: "A bench has landed" };
+    const live: Notice = { ...claim, id: 3, siteId: "s2" };
+    const list = [claim, landed, live, { ...claim, id: 4, siteId: "s3" }];
+    const ids = new Set(["s2"]);
+    const kept = withoutGoneSites(list, ids);
+    expect(kept).toEqual([landed, live]);
+    expect(withoutGoneSites(kept, ids)).toBe(kept);
+  });
   it("name the agent by the name it gave, or call it an agent", () => {
     expect(siteNoticeText({ ...site, by: "andy", called: "Claude" }, 0)).toBe("andy's Claude claimed a site · A bench, about 10 min");
     expect(siteNoticeText({ ...site, by: "andy", called: null }, 0)).toBe("andy's agent claimed a site · A bench, about 10 min");
@@ -131,9 +166,19 @@ describe("site notices", () => {
 });
 
 describe("landed notices", () => {
-  it("name the first thing and count the rest", () => {
+  it("offer Go to what landed", () => {
+    const n: Notice = { id: 1, kind: "landed", objectIds: ["o"], text: landedText(["A bench"]) };
+    expect(actionLabel(n)).toBe("Go");
+    expect(actionAriaLabel(n)).toBe("Go to what landed");
+  });
+  it("name the first thing and put the whole count on a second line", () => {
     expect(landedText(["Lava Rock Cairn"])).toBe("Lava Rock Cairn has landed");
-    expect(landedText(["Lava Rock Cairn", "Torch", "Torch"])).toBe("Lava Rock Cairn and 2 more have landed");
+    const text = landedText(["Meridian · a container ship", "Crane", "Crane"]);
+    expect(text).toBe("Meridian · a container ship has landed · One build, 3 things");
+    expect(noticeLines({ id: 1, kind: "landed", objectIds: ["a", "b", "c"], text })).toEqual({
+      lead: "Meridian · a container ship has landed",
+      rest: "One build, 3 things",
+    });
   });
   it("group the things one build landed, sand builds each alone", () => {
     const rows = [
@@ -143,6 +188,53 @@ describe("landed notices", () => {
       { id: "c", createdBy: "e2" },
     ] as unknown as Pick<WorldObject, "id" | "createdBy">[];
     expect(groupByBuild(rows).map((g) => g.map((o) => o.id))).toEqual([["a", "b"], ["s"], ["c"]]);
+  });
+});
+
+describe("siteStandPoint", () => {
+  const site = { x: 10, z: -4, radius: 5 };
+  it("stands two metres past the edge facing the centre", () => {
+    const { stand, look } = siteStandPoint(site, () => 1)!;
+    expect(Math.hypot(stand[0] - site.x, stand[1] - site.z)).toBeCloseTo(7);
+    expect(look).toEqual([10, -4]);
+  });
+  it("picks the highest of the four sides", () => {
+    for (const [x, z] of [[10, 3], [17, -4], [10, -11], [3, -4]]) {
+      const spot = siteStandPoint(site, (a, b) => (a === x && b === z ? 2 : -1));
+      expect(spot?.stand).toEqual([x, z]);
+    }
+  });
+  it("gives nothing for a bad circle or ground height", () => {
+    expect(siteStandPoint({ ...site, x: NaN }, () => 1)).toBeNull();
+    expect(siteStandPoint({ ...site, radius: Infinity }, () => 1)).toBeNull();
+    expect(siteStandPoint(site, () => NaN)).toBeNull();
+  });
+});
+
+describe("buildStandPoint", () => {
+  const flat = () => 1;
+  it("keeps the same spot for one thing", () => {
+    const o = cube(10, -4);
+    expect(buildStandPoint([o], flat)).toEqual(standPoint(o, flat));
+  });
+  it("stands outside both boxes and faces the middle of their shared box", () => {
+    const { stand, look } = buildStandPoint([cube(0, 0), cube(10, 6, 4)], flat)!;
+    // The boxes together run from (-1, -1) to (12, 8).
+    expect(look).toEqual([5.5, 3.5]);
+    expect(stand[1]).toBeGreaterThan(8);
+  });
+  it("steps back until a wide build fits across a narrow view", () => {
+    const things = [cube(0, 0), cube(12, 0)];
+    const half = (21 * Math.PI) / 180;
+    const { stand, look } = buildStandPoint(things, flat, half)!;
+    // Corner to corner the build is about 14 m across, so all of it fits from 19.6 m away.
+    const across = Math.hypot(14, 2) / 2;
+    expect(Math.hypot(stand[0] - look[0], stand[1] - look[1])).toBeGreaterThanOrEqual(across / Math.sin(half) - 1e-9);
+    // One thing keeps the spot it had.
+    expect(buildStandPoint([cube(0, 0)], flat, half)).toEqual(standPoint(cube(0, 0), flat));
+  });
+  it("gives nothing when the whole build is gone", () => {
+    expect(buildStandPoint([], flat)).toBeNull();
   });
 });
 
@@ -179,8 +271,12 @@ describe("once-only notices: a waiting plan and the gift a citizen arrived with"
     expect(WAITING_TEXT).toBe("A plan from your agent is waiting. Your balance is short.");
     expect(giftText("andy", 5_000_000)).toBe("andy gave you $5 to build with.");
     expect(giftText("andy", 2_500_000)).toBe("andy gave you $2.50 to build with.");
-    expect(actionLabel({ id: 1, kind: "waiting", key: "w1", text: WAITING_TEXT })).toBe("Open Billing");
-    expect(actionLabel({ id: 2, kind: "gift", key: "e1", text: giftText("andy", 5_000_000) })).toBe("Open Billing");
+    const waiting: Notice = { id: 1, kind: "waiting", key: "w1", text: WAITING_TEXT };
+    const gift: Notice = { id: 2, kind: "gift", key: "e1", text: giftText("andy", 5_000_000) };
+    for (const n of [waiting, gift]) {
+      expect(actionLabel(n)).toBe("Billing");
+      expect(actionAriaLabel(n)).toBe("Open Billing");
+    }
   });
 
   it("raise one notice for each plan that waits, never again for one already shown", () => {
@@ -214,9 +310,11 @@ describe("once-only notices: a waiting plan and the gift a citizen arrived with"
     const many: Notice = { ...chat, count: 3, postId: null, text: chatText("general", 3, null) };
     expect(noticeLines(many)).toEqual({ lead: "3 new posts in #general", rest: null });
     const act: Notice = { id: 3, kind: "act", key: "k", petition: 4, stepIn: false, text: "Act 3 is law: ships may sail 60 m offshore." };
+    expect(actionLabel(act)).toBe("Read");
+    expect(actionAriaLabel(act)).toBe("Read the act");
     expect(noticeLines(act)).toEqual({ lead: "Act 3 is law", rest: "ships may sail 60 m offshore." });
     expect(noticeLines({ ...act, text: "Act 3 is law." })).toEqual({ lead: "Act 3 is law.", rest: null });
-    expect(noticeLines({ id: 4, kind: "landed", objectId: "o", text: landedText(["ana"]) })).toEqual({ lead: "ana has landed", rest: null });
+    expect(noticeLines({ id: 4, kind: "landed", objectIds: ["o"], text: landedText(["ana"]) })).toEqual({ lead: "ana has landed", rest: null });
     expect(noticeLines({ id: 5, kind: "waiting", key: "w", text: WAITING_TEXT })).toEqual({ lead: WAITING_TEXT, rest: null });
   });
 });

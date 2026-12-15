@@ -27,7 +27,7 @@ import {
 } from "../billWords";
 import type { DrawerPage } from "../Drawer";
 import { findLaw } from "../laws";
-import { C, Panel, Section, TextButton, body, link, small } from "../parts";
+import { C, InlineLink, Panel, Section, TextButton, body, link, small } from "../parts";
 
 const prose: CSSProperties = { ...body, whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
 /** Read by screen readers, not shown: the word a line's mark stands for. */
@@ -115,7 +115,7 @@ function LawChange({ change, onNavigate }: { change: BillReview["lawChanges"][nu
   return (
     <div style={{ marginTop: 14 }}>
       <p style={{ ...body, margin: 0, fontWeight: 700 }}>
-        {law && onNavigate ? <TextButton onClick={() => onNavigate({ kind: "law", file })}>{law.title}</TextButton> : (law?.title ?? file)}
+        {law && onNavigate ? <InlineLink onClick={() => onNavigate({ kind: "law", file })}>{law.title}</InlineLink> : (law?.title ?? file)}
         <span style={{ marginLeft: 8, fontFamily: MONO, fontSize: 12, fontWeight: 400, color: C.muted }}>{change.file}</span>
       </p>
       <Side label="Before" lines={marked.before} mark="removed" empty="Nothing: the bill adds this file." />

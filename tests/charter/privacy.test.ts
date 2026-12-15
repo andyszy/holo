@@ -43,6 +43,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "auth.isAuthenticated": () => ({}),
   "beings.atWork": () => ({}),
   "beings.sky": () => ({}),
+  "beings.mine": () => ({}),
   "billing.transactions": () => ({ limit: 500 }),
   "builds.draft": ({ draft }) => ({ id: draft }),
   // Off in this sweep (no flag): it answers { enabled: false } and nothing else.

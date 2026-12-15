@@ -33,12 +33,15 @@ export function watchInvites(callback: (invites: Invites) => void): () => void {
   return conn.client.onUpdate(api.invites.mine, {}, callback);
 }
 
-/** Make an invite code good for `uses` people. The code comes back once, here, and never again. */
-export async function makeInvite(uses = 1): Promise<{ id: string; code: string; expiresAt: number }> {
+/**
+ * Make an invite code good for `uses` people. The code comes back once, here,
+ * and never again. Only the sovereign may name the gift for each person (`giftUsd`).
+ */
+export async function makeInvite(uses = 1, giftUsd?: number): Promise<{ id: string; code: string; expiresAt: number }> {
   const conn = connect();
   if (!conn) throw new Error(NO_SERVER);
   await conn.ready;
-  return await conn.client.mutation(api.invites.make, { uses });
+  return await conn.client.mutation(api.invites.make, giftUsd === undefined ? { uses } : { uses, giftUsd });
 }
 
 /**

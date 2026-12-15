@@ -14,6 +14,12 @@ import { type Account, type Me, type Site, watchAccount } from "@/net";
 import { type DrawerTheme, FONT, Icon, usdFromMicros } from "../kit";
 import { type LawEntry, laws } from "./laws";
 import AgentPage from "./pages/AgentPage";
+import { StatusMark } from "../StatusMark";
+import { StewardFacts } from "../StatusFacts";
+import { stewardStatus } from "../status";
+import { PersonIcon, TwinkleIcon } from "../chrome/icons";
+import { agentsInWords, citizensInWords } from "../counts";
+import { useCounts, useStatusWorld } from "../useStatusWorld";
 import BillingPage from "./pages/BillingPage";
 import BuildPage from "./pages/BuildPage";
 import ChannelPage from "./pages/ChannelPage";
@@ -24,7 +30,7 @@ import { LawPage, LawsPage } from "./pages/LawPages";
 import ProfilePage from "./pages/ProfilePage";
 import RecordPage from "./pages/RecordPage";
 import StewardPage from "./pages/StewardPage";
-import { C, NAV_WIDTH, PAGE_WIDTH, TextButton, WaitlistContext, rim, themeVars } from "./parts";
+import { C, InlineLink, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, TextButton, WaitlistContext, rim, themeVars } from "./parts";
 
 export type DrawerPage =
   | { kind: "build"; siteId: string }
@@ -200,7 +206,7 @@ function AccountRow({ page, onNavigate, onOpenBuild, me }: Pick<DrawerProps, "pa
           <Link href="/claim" className="drawer-link" style={{ color: C.accent, fontWeight: 600, textDecoration: "underline", textUnderlineOffset: 3 }}>
             Enter invite code
           </Link>{" "}
-          or <TextButton onClick={() => onOpenBuild(true)}>join the waitlist</TextButton>.
+          or <InlineLink onClick={() => onOpenBuild(true)}>join the waitlist</InlineLink>.
         </div>
       )}
     </div>
@@ -255,6 +261,7 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
         </NavRow>
 
         <NavSection>Steward</NavSection>
+        <StewardLine onNavigate={onNavigate} />
         <NavRow icon={chatIcon} current={samePage(page, { kind: "steward" })} onClick={() => onNavigate({ kind: "steward" })}>
           <span style={rowText}>Talk with the steward</span>
         </NavRow>
@@ -281,13 +288,74 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
         <NavRow icon={tableIcon} current={samePage(page, { kind: "clerks" })} onClick={() => onNavigate({ kind: "clerks" })}>
           <span style={rowText}>The steward&apos;s clerks</span>
         </NavRow>
-        <NavRow icon={peopleIcon} current={samePage(page, { kind: "citizens" })} onClick={() => onNavigate({ kind: "citizens" })}>
-          <span style={rowText}>Citizens</span>
-        </NavRow>
+        <CitizensRow current={samePage(page, { kind: "citizens" })} onClick={() => onNavigate({ kind: "citizens" })} />
 
       </div>
       <AccountRow page={page} onNavigate={onNavigate} onOpenBuild={onOpenBuild} me={me} />
     </nav>
+  );
+}
+
+/** The Citizens row, with the pill's two counts: citizens and agents at work. */
+function CitizensRow({ current, onClick }: { current: boolean; onClick(): void }) {
+  const counts = useCounts();
+  const label = counts.citizens === null ? "Citizens" : `Citizens: ${citizensInWords(counts.citizens)}, ${agentsInWords(counts.agents)}`;
+  return (
+    <NavRow icon={peopleIcon} current={current} onClick={onClick} label={label}>
+      <span style={rowText}>Citizens</span>
+      {counts.citizens !== null ? (
+        <span aria-hidden style={{ flex: "none", display: "flex", alignItems: "center", gap: "0.25em", font: `500 12.5px/1.3 ${FONT}`, color: C.muted, fontVariantNumeric: "tabular-nums" }}>
+          <PersonIcon size={13} />
+          {counts.citizens.toLocaleString("en-US")}
+          <span style={{ marginLeft: "0.5em", display: "flex" }}>
+            <TwinkleIcon size={13} />
+          </span>
+          {counts.agents.toLocaleString("en-US")}
+        </span>
+      ) : null}
+    </NavRow>
+  );
+}
+
+/**
+ * The steward's status on a line of its own, above "Talk with the steward",
+ * in its five states. A ruling or a bill under review links to the docket.
+ * The row opens in place to the steward's card: its desk and the month's
+ * spending. What people say to the steward never changes this line.
+ */
+function StewardLine({ onNavigate }: { onNavigate(page: DrawerPage): void }) {
+  const world = useStatusWorld();
+  const [open, setOpen] = useState(false);
+  if (!world.sky) return null;
+  const status = stewardStatus(world.sky);
+  const openPetition = (number: number) => onNavigate({ kind: "petition", number });
+  return (
+    <>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", minHeight: 32, borderRadius: 9 }}>
+        <button
+          type="button"
+          className="drawer-row"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          style={{ display: "flex", alignItems: "center", gap: 9, flex: "1 0 100%", minHeight: 32, padding: "5px 4px 5px 10px", border: 0, borderRadius: 9, color: C.ink, font: `500 14px/1.35 ${FONT}`, textAlign: "left", cursor: "pointer" }}
+        >
+          <span style={{ display: "flex", justifyContent: "center", width: 16, flex: "none", fontSize: 16 }}>
+            <StatusMark kind={status.kind} label={status.words.toLowerCase()} />
+          </span>
+          {status.words}
+        </button>
+        {status.petition !== null ? (
+          <span style={{ margin: "0 0 4px 35px" }}>
+            <TextButton onClick={() => openPetition(status.petition!)}>{status.desk === "petition" ? `Petition ${status.petition}` : `Bill for petition ${status.petition}`}</TextButton>
+          </span>
+        ) : null}
+      </div>
+      {open ? (
+        <div style={{ margin: "2px 0 4px", padding: "10px 12px", borderRadius: 10, background: C.wash, color: C.ink, font: `400 13.5px/1.5 ${FONT}` }}>
+          <StewardFacts world={world} tone={LIGHT_TONE} actions={{ openPetition }} header={false} />
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -326,7 +394,7 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
     case "billing":
       return <BillingPage me={props.me} onNavigate={props.onNavigate} />;
     case "citizens":
-      return <CitizensPage />;
+      return <CitizensPage me={props.me} sites={props.sites} view={props.view} onClose={props.onClose} />;
     case "record":
       return <RecordPage me={props.me} event={page.event} onNavigate={props.onNavigate} />;
     case "docket":

@@ -756,7 +756,25 @@ export default defineSchema({
      * place; cleared when the page leaves and gone with the key.
      */
     reading: v.optional(v.object({ position: vPoint, heading: v.number(), at: v.number() })),
-  }).index("by_hash", ["hash"]),
+    /**
+     * The keyed hash of the key's watch code (convex/watch.ts): a separate
+     * random code in the link the agent hands its person, which only finds
+     * this key's site or sand build. Gone with the key.
+     */
+    watch: v.optional(v.string()),
+    /** The sand build this key last landed, while the key lasts, so its watch link can stand beside it. */
+    built: v.optional(v.id("sandBuilds")),
+    /** What the key's agent last asked to be called (src/hooks/agent.ts agentName), for its watch link. */
+    called: v.optional(v.string()),
+  })
+    .index("by_hash", ["hash"])
+    .index("by_watch", ["watch"]),
+
+  /** How many watch links were looked up in each minute: a count for everyone together, never who asked. */
+  watchMinutes: defineTable({
+    minute: v.number(),
+    count: v.number(),
+  }).index("by_minute", ["minute"]),
 
   /** How many visitor keys were handed out in each minute: a count, never who asked. */
   visitorKeyMinutes: defineTable({

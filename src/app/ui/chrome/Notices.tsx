@@ -6,10 +6,10 @@
  * (`panel` in ./style), with its card buttons and its close button, never
  * glass: a notice carries a sentence and sometimes two actions.
  */
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { FONT, Icon, unfocus } from "../kit";
-import { actionLabel, NOTICE_FADE_MS, NOTICE_MS, type Notice, noticeLines, secondLabel } from "./noticeRules";
+import { actionAriaLabel, actionLabel, NOTICE_FADE_MS, type Notice, noticeLines, noticeMs, secondLabel } from "./noticeRules";
 import { dim, panel } from "./style";
 
 /** Every notice card is this wide on a computer; on a phone, the screen less its margins. */
@@ -20,20 +20,45 @@ export const NOTICE_GAP = 10;
 const SLIDE_MS = 180;
 /** Room around the column for the cards' soft shadows. */
 const SHADOW_ROOM = 24;
+/** Leave time to come back after a hover or a key press. */
+const RESUME_MS = 3_000;
 
-/** One notice: its words, its buttons, and Dismiss. It leaves by itself after NOTICE_MS. */
 function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n: Notice, second?: boolean): void; onDone(id: number): void; place(el: HTMLDivElement | null): void }) {
   const second = secondLabel(notice);
   const { lead, rest } = noticeLines(notice);
-  const [leaving, setLeaving] = useState(false);
-  useEffect(() => {
-    const fade = window.setTimeout(() => setLeaving(true), NOTICE_MS - NOTICE_FADE_MS);
-    const gone = window.setTimeout(() => onDone(notice.id), NOTICE_MS);
-    return () => {
+  const [animation, setAnimation] = useState("notice-in");
+  const ms = noticeMs(notice);
+  /** `until` is when the card leaves: its own time, or later after a hold. */
+  const timer = useRef({ until: 0, pointer: false, focus: false, stop: null as (() => void) | null });
+  const start = useCallback(() => {
+    const t = timer.current;
+    if (t.pointer || t.focus || t.stop) return;
+    const now = performance.now();
+    t.until = t.until ? Math.max(t.until, now + RESUME_MS) : now + ms;
+    const left = t.until - now;
+    const fade = window.setTimeout(() => setAnimation("notice-out"), left - NOTICE_FADE_MS);
+    const gone = window.setTimeout(() => onDone(notice.id), left);
+    t.stop = () => {
       window.clearTimeout(fade);
       window.clearTimeout(gone);
+      t.stop = null;
     };
-  }, [notice.id, onDone]);
+  }, [ms, notice.id, onDone]);
+
+  useLayoutEffect(() => {
+    const t = timer.current;
+    start();
+    return () => t.stop?.();
+  }, [start]);
+
+  function hold(by: "pointer" | "focus", inside: boolean) {
+    const t = timer.current;
+    t[by] = inside;
+    if (!inside) return start();
+    t.stop?.();
+    // A press can start during the fade.
+    setAnimation((a) => (a === "notice-out" ? "" : a));
+  }
 
   return (
     <div
@@ -41,51 +66,52 @@ function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n:
       role="group"
       aria-label={notice.text}
       data-notice={notice.kind}
-      className={leaving ? "notice-card notice-out" : "notice-card notice-in"}
-      style={{ ...panel, pointerEvents: "auto", width: "100%", flex: "none", padding: "12px 12px 14px 16px" }}
+      className={`notice-card ${animation}`}
+      onPointerEnter={() => hold("pointer", true)}
+      onPointerLeave={() => hold("pointer", false)}
+      onFocus={() => hold("focus", true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) hold("focus", false);
+      }}
+      style={{ ...panel, pointerEvents: "auto", width: "100%", flex: "none", padding: "14px 12px 14px 16px" }}
     >
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-        <p style={{ flex: 1, minWidth: 0, margin: "1px 0 0", overflowWrap: "anywhere", textWrap: "pretty" }}>
-          <span style={{ display: "block", font: `600 14.5px/1.4 ${FONT}` }}>{lead}</span>
+        <p style={{ flex: 1, minWidth: 0, margin: 0, overflowWrap: "anywhere", textWrap: "pretty" }}>
+          <span style={{ display: "block", font: `600 14.5px/20px ${FONT}` }}>{lead}</span>
           {rest ? <span style={{ display: "block", marginTop: 2, font: `400 13.5px/1.45 ${FONT}`, ...dim }}>{rest}</span> : null}
         </p>
-        <button
-          type="button"
-          aria-label="Dismiss"
-          title="Dismiss"
-          onClick={() => onDone(notice.id)}
-          className="card-x"
-          style={{ margin: "-4px -4px 0 0" }}
-        >
-          <Icon size={16}>
-            <path d="M6 6l12 12M18 6 6 18" />
-          </Icon>
-        </button>
+        <div style={{ display: "flex", flex: "none", alignItems: "center", height: 20, gap: 6, marginRight: -4 }}>
+          <button
+            type="button"
+            className="card-btn notice-action"
+            aria-label={actionAriaLabel(notice)}
+            onClick={(e) => {
+              unfocus(e);
+              onAct(notice);
+            }}
+          >
+            {actionLabel(notice)}
+          </button>
+          <button type="button" aria-label="Dismiss" title="Dismiss" onClick={() => onDone(notice.id)} className="card-x">
+            <Icon size={16}>
+              <path d="M6 6l12 12M18 6 6 18" />
+            </Icon>
+          </button>
+        </div>
       </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+      {second ? (
         <button
           type="button"
           className="card-btn"
+          style={{ marginTop: 10 }}
           onClick={(e) => {
             unfocus(e);
-            onAct(notice);
+            onAct(notice, true);
           }}
         >
-          {actionLabel(notice)}
+          {second}
         </button>
-        {second ? (
-          <button
-            type="button"
-            className="card-btn"
-            onClick={(e) => {
-              unfocus(e);
-              onAct(notice, true);
-            }}
-          >
-            {second}
-          </button>
-        ) : null}
-      </div>
+      ) : null}
     </div>
   );
 }
@@ -154,10 +180,10 @@ export default function Notices({
   );
 }
 
-/** How long each half of "Go there"'s fade takes; the CSS transition on `.chrome-veil` matches. */
+/** Each half of the fade matches the transition on `.chrome-veil`. */
 export const VEIL_MS = 330;
 
-/** The dark veil over the world while "Go there" changes the person's place. The chrome stays above it. */
+/** The veil dims the world during a move. The chrome stays above it. */
 export function Veil({ on }: { on: boolean }) {
   return <div aria-hidden className="chrome-veil" style={{ opacity: on ? 1 : 0 }} />;
 }

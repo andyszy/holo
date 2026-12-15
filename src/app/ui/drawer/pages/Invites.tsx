@@ -9,12 +9,19 @@
  * carries and what it takes, before it is pressed.
  */
 
-/** What the next invitation carries and costs, in words, before the button is pressed. */
-export function giftLine(a: { giftMicros: number; uses: number; sovereign: boolean; balanceMicros: number }): string | null {
+/**
+ * What the next invitation carries and costs, in words, before the button is
+ * pressed. The sovereign names his gift for each person in whole dollars
+ * (`giftUsd`), and nothing is paid when his code is made.
+ */
+export function giftLine(a: { giftMicros: number; uses: number; sovereign: boolean; balanceMicros: number; giftUsd?: number }): string | null {
   if (a.giftMicros === 0) return null;
   const each = usdFromMicros(a.giftMicros);
   const total = usdFromMicros(a.giftMicros * a.uses);
-  if (a.sovereign) return `Each person who joins gets ${each} of building balance, a gift from you.`;
+  if (a.sovereign) {
+    const usd = a.giftUsd ?? a.giftMicros / 1_000_000;
+    return a.uses === 1 ? `Up to $${usd} for 1 person, given when they join.` : `Up to $${usd * a.uses}: $${usd} for each of ${a.uses} people, given when they join.`;
+  }
   const people = a.uses === 1 ? "The person who joins gets" : "Each person who joins gets";
   if (a.balanceMicros >= a.giftMicros * a.uses) {
     return `${people} ${each} of building balance, a gift from you. ${total} comes out of your balance when the code is made, and whatever no one takes comes back to you.`;
@@ -41,6 +48,8 @@ export default function Invites() {
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   // How many people the next code is good for, as typed.
   const [usesText, setUsesText] = useState("1");
+  // The sovereign's gift for each person on the next code, in dollars, as typed; it starts at the law's gift.
+  const [giftText, setGiftText] = useState(String(LAW.civil.citizenship.inviteGiftUsd));
   // Whose name the invitation carries, and whether it was copied.
   const [me, setMe] = useState<Me | undefined>(undefined);
   const [copiedInvitation, setCopiedInvitation] = useState<"yes" | "no" | null>(null);
@@ -66,7 +75,12 @@ export default function Invites() {
   const most = Math.min(LAW.civil.citizenship.inviteCodeMaxUses, left ?? Infinity);
   const uses = Number(usesText);
   const usesOk = Number.isInteger(uses) && uses >= 1 && uses <= most;
-  const line = usesOk ? giftLine({ giftMicros: data.giftMicros, uses, sovereign: data.sovereign, balanceMicros: data.balanceMicros }) : null;
+  // Only the sovereign names the gift, and only while invitations carry one.
+  const naming = data.sovereign && data.giftMicros > 0;
+  const giftMost = LAW.civil.citizenship.inviteGiftMaxUsd;
+  const giftUsd = Number(giftText);
+  const giftOk = !naming || (giftText.trim() !== "" && Number.isInteger(giftUsd) && giftUsd >= 1 && giftUsd <= giftMost);
+  const line = !usesOk ? null : !giftOk ? `The gift for each person is a whole number of dollars from $1 to $${giftMost}.` : giftLine({ giftMicros: data.giftMicros, uses, sovereign: data.sovereign, balanceMicros: data.balanceMicros, ...(naming ? { giftUsd } : {}) });
   const mustPay = usesOk && !data.sovereign && data.giftMicros > 0 && data.balanceMicros < data.giftMicros * uses;
   const waitingCode = data.paidWaiting[0];
 
@@ -210,18 +224,19 @@ export default function Invites() {
         <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <Button
             primary
-            disabled={busy || left === 0 || !usesOk || data.paying}
+            disabled={busy || left === 0 || !usesOk || !giftOk || data.paying}
             onClick={() =>
               void act(async () => {
                 if (mustPay) {
                   await startInviteCheckout(uses);
                   return;
                 }
-                const made = await makeInvite(uses);
-                setFresh({ code: made.code, expiresAt: made.expiresAt, uses, giftCents: data.giftMicros / 10_000 || null });
+                const made = await makeInvite(uses, naming ? giftUsd : undefined);
+                setFresh({ code: made.code, expiresAt: made.expiresAt, uses, giftCents: naming ? giftUsd * 100 : data.giftMicros / 10_000 || null });
                 setCopied(null);
                 setCopiedInvitation(null);
                 setUsesText("1");
+                setGiftText(String(LAW.civil.citizenship.inviteGiftUsd));
               })
             }
           >
@@ -258,6 +273,33 @@ export default function Invites() {
             />
             {uses === 1 ? "person" : "people"}
           </label>
+          {naming ? (
+            <label style={{ display: "inline-flex", gap: 8, alignItems: "center", font: `400 14px/1 ${FONT}`, color: C.ink }}>
+              Gift for each person $
+              <input
+                className="drawer-field"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={giftMost}
+                step={1}
+                value={giftText}
+                disabled={busy}
+                onChange={(e) => setGiftText(e.target.value)}
+                style={{
+                  width: 72,
+                  height: 36,
+                  padding: "0 10px",
+                  borderRadius: 999,
+                  border: `1px solid color-mix(in srgb, ${C.ink} 26%, transparent)`,
+                  background: C.paper,
+                  color: C.ink,
+                  font: `400 15px/1 ${FONT}`,
+                  textAlign: "center",
+                }}
+              />
+            </label>
+          ) : null}
         </div>
         </>
       )}

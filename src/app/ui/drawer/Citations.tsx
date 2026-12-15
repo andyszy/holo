@@ -10,7 +10,7 @@ import { charterClauses } from "../../../../convex/steward/charter";
 import { CHARTER_TEXT } from "@/law/library";
 import type { DrawerPage } from "./Drawer";
 import { CHARTER, findLaw } from "./laws";
-import { C, TextButton, small } from "./parts";
+import { C, InlineLink, small } from "./parts";
 
 let titles: Map<string, string> | null = null;
 function clauseTitle(id: string): string {
@@ -35,9 +35,9 @@ export default function Citations({ charterClauses: clauses, lawFiles, onNavigat
     const law = findLaw(file);
     const go = law ? open(file) : null;
     return go ? (
-      <TextButton key={path} onClick={go}>
+      <InlineLink key={path} onClick={go}>
         {law!.title}
-      </TextButton>
+      </InlineLink>
     ) : (
       <span key={path}>{law?.title ?? path}</span>
     );
@@ -45,9 +45,9 @@ export default function Citations({ charterClauses: clauses, lawFiles, onNavigat
   const charter = clauses.map((id) => {
     const go = open(CHARTER);
     return go ? (
-      <TextButton key={id} onClick={go}>
+      <InlineLink key={id} onClick={go}>
         {clauseTitle(id)}
-      </TextButton>
+      </InlineLink>
     ) : (
       <span key={id}>{clauseTitle(id)}</span>
     );

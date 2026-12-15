@@ -18,6 +18,7 @@ import { refuse } from "./errors";
 import { LAW } from "./law";
 import { vObjectMesh } from "./model";
 import { keyedHash, randomSecret } from "./secrets";
+import { newWatchCode, watchHash } from "./watch";
 import { boxMeetsCircle } from "../src/hooks/sand";
 
 const PURPOSE = "visitor-key";
@@ -43,11 +44,14 @@ export const issueVisitorKey = internalMutation({
     }
     const key = randomSecret("holo_vk_");
     const hash = await keyedHash(PURPOSE, key);
-    if (hash === null) refuse("NOT_READY", "The world cannot issue visitor keys yet.");
+    // The watch link's code: a separate random value, kept as its own keyed hash (convex/watch.ts).
+    const code = newWatchCode();
+    const watch = await watchHash(code);
+    if (hash === null || watch === null) refuse("NOT_READY", "The world cannot issue visitor keys yet.");
     const expiresAt = now + law.visitorKeyMinutes * 60_000;
-    const id = await ctx.db.insert("visitorKeys", { hash, createdAt: now, expiresAt });
+    const id = await ctx.db.insert("visitorKeys", { hash, watch, createdAt: now, expiresAt });
     await ctx.scheduler.runAt(expiresAt, internal.sand.forgetVisitorKey, { id });
-    return { key, expiresAt };
+    return { key, expiresAt, code };
   },
 });
 
@@ -140,6 +144,8 @@ export const land = internalMutation({
     });
     await ctx.scheduler.runAt(expiresAt, internal.sand.expire, { id });
     for (const s of own) await ctx.db.delete("sites", s._id);
+    // While the key lasts, its watch link stands beside what it built (convex/watch.ts).
+    if (who.visitorKey && (await ctx.db.get("visitorKeys", who.visitorKey))) await ctx.db.patch("visitorKeys", who.visitorKey, { built: id });
     if (reuse) await spendDraft(ctx, reuse);
     return { ok: true as const, id, expiresAt };
   },

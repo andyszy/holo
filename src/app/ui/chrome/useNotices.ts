@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { type Channel, type Me, type WorldObject, watchChat, watchMyGift, watchObjects, watchProclamations, watchWaitingChecks } from "@/net";
+import { type Channel, type Me, type WorldObject, watchChat, watchMyGift, watchObjects, watchProclamations, watchSites, watchWaitingChecks } from "@/net";
 import type { HoloSound } from "../../engine";
 import {
   actNotices,
@@ -23,6 +23,7 @@ import {
   pushNotice,
   readShown,
   WAITING_TEXT,
+  withoutGoneSites,
   withoutTakenDown,
   writeShown,
 } from "./noticeRules";
@@ -48,10 +49,10 @@ function markShown(ids: string[]): void {
 
 export interface Notices {
   notices: Notice[];
-  /** Add a site's notice (the site watcher lives in HoloView, which also draws the sites). */
+  /** HoloView adds a notice for each new claim. */
   addSite(text: string, siteId: string): void;
   dismiss(id: number): void;
-  /** The object a landed notice names, if it is still in the world. */
+  /** Look up one part of a build while it is still in the world. */
   objectNow(id: string): WorldObject | undefined;
 }
 
@@ -90,6 +91,26 @@ export function useNotices(sound: { current: HoloSound | null }, me: Me | undefi
   const dismiss = useCallback((id: number) => setNotices((q) => q.filter((n) => n.id !== id)), []);
   const objectNow = useCallback((id: string) => objects.current.get(id), []);
 
+  // A site can expire between updates.
+  useEffect(() => {
+    let timer: number;
+    const stop = watchSites((rows) => {
+      window.clearTimeout(timer);
+      const prune = () => {
+        const now = Date.now();
+        const live = rows.filter((s) => s.expiresAt > now);
+        const ids = new Set(live.map((s) => s.id));
+        setNotices((q) => withoutGoneSites(q, ids));
+        if (live.length) timer = window.setTimeout(prune, Math.min(...live.map((s) => s.expiresAt)) - now);
+      };
+      prune();
+    });
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   // Built things landing after the page opened: one notice per build.
   useEffect(() => {
     let seen: Set<string> | null = null;
@@ -101,7 +122,12 @@ export function useNotices(sound: { current: HoloSound | null }, me: Me | undefi
         const fresh = rows.filter((o) => !known.has(o.id) && o.visibility === "public" && o.name);
         const groups = groupByBuild(fresh);
         if (groups.length > 0) {
-          const added = groups.map((g): Notice => ({ id: nextId.current++, kind: "landed", objectId: g[0]!.id, text: landedText(g.map((o) => o.name!)) }));
+          const added = groups.map((g): Notice => ({
+            id: nextId.current++,
+            kind: "landed",
+            objectIds: g.map((o) => o.id),
+            text: landedText(g.map((o) => o.name!)),
+          }));
           setNotices((q) => added.reduce((list, n) => pushNotice(list, n), q));
           sound.current?.play("chime");
         }
