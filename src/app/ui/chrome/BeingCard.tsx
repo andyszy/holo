@@ -169,8 +169,8 @@ export default function BeingCard({
             unfocus(e);
             onClose();
           }}
-          className="card-btn"
-          style={{ flex: "none", width: 28, height: 28, minHeight: 28, margin: "-4px -7px 0 0", padding: 0, border: 0, borderRadius: "50%" }}
+          className="card-x"
+          style={{ flex: "none", margin: "-4px -4px 0 0" }}
         >
           <Icon size={16}>
             <path d="M6 6l12 12M18 6 6 18" />
