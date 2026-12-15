@@ -260,6 +260,21 @@ a.glass {
   background: var(--d-accent);
 }
 
+/* The built-in agent's "Ran a command": a pill button that opens the command. */
+.agent-command > summary {
+  list-style: none;
+}
+.agent-command > summary::-webkit-details-marker {
+  display: none;
+}
+.agent-command > summary .agent-caret {
+  display: inline-block;
+  transition: transform 120ms;
+}
+.agent-command[open] > summary .agent-caret {
+  transform: rotate(90deg);
+}
+
 .drawer-row[aria-current="page"] {
   background: var(--d-wash);
 }

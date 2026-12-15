@@ -41,8 +41,17 @@ function ChatLine({ line, sentForYou }: { line: Line; sentForYou: boolean }) {
       );
     case "work":
       return (
-        <details style={small}>
-          <summary style={{ cursor: "pointer" }}>Ran a command</summary>
+        <details className="agent-command" style={small}>
+          <summary
+            className="drawer-btn"
+            style={{
+              display: "inline-flex", alignItems: "center", gap: 6, minHeight: 30, padding: "0 12px", borderRadius: 999,
+              border: `1px solid color-mix(in srgb, ${C.ink} 34%, transparent)`, color: C.ink, font: `600 13px/1 ${FONT}`, cursor: "pointer",
+            }}
+          >
+            <span className="agent-caret" aria-hidden="true">›</span>
+            Ran a command
+          </summary>
           <pre style={{ ...mono, margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{line.text}</pre>
         </details>
       );
