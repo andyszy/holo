@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { shownTriangles } from "@/world/people/kit";
 import { LOCAL_APART, LOCAL_SKIN, dressAndCount, localLook, seen } from "@/world/people/local";
-import { EYE_INK, EYE_WARM, eyeTarget, packEyes } from "@/world/people/puppet";
+import { EYE_INK, EYE_SHAPE, EYE_WARM, eyeTarget, packEyes } from "@/world/people/puppet";
 
 /** WCAG relative luminance of an sRGB hex colour, and of a linear one. */
 const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -61,6 +61,20 @@ describe("local: eyes", () => {
     expect(Math.floor(code / 4096) % 64).toBe(16);
     expect(Math.floor(code / 262144)).toBe(0);
     expect(Math.fround(packEyes(1, 1, 1, 1))).toBe(packEyes(1, 1, 1, 1));
+  });
+
+  it("keeps the pupil inside the eye, clear of the rim, at its furthest drift (only the flat top may cut it)", () => {
+    const { rx, ry, top, rim, pupilR, pupilY, drift } = EYE_SHAPE;
+    expect(drift / (2 * rx)).toBeLessThanOrEqual(0.12);
+    for (const dx of [-drift, 0, drift]) {
+      for (let i = 0; i < 720; i++) {
+        const t = (i / 720) * 2 * Math.PI;
+        const u = dx + pupilR * Math.cos(t);
+        const v = pupilY + pupilR * Math.sin(t);
+        if (v >= top) continue;
+        expect((u / (rx - rim)) ** 2 + ((v - top) / (ry - rim)) ** 2).toBeLessThanOrEqual(1);
+      }
+    }
   });
 
   it("stays within 4,000 triangles close up", () => {

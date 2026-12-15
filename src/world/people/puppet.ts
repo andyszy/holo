@@ -332,6 +332,14 @@ const INK = vec3(...EYE_INK);
 /** Relative luminance (WCAG) of a linear colour. */
 const lum = (c: V3): F => c.x.mul(0.2126).add(c.y.mul(0.7152)).add(c.z.mul(0.0722)) as unknown as F;
 
+/**
+ * The flat eye's shape in eye units: the resting half-oval (half-width, half-height, flat top), the ink rim's width,
+ * and the pupil (radius, centre height, and how far it may drift sideways toward where the head looks: about 6% of
+ * the eye's width, as far as it goes and still clears the rim).
+ */
+export const EYE_SHAPE = { rx: 0.92, ry: 1.38, top: 0.42, rim: 0.13, pupilR: 0.55, pupilY: -0.12, drift: 0.11 } as const;
+const ES = EYE_SHAPE;
+
 /** Signed distance to an ellipse with radii (a, b), roughly, in the same units. */
 function ellipse(u: F, v: F, a: number, b: number): F {
   return length(vec2(u.div(a), v.div(b))).sub(1).mul(Math.min(a, b)) as unknown as F;
@@ -348,7 +356,7 @@ export function flatEye(u: F, v: F, hx: F, blink: F, glad: F, effort: F, look: F
   const squeeze = mix(float(1), float(0.7), effort);
   const ve = v.add(0.27).div(squeeze).sub(0.27);
   // Resting: a half-oval, flat on top.
-  const rest = max(ellipse(u, ve.sub(0.42), 0.92, 1.38), ve.sub(0.42)).mul(squeeze);
+  const rest = max(ellipse(u, ve.sub(ES.top), ES.rx, ES.ry), ve.sub(ES.top)).mul(squeeze);
   // Glad: a solid arch, flat underneath, a third as thick as it is wide.
   const arch = max(max(ellipse(u, v.add(0.35), 1, 0.95), ellipse(u, v.add(0.35), 0.34, 0.3).negate()), v.add(0.35).negate());
   // Blink: a thin flat line as wide as the eye.
@@ -356,10 +364,11 @@ export function flatEye(u: F, v: F, hx: F, blink: F, glad: F, effort: F, look: F
   const d = mix(mix(rest, arch, glad), line, blink) as unknown as F;
   const mask = inside(d);
   // A thin ink rim along the edge (a blink is all rim: one ink line).
-  const rim = inside(d.add(0.13).negate());
-  // The pupil, lidded by the flat top, drifts where the head looks; it hides in a blink and in a smile.
-  const open = blink.oneMinus().mul(glad.oneMinus());
-  const pupil = inside(length(vec2(hx.sub(look.mul(0.28)), v.add(0.12))).sub(0.55)).mul(open);
+  const rim = inside(d.add(ES.rim).negate());
+  // The pupil, lidded by the flat top, drifts a little where the head looks. It hides in a blink and in a smile,
+  // all at once at the halfway point: fading it would leave a grey eye in the frames between.
+  const open = step(float(0.5), blink.oneMinus().mul(glad.oneMinus()));
+  const pupil = inside(length(vec2(hx.sub(look.mul(ES.drift)), v.sub(ES.pupilY))).sub(ES.pupilR)).mul(open);
   const dark = max(rim, pupil) as unknown as F;
   return { colour: mix(WARM, INK, dark) as unknown as V3, mask, glow: dark.oneMinus() as unknown as F };
 }
