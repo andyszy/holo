@@ -601,6 +601,8 @@ export default defineSchema({
     expiresAt: v.number(),
     /** A keeper's site for a protected thing (LAWS/civil/protected.md): its id. */
     protected: v.optional(v.string()),
+    /** What the claiming agent asked to be called, already checked (src/hooks/agent.ts agentName). */
+    called: v.optional(v.string()),
   })
     .index("by_reality", ["reality"])
     .index("by_reality_expires", ["reality", "expiresAt"])

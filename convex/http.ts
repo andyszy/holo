@@ -189,6 +189,7 @@ route("/api/v1/sites", "POST", async (ctx, req) => {
       radius: Number(b.radius),
       title: String(b.title ?? ""),
       etaMinutes: Number(b.etaMinutes),
+      ...(agent.called ? { called: agent.called } : {}),
     });
     await seen(ctx, agent, "site");
     return json({ site: { id: site.id, expiresAt: site.expiresAt } }, 201);

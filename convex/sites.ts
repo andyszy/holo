@@ -24,7 +24,7 @@ const BUILDING = "LAWS/natural/building.md";
 /** Claim a site for a key (replacing that key's own live site). Refuses overlap with others' sites and protected areas. */
 export async function claimSite(
   ctx: MutationCtx,
-  args: { citizen?: Id<"citizens">; key?: Id<"agentKeys">; visitorKey?: Id<"visitorKeys">; x: number; z: number; radius: number; title: string; etaMinutes: number },
+  args: { citizen?: Id<"citizens">; key?: Id<"agentKeys">; visitorKey?: Id<"visitorKeys">; x: number; z: number; radius: number; title: string; etaMinutes: number; called?: string },
 ): Promise<{ id: Id<"sites">; expiresAt: number }> {
   const law = LAW.natural.building;
   const sand = LAW.civil.sand;
@@ -117,6 +117,7 @@ export async function claimSite(
     startedAt: now,
     expiresAt,
     ...(keeperFor ? { protected: keeperFor.id } : {}),
+    ...(args.called ? { called: args.called } : {}),
   });
   await ctx.scheduler.runAt(expiresAt, internal.sites.expire, { id });
   return { id, expiresAt };
@@ -127,7 +128,9 @@ export const claim = internalMutation({
     citizen: v.optional(v.id("citizens")),
     key: v.optional(v.id("agentKeys")),
     visitorKey: v.optional(v.id("visitorKeys")),
-    x: v.number(), z: v.number(), radius: v.number(), title: v.string(), etaMinutes: v.number() },
+    x: v.number(), z: v.number(), radius: v.number(), title: v.string(), etaMinutes: v.number(),
+    /** What the agent asked to be called; convex/http.ts has checked it. */
+    called: v.optional(v.string()) },
   handler: async (ctx, args) => await claimSite(ctx, args),
 });
 
@@ -189,6 +192,8 @@ export const live = query({
         title: s.title,
         /** The citizen's name, or "a visitor" for a sand build. */
         by: s.citizen ? ((await ctx.db.get("citizens", s.citizen))?.name ?? "") : "a visitor",
+        /** What the claiming agent asked to be called ("Claude"), or null for "agent". */
+        called: s.called ?? null,
         etaMinutes: s.etaMinutes,
         startedAt: s.startedAt,
         doneAbout: s.startedAt + s.etaMinutes * 60_000,

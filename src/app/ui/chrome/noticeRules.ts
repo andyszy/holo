@@ -3,9 +3,11 @@
  * which chat posts raise one, how they stack, and where "Go there" sets a
  * person down. No React here, so the tests can reach every rule.
  */
-import type { Channel, ChatPost, WorldObject } from "@/net";
+import type { Channel, ChatPost, Site, WorldObject } from "@/net";
 import { type Vec3, worldBounds } from "@/hooks/plan";
 import { standLink } from "@/hooks/review";
+import { agentCaption } from "@/world/beings/label";
+import { aboutMinutes } from "../kit";
 
 /** A notice stays this long unless it is dismissed first. */
 export const NOTICE_MS = 60_000;
@@ -35,6 +37,11 @@ export type Notice =
   | { id: number; kind: "act"; text: string; key: string; petition: number; stepIn: boolean };
 
 /** The one notice for a plan waiting for balance. */
+/** A site was claimed: "andy's Claude claimed a site · A bench, about 10 min", by the name its agent gave. */
+export function siteNoticeText(s: Pick<Site, "by" | "called" | "title" | "doneAbout">, now: number): string {
+  return `${agentCaption(s.by === "a visitor" ? null : s.by, s.called)} claimed a site · ${s.title}, ${aboutMinutes(s.doneAbout - now)}`;
+}
+
 export const WAITING_TEXT = "A plan from your agent is waiting. Your balance is short.";
 
 /** The one notice for the gift a new citizen arrived with: "ana gave you $5 to build with." */

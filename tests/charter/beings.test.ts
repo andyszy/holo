@@ -17,7 +17,7 @@ import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { LAW } from "../../convex/law";
 import { agentName } from "../../src/hooks/agent";
-import { agentCaption, agentMark, agentWords } from "../../src/world/beings/label";
+import { agentCaption, agentMark, agentWords, moonCaption } from "../../src/world/beings/label";
 import { type World, world } from "../setup";
 
 const QUIET_MS = LAW.civil.agents.seenAtWorkSeconds * 1000;
@@ -194,6 +194,9 @@ test("a name sent with a site claim is kept with the act and returned by atWork"
   expect(res.status).toBe(201);
   const [seen] = await t.query(api.beings.atWork, {});
   expect(seen).toMatchObject({ act: "site", name: "mika", called: "Claude" });
+  // The site keeps the name too, for the notice that says who claimed it.
+  const [site] = await t.query(api.sites.live, { reality: "main" });
+  expect(site).toMatchObject({ by: "mika", called: "Claude" });
   expect(agentCaption(seen!.name, seen!.called)).toBe("mika's Claude");
   expect(agentWords(seen!.name, seen!.called, "checking a plan")).toBe("mika's Claude · checking a plan");
 });
@@ -211,6 +214,7 @@ test("an agent that gives no name is its person's agent", async () => {
   expect((await call(t, "/api/v1/sites", mika.key.key, null, { method: "POST", body: SITE })).status).toBe(201);
   const [seen] = await t.query(api.beings.atWork, {});
   expect(seen).toMatchObject({ called: null });
+  expect((await t.query(api.sites.live, { reality: "main" }))[0]).toMatchObject({ called: null });
   expect(agentCaption(seen!.name, seen!.called)).toBe("mika's agent");
 });
 
@@ -253,4 +257,11 @@ test("the caption's mark turns while the agent works and is a green dot otherwis
   expect(agentMark("check")).toBe("working");
   expect(agentMark("person")).toBe("here");
   expect(agentMark("commit")).toBe("here");
+});
+
+test("the moon's caption says when the steward is out, and when it is out until next month", () => {
+  expect(moonCaption({ inOffice: 0, working: 0 }, false)).toBe("the steward · out of office");
+  expect(moonCaption({ inOffice: 0, working: 0 }, true)).toBe("the steward · out until next month");
+  expect(moonCaption({ inOffice: 1, working: 1 }, false)).toBe("the steward · ruling on a petition");
+  expect(moonCaption({ inOffice: 1, working: 0 }, false)).toBe("the steward · in office");
 });
