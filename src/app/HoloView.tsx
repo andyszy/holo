@@ -12,7 +12,7 @@ import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
 import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
-import { type Notice, noticePage, noticesThatFit, siteNoticeText, standPoint } from "./ui/chrome/noticeRules";
+import { type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, standPoint } from "./ui/chrome/noticeRules";
 import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
 import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportHeight, useViewportWidth, useWidth } from "./ui/chrome/placement";
@@ -44,12 +44,11 @@ const PHONE_NOTICE_FLOOR = PHONE_COMPOSER_BOTTOM + 48 + GAP;
 /** The phone's drawer sheet covers this share of the screen's height (globals.css). */
 const PHONE_SHEET = 0.62;
 /**
- * A guess at one notice card's height with the gap under it: a lead line, a
- * line or two of detail and the row of actions; a phone's narrower card wraps
- * about as much as a computer's.
+ * One notice card's height with the gap under it, as measured at 1440x900 and
+ * 390x844: 76 px with no detail, 94 with one line of it, 114 with two. The
+ * tallest common card is the estimate, so the stack never runs into the chrome below.
  */
-const NOTICE_HEIGHT = 112 + NOTICE_GAP;
-const PHONE_NOTICE_HEIGHT = 112 + NOTICE_GAP;
+const NOTICE_HEIGHT = 114 + NOTICE_GAP;
 
 interface DrawerState {
   open: boolean;
@@ -405,7 +404,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   };
   const noticeTop = phone ? PHONE_CTA_TOP + CTA_HEIGHT + GAP : EDGE;
   const noticeRoom = viewportHeight - noticeTop - (phone ? (drawer.open ? viewportHeight * PHONE_SHEET + GAP : PHONE_NOTICE_FLOOR) : NOTICE_FLOOR);
-  const noticeLimit = noticesThatFit(noticeRoom, phone ? PHONE_NOTICE_HEIGHT : NOTICE_HEIGHT);
+  const noticeLimit = noticesThatFit(noticeRoom, NOTICE_HEIGHT, phone ? PHONE_MAX_NOTICES : undefined);
   // The notices stack in the top right corner, one width for all: on a phone, the screen less its margins, under the top row;
   // on a computer NOTICE_WIDTH, narrower only when an open drawer leaves less room than that.
   const noticeWidth = phone ? viewport - 2 * EDGE : Math.min(NOTICE_WIDTH, viewport - drawerWidth - 2 * EDGE);

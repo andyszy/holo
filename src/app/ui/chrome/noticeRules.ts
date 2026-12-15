@@ -286,11 +286,15 @@ export function standPoint(
   return [...stand, ...look].every(Number.isFinite) ? { stand, look } : null;
 }
 
+/** A phone shows at most this many notice cards at once: more would cover half its screen. */
+export const PHONE_MAX_NOTICES = 2;
+
 /**
  * How many notices fit between `top` and the chrome at the bottom (or the
- * phone's drawer sheet), from a fixed height per notice: at least one, at
- * most MAX_NOTICES.
+ * phone's drawer sheet), from a height per notice: at least one, at most
+ * `most`. The rest wait their turn: the hook keeps up to MAX_NOTICES, and an
+ * older one shows again when a newer one leaves, if its minute is not up.
  */
-export function noticesThatFit(available: number, perNotice: number): number {
-  return Math.max(1, Math.min(MAX_NOTICES, Math.floor(available / perNotice)));
+export function noticesThatFit(available: number, perNotice: number, most = MAX_NOTICES): number {
+  return Math.max(1, Math.min(most, MAX_NOTICES, Math.floor(available / perNotice)));
 }

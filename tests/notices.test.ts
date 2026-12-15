@@ -18,6 +18,7 @@ import {
   noticeLines,
   noticesThatFit,
   objectBounds,
+  PHONE_MAX_NOTICES,
   pushNotice,
   freshWaiting,
   giftText,
@@ -112,6 +113,10 @@ describe("the stack", () => {
     expect(noticesThatFit(30, 60)).toBe(1);
     expect(noticesThatFit(200, 96)).toBe(2);
     expect(noticesThatFit(2000, 60)).toBe(4);
+  });
+  it("shows a phone at most two, however tall its screen", () => {
+    expect(noticesThatFit(2000, 124, PHONE_MAX_NOTICES)).toBe(2);
+    expect(noticesThatFit(100, 124, PHONE_MAX_NOTICES)).toBe(1);
   });
 });
 
