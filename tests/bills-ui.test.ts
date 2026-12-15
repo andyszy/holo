@@ -177,7 +177,7 @@ describe("the proclamation", () => {
 
   it("opens the petition the act carries out", () => {
     const [n] = actNotices([proclaimed], new Set(), undefined, () => 1);
-    expect(actionLabel(n!)).toBe("Read it");
+    expect(actionLabel(n!)).toBe("Read");
     expect(noticePage(n!)).toEqual({ kind: "petition", number: 8 });
   });
 
@@ -193,14 +193,14 @@ describe("the proclamation", () => {
     expect(needsNewCode("not a commit", ACT_SHA)).toBe(false);
   });
 
-  it("leaves the other notices' pages as they were, and has no second button on them", () => {
+  it("opens pages for chat and gifts and offers no second button outside acts", () => {
     const others: Notice[] = [
       { id: 1, kind: "site", text: "s", siteId: "x" },
       { id: 2, kind: "chat", text: "c", channel: "general", count: 1, postId: null },
       { id: 3, kind: "gift", text: "g", key: "k" },
       { id: 4, kind: "landed", text: "l", objectId: "o" },
     ];
-    expect(others.map(noticePage)).toEqual([{ kind: "build", siteId: "x" }, { kind: "channel", channel: "general" }, { kind: "billing" }, null]);
+    expect(others.map(noticePage)).toEqual([null, { kind: "channel", channel: "general" }, { kind: "billing" }, null]);
     expect(others.map(secondLabel)).toEqual([null, null, null, null]);
   });
 
