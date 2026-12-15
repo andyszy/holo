@@ -1,11 +1,11 @@
 "use client";
 
-import { type CSSProperties, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import type { Site } from "@/net";
 import type { HoloView } from "../../engine";
 import { aboutMinutes, FONT } from "../kit";
-import { Z_CHROME } from "./style";
+import { caption, Z_CHROME } from "./style";
 
 /** A label shows when the eye is within this many metres of a site's sign. */
 const NEAR_METERS = 14;
@@ -13,21 +13,13 @@ const NEAR_METERS = 14;
 const LIFT_METERS = 1.85;
 const MOST = 3;
 
-/** The twinkle caption's look: white text, a soft dark shadow to read over sky, sea and sand, no box. */
-const caption: CSSProperties = {
-  color: "#fff",
-  textShadow: "0 1px 2px rgba(0, 0, 0, 0.6), 0 0 10px rgba(0, 0, 0, 0.35)",
-  filter: "drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.55))",
-};
-
 /**
  * A caption over each of the nearest live construction sites: the site's title,
  * then "Under construction · mika · about 25 min" smaller. Plain text with a
- * soft shadow, like the caption over a twinkle (the same type and shadow as
- * src/world/beings/hookup.ts, copied here): a label fixed to a place in the
- * world is never glass. They move every frame, so they are positioned by
- * writing straight to their style from an animation-frame loop, never through
- * React state.
+ * soft shadow, like the caption over a twinkle (`caption` in ./style): a label
+ * fixed to a place in the world is never glass. They move every frame, so they
+ * are positioned by writing straight to their style from an animation-frame
+ * loop, never through React state.
  */
 export default function SiteLabels({ sites, view }: { sites: Site[]; view: HoloView }) {
   const slots = useRef<(HTMLDivElement | null)[]>([]);

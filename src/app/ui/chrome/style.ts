@@ -72,6 +72,18 @@ export const menuRow: CSSProperties = {
 
 export const dim: CSSProperties = { color: "rgba(255,255,255,0.72)" };
 
+/**
+ * Words over the world with no box: white, with a soft dark shadow to read over
+ * sky, sea and sand. The twinkle caption's values (src/world/beings/hookup.ts),
+ * copied; the site labels, the first-visit tip and the composer's note use them.
+ */
+export const caption: CSSProperties = {
+  color: "#fff",
+  font: `600 15px/1.2 ${FONT}`,
+  textShadow: "0 1px 2px rgba(0, 0, 0, 0.6), 0 0 10px rgba(0, 0, 0, 0.35)",
+  filter: "drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.55))",
+};
+
 /** True while the keyboard belongs to a text field, so single-key shortcuts must leave it alone. */
 export function typing(target: EventTarget | null): boolean {
   const el = target instanceof HTMLElement ? target : null;

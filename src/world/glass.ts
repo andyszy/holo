@@ -1,7 +1,7 @@
 /**
  * Clear liquid glass for the interface's chrome, drawn by the renderer.
  *
- * Every element with `data-glass` (round buttons, pills, the composer bar)
+ * Every element with `data-glass` (the round buttons and the pills)
  * gets a pane here: the world behind it, bent near the rim like the edge of a
  * lens, with a thin bright rim, a faint inner shade and a soft shadow just
  * outside. Nothing is blurred. The DOM keeps the text and icons on top.
@@ -165,11 +165,11 @@ export function readPanes(canvas: HTMLElement, out: GlassPane[]): GlassPane[] {
 }
 
 /**
- * Bench only: the panes a citizen's page draws on a computer with the
- * composer open, laid out for a window of this size: three round buttons and
- * the Build and Legislate pills at the bottom right, the name and balance
- * pills at the bottom left, the drawer's pill at the top left and the
- * composer bar low in the middle. Notices and site labels are not glass.
+ * Bench only: the panes a citizen's page draws on a computer, laid out for a
+ * window of this size: three round buttons and the Build and Legislate pills
+ * at the bottom right, the name and balance pills at the bottom left and the
+ * drawer's pill at the top left. Notices, site labels, the composer and the
+ * first-visit tip are not glass.
  */
 export function benchPanes(width: number, height: number): GlassPane[] {
   const canvas = { left: 0, top: 0, width, height };
@@ -191,7 +191,6 @@ export function benchPanes(width: number, height: number): GlassPane[] {
   boxes.push([edge, low, 100, 40, 20]);
   boxes.push([edge + 100 + gap, low, 80, 40, 20]);
   boxes.push([edge, edge, 206, 40, 20]);
-  boxes.push([width / 2 - 260, low - 52 - 8, 520, 48, 24]);
   return boxes.map(([left, top, w, h, r]) => paneFromBox({ left, top, width: w, height: h }, canvas, r, 1));
 }
 

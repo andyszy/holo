@@ -3,14 +3,17 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { postChat } from "@/net";
-import { FONT, plainError, unfocus } from "../kit";
+import { plainError, unfocus } from "../kit";
+import { caption, panel } from "./style";
 
 const VISITOR_NOTE = "Citizens post; visitors read. Holo is by invite only.";
 
 /**
  * The composer bar: where a message goes (the chips) and what it says. Only
  * #general takes posts here. The Steward chip opens the steward's page, where
- * citizens talk with it; the built-in agent comes later.
+ * citizens talk with it; the built-in agent comes later. A solid card like
+ * the Build dialog, with card buttons and a field; its note above is plain
+ * words over the world.
  */
 export default function Composer({
   citizen,
@@ -61,14 +64,14 @@ export default function Composer({
   return (
     <div ref={measure} style={{ ...style, width: "min(520px, calc(100vw - 32px))" }} className="chrome-move">
       {shown && (
-        <div role="status" className="glass chrome-in" data-glass="" style={{ position: "absolute", left: "50%", bottom: "calc(100% + 8px)", transform: "translateX(-50%)", minHeight: 32, maxWidth: "100%", padding: "7px 14px", font: `600 13.5px/1.35 ${FONT}`, textAlign: "center", boxSizing: "border-box", width: "max-content" }}>
+        <div role="status" className="chrome-in" style={{ ...caption, position: "absolute", left: "50%", bottom: "calc(100% + 10px)", transform: "translateX(-50%)", maxWidth: "100%", textAlign: "center", textWrap: "balance", boxSizing: "border-box", width: "max-content" }}>
           {shown}
         </div>
       )}
-      <div className="glass" data-glass="" role="group" aria-label="Write a message" style={{ minHeight: 48, borderRadius: 24, padding: 8, justifyContent: "flex-start", flexWrap: "wrap", gap: 6 }}>
+      <div role="group" aria-label="Write a message" style={{ ...panel, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, padding: 8 }}>
         <button
           type="button"
-          className="chrome-chip"
+          className="card-btn"
           onClick={(e) => {
             unfocus(e);
             onSteward();
@@ -78,7 +81,7 @@ export default function Composer({
         </button>
         <button
           type="button"
-          className="chrome-chip"
+          className="card-btn"
           aria-pressed="true"
           onClick={(e) => {
             unfocus(e);
@@ -90,7 +93,7 @@ export default function Composer({
         </button>
         <button
           type="button"
-          className="chrome-chip"
+          className="card-btn"
           onClick={(e) => {
             unfocus(e);
             setNote("The built-in agent opens later.");
@@ -100,7 +103,7 @@ export default function Composer({
         </button>
         <input
           ref={field}
-          className="chrome-field"
+          className="chrome-field card-field"
           type="text"
           aria-label="Write to #general"
           placeholder="Write to #general…"

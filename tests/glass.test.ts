@@ -100,11 +100,11 @@ describe("which elements get a pane", () => {
 describe("the bench's panes", () => {
   it("are the page's own glass, all on the canvas, within the most the pass draws", () => {
     const panes = benchPanes(1280, 832);
-    expect(panes.length).toBe(9);
+    expect(panes.length).toBe(8);
     expect(panes.length).toBeLessThanOrEqual(MAX_PANES);
     for (const p of panes) expect(paneOnCanvas(p)).toBe(true);
-    // Three 40 px circles, and nothing as wide as a notice or a label row except the composer bar.
+    // Three 40 px circles, and nothing wider than a pill.
     expect(panes.filter((p) => Math.abs(p.hu * 1280 - 20) < 1e-9 && p.radius === 20).length).toBe(3);
-    expect(panes.filter((p) => p.hu * 1280 * 2 > 280).length).toBe(1);
+    expect(panes.filter((p) => p.hu * 1280 * 2 > 280).length).toBe(0);
   });
 });
