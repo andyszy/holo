@@ -44,7 +44,7 @@ import { createVisitorReporter } from "@/world/people/visitorReport";
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { hereNow } from "@/world/people/hereNow";
 import { attachPeople } from "@/world/people/hookup"; // people
-import { attachBeings, DEMO_STAND } from "@/world/beings/hookup"; // agents' twinkles and the steward
+import { attachBeings, type BeingPick, DEMO_STAND } from "@/world/beings/hookup"; // agents' twinkles and the steward
 import { ViewRig } from "@/world/view/thirdPerson";
 import { loadView, saveView, visitorLook, type ViewMode } from "@/world/view/viewChoice";
 
@@ -80,6 +80,17 @@ export interface HoloView {
   onWorldGesture(callback: (g: WorldGesture) => void): () => void;
   /** The inspector's picking and marking (src/world/inspect.ts). */
   inspect: InspectView;
+  /**
+   * People, agents' twinkles and the steward's moon (src/world/beings/hookup.ts):
+   * hear each click or tap on one (the world's own click does not follow), keep
+   * its caption up while its card is open, and read where the card hangs.
+   */
+  beings: {
+    onPick(callback: (pick: BeingPick, x: number, y: number) => void): () => void;
+    hold(pick: BeingPick | null): void;
+    anchor(): { x: number; top: number; under: number } | null;
+    onScreen(pick: BeingPick): boolean;
+  };
   /** Through your own eyes ("first") or from behind your own figure ("third"). */
   viewMode(): ViewMode;
   /** Switch the view (the camera eases there) and remember the choice in this browser. */
@@ -276,6 +287,7 @@ export async function startHolo(
         exposure: () => renderer.toneMappingExposure,
         poseOf: people ? (citizen, out) => people.poseOf(citizen, out) : undefined,
         setSites: (sites) => objects.layer.setSites(sites),
+        people: people ?? undefined,
       });
   // The view from behind frames whatever look people are drawn in.
   if (people) rig.fit(people.figure.stature, people.figure.swimLift);
@@ -336,6 +348,7 @@ export async function startHolo(
   }
 
   const gestureListeners = new Set<(g: WorldGesture) => void>();
+  const pickListeners = new Set<(pick: BeingPick, x: number, y: number) => void>();
   if (!objects.preview) {
     walker.attach(); // objects: preview owns the camera
     // A drag turns the walker; in the view from behind that swings the camera round you.
@@ -349,8 +362,12 @@ export async function startHolo(
       },
     };
     stopTouch = attachTouch(container, renderer.domElement, look, (g) => {
-      // A click or a tap on a twinkle or the moon shows its caption (src/world/beings/hookup.ts), and nothing else.
-      if (g.kind === "click" && beings?.pointsAt(g.x, g.y)) return;
+      // A click or a tap on a person, a twinkle or the moon opens its card (src/world/beings/hookup.ts), and nothing else.
+      const pick = g.kind === "click" ? (beings?.pickAt(g.x, g.y) ?? null) : null;
+      if (pick) {
+        pickListeners.forEach((l) => l(pick, g.x, g.y));
+        return;
+      }
       gestureListeners.forEach((l) => l(g));
     });
   }
@@ -496,6 +513,15 @@ export async function startHolo(
           return () => gestureListeners.delete(callback);
         },
         inspect,
+        beings: {
+          onPick(callback) {
+            pickListeners.add(callback);
+            return () => pickListeners.delete(callback);
+          },
+          hold: (pick) => beings?.hold(pick),
+          anchor: () => beings?.anchor() ?? null,
+          onScreen: (pick) => beings?.onScreen(pick) ?? false,
+        },
         viewMode: () => rig.mode,
         setViewMode(mode) {
           rig.setMode(mode);
