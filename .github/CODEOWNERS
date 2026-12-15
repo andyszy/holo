@@ -1,5 +1,41 @@
-# The charter, the charter tests and the code owners file itself change only
-# with the sovereign's review. A branch rule on main enforces this.
-/CHARTER.md        @andyszy
-/tests/charter/    @andyszy
-/.github/          @andyszy
+# Files only the sovereign may change. A pull request that touches any of
+# them cannot merge until he approves it: the ruleset on main asks for a
+# code owner's review. Bills may change the law (LAWS/ and convex/law.ts)
+# and the world's code; the steward's review refuses a bill that reaches
+# past its own list of allowed paths, which is kept in holo-sovereign.
+#
+# A later line wins over an earlier one, so convex/law.ts is listed last,
+# with no owner, to leave it open to bills.
+
+# The charter, its tests and the test setup
+/CHARTER.md              @andyszy
+/tests/charter/          @andyszy
+/tests/setup.ts          @andyszy
+
+# Test, type, lint and build settings
+/vitest.config.ts        @andyszy
+tsconfig*.json           @andyszy
+/eslint.config.mjs       @andyszy
+/next.config.ts          @andyszy
+/convex.json             @andyszy
+/vercel.json             @andyszy
+
+# Workflows, deploy scripts and dependencies
+/.github/                @andyszy
+/scripts/                @andyszy
+/package.json            @andyszy
+/pnpm-lock.yaml          @andyszy
+
+# The server: money, records, the steward, the schema, the web hooks
+/convex/                 @andyszy
+/src/law/generate.ts     @andyszy
+/src/law/money.ts        @andyszy
+
+# The founding documents and the instructions for agents
+/SPEC.md                 @andyszy
+/BRIEF.md                @andyszy
+AGENTS.md                @andyszy
+CLAUDE.md                @andyszy
+
+# The server's copy of the law is generated from LAWS/ and travels with it.
+/convex/law.ts

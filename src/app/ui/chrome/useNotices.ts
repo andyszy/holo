@@ -2,14 +2,15 @@
 
 /**
  * The notices' state: what raises one (a site claimed, a build landed, a chat
- * post from someone else), how long each stays, and what its button does.
+ * post from someone else, an act proclaimed), how long each stays, and what its button does.
  * Everything here runs on a server update or a press, never once a frame.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { type Channel, type Me, type WorldObject, watchChat, watchMyGift, watchObjects, watchWaitingChecks } from "@/net";
+import { type Channel, type Me, type WorldObject, watchChat, watchMyGift, watchObjects, watchProclamations, watchWaitingChecks } from "@/net";
 import type { HoloSound } from "../../engine";
 import {
+  actNotices,
   addChat,
   CHANNELS,
   freshPosts,
@@ -131,6 +132,17 @@ export function useNotices(sound: { current: HoloSound | null }, me: Me | undefi
     });
     return () => stops.forEach((s) => s());
   }, []);
+
+  // Acts proclaimed after the page opened: one notice each, to everyone present, with the chime of things landing.
+  useEffect(() => {
+    const shownActs = new Set<string>();
+    return watchProclamations((acts) => {
+      const added = actNotices(acts, shownActs, process.env.NEXT_PUBLIC_COMMIT, () => nextId.current++);
+      if (added.length === 0) return;
+      setNotices((q) => added.reduce((list, n) => pushNotice(list, n), q));
+      sound.current?.play("chime");
+    });
+  }, [sound]);
 
   // Once ever: a plan from the citizen's agent waiting for balance, and the gift they arrived with.
   const signedIn = me ? me.name : null;

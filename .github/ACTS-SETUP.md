@@ -1,0 +1,91 @@
+# Setting up bills and acts
+
+This is the list of settings that `bill.yml` and `enact.yml` expect, for the repository's owner. Do it all first on the rehearsal repository with the dev App, dev Convex and a rehearsal Vercel project, then again on `holo`.
+
+I have not checked any button or menu name below against GitHub's, Vercel's or Convex's pages as they are today. Every one in **bold** is how I expect it to read; if a page says something else, look for the nearest match.
+
+## The names the workflows use
+
+Two environments, each open only to the branch `main`:
+
+| Environment | Secrets | Variables |
+|---|---|---|
+| `steward` | `STEWARD_APP_PRIVATE_KEY` (the App's whole `.pem` file), `ANTHROPIC_API_KEY` | `STEWARD_APP_CLIENT_ID`, `HOLO_CONVEX_URL` (production's `https://….convex.cloud` address), and `REVIEW_DRY_RUN` only when you want the review to post nothing (set it to `1`) |
+| `production` | `CONVEX_DEPLOY_KEY`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | `SNAPSHOT_AGE_RECIPIENT` (your age public key, `age1…`), `HOLO_SITE_URL` (`https://holo.build`, with no slash at the end) |
+
+The repository itself holds **no secrets at all**. A pull request's own workflows can read repository secrets, and they cannot read these environments, because only `main` may use them.
+
+The steward App needs these repository permissions and nothing more: Checks read and write, Contents read and write, Pull requests read and write (Metadata read comes with them). It listens for two events, Pull request and Check run. Install it on two repositories: `holo`, and `holo-sovereign`, which `bill.yml` checks out with a read-only token from the same App.
+
+## Before the workflows go live
+
+1. In `.github/workflows/bill.yml`, replace `SOVEREIGN-SHA-PIN-ME` with the full 40-character commit of `holo-sovereign` you want the steward to run. Until then the review step fails and nothing merges.
+2. Merge the pull request that brings `bill.yml`, `enact.yml` and `scripts/enact/` into `main` yourself. Nothing else can, since these files are yours alone.
+
+## The App
+
+3. Create the App as in the design (section 3, steps 1 to 11), with the permissions and events above.
+4. On the App's page, open **Install App**, click the gear beside your account, and add `holo-sovereign` to the selected repositories, beside `holo`.
+
+## The environments
+
+5. In the repository, open **Settings**, then **Environments**, then **New environment**, and name it `steward`.
+6. Under **Deployment branches and tags**, choose **Selected branches and tags**, click **Add deployment branch or tag rule**, and enter `main`.
+7. Under **Environment secrets**, click **Add environment secret** and add `STEWARD_APP_PRIVATE_KEY`, pasting the whole `.pem` file, BEGIN and END lines included.
+8. Add the environment secret `ANTHROPIC_API_KEY`. A key from its own Anthropic workspace with a monthly limit keeps the review's spending apart.
+9. Under **Environment variables**, click **Add environment variable** and add `STEWARD_APP_CLIENT_ID` (the App's Client ID).
+10. Add the environment variable `HOLO_CONVEX_URL`.
+11. Back in **Environments**, click **New environment** and name it `production`.
+12. Give it the same branch rule: **Selected branches and tags**, then `main`.
+13. In the Convex dashboard, open the production deployment, then **Settings**, and generate a deploy key. If it asks which actions the key may take, allow pushing code, running internal mutations, and exporting data with stored files. I could not find which names Convex gives the export permissions; the rehearsal will show whether the key is enough.
+14. Add it to `production` as the environment secret `CONVEX_DEPLOY_KEY`.
+15. On vercel.com, open **Account Settings**, then **Tokens**, and create a token limited to the Holo team.
+16. Add it to `production` as the environment secret `VERCEL_TOKEN`.
+17. Add the environment secrets `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. They are the two ids in the project's `.vercel/project.json`.
+18. On your own machine, run `age-keygen -o ~/holo-snapshot.key`. Keep that file safe and off this repository; it is the only way to read a snapshot.
+19. Add the public key it printed (the line starting `age1`) to `production` as the environment variable `SNAPSHOT_AGE_RECIPIENT`.
+20. Add the environment variable `HOLO_SITE_URL` to `production`.
+
+## The repository
+
+21. Open **Settings**, then **Secrets and variables**, then **Actions**, and delete everything under **Repository secrets**. The list must stay empty.
+22. Open **Settings**, then **Actions**, then **General**, and under **Workflow permissions** choose **Read repository contents and packages permissions**.
+23. On the same page, untick **Allow GitHub Actions to create and approve pull requests**.
+24. Open **Settings**, then **General**, and leave only **Allow squash merging** ticked.
+
+## The ruleset on main
+
+25. Open **Settings**, then **Rules**, then **Rulesets**, then **New branch ruleset**, and name it `main`.
+26. Set **Enforcement status** to **Active**.
+27. Under **Target branches**, add the default branch.
+28. Under **Bypass list**, add **Repository admin** and set it to **For pull requests only**. Add no App.
+29. Tick **Restrict deletions**.
+30. Tick **Block force pushes**.
+31. Tick **Require a pull request before merging**, with 0 required approvals and **Require review from Code Owners** ticked.
+32. Tick **Require status checks to pass**, and tick **Require branches to be up to date before merging**.
+33. Add the check `checks`, with GitHub Actions as its source.
+34. Add the check `steward`, with the steward App as its source. GitHub offers the App as a source only after it has posted one check run, so this step waits for the first review in the rehearsal.
+35. Save, then delete the old branch protection rule on `main`, if there is one.
+
+## Vercel
+
+36. In the Vercel project, open **Settings**, then **Git**, and turn off deployments from Git, or disconnect the repository. From now on only `enact.yml` deploys.
+37. Every value the site needs in the browser must be a Vercel environment variable for Production whose name starts with `NEXT_PUBLIC_`. The build gets those and nothing else. Give each a plain value with no quotes, backslashes, `$` or backquotes inside; the settings job stops on any other.
+
+## What each job can reach
+
+- `steward` (bill.yml) holds the App key and the Anthropic key. It runs only the sovereign's program at the pinned commit, and reads the bill through GitHub's API as data.
+- `settings` (enact.yml) holds the Vercel token and runs no code from this repository.
+- `build` holds no secrets. It runs the site build, which runs the merged code.
+- `deploy` holds the Convex deploy key, the Vercel token and the age public key, each in the one step that uses it. It runs the Convex command from the locked dependencies and uploads the prebuilt site without running it.
+- `stalled` holds the Convex deploy key, and only records that the settings or the build failed.
+
+## Restoring a snapshot
+
+Each push to `main` leaves an artifact named `holo-<time>-<commit>` on its Enact run, kept for 14 days. Restoring one replaces everything in production with the state at that moment, so it is a last resort.
+
+38. Download the artifact from the Enact run's page and unzip it to get the `.zip.age` file.
+39. Run `age -d -i ~/holo-snapshot.key -o snap.zip holo-<time>-<commit>.zip.age`.
+40. Run `npx convex import --prod --replace-all snap.zip` from the holo folder.
+
+Where snapshots are kept is set in one place, `scripts/enact/store-snapshot.sh`, if you later want them in a private store.

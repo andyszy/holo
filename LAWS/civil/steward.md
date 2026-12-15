@@ -12,7 +12,7 @@ The steward is an AI model the sovereign has chosen. The charter is its standing
 
 The steward rules on petitions in the order they were filed. It declines a petition with its reasons, or it accepts it and says what kind of change it is: a change to the world, to natural law or to civil law. The ruling, its reasons and what it cost go on the docket under the petition, public and permanent.
 
-An accepted petition waits for its bill. Nothing changes in the world or in the laws until a bill becomes an act.
+An accepted petition waits for its bill. A bill is merged only if it passes the world's tests and the steward's review, and nothing changes in the world or in the laws until it becomes an act (LAWS/civil/bills.md).
 
 ## Talking to the steward
 
@@ -22,7 +22,7 @@ A conversation with the steward is private to the citizen who had it. Nothing in
 
 ## What the steward costs
 
-The treasury pays what the model charges for every ruling and every answer. Its books show each ruling as a line of its own. A day's private answers go on the books together as one line the day after, so the books never show when a citizen talked with the steward. The steward may spend up to $100 in a calendar month. When that is spent, petitions wait on the docket and the steward answers no more questions until the next month.
+The treasury pays what the model charges for every ruling, every review of a bill and every answer. Its books show each ruling and each review as a line of its own. A day's private answers go on the books together as one line the day after, so the books never show when a citizen talked with the steward. The steward may spend up to $100 in a calendar month, reviews included. When that is spent, petitions and bills wait on the docket and the steward answers no more questions until the next month.
 
 While the treasury cannot carry this, the sovereign covers the shortfall, and the books record it as a subsidy.
 

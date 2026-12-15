@@ -1,17 +1,13 @@
 import type { NextConfig } from "next";
 
+import { convexSiteUrl, securityHeaders } from "./src/csp";
+
 /**
- * The Convex deployment's HTTP site, where the agent API (/api/v1/*) lives.
- * NEXT_PUBLIC_CONVEX_SITE_URL wins; otherwise it is NEXT_PUBLIC_CONVEX_URL with
- * `.convex.cloud` turned into `.convex.site`.
+ * Whether browsers enforce the Content-Security-Policy or only report what it
+ * would block. Read when the site is built: HOLO_CSP_ENFORCE=1 enforces it.
+ * Report-only until production has been watched long enough to trust it.
  */
-function convexSiteUrl(): string | null {
-  const explicit = process.env.NEXT_PUBLIC_CONVEX_SITE_URL?.trim();
-  if (explicit) return explicit.replace(/\/+$/, "");
-  const cloud = process.env.NEXT_PUBLIC_CONVEX_URL?.trim();
-  if (cloud && cloud.includes(".convex.cloud")) return cloud.replace(".convex.cloud", ".convex.site").replace(/\/+$/, "");
-  return null;
-}
+const ENFORCE_CSP = process.env.HOLO_CSP_ENFORCE === "1";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -21,6 +17,18 @@ const nextConfig: NextConfig = {
     const site = convexSiteUrl();
     // holo.build/api/v1/* reaches the Convex HTTP routes, so agents need one address.
     return site ? [{ source: "/api/v1/:path*", destination: `${site}/api/v1/:path*` }] : [];
+  },
+  async headers() {
+    // Every route, the API and the agent guide included: these headers only
+    // change what a browser lets a page do, so curl and other servers see the
+    // same bodies and status codes as before. See src/csp.ts for each source.
+    const headers = securityHeaders({
+      convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
+      convexSiteUrl: convexSiteUrl(),
+      development: process.env.NODE_ENV === "development",
+      enforce: ENFORCE_CSP,
+    });
+    return [{ source: "/:path*", headers }];
   },
 };
 

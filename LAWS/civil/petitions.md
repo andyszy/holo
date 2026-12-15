@@ -15,4 +15,6 @@ A citizen may withdraw their own petition while nothing has been decided on it. 
 
 The steward decides petitions. Until the steward takes office, petitions wait on the docket in the order they were filed.
 
+A petition the steward accepts as a change to natural or civil law waits for its bill, and the docket shows the bill's progress under it until the bill becomes an act or is refused (LAWS/civil/bills.md).
+
 A petition that breaks the charter's rules on what may be shown can be taken down, as any post can. The record that it was filed stays.

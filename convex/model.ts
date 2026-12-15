@@ -30,11 +30,13 @@ export function widens(current: Visibility, next: Visibility): boolean {
 /**
  * Named actors that are not citizens. `registrar` enrolls citizens under the
  * law of citizenship, `sovereign` is the deploy-key holder acting from the CLI,
- * `steward` is the AI steward (build step 9), and `stripe` records what
- * Stripe reports about payments (it names the citizen in the payload).
+ * `steward` is the AI steward (build step 9), `stripe` records what
+ * Stripe reports about payments (it names the citizen in the payload), and
+ * `github` records what GitHub's signed webhooks report about bills (build
+ * step 10): a pull request opened, sent to review, closed or merged.
  */
-export const SYSTEM_ACTORS = ["registrar", "sovereign", "steward", "stripe"] as const;
-export const vSystemActor = v.union(v.literal("registrar"), v.literal("sovereign"), v.literal("steward"), v.literal("stripe"));
+export const SYSTEM_ACTORS = ["registrar", "sovereign", "steward", "stripe", "github"] as const;
+export const vSystemActor = v.union(v.literal("registrar"), v.literal("sovereign"), v.literal("steward"), v.literal("stripe"), v.literal("github"));
 export type SystemActor = Infer<typeof vSystemActor>;
 
 export const vAuthor = v.union(
@@ -62,13 +64,26 @@ export type ObjectMesh = Infer<typeof vObjectMesh>;
 
 /**
  * Where a petition stands on the docket (LAWS/civil/petitions.md,
- * LAWS/civil/steward.md). A closed set: `filed` waits for the steward,
- * `withdrawn` was taken back by its author, and the steward's ruling (a
- * `petition.ruled` event) makes it `accepted` (waiting for its bill) or
- * `declined`. Acts (build step ten) add `drafting`, `under_test` and `enacted`
- * here, each with its own event kind.
+ * LAWS/civil/steward.md, LAWS/civil/bills.md). A closed set: `filed` waits for
+ * the steward, `withdrawn` was taken back by its author, and the steward's
+ * ruling (a `petition.ruled` event) makes it `accepted` (waiting for its bill)
+ * or `declined`. A bill then moves it, each step by its own event: `drafting`
+ * (a draft pull request, `bill.opened` or `bill.drafting`), `under_test`
+ * (`bill.ready`, or a review that passed), `merged` (`bill.merged`) and
+ * `enacted` (`act.enacted`). A refused review or a bill closed unmerged sends
+ * it back to `accepted`. Rows written before bills existed are still valid.
  */
-export const vPetitionStatus = v.union(v.literal("filed"), v.literal("withdrawn"), v.literal("accepted"), v.literal("declined"));
+export const PETITION_STATUSES = ["filed", "withdrawn", "accepted", "declined", "drafting", "under_test", "merged", "enacted"] as const;
+export const vPetitionStatus = v.union(
+  v.literal("filed"),
+  v.literal("withdrawn"),
+  v.literal("accepted"),
+  v.literal("declined"),
+  v.literal("drafting"),
+  v.literal("under_test"),
+  v.literal("merged"),
+  v.literal("enacted"),
+);
 export type PetitionStatus = Infer<typeof vPetitionStatus>;
 
 /**
@@ -91,3 +106,32 @@ export const vRuling = v.object({
   costMicros: v.number(),
 });
 export type RulingRow = Infer<typeof vRuling>;
+
+/**
+ * Where one bill stands (LAWS/civil/bills.md): a draft, sent to review,
+ * refused or passed by the steward's review, closed unmerged, merged, or
+ * proclaimed as an act.
+ */
+export const vBillState = v.union(
+  v.literal("drafting"),
+  v.literal("under_test"),
+  v.literal("refused"),
+  v.literal("passed"),
+  v.literal("closed"),
+  v.literal("merged"),
+  v.literal("enacted"),
+);
+export type BillState = Infer<typeof vBillState>;
+
+/** One step on a bill's trail, each from its own event. */
+export const vBillStep = v.union(
+  v.literal("opened"),
+  v.literal("ready"),
+  v.literal("drafting"),
+  v.literal("reviewed"),
+  v.literal("closed"),
+  v.literal("merged"),
+  v.literal("enacted"),
+  v.literal("stalled"),
+);
+export type BillStep = Infer<typeof vBillStep>;

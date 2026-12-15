@@ -39,15 +39,13 @@ import { createPresenceSender } from "./sender";
 export interface PeopleHookup {
   /** The look's typical stature and swimmers' lift (People.ts figure), for the view from behind. */
   readonly figure: { stature: number; swimLift: number };
-  /** Where a citizen's figure is drawn now, and how visible (People.poseOf). */
-  poseOf(citizen: string, out: { x: number; y: number; z: number; heading: number }): number;
   dispose(): void;
 }
 
 declare global {
   interface Window {
-    __holoSendLog?: { at: number; x: number; y: number; z: number; heading: number }[];
     __holoPeople?: { set(rows: PersonRow[]): void; drawn(): number; clock(ms: number | null, dt?: number): void; probe(on: boolean): PersonProbe[]; sea(x: number, z: number): number };
+    __holoSendLog?: { at: number; x: number; y: number; z: number; heading: number }[];
   }
 }
 
@@ -161,7 +159,6 @@ export function attachPeople(opts: {
 
   return {
     figure: people.figure,
-    poseOf: (citizen, out) => people.poseOf(citizen, out),
     dispose() {
       const i = world.beforeRender.indexOf(hook);
       if (i >= 0) world.beforeRender.splice(i, 1);

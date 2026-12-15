@@ -51,7 +51,8 @@ export async function spentThisMonth(ctx: QueryCtx, now: number): Promise<number
 }
 
 export interface Spend {
-  job: "rule" | "answer";
+  /** A ruling, a private answer, or a review of a bill (LAWS/civil/bills.md), which goes on the books as its own line like a ruling. */
+  job: "rule" | "answer" | "review";
   petition?: number;
   micros: number;
   worstCase: boolean;
@@ -65,7 +66,7 @@ export async function recordSpend(ctx: MutationCtx, s: Spend, now: number): Prom
   if (!Number.isSafeInteger(s.micros) || s.micros < 0) throw new Error("A cost is a whole number of micro-dollars.");
   const month = monthOf(now);
   const day = dayOf(now);
-  const onBooks = s.worstCase ? "never" : s.job === "rule" ? "pending" : "daily";
+  const onBooks = s.worstCase ? "never" : s.job === "answer" ? "daily" : "pending";
   const id = await ctx.db.insert("stewardSpend", {
     at: now,
     month,
@@ -175,10 +176,15 @@ export function rulingLineWords(petition: number, outcome: "ruled" | "withdrawn"
   return `A try at ruling on petition ${petition} that failed (${failure ?? "unknown"}):`;
 }
 
+/** Words for a review's line: the steward's review of a bill for a petition (LAWS/civil/bills.md). */
+export function reviewLineWords(petition: number): string {
+  return `The steward's review of a bill for petition ${petition}:`;
+}
+
 /**
  * The daily line (a cron, just after midnight UTC): each earlier day's private
  * answers as one line, oldest day first, with what was carried. Also posts any
- * ruling's line still waiting from before payments opened. Does nothing while
+ * ruling's or review's line still waiting from before payments opened. Does nothing while
  * payments are not open.
  */
 export const postDays = internalMutation({
@@ -190,6 +196,12 @@ export const postDays = internalMutation({
       .withIndex("by_job_onBooks", (q) => q.eq("job", "rule").eq("onBooks", "pending"))
       .take(100)) {
       await postRulingLine(ctx, row._id, rulingLineWords(row.petition ?? 0, row.failure ? "failed" : "ruled", row.failure));
+    }
+    for (const row of await ctx.db
+      .query("stewardSpend")
+      .withIndex("by_job_onBooks", (q) => q.eq("job", "review").eq("onBooks", "pending"))
+      .take(100)) {
+      await postRulingLine(ctx, row._id, reviewLineWords(row.petition ?? 0));
     }
     const today = dayOf(Date.now());
     const days = await ctx.db

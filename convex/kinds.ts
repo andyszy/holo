@@ -6,6 +6,7 @@
  */
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_CAPS, reviewOutcome, reviewProblem, SHA, STEP } from "./billKinds";
 import { refuse } from "./errors";
 import { LAW, LAW_TEXTS } from "./law";
 import { petitionsFiledInLastDay } from "./limits";
@@ -272,6 +273,11 @@ async function citizenCount(ctx: MutationCtx): Promise<number> {
   // Citizens are few until open sign-up; step 12 replaces this with a counter.
   return (await ctx.db.query("citizens").take(2)).length;
 }
+
+/** Every bill event names its petition (the filing event and the number) and its pull request. */
+const BILL_REF_KEYS = ["petition", "number", "pr"] as const;
+/** What a review carries, besides the bill it names (convex/billKinds.ts). */
+const REVIEW_KEYS = ["verdict", "gate", "grounds", "description", "costAndRisk", "advice", "charterClauses", "lawFiles", "lawPatches", "files", "model", "costMicros"] as const;
 
 export const KINDS: Record<string, KindRule> = {
   /** A new citizen. The registrar enrolls them under the law of citizenship. */
@@ -1347,7 +1353,237 @@ export const KINDS: Record<string, KindRule> = {
       return null;
     },
   },
+
+  /*
+   * Bills and acts (LAWS/civil/bills.md). GitHub's signed webhooks report a
+   * bill's pull request (convex/github.ts); `github` records those steps, the
+   * steward records its own review, and the sovereign's enact job proclaims an
+   * act or says where it stalled. Each names the petition's filing event, its
+   * number and the pull request. Only a petition accepted as a change to
+   * natural or civil law has bills, and only one with no bill merged yet takes
+   * a new step.
+   */
+  "bill.opened": billKind(["github"], ["url", "branch", "headSha", "draft"]),
+  "bill.ready": billKind(["github"], ["url", "branch", "headSha"]),
+  "bill.drafting": billKind(["github"], ["url", "branch", "headSha"]),
+  "bill.closed": billKind(["github"], ["url", "branch", "headSha"]),
+  "bill.merged": billKind(["github"], ["url", "branch", "headSha", "mergeSha"]),
+  "bill.reviewed": billKind(["steward"], ["url", "headSha", "checkRun", ...REVIEW_KEYS]),
+
+  /**
+   * An act is proclaimed (LAWS/civil/bills.md): the merged bill's commit is
+   * running, and the law it carries takes effect now. Numbered in order, once
+   * per commit. Written by the sovereign's enact job (acts.proclaim).
+   */
+  "act.enacted": {
+    law: "LAWS/civil/bills.md",
+    authors: { citizens: false, system: ["sovereign"] },
+    visibility: "public",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      exactKeys(p, [...BILL_REF_KEYS, "act", "sha", "description", "lawFiles"], "An act");
+      const { petition, bill } = await billPetition(ctx, draft, p);
+      if (typeof p.sha !== "string" || !SHA.test(p.sha)) refuse("BAD_PAYLOAD", "An act names its commit.");
+      const twice = await ctx.db
+        .query("acts")
+        .withIndex("by_sha", (q) => q.eq("sha", p.sha as string))
+        .first();
+      if (twice) refuse("ACT_EXISTS", `Commit ${p.sha} is already act ${twice.number}.`);
+      if (!bill || bill.state !== "merged" || bill.mergeSha !== p.sha || petition.status !== "merged") {
+        refuse("NOT_MERGED", `Pull request ${String(p.pr)} is not a merged bill for petition ${petition.number} whose commit is ${p.sha}.`);
+      }
+      const newest = await ctx.db
+        .query("acts")
+        .withIndex("by_reality_number", (q) => q.eq("reality", draft.reality))
+        .order("desc")
+        .first();
+      if (p.act !== (newest?.number ?? 0) + 1) refuse("BAD_PAYLOAD", "An act takes the next number.");
+      if (typeof p.description !== "string" || p.description.trim().length === 0 || [...p.description].length > REVIEW_CAPS.description || CONTROL.test(p.description)) {
+        refuse("BAD_PAYLOAD", "An act carries its description in plain text.");
+      }
+      const files = p.lawFiles;
+      if (!Array.isArray(files) || files.length > REVIEW_CAPS.files || !files.every((f) => typeof f === "string" && LAW_FILE.test(f))) {
+        refuse("BAD_PAYLOAD", "An act lists the law files it changes.");
+      }
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { petition: string; number: number; pr: number; act: number; sha: string };
+      const petition = (await petitionNamed(ctx, p.petition)) as Doc<"petitions">;
+      const bill = (await billOf(ctx, event.reality, p.pr)) as Doc<"bills">;
+      await ctx.db.insert("acts", { reality: event.reality, number: p.act, sha: p.sha, petition: p.number, petitionEvent: petition.event, pr: p.pr, event: event._id, at: event.at });
+      await ctx.db.insert("deploys", { sha: p.sha, at: event.at, act: p.act });
+      await ctx.db.patch("bills", bill._id, { state: "enacted", act: p.act, trail: [...bill.trail, { step: "enacted", at: event.at, event: event._id }] });
+      await movePetition(ctx, petition, "enacted", event);
+      return null;
+    },
+  },
+
+  /**
+   * The enact job could not put a commit into effect, and says at which step
+   * (LAWS/civil/bills.md). Until a later commit is proclaimed, the old law
+   * governs. Names the merged bill when the commit is one.
+   */
+  "act.stalled": {
+    law: "LAWS/civil/bills.md",
+    authors: { citizens: false, system: ["sovereign"] },
+    visibility: "public",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      exactKeys(p, ["sha", "step", "petition", "number", "pr"], "A stalled act");
+      if (typeof p.sha !== "string" || !SHA.test(p.sha)) refuse("BAD_PAYLOAD", "A stall names its commit.");
+      if (typeof p.step !== "string" || !STEP.test(p.step)) refuse("BAD_PAYLOAD", "A stall names its step in a few plain words.");
+      if (p.petition === null && p.number === null && p.pr === null) return;
+      const { bill } = await billPetition(ctx, draft, p);
+      if (!bill || bill.state !== "merged" || bill.mergeSha !== p.sha) refuse("NOT_MERGED", `Pull request ${String(p.pr)} is not the merged bill whose commit is ${p.sha}.`);
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { sha: string; step: string; pr: number | null };
+      if (p.pr === null) return null;
+      const bill = (await billOf(ctx, event.reality, p.pr)) as Doc<"bills">;
+      await ctx.db.patch("bills", bill._id, {
+        stalled: { step: p.step, at: event.at, sha: p.sha, event: event._id },
+        trail: [...bill.trail, { step: "stalled", at: event.at, event: event._id }],
+      });
+      return null;
+    },
+  },
 };
+
+function exactKeys(p: Record<string, unknown>, keys: readonly string[], what: string): void {
+  if (Object.keys(p).sort().join() !== [...keys].sort().join()) refuse("BAD_PAYLOAD", `${what}'s fields are ${keys.join(", ")}.`);
+}
+
+async function billOf(ctx: QueryCtx, reality: Reality, pr: number): Promise<Doc<"bills"> | null> {
+  return await ctx.db
+    .query("bills")
+    .withIndex("by_reality_pr", (q) => q.eq("reality", reality).eq("pr", pr))
+    .unique();
+}
+
+/**
+ * The petition and bill a bill or act event names. Refuses unless the
+ * petition exists under that number, was accepted as a change to natural or
+ * civil law, and the pull request, if already a bill, is that petition's.
+ */
+async function billPetition(ctx: QueryCtx, draft: Draft, p: Record<string, unknown>): Promise<{ petition: Doc<"petitions">; bill: Doc<"bills"> | null }> {
+  const petition = await petitionNamed(ctx, p.petition);
+  if (!petition || petition.reality !== draft.reality || p.number !== petition.number) refuse("NO_SUCH_PETITION", "There is no such petition.");
+  const r = petition.ruling;
+  if (!r || r.decision !== "accepted" || (r.changeKind !== "natural_law" && r.changeKind !== "civil_law")) {
+    refuse("NOT_ACCEPTED", `Petition ${petition.number} was not accepted as a change to natural or civil law, so it has no bill.`);
+  }
+  if (!Number.isSafeInteger(p.pr) || (p.pr as number) < 1) refuse("BAD_PAYLOAD", "A bill names its pull request by number.");
+  const bill = await billOf(ctx, draft.reality, p.pr as number);
+  if (bill && bill.petition !== petition.number) refuse("WRONG_PETITION", `Pull request ${bill.pr} is the bill for petition ${bill.petition}.`);
+  return { petition, bill };
+}
+
+/** Moves a petition to `status`, adding the step to its history, when that is a change. */
+async function movePetition(ctx: MutationCtx, petition: Doc<"petitions">, status: Doc<"petitions">["status"], event: Written): Promise<void> {
+  if (petition.status === status) return;
+  await ctx.db.patch("petitions", petition._id, { status, history: [...petition.history, { status, at: event.at, event: event._id }] });
+}
+
+type BillKind = "bill.opened" | "bill.ready" | "bill.drafting" | "bill.closed" | "bill.merged" | "bill.reviewed";
+
+/** One `bill.*` kind: its author, the fields it carries besides the petition and pull request, its check and its apply. */
+function billKind(authors: readonly SystemActor[], fields: readonly string[]): KindRule {
+  return {
+    law: "LAWS/civil/bills.md",
+    authors: { citizens: false, system: authors },
+    visibility: "public",
+    async check(ctx, draft) {
+      const kind = draft.kind as BillKind;
+      const p = obj(draft.payload);
+      exactKeys(p, [...BILL_REF_KEYS, ...fields], `A ${kind} event`);
+      const { petition, bill } = await billPetition(ctx, draft, p);
+      if (!["accepted", "drafting", "under_test"].includes(petition.status)) {
+        refuse("BILL_DONE", `Petition ${petition.number} already has a merged bill, so it takes no further bill.`);
+      }
+      if (kind === "bill.opened" && bill) refuse("BILL_EXISTS", `Pull request ${bill.pr} is already a bill.`);
+      if (bill && ["closed", "merged", "enacted"].includes(bill.state)) refuse("BILL_CLOSED", `Pull request ${bill.pr} is closed.`);
+      const pr = p.pr as number;
+      if (typeof p.url !== "string" || !/^https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}\/pull\/\d{1,10}$/.test(p.url) || !p.url.endsWith(`/pull/${pr}`)) {
+        refuse("BAD_PAYLOAD", "A bill's address is its pull request on GitHub.");
+      }
+      if ("branch" in p && (typeof p.branch !== "string" || !BILL_BRANCH.test(p.branch))) refuse("BAD_PAYLOAD", "A bill's branch starts with bill/.");
+      if (typeof p.headSha !== "string" || !SHA.test(p.headSha)) refuse("BAD_PAYLOAD", "A bill names its head commit.");
+      if (kind === "bill.opened" && typeof p.draft !== "boolean") refuse("BAD_PAYLOAD", "An opened bill says whether it is a draft.");
+      if (kind === "bill.merged" && (typeof p.mergeSha !== "string" || !SHA.test(p.mergeSha))) refuse("BAD_PAYLOAD", "A merged bill names the commit the merge made.");
+      if (kind === "bill.reviewed") {
+        if (!Number.isSafeInteger(p.checkRun) || (p.checkRun as number) < 1) refuse("BAD_PAYLOAD", "A review names its check run.");
+        if (bill?.reviews.some((r) => r.checkRun === p.checkRun)) refuse("DUPLICATE_REVIEW", `Check run ${String(p.checkRun)} is already recorded.`);
+        const problem = reviewProblem(p);
+        if (problem) refuse("BAD_PAYLOAD", `In a review, ${problem}.`);
+      }
+    },
+    async apply(ctx, event) {
+      const kind = event.kind as BillKind;
+      const p = event.payload as {
+        petition: string;
+        number: number;
+        pr: number;
+        url: string;
+        branch?: string;
+        headSha: string;
+        draft?: boolean;
+        mergeSha?: string;
+        checkRun?: number;
+        verdict?: "pass" | "fail";
+        gate?: Gate | null;
+        grounds?: Ground[];
+      };
+      const petition = (await petitionNamed(ctx, p.petition)) as Doc<"petitions">;
+      const step = ({ "bill.opened": "opened", "bill.ready": "ready", "bill.drafting": "drafting", "bill.closed": "closed", "bill.merged": "merged", "bill.reviewed": "reviewed" } as const)[kind];
+      const bill = await billOf(ctx, event.reality, p.pr);
+      // A review that could not be completed, or a gate that only makes the bill wait, decides nothing: the bill stays where it was.
+      const outcome = kind === "bill.reviewed" ? reviewOutcome({ verdict: p.verdict!, gate: p.gate ?? null, grounds: p.grounds ?? [] }) : null;
+      const decides = outcome !== "incomplete" && !(outcome === "stopped" && !REFUSING_GATES.includes(p.gate as Gate));
+      const state: Doc<"bills">["state"] = !decides
+        ? (bill?.state ?? "under_test")
+        :
+        kind === "bill.opened"
+          ? p.draft
+            ? "drafting"
+            : "under_test"
+          : kind === "bill.ready"
+            ? "under_test"
+            : kind === "bill.drafting"
+              ? "drafting"
+              : kind === "bill.closed"
+                ? "closed"
+                : kind === "bill.merged"
+                  ? "merged"
+                  : p.verdict === "pass"
+                    ? "passed"
+                    : "refused";
+      const trail = { step, at: event.at, event: event._id };
+      const review = kind === "bill.reviewed" ? [{ event: event._id, at: event.at, checkRun: p.checkRun as number, verdict: p.verdict as "pass" | "fail" }] : [];
+      const fields = { state, headSha: p.headSha, ...(p.branch !== undefined ? { branch: p.branch } : {}), ...(p.mergeSha !== undefined ? { mergeSha: p.mergeSha } : {}) };
+      if (bill) {
+        await ctx.db.patch("bills", bill._id, { ...fields, trail: [...bill.trail, trail], reviews: [...bill.reviews, ...review] });
+      } else {
+        await ctx.db.insert("bills", {
+          reality: event.reality,
+          pr: p.pr,
+          petition: p.number,
+          petitionEvent: petition.event,
+          url: p.url,
+          branch: p.branch ?? null,
+          openedAt: event.at,
+          trail: [trail],
+          reviews: review,
+          ...fields,
+        });
+      }
+      // The petition follows its newest bill: a draft is drafting; one sent to review, or passed, is under test;
+      // a refusal or a bill closed unmerged leaves it accepted, waiting for its bill; a merge, merged.
+      const status = state === "drafting" ? "drafting" : state === "under_test" || state === "passed" ? "under_test" : state === "merged" ? "merged" : "accepted";
+      await movePetition(ctx, petition, status, event);
+      return null;
+    },
+  };
+}
 
 /** What a `petition.ruled` event carries. */
 export interface RuledPayload {

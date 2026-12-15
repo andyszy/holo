@@ -11,6 +11,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, httpAction } from "./_generated/server";
 import { HARNESS, LAW, LAW_TEXTS } from "./law";
+import { githubWebhook } from "./github";
 import { agentGuide } from "./guide";
 import { stripeWebhook } from "./payments";
 import { personAnswer, VISITOR_AWAY_MESSAGE } from "./person";
@@ -360,5 +361,8 @@ route("/api/v1/visitor/where", "DELETE", async (ctx, req) => {
 
 // Stripe's webhook: the only way money is recorded (convex/payments.ts).
 http.route({ path: "/stripe/webhook", method: "POST", handler: stripeWebhook });
+
+// GitHub's webhook: the only way bills reach the docket (convex/github.ts).
+http.route({ path: "/github", method: "POST", handler: githubWebhook });
 
 export default http;

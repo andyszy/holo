@@ -7,7 +7,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { vInviteGift, vMode, vReserveKind, vStripeRef, vTokenEntryKind, vTreasuryKind } from "./ledgerKinds";
-import { vAuthor, vObjectMesh, vPetitionStatus, vPoint, vReality, vRuling, vVisibility } from "./model";
+import { vAuthor, vBillState, vBillStep, vObjectMesh, vPetitionStatus, vPoint, vReality, vRuling, vVisibility } from "./model";
 
 export default defineSchema({
   /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
@@ -100,6 +100,84 @@ export default defineSchema({
     .index("by_author_filed", ["author", "filedAt"]),
 
   /**
+   * Bills (LAWS/civil/bills.md): one row per pull request that names an
+   * accepted petition, a view of the `bill.*` and `act.*` events, written only
+   * by their applies in kinds.ts. The trail lists every step with its event;
+   * a review's words stay in its `bill.reviewed` event, which the docket reads.
+   */
+  bills: defineTable({
+    reality: vReality,
+    /** The pull request's number. */
+    pr: v.number(),
+    /** The petition's number, and its filing event. */
+    petition: v.number(),
+    petitionEvent: v.id("events"),
+    /** The pull request's address, built from the bills repository's name and the number, never taken from GitHub's payload. */
+    url: v.string(),
+    /** The head branch, `bill/...`, or null when the first step recorded was a review. */
+    branch: v.union(v.string(), v.null()),
+    state: vBillState,
+    /** The newest head commit GitHub reported. */
+    headSha: v.string(),
+    /** The commit the merge made on main, once merged. */
+    mergeSha: v.optional(v.string()),
+    openedAt: v.number(),
+    trail: v.array(v.object({ step: vBillStep, at: v.number(), event: v.id("events") })),
+    /** Every review, oldest first, by its `bill.reviewed` event and the check run that carried it. */
+    reviews: v.array(v.object({ event: v.id("events"), at: v.number(), checkRun: v.number(), verdict: v.union(v.literal("pass"), v.literal("fail")) })),
+    /** The act's number, once proclaimed. */
+    act: v.optional(v.number()),
+    /** The newest failure to put the merged bill into effect. */
+    stalled: v.optional(v.object({ step: v.string(), at: v.number(), sha: v.string(), event: v.id("events") })),
+  })
+    .index("by_reality_pr", ["reality", "pr"])
+    .index("by_reality_petition", ["reality", "petition"])
+    .index("by_merge_sha", ["mergeSha"]),
+
+  /** Acts, a view of `act.enacted` events: numbered in the order they were proclaimed, one per commit. */
+  acts: defineTable({
+    reality: vReality,
+    number: v.number(),
+    sha: v.string(),
+    petition: v.number(),
+    petitionEvent: v.id("events"),
+    pr: v.number(),
+    event: v.id("events"),
+    at: v.number(),
+  })
+    .index("by_sha", ["sha"])
+    .index("by_reality_number", ["reality", "number"]),
+
+  /**
+   * Commits put into effect on this deployment, newest last: each proclaimed
+   * act, and each deploy of main the enact job recorded that was not an act.
+   * The newest is the commit in force (acts.reviewGate). Never edited or deleted.
+   */
+  deploys: defineTable({
+    sha: v.string(),
+    at: v.number(),
+    /** The act's number, or null for a deploy that proclaimed nothing. */
+    act: v.union(v.number(), v.null()),
+  }).index("by_at", ["at"]),
+
+  /**
+   * GitHub webhook deliveries that reached the record, by GitHub's delivery id,
+   * so a delivery sent twice is recorded once. Kept, like Stripe's events.
+   */
+  githubDeliveries: defineTable({
+    delivery: v.string(),
+    /** GitHub's event name: "pull_request" or "check_run". */
+    event: v.string(),
+    at: v.number(),
+    /** What it did: the kind it appended, or why nothing was recorded. */
+    outcome: v.string(),
+    /** The steward's check run, for reviews: its cost goes on the books once. */
+    checkRun: v.optional(v.number()),
+  })
+    .index("by_delivery", ["delivery"])
+    .index("by_check_run", ["checkRun"]),
+
+  /**
    * The steward's desk: at most one row, the petition it is ruling on now
    * (convex/rulings.ts). Taking it is a mutation, so two runs can never rule at
    * once; a row past `expiresAt` was left by a run that died and may be taken.
@@ -134,8 +212,8 @@ export default defineSchema({
     month: v.string(),
     /** "2026-12-14", UTC. */
     day: v.string(),
-    job: v.union(v.literal("rule"), v.literal("answer")),
-    /** The petition, for rulings. */
+    job: v.union(v.literal("rule"), v.literal("answer"), v.literal("review")),
+    /** The petition, for rulings and reviews of its bill. */
     petition: v.optional(v.number()),
     micros: v.number(),
     /** True when `micros` is the worst case of a call that never reported what it cost. */
@@ -144,7 +222,7 @@ export default defineSchema({
     requestId: v.union(v.string(), v.null()),
     /** The failure, when the call failed but was billed. */
     failure: v.optional(v.string()),
-    /** pending: a ruling's line not yet on the books; posted: on the books as its own line; daily: an answer, in its day's line; never: not billed. */
+    /** pending: a ruling's or review's line not yet on the books; posted: on the books as its own line; daily: an answer, in its day's line; never: not billed. */
     onBooks: v.union(v.literal("pending"), v.literal("posted"), v.literal("daily"), v.literal("never")),
     /** The `treasury.spent` event of the line, once posted. */
     line: v.optional(v.id("events")),

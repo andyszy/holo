@@ -10,11 +10,6 @@
   ],
   "LAWS/civil/agents.md": [
    {
-    "hash": "a77c156f8054057d3309d0e64c1852be9c21741b",
-    "date": "2026-12-14T15:30:57-10:00",
-    "subject": "Agents seen at work and the steward in the sky: law text, one small public row per key, the moon's public state"
-   },
-   {
     "hash": "87bf7bd1d741fc59e56dee8dd65888f775204c0c",
     "date": "2026-12-14T14:01:49-10:00",
     "subject": "A visitor's agent may ask where its person stands, through a key the page gives it"
@@ -43,6 +38,23 @@
     "hash": "99c7aa7c222a1afe86cc44a0f3f6bfb90a604328",
     "date": "2026-12-14T08:43:52-10:00",
     "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
+   }
+  ],
+  "LAWS/civil/bills.md": [
+   {
+    "hash": "44d5ade2c7bbea8c93d02891a1e22a83377fc99e",
+    "date": "2026-12-14T16:17:06-10:00",
+    "subject": "Law of bills: say the review's cost limit plainly"
+   },
+   {
+    "hash": "355bfca22064b68916a273c3049c56331b9b2acd",
+    "date": "2026-12-14T16:16:48-10:00",
+    "subject": "Law of bills: a $5 review reserve, and a review that could not be completed decides nothing"
+   },
+   {
+    "hash": "f841bcc40b794f53103120ae926a4ead09886eea",
+    "date": "2026-12-14T16:03:31-10:00",
+    "subject": "Law of bills and acts: what a bill is, the grounds for refusing one, and reviews on the steward's budget"
    }
   ],
   "LAWS/civil/citizenship.md": [
@@ -106,6 +118,11 @@
   ],
   "LAWS/civil/petitions.md": [
    {
+    "hash": "f841bcc40b794f53103120ae926a4ead09886eea",
+    "date": "2026-12-14T16:03:31-10:00",
+    "subject": "Law of bills and acts: what a bill is, the grounds for refusing one, and reviews on the steward's budget"
+   },
+   {
     "hash": "76bd8472cb0bb6e5658c426eb763fd0f8a4a69ee",
     "date": "2026-12-14T11:04:28-10:00",
     "subject": "The law of petitions, read into the server's law"
@@ -154,9 +171,9 @@
   ],
   "LAWS/civil/steward.md": [
    {
-    "hash": "a77c156f8054057d3309d0e64c1852be9c21741b",
-    "date": "2026-12-14T15:30:57-10:00",
-    "subject": "Agents seen at work and the steward in the sky: law text, one small public row per key, the moon's public state"
+    "hash": "f841bcc40b794f53103120ae926a4ead09886eea",
+    "date": "2026-12-14T16:03:31-10:00",
+    "subject": "Law of bills and acts: what a bill is, the grounds for refusing one, and reviews on the steward's budget"
    },
    {
     "hash": "b70f8469e1debf316629e29066d98c2af1bdce02",

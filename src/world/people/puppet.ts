@@ -144,6 +144,8 @@ export interface PuppetLook {
   nameTop?: number;
   /** Seen from above the sea, what is under the surface tints to sea colour and fades, so a swimmer does not show as a standing figure. */
   waterFade?: boolean;
+  /** The sole as an oval under the knee (look units): its middle's z, half-height and half-length, for keeping it on the ground as it tips. */
+  foot?: [number, number, number];
   /** Collarbone height at height 1 while swimming (after the lean): a taller swimmer rides that much lower, a shorter one higher. */
   swimCollar?: number;
   /** Points tracked each frame while probing (probePoints): the sole in the shin's space, heel to toe; the chin in the head's; the right shoulder top in the chest's. */
@@ -206,10 +208,83 @@ export function packFade(fade: number, sea: number): number {
   return Math.round(Math.max(0, Math.min(1, fade)) * 255) + 256 * cm;
 }
 
+const SHIFT_STEP = 0.04;
+
 let probing = false;
 /** Bench only: track the probe points (PuppetLook.probe) of everyone drawn, each frame, into PuppetState.probe. */
 export function probePoints(on: boolean): void {
   probing = on;
+}
+
+/** One leg at one moment: hip angle and knee bend (radians), the sole's height under the hip (look units, negative), and whether it stands. */
+export interface LegPose {
+  angle: number;
+  bend: number;
+  soleY: number;
+  stance: boolean;
+}
+
+/**
+ * Pose a leg at stride phase `phase` (a foot lands at 0): in stance the sole moves straight back under the hip,
+ * from step/2 ahead to step/2 behind, so it stays put on the ground as the body passes over; in swing it eases
+ * forward with the knee folded. `step` is how far the body travels per step, in the look's local units.
+ */
+export function poseLeg(L: PuppetLook, M: Motion, phase: number, step: number, gait: number, run: number, out: LegPose, shift = 0): LegPose {
+  const t = (((phase % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) / Math.PI;
+  const thigh = L.knee ? -L.knee[1] : L.hip[1];
+  const shin = L.hip[1] - thigh;
+  let ahead: number;
+  let bend: number;
+  if (t < 1) {
+    out.stance = true;
+    ahead = (step / 2) * (1 - 2 * t) + shift;
+    // The knee stays soft, and gives a little more mid-stance in a run.
+    bend = 0.08 * gait + 0.3 * run * gait * Math.sin(Math.PI * t);
+  } else {
+    out.stance = false;
+    const u = t - 1;
+    ahead = -(step / 2) * Math.cos(Math.PI * u) + shift;
+    bend = (M.kneeBend ?? 0) * (1 + 0.6 * run) * gait * Math.sin(Math.PI * u) + 0.08 * gait;
+  }
+  if (!L.knee) bend = 0;
+  // Solve thigh * sin(a) + shin * sin(a - bend) = ahead for the hip angle a.
+  let a = Math.asin(Math.max(-0.95, Math.min(0.95, ahead / (thigh + shin)))) + (bend * shin) / (thigh + shin);
+  for (let k = 0; k < 3; k++) {
+    const g = thigh * Math.sin(a) + shin * Math.sin(a - bend) - ahead;
+    const dg = thigh * Math.cos(a) + shin * Math.cos(a - bend);
+    a -= g / dg;
+  }
+  out.angle = a;
+  out.bend = bend;
+  // The foot turns with the shin, so it stands on its heel as the leg reaches forward and rolls onto its toe behind.
+  const tip = Math.sin(a - bend);
+  const [cz, ry, rz] = L.foot ?? [0, 0, 0];
+  const drop = Math.max(0, Math.sqrt(ry * ry * (1 - tip * tip) + rz * rz * tip * tip) - ry + cz * tip);
+  out.soleY = -thigh * Math.cos(a) - shin * Math.cos(a - bend) - drop;
+  return out;
+}
+
+/**
+ * How far back to set the stance under the hip so a foot lands at the same height the other leaves from: the foot
+ * sits ahead of the ankle, so a rigid foot reaches lower behind than ahead and the body would otherwise drop onto
+ * the trailing toe at every step. Found by bisection; eased in from a standstill, where any shift would do.
+ */
+export function stanceShift(L: PuppetLook, M: Motion, step: number): number {
+  if (!L.foot || step <= 0) return 0;
+  const a: LegPose = { angle: 0, bend: 0, soleY: 0, stance: true };
+  const b: LegPose = { angle: 0, bend: 0, soleY: 0, stance: true };
+  let lo = -0.25;
+  let hi = 0.1;
+  for (let k = 0; k < 30; k++) {
+    const d = (lo + hi) / 2;
+    // Landing (phase 0) and leaving (phase just under pi), at a walk's ends.
+    poseLeg(L, M, 0, step, 1, 0, a, d);
+    poseLeg(L, M, Math.PI - 1e-6, step, 1, 0, b, d);
+    // Moving the stance forward lifts the landing foot and lowers the leaving one.
+    if (a.soleY < b.soleY) lo = d;
+    else hi = d;
+  }
+  return ((lo + hi) / 2) * Math.min(1, step / 0.4);
 }
 
 /** Pack an sRGB hex colour into one float: 24 bits fit a float exactly. */
@@ -638,6 +713,7 @@ export class PuppetDrawer {
   ) {
     this.nameHeight = look.nameHeight;
     this.swimLift = look.swimLift;
+    for (let i = 0; i <= 40; i++) this.shifts.push(stanceShift(look, look.motion, i * SHIFT_STEP));
     this.swimReach = (look.swimCollar ?? 0) * Math.tan(look.swimLean ?? 0.35);
     this.stride = look.motion.stride;
   }
@@ -712,9 +788,8 @@ export class PuppetDrawer {
     const run = f.running;
     const s = Math.sin(f.phase);
     const c = Math.cos(f.phase);
-    // A step: high as the legs pass, low as a foot lands.
-    const stepUp = Math.abs(c);
-    const bounce = M.bounce * (1 + run) * gait * stepUp;
+    // A step: a foot lands at phase 0 and pi; high as the legs pass.
+    const stepUp = Math.abs(s);
     const stepSquash = -M.stepSquash * gait * (1 - stepUp) * (1 + run * 0.5);
     const breathe = 1 + 0.014 * Math.sin(t * 1.9) * (1 - gait);
     const swayRoll = 0.022 * Math.sin(t * 0.83) * still * (1 - f.swim);
@@ -727,10 +802,27 @@ export class PuppetDrawer {
     this.q.setFromAxisAngle(this.up, f.heading);
     // A swimmer rides so the water sits at the collarbone, whatever their height.
     const swimRise = (L.swimLift + (L.swimCollar ?? 0) * (1 - o.height)) * f.swim;
-    this.v.set(f.x, f.y + bounce + swimRise, f.z);
     st.sea = f.sea ?? 0;
     const w = o.width * (1 - sq * 0.5);
-    this.s.set(w, o.height * (1 + sq), w);
+    const tall = o.height * (1 + sq);
+
+    // Legs: each foot stands still on the ground for half the stride and swings through for the other half.
+    const legs = this.legPose;
+    const step = ((M.stride * (1 + 0.5 * run)) / 2) * gait;
+    const shift = this.shiftFor(step / w);
+    for (let lr = 0; lr < 2; lr++) poseLeg(L, M, f.phase + lr * Math.PI, step / w, gait, run, legs[lr]!, shift);
+    // The body rides on the lower foot, so the foot in stance stays on the ground: an inverted pendulum, no bounce.
+    // As one foot lands the other leaves, and the body hands over between them without a jump.
+    // The lean tips the body about the feet, and the legs turn back by the same angle so they still reach straight
+    // down; the roll lifts one hip and drops the other.
+    const hipX0 = o.hipX ?? L.hip[0];
+    const cl = Math.cos(lean);
+    const sr = Math.sin(roll);
+    const cr = Math.cos(roll);
+    const sole = Math.min(hipX0 * sr + (L.hip[1] * cl + legs[0]!.soleY) * cr, -hipX0 * sr + (L.hip[1] * cl + legs[1]!.soleY) * cr);
+    const plant = -tall * sole * (1 - st.air) * (1 - f.swim);
+    this.v.set(f.x, f.y + plant + swimRise, f.z);
+    this.s.set(w, tall, w);
     this.root.compose(this.v, this.q, this.s);
     if (roll !== 0) this.root.multiply(this.r.makeRotationZ(roll));
     if (lean !== 0) this.root.multiply(this.r.makeRotationX(lean));
@@ -744,7 +836,7 @@ export class PuppetDrawer {
     const n = this.n++;
 
     // Shoulders turn against the stride, hips with it.
-    const twist = (M.twist ?? 0) * gait * s;
+    const twist = (M.twist ?? 0) * gait * c;
     if (twist !== 0) this.chest.copy(this.root).multiply(this.r.makeRotationY(-twist));
     else this.chest.copy(this.root);
     const shoulderX = o.shoulderX ?? L.shoulder[0];
@@ -773,19 +865,20 @@ export class PuppetDrawer {
     // Legs and arms, in opposition.
     for (let lr = 0; lr < 2; lr++) {
       const sign = lr === 0 ? 1 : -1;
-      const legPhase = s * sign;
-      let legAngle = M.legSwing * (1 + 0.5 * run) * gait * legPhase;
+      // Forward with the same-side foot's stride: leg 0 is forward at phase 0.
+      const legPhase = c * sign;
+      const pose = legs[lr]!;
+      let legAngle = pose.angle - lean * (1 - f.swim);
       legAngle += f.swim * 0.35 * Math.sin(f.now * 0.009 + lr * Math.PI);
       legAngle += st.air * (lr === 0 ? 0.45 : -0.2);
-      const lift = M.legLift * (1 + run) * gait * Math.max(0, c * sign);
       this.m.copy(this.root);
       if (twist !== 0) this.m.multiply(this.r.makeRotationY(twist * 0.5));
-      this.m.multiply(this.r.makeTranslation(hipX * sign, L.hip[1] + lift, L.hip[2]));
+      this.m.multiply(this.r.makeTranslation(hipX * sign, L.hip[1], L.hip[2]));
       this.m.multiply(this.r.makeRotationX(legAngle));
       this.legs.set(n * 2 + lr, this.m, st, fade, 1);
       if (this.shins && L.knee) {
         // The knee folds as the leg swings through, tucks in the air, and gives on landing.
-        let bend = (M.kneeBend ?? 0) * (1 + 0.6 * run) * gait * Math.max(0, c * sign) + 0.1 * gait;
+        let bend = pose.bend;
         bend += st.air * (lr === 0 ? 0.9 : 0.5) + Math.max(0, -st.squash) * 1.6;
         bend += f.swim * (0.35 + 0.3 * Math.sin(f.now * 0.009 + lr * Math.PI + 1));
         this.m.multiply(this.r.makeTranslation(L.knee[0], L.knee[1], L.knee[2]));
@@ -816,6 +909,21 @@ export class PuppetDrawer {
       }
     }
   }
+
+  /** stanceShift by step, every SHIFT_STEP look units from 0. */
+  private readonly shifts: number[] = [];
+
+  private shiftFor(step: number): number {
+    const x = Math.max(0, step) / SHIFT_STEP;
+    const i = Math.min(this.shifts.length - 2, Math.floor(x));
+    const f = Math.min(1, x - i);
+    return this.shifts[i]! * (1 - f) + this.shifts[i + 1]! * f;
+  }
+
+  private readonly legPose: LegPose[] = [
+    { angle: 0, bend: 0, soleY: 0, stance: true },
+    { angle: 0, bend: 0, soleY: 0, stance: false },
+  ];
 
   end(): void {
     this.torso.commit(this.n);
