@@ -11,22 +11,57 @@
  * What it shows is the steward's public state and nothing else (LAWS/civil/steward.md):
  * in office, at work on a ruling, or out of office once the month's budget is
  * on the public books. In office the whole disc glows softly with its own
- * light at every hour, the sunlit side brighter. Out of office that light goes
- * and only the thin sunlit part is left, pale, like a moon by day. While a
- * ruling is being made a ring of beads turns close round it. When a ruling
- * lands, one small ring goes out and fades, and one mote leaves the moon and
- * drifts down toward the island (the steward's twinkle, hookup.ts, takes it
- * from there).
+ * light at every hour, the sunlit side brighter. Two plum eyes with a glint
+ * in each look down at the island and blink now and then. While a ruling is
+ * being made the eyes lower and narrow and a ring of beads turns close round
+ * the moon. Out of office it sleeps. Its light goes and only the thin sunlit
+ * part is left, with two faint curves where the eyes have closed.
+ *
+ * When a ruling lands, one small ring goes out and fades, and one mote leaves
+ * the moon and drifts down toward the island (the steward's twinkle, hookup.ts,
+ * takes it from there).
  *
  * The body is an invented one: banded moonstone, pearl and lilac with an aqua
  * sheen that drifts across its face.
  */
 import { Vector3 } from "three";
-import { Fn, atan, clamp, cos, dot, exp, float, max, mix, mx_noise_float, pow, sin, smoothstep, sqrt, uniform, vec3, vec4 } from "three/tsl";
+import { Fn, If, atan, clamp, cos, dot, exp, float, max, mix, mx_noise_float, pow, sin, smoothstep, sqrt, uniform, vec2, vec3, vec4 } from "three/tsl";
 import type { Node } from "three/webgpu";
 
 type V3 = Node<"vec3">;
 type F = Node<"float">;
+
+let previewOffice: number | null = null;
+let previewWork: number | null = null;
+
+export function setStewardStatePreview(inOffice: number | null, working: number | null): void {
+  if (process.env.NODE_ENV !== "development") return;
+  previewOffice = inOffice;
+  previewWork = working;
+}
+
+/** One 160 ms blink per seven seconds, displaced by up to a second either way. */
+function betweenBlinks(t: F): F {
+  const cycle = t.div(7);
+  const i = cycle.floor();
+  const offset = sin(i.mul(2.4)).mul(0.7).add(sin(i.mul(1.7)).mul(0.3));
+  return smoothstep(0.018, 0.08, cycle.fract().sub(0.5).mul(7).sub(offset).abs());
+}
+
+/** Mirror one eye across the face. Fold the dot into a solid lid rather than fading it away. */
+function watcher(n: V3, edge: F, own: F, work: F, t: F): { ink: F; glint: F } {
+  const open = own.sub(work.mul(0.6)).mul(betweenBlinks(t));
+  const wrap = n.z.oneMinus().mul(0.4).add(1);
+  const dx = n.x.abs().mul(wrap).sub(0.325);
+  const dy = n.y.mul(wrap).add(0.205).add(work.mul(0.085));
+  const oval = vec2(dx, dy.mul(0.88)).length().sub(0.153);
+  const bend = dx.mul(dx).mul(mix(2.9, 0.85, work));
+  const lid = vec2(max(dx.abs().sub(0.14), 0), dy.add(0.055).sub(bend)).length().sub(0.038);
+  const ink = smoothstep(edge.negate(), edge, mix(lid, oval, open)).oneMinus();
+  const d = vec2(dx.add(0.035), dy.add(0.06)).length().sub(0.053);
+  const glint = smoothstep(edge.negate(), edge, d).oneMinus().mul(open);
+  return { ink, glint };
+}
 
 /** Height of the world's pole above the northern horizon: the island's latitude (src/world/clock.ts LATITUDE_DEG). */
 export const STEWARD_ALTITUDE_DEG = 18;
@@ -70,8 +105,9 @@ export class StewardSky {
   readonly night = uniform(0);
   /** Radiance scale for the sky it sits in. */
   readonly gain = uniform(1);
-  /** How much of the sky behind the disc it hides (by day, so its colour holds against blue). */
-  readonly block = uniform(0);
+  /** The disc hides some of the blue by day and all the stars at night. The eyes can hide more. */
+  private readonly discCover = mix(0.6, 1, this.night);
+  readonly block = this.night.oneMinus().mul(0.6).div(this.discCover);
   /** Seconds, for slow motion (the beads' turn, the sheen's drift). */
   readonly time = uniform(0);
   /** Seconds since a ruling landed, or a large number. */
@@ -109,11 +145,11 @@ export class StewardSky {
     const k = Math.min(1, Math.max(0, dt) * 0.6);
     const l = this.look;
     const w = this.wanted;
-    l.inOffice += (w.inOffice - l.inOffice) * k;
-    l.working += (w.working - l.working) * k;
+    // A still (or a snapped live update) has no motion step to ease through.
+    l.inOffice += ((previewOffice ?? w.inOffice) - l.inOffice) * (previewOffice !== null && dt === 0 ? 1 : k);
+    l.working += ((previewWork ?? w.working) - l.working) * (previewWork !== null && dt === 0 ? 1 : k);
     this.ownLight.value = l.inOffice;
     this.work.value = l.working * l.inOffice;
-    this.block.value = (1 - night) * 0.6 * l.inOffice;
   }
 
   /** Seconds since a ruling landed (large when none has lately). */
@@ -136,10 +172,9 @@ export class StewardSky {
   }
 
   /**
-   * The steward's light for a sky direction, in scene radiance before `gain`:
-   * rgb to add over the atmosphere, and in w how much of what lies behind it
-   * it hides (all the stars; `block` of the day sky). `cheap` is the sea's
-   * reflection: body and glow only.
+   * The steward's light for a sky direction: rgb to add over the atmosphere,
+   * and in w how much of the stars to hide. Both skies multiply w by `block`
+   * to hide the blue behind it. `cheap` is the sea's reflection, without eyes.
    */
   shade(d: V3, cheap = false): Node<"vec4"> {
     return this.shadeFn(cheap)(d) as Node<"vec4">;
@@ -205,7 +240,23 @@ export class StewardSky {
       // Its colours pushed a little apart, so the aqua and lilac survive a bright day sky.
       const raw = lit.add(fill).add(sheenLight);
       const luma = dot(raw, vec3(0.2126, 0.7152, 0.0722));
-      const body = mix(vec3(luma), raw, own.mul(0.45).add(1)).max(0).mul(disc);
+      const body = mix(vec3(luma), raw, own.mul(0.45).add(1)).max(0).mul(disc).mul(this.gain).toVar();
+      const cover = disc.mul(own).mul(this.discCover).toVar();
+      if (!cheap) {
+        // Take the pixel footprint before branching. Only the middle of the moon needs the eyes.
+        const feather = clamp(x.fwidth().mul(0.7), 0.005, 0.04).toVar();
+        If(r2.lessThan(0.5), () => {
+          const { ink, glint } = watcher(n, feather, own, work, t);
+          // Lay the plum over the finished stone and hide the blue behind it. Only the glints take full gain.
+          const plum = vec3(0.052, 0.023, 0.105).mul(sunlit.mul(0.4).add(0.65)).mul(this.gain.min(1));
+          const shine = vec3(0.92, 1, 1).mul(glint).mul(sunlit.mul(0.45).add(0.8)).mul(this.gain);
+          const mark = ink.mul(disc);
+          // Asleep, leave the sliver alone. Only the lids shade the day sky or catch a little light at night.
+          const sleep = away.mul(sunlit.oneMinus());
+          body.assign(mix(body, plum.add(shine), mark.mul(own)).add(pale.mul(mark).mul(sleep).mul(night).mul(0.014)));
+          cover.assign(mix(cover, own.add(sleep.mul(0.22)), mark));
+        });
+      }
 
       // A soft halo while it is in office.
       const outside = max(r.sub(1), 0);
@@ -242,9 +293,9 @@ export class StewardSky {
       }
       const landed = glowCol.mul(ring.add(mote)).mul(own.mul(0.8).add(0.2));
 
-      const add = body.add(halo).add(beads).add(landed).mul(this.gain);
+      const add = body.add(halo.add(beads).add(landed).mul(this.gain));
       // Turned so it never lights the sky below the horizon or behind the eye.
-      return vec4(add.mul(ahead), disc);
+      return vec4(add.mul(ahead), cover);
     });
     const call = (d: V3) => fn(d);
     this.fns.set(cheap, call);
