@@ -2,7 +2,7 @@
 
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
-import { postChat } from "@/net";
+import { postChat, watchBuiltinAgent } from "@/net";
 import { plainError, unfocus } from "../kit";
 import { caption, panel } from "./style";
 
@@ -10,8 +10,8 @@ const VISITOR_NOTE = "Citizens post; visitors read. Holo is by invite only.";
 
 /**
  * The composer bar: where a message goes (the chips) and what it says. Only
- * #general takes posts here. The Steward chip opens the steward's page, where
- * citizens talk with it; the built-in agent comes later. A solid card like
+ * #general takes posts here. The other chips open their conversations in
+ * the drawer when available. A solid card like
  * the Build dialog, with card buttons and a field; its note above is plain
  * words over the world.
  */
@@ -21,6 +21,7 @@ export default function Composer({
   measure,
   onPosted,
   onSteward,
+  onBuiltinAgent,
   onClose,
 }: {
   citizen: boolean;
@@ -30,12 +31,16 @@ export default function Composer({
   onPosted(): void;
   /** Opens the steward's page, which says whether it is in office. */
   onSteward(): void;
+  onBuiltinAgent(): void;
   onClose(): void;
 }) {
   const [text, setText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [agentEnabled, setAgentEnabled] = useState(false);
   const field = useRef<HTMLInputElement>(null);
+
+  useEffect(() => watchBuiltinAgent((state) => setAgentEnabled(state.enabled)), []);
 
   useEffect(() => {
     field.current?.focus();
@@ -96,7 +101,12 @@ export default function Composer({
           className="card-btn"
           onClick={(e) => {
             unfocus(e);
-            setNote("The built-in agent opens later.");
+            if (agentEnabled) {
+              setNote(null);
+              onBuiltinAgent();
+            } else {
+              setNote("The built-in agent opens later.");
+            }
           }}
         >
           Built-in agent

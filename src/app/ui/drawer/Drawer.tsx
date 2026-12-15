@@ -13,6 +13,7 @@ import type { HoloView } from "../../engine";
 import { type Account, type Me, type Site, watchAccount } from "@/net";
 import { type DrawerTheme, FONT, Icon, usdFromMicros } from "../kit";
 import { type LawEntry, laws } from "./laws";
+import AgentPage from "./pages/AgentPage";
 import BillingPage from "./pages/BillingPage";
 import BuildPage from "./pages/BuildPage";
 import ChannelPage from "./pages/ChannelPage";
@@ -28,6 +29,7 @@ import { C, NAV_WIDTH, PAGE_WIDTH, TextButton, WaitlistContext, rim, themeVars }
 export type DrawerPage =
   | { kind: "build"; siteId: string }
   | { kind: "steward" }
+  | { kind: "agent" }
   | { kind: "channel"; channel: "general" }
   | { kind: "law"; file: string }
   | { kind: "laws" }
@@ -311,6 +313,8 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
       return <BuildPage siteId={page.siteId} sites={props.sites} view={props.view} onClose={props.onClose} />;
     case "steward":
       return <StewardPage me={props.me} onNavigate={props.onNavigate} />;
+    case "agent":
+      return <AgentPage />;
     case "laws":
       return <LawsPage onNavigate={props.onNavigate} />;
     case "law":

@@ -1,0 +1,215 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+
+import { type BuiltinAgentState, closeBuiltinAgent, sendToBuiltinAgent, startBuiltinAgent, watchBuiltinAgent } from "@/net";
+import { FONT, plainError } from "../../kit";
+import { StatusMark } from "../../StatusMark";
+import { Button, C, ErrorLine, PageHead, TextButton, body, mono, small, tabular } from "../parts";
+import { type CitizenState, type Line, type Session, activity, amount, meter } from "./agentWords";
+
+const MAX_CHARACTERS = 4000;
+
+function ChatLine({ line, sentForYou }: { line: Line; sentForYou: boolean }) {
+  switch (line.role) {
+    case "person":
+      return (
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", margin: "14px 0 8px" }}>
+          {sentForYou ? <p style={{ ...small, marginBottom: 3, fontWeight: 600 }}>Sent for you</p> : null}
+          <p
+            style={{
+              margin: 0,
+              maxWidth: "85%",
+              padding: "9px 12px",
+              borderRadius: "14px 14px 4px 14px",
+              background: C.wash,
+              color: C.ink,
+              font: `400 15px/1.5 ${FONT}`,
+              whiteSpace: "pre-wrap",
+            }}
+          >
+            {line.text}
+          </p>
+        </div>
+      );
+    case "agent":
+      return (
+        <>
+          <p style={{ ...small, marginBottom: 3, fontWeight: 600 }}>Astra</p>
+          <p style={{ ...(line.final ? body : small), whiteSpace: "pre-wrap" }}>{line.text}</p>
+        </>
+      );
+    case "work":
+      return (
+        <details style={small}>
+          <summary style={{ cursor: "pointer" }}>Ran a command</summary>
+          <pre style={{ ...mono, margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{line.text}</pre>
+        </details>
+      );
+    case "notice":
+      return <p style={{ ...small, textAlign: "center" }}>{line.text}</p>;
+  }
+}
+
+function Composer({ session, last }: { session: Session; last?: Line }) {
+  const id = useId();
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const status = ending ? "closing" : session.status;
+  const progress = activity(status, last);
+  const disabled = status !== "open";
+  const message = text.trim();
+  const length = [...message].length;
+  const over = length > MAX_CHARACTERS;
+  const canSend = !disabled && !sending && !!message && !over;
+
+  async function send() {
+    if (!canSend) return;
+    setSending(true);
+    setError(null);
+    try {
+      await sendToBuiltinAgent(message);
+      setText("");
+    } catch (err) {
+      setError(plainError(err));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function endSession() {
+    setEnding(true);
+    setError(null);
+    try {
+      await closeBuiltinAgent();
+      // Close schedules the work. Stay disabled until the query reports it ended.
+    } catch (err) {
+      setEnding(false);
+      setError(plainError(err));
+    }
+  }
+
+  return (
+    <>
+      {progress ? (
+        <p role="status" style={{ ...small, marginBottom: 8 }}>
+          <span aria-hidden><StatusMark kind="working" /></span> {progress}
+        </p>
+      ) : null}
+      <p style={{ ...small, ...tabular }}>{meter(session)}</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+        style={{ marginTop: 14 }}
+      >
+        <label htmlFor={id} style={{ ...small, display: "block", marginBottom: 6, color: C.ink, fontWeight: 600 }}>
+          Write to Astra
+        </label>
+        <textarea
+          id={id}
+          className="drawer-field"
+          rows={3}
+          value={text}
+          disabled={disabled}
+          readOnly={sending}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          style={{
+            display: "block",
+            width: "100%",
+            boxSizing: "border-box",
+            resize: "vertical",
+            padding: "10px 12px",
+            borderRadius: 12,
+            border: `1px solid color-mix(in srgb, ${C.ink} 26%, transparent)`,
+            background: C.paper,
+            color: C.ink,
+            font: `400 15px/1.5 ${FONT}`,
+          }}
+        />
+        <p aria-live="polite" style={{ ...small, ...tabular, marginTop: 6, color: over ? C.warn : C.muted }}>
+          {length} of {MAX_CHARACTERS} characters
+        </p>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 10, flexWrap: "wrap" }}>
+          <Button primary type="submit" disabled={!canSend}>{sending ? "Sending…" : "Send"}</Button>
+          <TextButton disabled={disabled || sending} onClick={() => void endSession()}>End session</TextButton>
+        </div>
+        {error ? <ErrorLine>{error}</ErrorLine> : null}
+      </form>
+    </>
+  );
+}
+
+function Talk({ state }: { state: CitizenState }) {
+  const { session, lines } = state;
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const firstPerson = lines.findIndex((line) => line.role === "person");
+  const last = lines.at(-1);
+
+  useEffect(() => {
+    if (lines.length || error) end.current?.scrollIntoView({ block: "nearest" });
+  }, [lines.length, last?.at, session?.status, error]);
+
+  async function start() {
+    setStarting(true);
+    setError(null);
+    try {
+      await startBuiltinAgent();
+    } catch (err) {
+      setError(plainError(err));
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  return (
+    <>
+      {lines.length ? (
+        <ol aria-label="Your conversation with Astra" aria-live="polite" style={{ listStyle: "none", margin: 0, padding: 0, overflowWrap: "anywhere" }}>
+          {lines.map((line, i) => (
+            <li key={`${line.at}:${i}`} style={{ marginBottom: 12 }}>
+              <ChatLine line={line} sentForYou={i === firstPerson} />
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {session && session.status !== "closed" ? (
+        <Composer key={session.id} session={session} last={last} />
+      ) : (
+        <>
+          <p style={body}>
+            Holo&apos;s own agent builds with you, using your key and your building balance. It holds {amount(state.holdMicros)} of your balance while it works;
+            you pay only what it uses, and the rest comes back when it ends.
+          </p>
+          <p style={{ ...body, ...tabular }}>Balance now: {amount(state.balanceMicros)}</p>
+          <Button primary disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : "Start"}</Button>
+          {error ? <ErrorLine>{error}</ErrorLine> : null}
+        </>
+      )}
+      <div ref={end} />
+    </>
+  );
+}
+
+export default function AgentPage() {
+  const [state, setState] = useState<BuiltinAgentState | null>(null);
+  useEffect(() => watchBuiltinAgent(setState), []);
+  if (!state?.enabled) return null;
+  return (
+    <>
+      <PageHead kicker="Build" title="Built-in agent" />
+      {state.citizen ? <Talk state={state} /> : <p style={body}>The built-in agent is for citizens.</p>}
+    </>
+  );
+}
