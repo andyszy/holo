@@ -13,10 +13,11 @@
  *     loop where its build landed;
  *   - the steward: the moon's state, and when a ruling lands, the moon's own
  *     twinkle comes down over the island and goes back up.
- * Pointing at a twinkle or the moon shows a short label saying what it is.
+ * Pointing at a twinkle or the moon shows a short label saying what it is;
+ * a click or a tap on one shows it for a few seconds (label.ts says the words).
  *
  * Development only (`next dev`):
- *   ?demo=beings  a loop with two agents at two sites, the steward ruling and
+ *   ?demo=beings  a loop with two agents at two sites (mika's Claude and kai's agent), the steward ruling and
  *                 its twinkle coming down; made up on this page, nothing sent.
  * Bench and development: window.__holoBeings sets twinkles and the steward's
  * look directly, for pictures and timing (it stops following the server).
@@ -32,6 +33,8 @@ import { twinkleColor, stewardTwinkleColor } from "./colors";
 import { flare, place, type Anchor, type Flight, type P3 } from "./motion";
 import { MOTE_SECONDS, stewardDirection } from "./stewardSky";
 import { TRAIL, TRAIL_STEP, TwinkleDrawer } from "./twinkles";
+import { agentLabel } from "./label";
+import { pressSlop } from "../touch";
 
 /** The layer the sea's reflection leaves out (World.ts DETAIL_LAYER): twinkles are too small to mirror. */
 const DETAIL_LAYER = 1;
@@ -46,8 +49,11 @@ const PERSON_HEIGHT = 1.6;
 const VISIT_DESCEND_AT = MOTE_SECONDS * 0.6;
 const VISIT_FLY_SECONDS = 6;
 const VISIT_STAY_SECONDS = 14;
-/** A pointer within this many pixels of a twinkle points at it. */
+/** A pointer within this many pixels of a twinkle points at it; a finger, within a little more. */
 const POINT_PIXELS = 18;
+const TAP_PIXELS = 30;
+/** How long a click or a tap keeps a twinkle's label up, milliseconds. */
+const HOLD_MS = 3000;
 
 /** Where ?demo=beings stands the eye, unless ?start= says otherwise: south of its two sites, facing north to the moon. */
 export const DEMO_STAND = [-5, -31, -5, -60] as const;
@@ -57,6 +63,8 @@ export interface BeingSpec {
   id: string;
   /** Whose: a citizen's name, or "" for a visitor's agent or the steward's. */
   name: string;
+  /** What the agent asked to be called ("Claude"); absent for "agent". */
+  called?: string;
   steward?: boolean;
   anchor: Anchor;
   /** Where it was when this anchor began, and when (the hookup's clock, seconds). */
@@ -200,7 +208,7 @@ export function attachBeings(opts: {
       b.flight.landedAt = s.landedAt ?? -Infinity;
       b.flight.flySeconds = s.flySeconds;
       b.want = s.shown ?? 1;
-      b.label = s.steward ? "The steward · a ruling just landed" : `${s.name ? `${s.name}'s agent` : "A visitor's agent"}${s.doing ? ` · ${s.doing}` : ""}`;
+      b.label = s.steward ? "The steward · a ruling just landed" : agentLabel(s.name || null, s.called ?? null, s.doing);
       if (pinned !== null) b.bright = b.want;
     }
     for (const [id, b] of beings) if (!seen.has(id)) b.want = 0;
@@ -259,7 +267,7 @@ export function attachBeings(opts: {
         a.z = anchor.z;
         a.heading = anchor.heading;
       }
-      b.label = `${r.name ? `${r.name}'s agent` : "A visitor's agent"} · ${r.act === "person" && r.name ? `with ${r.name}` : DOING[r.act]}`;
+      b.label = agentLabel(r.name, r.called, r.act === "person" && r.name ? `with ${r.name}` : DOING[r.act]);
       b.want = age < QUIET_SECONDS ? Math.min(1, visible * 1.5) : 0;
     }
     // The steward's moon.
@@ -307,7 +315,7 @@ export function attachBeings(opts: {
     }
     const g = (x: number, z: number) => world.groundHeight(x, z);
     const specs: BeingSpec[] = [];
-    const agent = (id: string, name: string, s: Site, start: number, landAt: number) => {
+    const agent = (id: string, name: string, called: string | undefined, s: Site, start: number, landAt: number) => {
       if (t < start) return;
       const [x, , z] = s.position;
       const site: Anchor = { kind: "site", x, z, radius: s.radius, ground: g(x, z) };
@@ -315,6 +323,7 @@ export function attachBeings(opts: {
       specs.push({
         id,
         name,
+        called,
         anchor: landed ? { kind: "build", x, y: g(x, z) + 0.6, z, ground: g(x, z) } : site,
         from: landed ? undefined : { x: x + 2, y: g(x, z) + 6, z: z - 3 },
         since: landed ? t0 + landAt : t0 + start,
@@ -323,8 +332,8 @@ export function attachBeings(opts: {
         doing: landed ? "just built something" : t < start + 4 ? "starting a site" : "checking a plan",
       });
     };
-    agent("demo-mika", "mika", demoSites[0]!, 0, 17);
-    agent("demo-kai", "kai", demoSites[1]!, 3, 24);
+    agent("demo-mika", "mika", "Claude", demoSites[0]!, 0, 17);
+    agent("demo-kai", "kai", undefined, demoSites[1]!, 3, 24);
     // The steward rules from 5 s to 15 s; its ruling lands at 15 s.
     const rulingAt = 15;
     setStewardLook({ inOffice: 1, working: t >= 5 && t < rulingAt ? 1 : 0, sinceRuling: t >= rulingAt ? t - rulingAt : 1000 }, false);
@@ -346,7 +355,7 @@ export function attachBeings(opts: {
     set(specs);
   };
 
-  // Pointing: a small label for the twinkle or the moon under the pointer. A tap holds it a few seconds.
+  // Pointing: a small label for the twinkle or the moon under the mouse. A click or a tap on one holds its label a few seconds.
   const label = document.createElement("div");
   label.setAttribute("aria-hidden", "true");
   label.className = "glass";
@@ -365,59 +374,118 @@ export function attachBeings(opts: {
     willChange: "transform",
   });
   document.body.appendChild(label);
-  let pointer: { x: number; y: number; until: number } | null = null;
+  // These only watch: they never take the pointer or stop an event, so looking about and walking go on as before.
+  let hover: { x: number; y: number } | null = null;
+  let press: { id: number; x: number; y: number; mouse: boolean } | null = null;
+  /** A click or a tap that has not been looked at yet. */
+  let tap: { x: number; y: number; mouse: boolean } | null = null;
+  /** The twinkle (or "moon", at a point) a click or a tap holds up, until when. */
+  let held: { id: string; x: number; y: number; until: number } | null = null;
   const onMove = (e: PointerEvent) => {
-    if (e.pointerType === "mouse") pointer = { x: e.clientX, y: e.clientY, until: Infinity };
+    if (e.pointerType === "mouse") hover = { x: e.clientX, y: e.clientY };
   };
-  const onLeave = () => {
-    pointer = null;
+  const onLeave = (e: PointerEvent) => {
+    if (e.pointerType === "mouse") hover = null;
   };
   const onDown = (e: PointerEvent) => {
-    if (e.pointerType !== "mouse") pointer = { x: e.clientX, y: e.clientY, until: performance.now() + 3000 };
+    const mouse = e.pointerType === "mouse";
+    if (mouse && e.button !== 0) return;
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, mouse };
+  };
+  const onUp = (e: PointerEvent) => {
+    if (!press || press.id !== e.pointerId) return;
+    // A press that dragged was looking about, not pointing.
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < pressSlop(press.mouse ? "mouse" : "touch")) tap = { x: e.clientX, y: e.clientY, mouse: press.mouse };
+    press = null;
+  };
+  const onCancel = () => {
+    press = null;
   };
   opts.canvas.addEventListener("pointermove", onMove);
   opts.canvas.addEventListener("pointerleave", onLeave);
   opts.canvas.addEventListener("pointerdown", onDown);
+  opts.canvas.addEventListener("pointerup", onUp);
+  opts.canvas.addEventListener("pointercancel", onCancel);
   const ndc = new Vector3();
   const ray = new Vector3();
   let shown = "";
   let lastCamera: PerspectiveCamera | null = null;
+  /** Where a being's head is on screen, or null when it is behind the eye. */
+  const screenOf = (b: Being, camera: PerspectiveCamera, rect: DOMRect) => {
+    ndc.copy(b.at).project(camera);
+    if (ndc.z > 1) return null;
+    return { x: rect.left + ((ndc.x + 1) / 2) * rect.width, y: rect.top + ((1 - ndc.y) / 2) * rect.height };
+  };
+  /** The shown twinkle nearest a point, within `pixels`. */
+  const nearest = (x: number, y: number, pixels: number, camera: PerspectiveCamera, rect: DOMRect) => {
+    let best = pixels * pixels;
+    let found: { b: Being; x: number; y: number } | null = null;
+    for (const b of beings.values()) {
+      if (b.bright < 0.3 || !b.label) continue;
+      const s = screenOf(b, camera, rect);
+      if (!s) continue;
+      const d2 = (s.x - x) ** 2 + (s.y - y) ** 2;
+      if (d2 < best) {
+        best = d2;
+        found = { b, x: s.x, y: s.y };
+      }
+    }
+    return found;
+  };
+  const onMoon = (x: number, y: number, camera: PerspectiveCamera, rect: DOMRect) => {
+    ray.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1, 0.5).unproject(camera).sub(camera.position).normalize();
+    return steward.hit(ray);
+  };
+  const moonWords = () => {
+    const w = steward.wanted;
+    return w.inOffice < 0.5
+      ? sky?.budgetSpent
+        ? "The steward · out of office until next month"
+        : "The steward · out of office"
+      : w.working > 0.5
+        ? "The steward · ruling on a petition"
+        : "The steward · in office";
+  };
   const pointAt = (camera: PerspectiveCamera) => {
     lastCamera = camera;
     let words = "";
     let lx = 0;
     let ly = 0;
-    if (pointer && performance.now() < pointer.until) {
+    const now = performance.now();
+    if (hover || tap || held) {
       const rect = opts.canvas.getBoundingClientRect();
-      let best = POINT_PIXELS * POINT_PIXELS;
-      for (const b of beings.values()) {
-        if (b.bright < 0.3 || !b.label) continue;
-        ndc.copy(b.at).project(camera);
-        if (ndc.z > 1) continue;
-        const sx = rect.left + ((ndc.x + 1) / 2) * rect.width;
-        const sy = rect.top + ((1 - ndc.y) / 2) * rect.height;
-        const d2 = (sx - pointer.x) ** 2 + (sy - pointer.y) ** 2;
-        if (d2 < best) {
-          best = d2;
-          words = b.label;
-          lx = sx;
-          ly = sy - 16;
+      if (tap) {
+        // A click or a tap holds up what it landed on; one on nothing lets the last go.
+        const hit = nearest(tap.x, tap.y, tap.mouse ? POINT_PIXELS : TAP_PIXELS, camera, rect);
+        held = hit ? { id: hit.b.id, x: 0, y: 0, until: now + HOLD_MS } : onMoon(tap.x, tap.y, camera, rect) ? { id: "moon", x: tap.x, y: tap.y, until: now + HOLD_MS } : null;
+        tap = null;
+      }
+      if (hover) {
+        const hit = nearest(hover.x, hover.y, POINT_PIXELS, camera, rect);
+        if (hit) {
+          words = hit.b.label;
+          lx = hit.x;
+          ly = hit.y - 16;
+        } else if (onMoon(hover.x, hover.y, camera, rect)) {
+          words = moonWords();
+          lx = hover.x;
+          ly = hover.y - 22;
         }
       }
-      if (!words) {
-        ray.set(((pointer.x - rect.left) / rect.width) * 2 - 1, -((pointer.y - rect.top) / rect.height) * 2 + 1, 0.5).unproject(camera).sub(camera.position).normalize();
-        if (steward.hit(ray)) {
-          const w = steward.wanted;
-          words =
-            w.inOffice < 0.5
-              ? sky?.budgetSpent
-                ? "The steward · out of office until next month"
-                : "The steward · out of office"
-              : w.working > 0.5
-                ? "The steward · ruling on a petition"
-                : "The steward · in office";
-          lx = pointer.x;
-          ly = pointer.y - 22;
+      if (held && now >= held.until) held = null;
+      if (!words && held) {
+        if (held.id === "moon") {
+          words = moonWords();
+          lx = held.x;
+          ly = held.y - 22;
+        } else {
+          const b = beings.get(held.id);
+          const s = b && b.bright > 0.05 ? screenOf(b, camera, rect) : null;
+          if (b && s) {
+            words = b.label;
+            lx = s.x;
+            ly = s.y - 16;
+          }
         }
       }
     }
@@ -538,6 +606,8 @@ export function attachBeings(opts: {
       opts.canvas.removeEventListener("pointermove", onMove);
       opts.canvas.removeEventListener("pointerleave", onLeave);
       opts.canvas.removeEventListener("pointerdown", onDown);
+      opts.canvas.removeEventListener("pointerup", onUp);
+      opts.canvas.removeEventListener("pointercancel", onCancel);
       label.remove();
       drawer.dispose();
     },
