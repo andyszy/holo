@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
 import { LAW } from "../../../convex/law";
+import { opensAtSignIn } from "./links";
 import { claim, identifyCode, type Me, type PhonePurpose, redeemInvite, signInWithPhone, signOut, watchMe, watchTextsOn } from "@/net";
 import { FONT } from "../ui/kit";
 import { phoneMessage, usePhoneCode } from "../ui/usePhoneCode";
@@ -204,7 +205,15 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
   const [pending, setPending] = useState(false);
 
   useEffect(() => watchMe(setMe), []);
-  useEffect(() => watchTextsOn(setTexts), []);
+  // A visitor who pressed "Sign in" arrives at /claim#sign-in and starts at the phone step, once we know this world can text.
+  useEffect(
+    () =>
+      watchTextsOn((on) => {
+        setTexts(on);
+        if (opensAtSignIn(window.location.hash, on)) setStep((now) => (now.kind === "code" ? { kind: "signIn" } : now));
+      }),
+    [],
+  );
 
   if (me) {
     return (
