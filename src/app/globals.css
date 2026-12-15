@@ -139,9 +139,19 @@ a.glass {
     background: rgba(255, 255, 255, 0.12);
   }
 }
+.notice-action {
+  flex: none;
+  min-height: 28px;
+  padding: 0 9px;
+}
 @media (pointer: coarse) {
   .card-btn {
     min-height: 40px;
+  }
+  /* A notice's button stands on its first line: big enough for a finger, small enough for a one-line card. */
+  .card-btn.notice-action {
+    min-height: 36px;
+    padding: 0 12px;
   }
 }
 /* The one action a card is for (Copy, Join the waitlist): filled, the same size as its quiet neighbours. */
@@ -415,7 +425,7 @@ a.glass {
   }
 }
 
-/* The world dims and comes back while "Go there" sets the person down (src/app/ui/chrome/Notices.tsx). */
+/* The world dims during a move (src/app/ui/chrome/Notices.tsx). */
 .chrome-veil {
   position: fixed;
   inset: 0;

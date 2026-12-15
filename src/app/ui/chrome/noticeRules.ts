@@ -1,6 +1,6 @@
 /**
  * The notices at the top of the screen: plain functions for what they say,
- * which chat posts raise one, how they stack, and where "Go there" sets a
+ * which chat posts raise one, how they stack, and where "Go" sets a
  * person down. No React here, so the tests can reach every rule.
  */
 import type { Channel, ChatPost, Site, WorldObject } from "@/net";
@@ -36,12 +36,18 @@ export type Notice =
    */
   | { id: number; kind: "act"; text: string; key: string; petition: number; stepIn: boolean };
 
-/** The one notice for a plan waiting for balance. */
 /** A site was claimed: "andy's Claude claimed a site · A bench, about 10 min", by the name its agent gave. */
 export function siteNoticeText(s: Pick<Site, "by" | "called" | "title" | "doneAbout">, now: number): string {
   return `${agentCaption(s.by === "a visitor" ? null : s.by, s.called)} claimed a site · ${s.title}, ${aboutMinutes(s.doneAbout - now)}`;
 }
 
+/** A claim leaves with its site. */
+export function withoutGoneSites(list: Notice[], liveSiteIds: ReadonlySet<string>): Notice[] {
+  const kept = list.filter((n) => n.kind !== "site" || liveSiteIds.has(n.siteId));
+  return kept.length === list.length ? list : kept;
+}
+
+/** The one notice for a plan waiting for balance. */
 export const WAITING_TEXT = "A plan from your agent is waiting. Your balance is short.";
 
 /** The one notice for the gift a new citizen arrived with: "ana gave you $5 to build with." */
@@ -106,16 +112,31 @@ export function noticeLines(n: Notice): { lead: string; rest: string | null } {
 export function actionLabel(n: Notice): string {
   switch (n.kind) {
     case "site":
-      return "Show the site";
     case "landed":
-      return "Go there";
+      return "Go";
+    case "chat":
+      return "Open";
+    case "waiting":
+    case "gift":
+      return "Billing";
+    case "act":
+      return "Read";
+  }
+}
+
+export function actionAriaLabel(n: Notice): string {
+  switch (n.kind) {
+    case "site":
+      return "Go to the site";
+    case "landed":
+      return "Go to what landed";
     case "chat":
       return `Open #${n.channel}`;
     case "waiting":
     case "gift":
       return "Open Billing";
     case "act":
-      return "Read it";
+      return "Read the act";
   }
 }
 
@@ -124,11 +145,9 @@ export function secondLabel(n: Notice): string | null {
   return n.kind === "act" && n.stepIn ? "Step in again" : null;
 }
 
-/** The drawer page a notice's button opens, or null when the button does something else ("Go there"). */
-export function noticePage(n: Notice): { kind: "build"; siteId: string } | { kind: "channel"; channel: Channel } | { kind: "billing" } | { kind: "petition"; number: number } | null {
+/** The drawer page a notice opens, or null for "Go". */
+export function noticePage(n: Notice): { kind: "channel"; channel: Channel } | { kind: "billing" } | { kind: "petition"; number: number } | null {
   switch (n.kind) {
-    case "site":
-      return { kind: "build", siteId: n.siteId };
     case "chat":
       return { kind: "channel", channel: n.channel };
     case "waiting":
@@ -136,6 +155,7 @@ export function noticePage(n: Notice): { kind: "build"; siteId: string } | { kin
       return { kind: "billing" };
     case "act":
       return { kind: "petition", number: n.petition };
+    case "site":
     case "landed":
       return null;
   }
@@ -271,8 +291,30 @@ export function objectBounds(o: Pick<WorldObject, "position" | "mesh" | "rotatio
   });
 }
 
+/** Stand two metres past the edge, on the highest side of the site. */
+export function siteStandPoint(
+  { x, z, radius }: Pick<Site, "x" | "z" | "radius">,
+  groundAt: (x: number, z: number) => number,
+): { stand: [number, number]; look: [number, number] } | null {
+  if (![x, z, radius].every(Number.isFinite)) return null;
+  const d = radius + 2;
+  const sides: [number, number][] = [[x, z + d], [x + d, z], [x, z - d], [x - d, z]];
+  let stand: [number, number] | null = null;
+  let highest = -Infinity;
+  for (const side of sides) {
+    if (!side.every(Number.isFinite)) return null;
+    const height = groundAt(...side);
+    if (!Number.isFinite(height)) return null;
+    if (height > highest) {
+      highest = height;
+      stand = side;
+    }
+  }
+  return stand ? { stand, look: [x, z] } : null;
+}
+
 /**
- * Where "Go there" sets a person down for an object, and the point they face:
+ * Where "Go" sets a person down for an object, and the point they face:
  * the same spot as the link a build returns (src/hooks/review.ts standLink).
  * Null when the object's numbers are not finite.
  */

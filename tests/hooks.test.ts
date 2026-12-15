@@ -56,6 +56,61 @@ describe("material graphs", () => {
   test("the catalogue documents every node", () => {
     for (const [op, spec] of Object.entries(NODES)) expect(spec.meaning.length, op).toBeGreaterThan(10);
   });
+
+  test("daylight and sunHeight are float inputs in the catalogue", () => {
+    for (const op of ["daylight", "sunHeight"]) {
+      expect(NODES[op], op).toMatchObject({ family: "input", inputs: {}, output: "float" });
+    }
+    expect(NODES.daylight!.meaning).toMatch(/1 while the sun/);
+    expect(validateGraph({ nodes: { d: { op: "daylight" }, n: { op: "oneMinus", in: { x: "d" } }, g: { op: "multiply", in: { a: [1, 0.6, 0.3], b: "n" } } }, out: { emissive: "g" } }, graphLimits)).toEqual([]);
+  });
+
+  test("lit-windows expands to a valid graph that reads daylight, the sun and uv, within the node limit", () => {
+    const g = starterGraph("lit-windows");
+    expect(validateGraph(g, graphLimits)).toEqual([]);
+    const ops = new Set(Object.values(g.nodes).map((n) => n.op));
+    for (const op of ["daylight", "sunHeight", "uv", "objectSeed", "noise"]) expect(ops.has(op), op).toBe(true);
+    expect(Object.keys(g.nodes).length).toBeLessThanOrEqual(law.maxMaterialNodes);
+    const custom = starterGraph("lit-windows", { columns: 12, rows: 5, share: 0.4, strength: 8, light: [1, 0.9, 0.7] });
+    expect(validateGraph(custom, graphLimits)).toEqual([]);
+    expect(() => starterGraph("lit-windows", { strength: 25 })).toThrow(/strength/);
+    expect(() => starterGraph("lit-windows", { columns: 0 })).toThrow(/columns/);
+  });
+
+  test("emissive-lamp keeps its old graph unless it follows daylight", () => {
+    const before = {
+      nodes: {
+        t: { op: "time" },
+        t3: { op: "multiply", in: { a: "t", b: 3.1 } },
+        s: { op: "sin", in: { x: "t3" } },
+        k: { op: "remap", in: { x: "s", inMin: -1, inMax: 1, outMin: 1 - 0.15, outMax: 1 } },
+        e: { op: "multiply", in: { a: [1, 0.62, 0.25], b: "k" } },
+        e2: { op: "multiply", in: { a: "e", b: 4 } },
+      },
+      out: { baseColor: [1, 0.62, 0.25], emissive: "e2", roughness: 0.4 },
+    };
+    expect(starterGraph("emissive-lamp")).toEqual(before);
+    expect(starterGraph("emissive-lamp", { followDaylight: 0 })).toEqual(before);
+    const follows = starterGraph("emissive-lamp", { followDaylight: 1 });
+    expect(validateGraph(follows, graphLimits)).toEqual([]);
+    expect(Object.values(follows.nodes).some((n) => n.op === "daylight")).toBe(true);
+    expect(follows.out.emissive).not.toBe("e2");
+  });
+
+  test("a plan with lit-windows, a lamp that follows daylight and a custom night glow passes the plan check", () => {
+    const calls = [
+      { hook: "material.use", id: "windows", starter: "lit-windows", params: { columns: 4, rows: 2 } },
+      { hook: "material.use", id: "lamp", starter: "emissive-lamp", params: { followDaylight: 1 } },
+      {
+        hook: "material.define",
+        id: "night-glow",
+        graph: { nodes: { d: { op: "daylight" }, n: { op: "oneMinus", in: { x: "d" } }, g: { op: "multiply", in: { a: [1, 0.6, 0.3], b: "n" } } }, out: { emissive: "g" } },
+      },
+    ];
+    const check = checkPlanShape({ calls }, law);
+    expect(check.refusals).toEqual([]);
+    expect([...check.materials.keys()].sort()).toEqual(["lamp", "night-glow", "windows"]);
+  });
 });
 
 const mesh = (triangles: number, size = 1, slots = ["a"]): MeasuredMesh => ({
