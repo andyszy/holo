@@ -595,6 +595,12 @@ export default defineSchema({
     hash: v.string(),
     createdAt: v.number(),
     expiresAt: v.number(),
+    /**
+     * Where the visitor stands, as their own page last said, for this key's
+     * agent alone (LAWS/natural/presence.md). One reading, overwritten in
+     * place; cleared when the page leaves and gone with the key.
+     */
+    reading: v.optional(v.object({ position: vPoint, heading: v.number(), at: v.number() })),
   }).index("by_hash", ["hash"]),
 
   /** How many visitor keys were handed out in each minute: a count, never who asked. */

@@ -29,7 +29,7 @@ import { PerspectiveCamera, Vector2, Vector3 } from "three";
 import { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
-import { startClockSync, worldTime as serverWorldTime } from "@/net";
+import { startClockSync, watchMe, worldTime as serverWorldTime } from "@/net";
 import { dayPhase } from "@/world/clock";
 import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } from "@/world/sound";
 
@@ -40,6 +40,7 @@ import { attachTouch, type WorldGesture } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
+import { createVisitorReporter } from "@/world/people/visitorReport";
 import { attachInspect, type InspectView } from "@/world/inspect";
 
 /** The page's hold on the world's sound. */
@@ -224,6 +225,11 @@ export async function startHolo(
   const worldTime = () => (frozenTime !== null && Number.isFinite(frozenTime) ? frozenTime : serverWorldTime());
   // Objects layer: placed objects, construction sites, drafts (src/world/objects/hookup.ts).
   const objects = attachObjects({ world, camera, params, now: worldTime(), preview: options.preview });
+  // A visitor's page tells the agent holding its visitor key where the visitor
+  // stands (src/world/people/visitorReport.ts). It runs after the walker moves.
+  const visitorReport = objects.preview || params.get("bench") === "1" ? null : createVisitorReporter({ document, window });
+  const stopVisitorWatch = visitorReport ? watchMe((me) => visitorReport.setVisitor(me === null)) : () => {};
+  if (visitorReport) world.beforeRender.push(() => visitorReport.tick(performance.now(), walker.feet, walker.yaw));
   const pinned = frozenTime !== null && Number.isFinite(frozenTime);
   const still = params.get("still") === "1" || objects.preview;
   const started = performance.now();
@@ -244,6 +250,8 @@ export async function startHolo(
     stopInspect();
     stopClockSync();
     objects.dispose(); // objects layer
+    stopVisitorWatch();
+    visitorReport?.dispose();
     window.removeEventListener("resize", resize);
     void renderer.setAnimationLoop(null);
     walker.dispose();

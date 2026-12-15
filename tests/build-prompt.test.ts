@@ -62,5 +62,17 @@ describe("the quick start", () => {
   it("favours places near the person when the choice is left to the agent", () => {
     expect(text).toContain("favour places near where they stand");
   });
+
+  it("tells a visitor's agent to use the key its person sent, and what to do when it has run out", () => {
+    expect(text).toContain("A visitor key may arrive in your person's first message too");
+    expect(text).toContain("use it instead of asking for one");
+    expect(text).toContain("If it has run out (HTTP 401), ask for a fresh one");
+    expect(text).toContain("ask your person to copy the line again");
+  });
+
+  it("puts a visitor's sand build in front of them on the beach", () => {
+    expect(text).toContain("With a visitor key the same holds on sand");
+    expect(text).toContain("the nearest spot ahead of them where sand may be built");
+  });
 });
 

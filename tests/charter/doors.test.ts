@@ -421,6 +421,9 @@ describe("the HTTP routes", () => {
         "GET /api/v1/drafts/*",
         // Where the key's own citizen stands, for "build it here" (LAWS/civil/agents.md); it writes nothing.
         "GET /api/v1/person",
+        // A visitor's page says where the visitor stands, for the key it put in their line, and nothing else (LAWS/natural/presence.md).
+        "PUT /api/v1/visitor/where",
+        "DELETE /api/v1/visitor/where",
         "POST /stripe/webhook",
       ].sort(),
     );

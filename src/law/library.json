@@ -10,6 +10,11 @@
   ],
   "LAWS/civil/agents.md": [
    {
+    "hash": "02cd2f19905d20fe981022a7d6747c76f9b5d6c9",
+    "date": "2026-12-14T13:56:36-10:00",
+    "subject": "An agent may ask where its own citizen stands: GET /api/v1/person"
+   },
+   {
     "hash": "7603220a505f222404bb2db0309ce2d06dc08c63",
     "date": "2026-12-14T12:58:44-10:00",
     "subject": "Refunds never make money: reversals take back set-aside and returned gifts"
@@ -259,6 +264,11 @@
    }
   ],
   "LAWS/natural/presence.md": [
+   {
+    "hash": "02cd2f19905d20fe981022a7d6747c76f9b5d6c9",
+    "date": "2026-12-14T13:56:36-10:00",
+    "subject": "An agent may ask where its own citizen stands: GET /api/v1/person"
+   },
    {
     "hash": "167795f58d3bc8fcbb16f30c6c9fa319827ac016",
     "date": "2026-12-14T02:34:53-10:00",

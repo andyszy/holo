@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { LAW } from "../convex/law";
-import { AHEAD_METERS, personAnswer } from "../convex/person";
+import { AHEAD_METERS, personAnswer, VISITOR_AWAY_MESSAGE } from "../convex/person";
 import { groundHeight } from "../src/hooks/terrain";
 import { type World, world } from "./setup";
 
@@ -85,15 +85,13 @@ describe("the route", () => {
     expect(body).not.toHaveProperty("position");
   });
 
-  test("a visitor's key gets here: false and its own message", async () => {
+  test("a visitor key no page shares a reading for gets here: false and words that say how to fix it", async () => {
     const t = world();
     const visitor = await t.mutation(internal.sand.issueVisitorKey, {});
     const { status, body } = await ask(t, visitor.key);
     expect(status).toBe(200);
-    expect(body.here).toBe(false);
-    expect(body.message).toBe(
-      "A visitor key belongs to no one in the world, so Holo cannot say where your person is. Ask them where to build on the beach.",
-    );
+    expect(body).toEqual({ here: false, message: VISITOR_AWAY_MESSAGE });
+    expect(VISITOR_AWAY_MESSAGE).toContain("Open Holo, press Build, and copy the line again: it carries a key that lets me see where you stand.");
   });
 
   test("a missing, unknown or revoked key is refused like every other route", async () => {
@@ -202,8 +200,8 @@ describe("the law", () => {
     const { LAW_TEXTS } = await import("../convex/law");
     const agents = LAW_TEXTS["civil/agents.md"]!;
     expect(agents).toContain("## Where your person stands");
-    expect(agents).toMatch(/may ask where that citizen stands in the world and which way they face/);
-    expect(agents).toMatch(/about that citizen alone/);
+    expect(agents).toMatch(/may ask where its own person stands in the world and which way they face, while they have Holo open/);
+    expect(agents).toMatch(/about its own person and no one else/);
     expect(agents).toMatch(/is not kept/);
     expect(LAW_TEXTS["natural/presence.md"]).toContain("civil/agents.md");
   });

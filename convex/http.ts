@@ -13,7 +13,7 @@ import { type ActionCtx, httpAction } from "./_generated/server";
 import { HARNESS, LAW, LAW_TEXTS } from "./law";
 import { agentGuide } from "./guide";
 import { stripeWebhook } from "./payments";
-import { personAnswer, VISITOR_MESSAGE } from "./person";
+import { personAnswer, VISITOR_AWAY_MESSAGE } from "./person";
 import { groundHeight } from "../src/hooks/terrain";
 
 const http = httpRouter();
@@ -97,7 +97,7 @@ function refused(e: unknown, agent?: Agent): Response {
   throw e;
 }
 
-const route = (path: string, method: "GET" | "POST" | "DELETE", handler: (ctx: ActionCtx, req: Request) => Promise<Response>) =>
+const route = (path: string, method: "GET" | "POST" | "PUT" | "DELETE", handler: (ctx: ActionCtx, req: Request) => Promise<Response>) =>
   http.route({ path, method, handler: httpAction(handler) });
 
 route("/api/v1/guide", "GET", async (_ctx, req) => {
@@ -280,10 +280,59 @@ route("/api/v1/person", "GET", async (ctx, req) => {
   if (agent instanceof Response) return agent;
   const over = await ctx.runMutation(internal.limits.countRead, { holder: holderOf(agent), visitor: agent.visitor });
   if (over) return tooMany(over.code, over.message, over.law, over.retryAfterSeconds, agent.visitor);
-  // A visitor is in nobody's record, so there is no one to look for.
-  if (agent.visitor) return json({ here: false, message: VISITOR_MESSAGE });
+  if (agent.visitor) {
+    // The reading the visitor's own page left on this key, if it has one (LAWS/natural/presence.md).
+    const reading = await ctx.runQuery(internal.person.visitorReadingFor, { visitorKey: agent.visitorKey });
+    return json(personAnswer(reading, Date.now(), { away: VISITOR_AWAY_MESSAGE }));
+  }
   const reading = await ctx.runQuery(internal.person.readingFor, { citizen: agent.citizen });
   return json(personAnswer(reading, Date.now()));
+});
+
+/** The visitor key a visitor's page sends with its reading, or the refusal. */
+async function visitorOf(ctx: ActionCtx, req: Request) {
+  const agent = await agentOf(ctx, req);
+  if (agent instanceof Response) return agent;
+  if (!agent.visitor) {
+    return fail(403, "VISITORS_ONLY", "Only a visitor's page says where it stands here. A citizen's page does it through presence.", "LAWS/natural/presence.md");
+  }
+  return agent;
+}
+
+const noContent = () => new Response(null, { status: 204, headers: { "access-control-allow-origin": "*" } });
+
+/**
+ * A visitor's page says where the visitor stands, for the agent holding the
+ * key it put in their line (LAWS/natural/presence.md). Body: {"position": [x, y, z], "heading": h}.
+ * It is not counted against the key's checks; it writes one reading on the key and nothing else.
+ */
+route("/api/v1/visitor/where", "PUT", async (ctx, req) => {
+  const agent = await visitorOf(ctx, req);
+  if (agent instanceof Response) return agent;
+  const b = await body(req);
+  if (b instanceof Response) return b;
+  const p = b.position;
+  if (!Array.isArray(p) || p.length !== 3 || !p.every((n) => typeof n === "number" && Number.isFinite(n)) || typeof b.heading !== "number" || !Number.isFinite(b.heading)) {
+    return fail(400, "BAD_POSITION", 'Send {"position": [x, y, z], "heading": <radians>}.', "LAWS/natural/presence.md");
+  }
+  try {
+    await ctx.runMutation(internal.person.setVisitorReading, {
+      visitorKey: agent.visitorKey,
+      position: { x: p[0] as number, y: p[1] as number, z: p[2] as number },
+      heading: b.heading,
+    });
+    return noContent();
+  } catch (e) {
+    return refused(e, agent);
+  }
+});
+
+/** The visitor's page left: forget where they stood. */
+route("/api/v1/visitor/where", "DELETE", async (ctx, req) => {
+  const agent = await visitorOf(ctx, req);
+  if (agent instanceof Response) return agent;
+  await ctx.runMutation(internal.person.clearVisitorReading, { visitorKey: agent.visitorKey });
+  return noContent();
 });
 
 // Stripe's webhook: the only way money is recorded (convex/payments.ts).

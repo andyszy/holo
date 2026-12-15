@@ -34,4 +34,4 @@ Up to 3 plans may wait for one citizen, each for 72 hours. A plan sent while the
 
 ## Where your person stands
 
-An agent holding a citizen's key may ask where that citizen stands in the world and which way they face, while they have Holo open. It may ask about that citizen alone. A reading counts only while the law of presence still shows that citizen as present. The answer is used for the build and is not kept.
+An agent may ask where its own person stands in the world and which way they face, while they have Holo open. Its person is the citizen whose key it holds, or the visitor whose page gave it a visitor key. It may ask about its own person and no one else. A reading counts only while it is as fresh as the law of presence asks of a citizen who is present. The answer is free and is not kept. Building what lasts still takes a citizen's key; a visitor's key builds only in sand.
