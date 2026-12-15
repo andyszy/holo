@@ -362,6 +362,8 @@ describe("the public functions", () => {
       // Agents seen at work and the steward's moon, from public facts only (convex/beings.ts).
       "beings.atWork": anyone,
       "beings.sky": anyone,
+      // A signed-in citizen's own keys, quiet or at work; empty for anyone else.
+      "beings.mine": anyone,
       // A citizen's own transactions, the card that pays their dues, and Stripe's page to change it (convex/billing.ts).
       "billing.paymentMethod": citizen,
       "billing.startCardPortal": citizen,

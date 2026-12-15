@@ -371,7 +371,7 @@ a.glass {
 /*
  * A notice card (src/app/ui/chrome/Notices.tsx): in over 160 ms, dropping a
  * few pixels into its place at the top of the stack; out over 150 ms at the
- * end of its minute, or gone at once when dismissed.
+ * end of its time, or gone at once when dismissed.
  */
 .notice-in {
   animation: notice-in 160ms ease-out;

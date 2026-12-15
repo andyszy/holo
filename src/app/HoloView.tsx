@@ -4,17 +4,19 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 
 import type { NaturalLaw } from "@/law/types";
-import { type Account, type Me, type Site, type WorldObject, watchAccount, watchMe, watchPopulation, watchSites } from "@/net";
+import { type Account, type Me, type Site, type WorldObject, watchAccount, watchMe, watchSites } from "@/net";
 import { lookUpWatch, WATCH_POLL_FOR_MS, WATCH_POLL_MS, type WatchAnswer, watchCodeFrom } from "@/net/watch";
 import { ABOUT_HOLO, aboutForAgents } from "./about";
 import type { HoloSound, HoloView as WorldView } from "./engine";
+import type { BeingPick } from "@/world/beings/hookup";
 import AccountPanel from "./ui/chrome/AccountPanel";
+import BeingCard, { type CardSubject } from "./ui/chrome/BeingCard";
 import BuildDialog from "./ui/chrome/BuildDialog";
 import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
 import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
-import { type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, siteStandPoint, standPoint } from "./ui/chrome/noticeRules";
+import { buildStandPoint, type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, siteStandPoint } from "./ui/chrome/noticeRules";
 import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
 import Welcome, { markWelcomed, useWelcomeStored } from "./ui/chrome/Welcome";
 import { welcomeShows, type WelcomeAction } from "./ui/chrome/welcomeRules";
@@ -92,7 +94,6 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
 
   const [me, setMe] = useState<Me | undefined>(undefined);
   const [account, setAccount] = useState<Account | undefined>(undefined);
-  const [population, setPopulation] = useState<number | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   /** "Now" for dropping expired sites, from the subscription and a five-second tick. */
   const [now, setNow] = useState(0);
@@ -197,7 +198,6 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
 
   useEffect(() => watchMe(setMe), []);
   useEffect(() => watchAccount(setAccount), []);
-  useEffect(() => watchPopulation(setPopulation), []);
 
   const shownChannel = drawer.open && drawer.page?.kind === "channel" ? drawer.page.channel : null;
   const { notices, addSite, dismiss, objectNow } = useNotices(sound, me, shownChannel);
@@ -282,9 +282,9 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
       const page = noticePage(n);
       if (page) return openDrawer(page);
       if (!view) return;
-      const object = n.kind === "landed" ? objectNow(n.objectId) : null;
-      const spot = site ? siteStandPoint(site, view.groundHeight) : object ? standPoint(object, view.groundHeight) : null;
-      // The site has ended, or the thing was taken down since it landed: nothing to go to.
+      const objects = n.kind === "landed" ? n.objectIds.map(objectNow).filter((o) => o !== undefined) : [];
+      const spot = site ? siteStandPoint(site, view.groundHeight) : buildStandPoint(objects, view.groundHeight, view.halfViewWidth());
+      // The site has ended, or everything in the build was taken down: nothing to go to.
       if (!spot) return;
       window.clearTimeout(veilTimer.current);
       setVeil(true);
@@ -312,7 +312,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
       if (watchStood.current?.startsWith("site")) return;
       place = "built";
       const o = watchAnswer.object;
-      spot = standPoint({ position: o.position, rotation: o.rotation, scale: o.scale, mesh: o.mesh } as Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">, view.groundHeight);
+      spot = buildStandPoint([{ position: o.position, rotation: o.rotation, scale: o.scale, mesh: o.mesh } as Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">], view.groundHeight, view.halfViewWidth());
     } else return;
     if (!spot || watchStood.current === place) return;
     watchStood.current = place;
@@ -335,6 +335,39 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   useEffect(() => {
     inspectorNow.current = inspector;
   }, [inspector]);
+
+  // The fuller card for a person, an agent or the steward, opened by a click or a tap on one in the world.
+  // `pick` is what its caption and place follow; `subject` is what it says ("About mika" changes only that).
+  const [cardState, setCard] = useState<{ pick: BeingPick; subject: CardSubject } | null>(null);
+  // The drawer open hides the card, as it does the inspector's.
+  const card = drawer.open ? null : cardState;
+  const cardNow = useRef(card);
+  useEffect(() => {
+    cardNow.current = card;
+    view?.beings.hold(card?.pick ?? null);
+  }, [card, view]);
+  const closeCard = useCallback(() => {
+    if (document.activeElement?.closest("[data-being-card]")) view?.focus();
+    setCard(null);
+  }, [view]);
+  const cardActions = useMemo(
+    () => ({
+      showSite: (site: Site) => {
+        view?.standAt(site.x, site.z + site.radius + 4, site.x, site.z);
+        closeCard();
+      },
+      aboutPerson: (name: string) => setCard((c) => (c ? { ...c, subject: { kind: "person", citizen: null, name } } : c)),
+      openPetition: (number: number) => {
+        setCard(null);
+        openDrawer({ kind: "petition", number });
+      },
+      talk: () => {
+        setCard(null);
+        openDrawer({ kind: "steward" });
+      },
+    }),
+    [view, closeCard, openDrawer],
+  );
 
   const openBuild = useCallback((waitlist: boolean) => {
     setPanel(null);
@@ -360,8 +393,8 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   // The welcome card stands aside while anything else is open, and comes back when it closes, until it is put away.
   // On a watch link the watch card takes the welcome card's place for this visit.
   const showWelcome = !watch && welcomeShows({ ready, me, stored: welcomeStored, busy: anyOpen });
-  const card = watch ? watchCard(watchAnswer) : null;
-  const showWatch = ready && watchOpen && card !== null && me !== undefined && !anyOpen;
+  const watchWords = watch ? watchCard(watchAnswer) : null;
+  const showWatch = ready && watchOpen && watchWords !== null && me !== undefined && !anyOpen;
   const actOnWelcome = useCallback(
     (a: WelcomeAction) => {
       markWelcomed();
@@ -414,7 +447,9 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
       return;
     }
     const inspect = inspectorNow.current;
-    const wasOpen = inspect.open;
+    const wasOpen = inspect.open || cardNow.current !== null;
+    // One card at a time: a click on the world puts the being's card away, and may open the inspector's.
+    setCard(null);
     if (inspect.inspectAt(x, y)) {
       setTip(null);
       return;
@@ -432,14 +467,32 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
       view?.onWorldGesture((g) => {
         if (g.kind === "click") onWorldClick(g.x, g.y);
         else {
-          // Dragging to look around puts the menus, the card and the tip away.
+          // Dragging to look around puts the menus, the cards and the tip away.
           inspectorNow.current.dismiss();
+          setCard(null);
           setTip(null);
           setPanel(null);
           setBuild(null);
         }
       }),
     [view, onWorldClick],
+  );
+
+  // A click or a tap on a person, a twinkle or the moon opens its card, and puts the inspector's away.
+  useEffect(
+    () =>
+      view?.beings.onPick((pick) => {
+        if (closingPress.current || menusOpen.current) {
+          closingPress.current = false;
+          setPanel(null);
+          setBuild(null);
+          return;
+        }
+        inspectorNow.current.dismiss();
+        setTip(null);
+        setCard({ pick, subject: pick });
+      }),
+    [view],
   );
 
   // Keys: ? M Tab Enter Esc, and a walking key puts the tip away.
@@ -533,6 +586,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
       {tip && <WorldTip key={tip.id} at={tip} onDone={tipDone} />}
       {ready && view && <SiteLabels sites={liveSites} view={view} />}
       {ready && inspector.card}
+      {ready && view && card ? <BeingCard key={JSON.stringify(card.subject)} subject={card.subject} view={view} me={me ?? null} sites={liveSites} actions={cardActions} onClose={closeCard} /> : null}
       {ready && drawer.loaded && (
         <Drawer
           open={drawer.open}
@@ -554,7 +608,6 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
         <>
           <div style={{ position: "fixed", left: safe.left(EDGE), top: safe.top(phone ? PHONE_CTA_TOP + 2 : EDGE), zIndex: Z_CHROME, display: "flex", gap: GAP }}>
             <DrawerPill
-              population={population}
               worldTime={view ? view.worldTime : null}
               room={pillRoom}
               expanded={drawer.open}
@@ -650,7 +703,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           {(showWelcome || showWatch) && (
             <Welcome
               phone={phone}
-              {...(showWatch && card ? { lead: card.lead, body: card.body, actions: watchActions(watchAnswer, citizen, phone) } : {})}
+              {...(showWatch && watchWords ? { lead: watchWords.lead, body: watchWords.body, actions: watchActions(watchAnswer, citizen, phone) } : {})}
               style={
                 phone
                   ? { position: "fixed", left: safe.left(EDGE), right: safe.right(EDGE), bottom: safe.bottom(PHONE_COMPOSER_BOTTOM), zIndex: Z_CHROME }

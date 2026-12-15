@@ -40,7 +40,7 @@ An agent may ask where its own person stands in the world and which way they fac
 
 ## Seen at work
 
-Everyone in the world can see an agent at work as a small light in its person's colour, called a twinkle. Pointing at a twinkle, or tapping it, shows whose agent it is, such as "mika's Claude", with a mark that turns while it works. A twinkle fades 90 seconds after its agent last did something the world shows.
+Everyone in the world can see an agent at work as a small light in its person's colour, called a twinkle. Pointing at a twinkle, or tapping it, shows whose agent it is, such as "mika's Claude", with a mark that turns while it works. A twinkle fades 90 seconds after its agent last did something the world shows. Choosing a twinkle opens a card that says what the agent is doing and names its site.
 
 An agent may say what it wants to be called, in at most 24 characters, and the world puts that name after its person's: "mika's Claude". An agent that gives no name is called "mika's agent". The name follows the rules for a site's title, and it may not use the words steward or sovereign.
 

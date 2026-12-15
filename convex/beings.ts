@@ -12,16 +12,18 @@
  * drawn there from presence, which every page has. Rows are swept after a few
  * minutes, and pages fade a twinkle by its age.
  *
- * The steward: whether it is in office, whether it is ruling now and when a
- * ruling last landed, all read from public things (the office, the desk that
- * holds a petition, the docket and the public books). It reads nothing about
+ * The steward: whether it is in office, whether it is ruling now (and on
+ * which petition), whether a bill waits for its review, when a ruling last
+ * landed and the month's spending, all read from public things (the office,
+ * the desk that holds a petition, the docket and the public books). It reads nothing about
  * conversations: their running cost is left out until the books post it the
  * next day, so the moon can never go dark at the moment a citizen talks.
  */
 import { v } from "convex/values";
 
-import type { Id } from "./_generated/dataModel";
-import { internalMutation, type MutationCtx, query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, type MutationCtx, query, type QueryCtx } from "./_generated/server";
+import { currentCitizen } from "./citizens";
 import { LAW } from "./law";
 import { stewardInOffice } from "./office";
 import { monthOf } from "./stewardBooks";
@@ -155,14 +157,94 @@ export const atWork = query({
 });
 
 /**
+ * The signed-in citizen's own live keys, for their own rows in the panel: each
+ * key's name, the `atWork` row it made (or null while it is quiet) and whether
+ * it has a plan held for a short balance. Empty for a visitor. Nobody else's
+ * keys are ever read here, so another person's quiet key reaches no page.
+ */
+export const mine = query({
+  args: {},
+  returns: v.array(v.object({ name: v.string(), atWork: v.union(v.id("agentActs"), v.null()), waiting: v.boolean() })),
+  handler: async (ctx) => {
+    const me = await currentCitizen(ctx);
+    if (!me) return [];
+    const keys = (await ctx.db.query("agentKeys").withIndex("by_citizen", (q) => q.eq("citizen", me._id)).collect()).filter((k) => !k.revokedAt);
+    const now = Date.now();
+    const held = await ctx.db.query("waitingChecks").withIndex("by_citizen", (q) => q.eq("citizen", me._id)).order("desc").take(50);
+    return await Promise.all(
+      keys.map(async (k) => {
+        const row = await ctx.db.query("agentActs").withIndex("by_holder", (q) => q.eq("holder", k._id)).first();
+        return {
+          name: k.name,
+          atWork: row && row.citizen === me._id ? row._id : null,
+          waiting: held.some((w) => w.key === k._id && w.state === "waiting" && w.expiresAt > now),
+        };
+      }),
+    );
+  },
+});
+
+/** A petition's first line, as the docket shows it; nothing for one taken down. */
+function titleOf(p: Doc<"petitions"> | null): string {
+  if (!p || p.takenDown !== undefined) return "";
+  return (p.text.split("\n").find((l) => l.trim().length > 0) ?? "").trim().slice(0, 140);
+}
+
+async function petitionNumbered(ctx: QueryCtx, number: number): Promise<Doc<"petitions"> | null> {
+  return await ctx.db
+    .query("petitions")
+    .withIndex("by_reality_number", (q) => q.eq("reality", "main").eq("number", number))
+    .first();
+}
+
+/**
+ * The bill the steward is reviewing, from the docket alone: the newest open
+ * bill sent to review (`under_test`) whose newest head commit has no review
+ * yet. The review program runs once the bill's checks pass, so this also
+ * covers the minutes its tests run before the steward reads it.
+ */
+async function billUnderReview(ctx: QueryCtx): Promise<Doc<"bills"> | null> {
+  const bills = await ctx.db
+    .query("bills")
+    .withIndex("by_reality_pr", (q) => q.eq("reality", "main"))
+    .order("desc")
+    .take(20);
+  for (const b of bills) {
+    if (b.state !== "under_test") continue;
+    let reviewed = false;
+    for (const r of b.reviews) {
+      const e = await ctx.db.get("events", r.event);
+      if ((e?.payload as { headSha?: string } | undefined)?.headSha === b.headSha) reviewed = true;
+    }
+    if (!reviewed) return b;
+  }
+  return null;
+}
+
+const vDesk = v.union(v.object({ petition: v.number(), title: v.string() }), v.null());
+
+/**
  * The steward's moon, from public things only (LAWS/civil/steward.md, "In the
  * sky"). `inOffice` is false when the steward is not in office or the month's
  * budget is spent on the public books. `ruling` is true while the desk holds a
- * petition. `lastRuling` is when the newest ruling landed on the docket.
+ * petition, named in `desk` with its first line as the docket shows it.
+ * `reviewing` names the bill's petition while a bill sent to review waits for
+ * the steward's review of its newest commit (`billUnderReview`). `lastRuling`
+ * is when the newest ruling landed on the docket. `spentCents` is the month's
+ * steward lines on the public books, against `budgetCents`, the law's budget.
  */
 export const sky = query({
   args: {},
-  returns: v.object({ inOffice: v.boolean(), budgetSpent: v.boolean(), ruling: v.boolean(), lastRuling: v.union(v.number(), v.null()) }),
+  returns: v.object({
+    inOffice: v.boolean(),
+    budgetSpent: v.boolean(),
+    ruling: v.boolean(),
+    lastRuling: v.union(v.number(), v.null()),
+    desk: vDesk,
+    reviewing: v.union(v.object({ petition: v.number(), title: v.string(), pr: v.number() }), v.null()),
+    spentCents: v.number(),
+    budgetCents: v.number(),
+  }),
   handler: async (ctx) => {
     const office = await stewardInOffice();
     // The month's steward lines on the public books. Private answers reach the books the next day,
@@ -174,13 +256,18 @@ export const sky = query({
       const p = e.payload as { kind?: string; amountCents?: number };
       if (e.author.kind === "system" && e.author.name === "steward" && p.kind === "tokens") cents += p.amountCents ?? 0;
     }
-    const budgetSpent = cents >= LAW.civil.steward.stewardBudgetUsdPerMonth * 100;
-    const desk = await ctx.db.query("stewardClaim").first();
+    const budgetCents = LAW.civil.steward.stewardBudgetUsdPerMonth * 100;
+    const budgetSpent = cents >= budgetCents;
+    const claim = await ctx.db.query("stewardClaim").first();
+    const ruling = office && claim !== null && claim.expiresAt > Date.now();
+    const desk = ruling && claim ? { petition: claim.number, title: titleOf(await petitionNumbered(ctx, claim.number)) } : null;
+    const bill = office && !budgetSpent ? await billUnderReview(ctx) : null;
+    const reviewing = bill ? { petition: bill.petition, title: titleOf(await petitionNumbered(ctx, bill.petition)), pr: bill.pr } : null;
     const ruled = await ctx.db
       .query("events")
       .withIndex("by_kind", (q) => q.eq("reality", "main").eq("kind", "petition.ruled"))
       .order("desc")
       .first();
-    return { inOffice: office && !budgetSpent, budgetSpent, ruling: office && desk !== null && desk.expiresAt > Date.now(), lastRuling: ruled?.at ?? null };
+    return { inOffice: office && !budgetSpent, budgetSpent, ruling, lastRuling: ruled?.at ?? null, desk, reviewing, spentCents: cents, budgetCents };
   },
 });
