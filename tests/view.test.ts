@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { PerspectiveCamera, Raycaster, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 
 import type { MovementLaw } from "@/law/types";
 import { createPresenceSender } from "@/world/people/sender";
+import { createVisitorReporter } from "@/world/people/visitorReport";
 import {
   DEFAULT_PITCH,
   MIN_DISTANCE,
@@ -186,6 +190,60 @@ describe("the view rig", () => {
     walker.setPad(0, 0);
     expect(Math.abs(wrapAngle(rig.heading - walker.yaw))).toBeLessThan(0.05);
     expect(Math.abs(wrapAngle(rig.heading - Math.PI))).toBeLessThan(0.05);
+  });
+
+  it("the citizen's sender and the visitor's reporter both send the figure's facing, never the camera's", async () => {
+    const { walker, rig } = make("third");
+    const citizen: number[] = [];
+    const visitor: number[] = [];
+    const sender = createPresenceSender({ send: async (_p, h) => void citizen.push(h), leave: async () => {} });
+    sender.setCitizen(true);
+    const reporter = createVisitorReporter({
+      held: () => ({ key: "holo_vk_test", expiresAt: Date.now() + 600_000 }),
+      send: async (_k, _p, h) => void visitor.push(h),
+      leave: async () => {},
+    });
+    reporter.setVisitor(true);
+    let now = 0;
+    // Each frame lets the sends settle, as frames do in a page.
+    const frame = async () => {
+      walker.update(1 / 60);
+      rig.update(1 / 60);
+      now += 1000 / 60;
+      // As engine.ts wires them: the figure's heading, never walker.yaw.
+      sender.tick(now, walker.feet, rig.heading);
+      reporter.tick(now, walker.feet, rig.heading);
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    const facing = rig.heading;
+    // A quarter turn of the camera, standing still: the figure keeps facing the same way.
+    for (let i = 0; i < 60; i++) {
+      walker.lookBy(Math.PI / 2 / 60, 0);
+      rig.noteLook();
+      await frame();
+    }
+    for (let i = 0; i < 400; i++) await frame(); // past a resting heartbeat
+    expect(Math.abs(wrapAngle(walker.yaw - facing))).toBeGreaterThan(1.4);
+    expect(citizen.length).toBeGreaterThan(0);
+    expect(visitor.length).toBeGreaterThan(0);
+    for (const h of [...citizen, ...visitor]) expect(h).toBe(facing);
+    // Then walking forward, the way the camera now looks: the figure turns that way, and both send it.
+    walker.setPad(0.8, 0);
+    for (let i = 0; i < 120; i++) await frame();
+    walker.setPad(0, 0);
+    const turned = rig.heading;
+    expect(Math.abs(wrapAngle(turned - facing))).toBeGreaterThan(1);
+    expect(citizen.at(-1)).toBeCloseTo(turned, 1);
+    expect(visitor.at(-1)).toBeCloseTo(turned, 1);
+    reporter.dispose();
+    sender.dispose();
+  });
+
+  it("the page wires both to the figure's heading", () => {
+    const engine = readFileSync(join(__dirname, "../src/app/engine.ts"), "utf8");
+    expect(engine).toContain("heading: () => rig.heading");
+    expect(engine).toContain("visitorReport.tick(performance.now(), walker.feet, rig.heading)");
+    expect(engine).not.toMatch(/\.tick\([^)]*walker\.yaw\)/);
   });
 
   it("picks along the third-person camera's own ray, also right after a drag", () => {

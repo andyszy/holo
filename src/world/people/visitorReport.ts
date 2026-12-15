@@ -9,7 +9,7 @@
  *
  *   const r = createVisitorReporter({ document, window });
  *   r.setVisitor(true);                       // not signed in
- *   r.tick(performance.now(), walker.feet, walker.yaw);   // every frame
+ *   r.tick(performance.now(), walker.feet, rig.heading);  // every frame: the figure's facing
  *   r.dispose();
  */
 import { heldVisitorKey, leaveVisitorWhere, reportVisitorWhere, type PageVisitorKey } from "@/net/visitorKey";
