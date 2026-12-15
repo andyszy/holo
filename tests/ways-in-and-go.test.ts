@@ -1,0 +1,37 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+import { SIGN_IN_HASH, SIGN_IN_HREF, opensAtSignIn } from "../src/app/claim/links";
+
+describe("signing in from the visitor's panel", () => {
+  it("links to the claim page's phone step", () => {
+    expect(SIGN_IN_HREF).toBe("/claim#sign-in");
+  });
+
+  it("opens the phone step only when asked and when this world can text", () => {
+    expect(opensAtSignIn(SIGN_IN_HASH, true)).toBe(true);
+    expect(opensAtSignIn(SIGN_IN_HASH, false)).toBe(false);
+    expect(opensAtSignIn("", true)).toBe(false);
+    expect(opensAtSignIn("#ABCD-EFGH", true)).toBe(false);
+  });
+
+  it("is offered wherever a visitor is told Holo is by invite", () => {
+    for (const file of ["src/app/ui/chrome/AccountPanel.tsx", "src/app/ui/drawer/Drawer.tsx"]) {
+      expect(readFileSync(file, "utf8")).toContain("href={SIGN_IN_HREF}");
+    }
+  });
+});
+
+describe("Go on a build in the record", () => {
+  it("is offered from the things the build made that still stand", async () => {
+    const { standingFrom } = await import("../src/app/ui/drawer/pages/RecordPage");
+    const things = [
+      { id: "a", createdBy: "build-1" },
+      { id: "b", createdBy: "build-2" },
+      { id: "c", createdBy: "build-1" },
+      { id: "sand", createdBy: null },
+    ] as unknown as Parameters<typeof standingFrom>[0];
+    expect(standingFrom(things, "build-1").map((o) => o.id)).toEqual(["a", "c"]);
+    expect(standingFrom(things, "build-3")).toEqual([]);
+  });
+});
