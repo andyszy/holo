@@ -1,0 +1,101 @@
+# The steward's review of a bill. When the Checks workflow finishes on a
+# pull request from a bill/ branch, this job runs the sovereign's review
+# program (the holo-sovereign repository, at the commit written below). The
+# program reads the bill through GitHub's API as data, posts the required
+# "steward" check, and merges the bill by its commit when it passes.
+#
+# workflow_run always runs the copy of this file on main, so a bill cannot
+# change what runs here. This job never checks out or runs the pull
+# request's code, never installs packages and keeps no cache. Values from
+# the event reach the shell only through env:, never written into a script.
+#
+# The conditions below only save runs. The program checks all of them again,
+# and more (the author, the fork, the head commit), before it spends anything.
+#
+# Each action is pinned to a full commit. The comment names the tag it was
+# on when pinned (looked up 2026-12-14).
+name: Steward review
+
+on:
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One review at a time per bill branch. A newer run for the same branch
+  # waits; the program drops a run whose head has moved.
+  group: steward-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  steward:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      startsWith(github.event.workflow_run.head_branch, 'bill/') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: steward
+    timeout-minutes: 20
+    steps:
+      # A token that can only read the sovereign's repository, for the
+      # checkout. It is a separate token so the review program never holds
+      # any right over holo-sovereign.
+      - name: Token to read the review program
+        id: sovereign-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STEWARD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: holo-sovereign
+          permission-contents: read
+
+      - name: Check out the review program
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/holo-sovereign
+          # The sovereign's review program at one full commit. Change it only
+          # by a pull request to main that the sovereign merges himself.
+          ref: SOVEREIGN-SHA-PIN-ME
+          token: ${{ steps.sovereign-token.outputs.token }}
+          persist-credentials: false
+          path: sovereign
+
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      # The token the review program uses: this repository only, and only
+      # what its calls need. Checks write posts the steward check; pull
+      # requests write posts the review comment, the labels and the branch
+      # update; contents write merges. The ruleset still stops any push to main.
+      - name: Token for the review
+        id: holo-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STEWARD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-checks: write
+          permission-pull-requests: write
+          permission-contents: write
+
+      - name: The steward reviews the bill
+        working-directory: sovereign
+        env:
+          GITHUB_TOKEN: ${{ steps.holo-token.outputs.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          HOLO_REPO: ${{ github.repository }}
+          HOLO_CONVEX_URL: ${{ vars.HOLO_CONVEX_URL }}
+          # Set the variable REVIEW_DRY_RUN to 1 in the steward environment
+          # to post, label and merge nothing.
+          REVIEW_DRY_RUN: ${{ vars.REVIEW_DRY_RUN }}
+        # GITHUB_EVENT_PATH is set by the runner: the workflow_run event.
+        run: node review/main.mjs
