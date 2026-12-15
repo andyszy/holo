@@ -143,7 +143,9 @@ async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"e
     }
     case "giftBack":
       if (event.kind === "agent.settled" && typeof p.drawnMicros === "number") {
-        return { ...base, kind: "giftBack", drawKind: event.kind, note: `used ${dollars(p.drawnMicros)}` };
+        const reclaimed = typeof p.reclaimedMicros === "number" ? p.reclaimedMicros : 0;
+        const note = `used ${dollars(p.drawnMicros)}${reclaimed > 0 ? ` and ${dollars(reclaimed)} went to a refund` : ""}`;
+        return { ...base, kind: "giftBack", drawKind: event.kind, note };
       }
       return { ...base, kind: "giftBack" };
     case "reversal":
@@ -182,9 +184,23 @@ function duesRow(event: Doc<"events">): TransactionRow {
   return { id: event._id, at: event.at, seq: event.seq, kind: "dues", micros: p.amountCents === 0 ? 0 : -p.amountCents * MICROS_PER_CENT, periodStart: p.periodStart };
 }
 
+/**
+ * A reversal as it moved this page's money. For a token pack, what left the
+ * balance then: taken from it, less what part-emptied places sent back. A
+ * place a code held or a built-in agent session's hold already left the
+ * balance on its own row, and a claim on a session's hold is paid at its
+ * settlement, whose row shows only what came back. The label carries the
+ * amount Stripe took back.
+ */
 function reversalRow(event: Doc<"events">): TransactionRow {
-  const p = event.payload as { reason: "refund" | "dispute"; for: "tokens" | "dues" | "gifts"; reversedCents: number; clawbackMicros?: number };
-  const micros = p.for === "tokens" ? -(p.clawbackMicros ?? 0) : p.reversedCents * MICROS_PER_CENT;
+  const p = event.payload as {
+    reason: "refund" | "dispute"; for: "tokens" | "dues" | "gifts"; reversedCents: number;
+    clawbackMicros?: number; fromBalanceMicros?: number; fromHolds?: { backMicros?: number }[];
+  };
+  const moved = p.fromBalanceMicros === undefined
+    ? -(p.clawbackMicros ?? 0)
+    : (p.fromHolds ?? []).reduce((sum, h) => sum + (h.backMicros ?? 0), 0) - p.fromBalanceMicros;
+  const micros = p.for === "tokens" ? moved : p.reversedCents * MICROS_PER_CENT;
   return { id: event._id, at: event.at, seq: event.seq, kind: p.reason, micros, for: p.for, takenBackCents: p.reversedCents };
 }
 

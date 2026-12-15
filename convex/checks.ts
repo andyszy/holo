@@ -38,6 +38,21 @@ async function dropRow(ctx: MutationCtx, row: Doc<"waitingChecks">): Promise<voi
   await ctx.db.delete("waitingChecks", row._id);
 }
 
+/**
+ * Drops the plans a key left waiting, when a built-in agent session ends and
+ * revokes it: no agent is left to ask for the result. Returns how many.
+ */
+export async function dropWaitingFor(ctx: MutationCtx, citizen: Id<"citizens">, key: Id<"agentKeys">): Promise<number> {
+  const rows = await ctx.db.query("waitingChecks").withIndex("by_citizen", (q) => q.eq("citizen", citizen)).take(100);
+  let dropped = 0;
+  for (const r of rows) {
+    if (r.key !== key || r.state !== "waiting") continue;
+    await dropRow(ctx, r);
+    dropped++;
+  }
+  return dropped;
+}
+
 /** Drops a citizen's waiting plans that ran out, and answers no one asks for any more. */
 async function sweep(ctx: MutationCtx, citizen: Id<"citizens">): Promise<Doc<"waitingChecks">[]> {
   const now = Date.now();

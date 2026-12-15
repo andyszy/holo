@@ -1166,9 +1166,14 @@ export const KINDS: Record<string, KindRule> = {
       const p = obj(draft.payload);
       exactKeys(p, ["citizen", "session", "reservedMicros", "mode", "model"], "A session hold");
       if (draft.author.kind !== "citizen" || p.citizen !== draft.author.id) refuse("BAD_PAYLOAD", "A hold names its own citizen.");
-      if (typeof p.session !== "string" || !ctx.db.normalizeId("builtinSessions", p.session)) refuse("BAD_PAYLOAD", "A hold names its session.");
       if (typeof p.reservedMicros !== "number" || !Number.isSafeInteger(p.reservedMicros) || p.reservedMicros <= 0) {
         refuse("BAD_PAYLOAD", "A hold is a positive whole number of micro-dollars.");
+      }
+      // One hold per session: the row exists, is the citizen's, is starting, and has none yet. Applying it marks the row.
+      const sessionId = typeof p.session === "string" ? ctx.db.normalizeId("builtinSessions", p.session) : null;
+      const session = sessionId ? await ctx.db.get("builtinSessions", sessionId) : null;
+      if (!session || session.citizen !== draft.author.id || session.status !== "starting" || session.reserveEvent !== undefined || session.holdMicros !== p.reservedMicros) {
+        refuse("BAD_PAYLOAD", "A hold names its own new session, for that session's amount.");
       }
       text(p, "model", 80);
       const mode = booksMode();
@@ -1179,8 +1184,9 @@ export const KINDS: Record<string, KindRule> = {
       }
     },
     async apply(ctx, event) {
-      const p = event.payload as { citizen: Id<"citizens">; reservedMicros: number };
+      const p = event.payload as { citizen: Id<"citizens">; session: Id<"builtinSessions">; reservedMicros: number };
       await drawDown(ctx, { citizen: p.citizen, micros: p.reservedMicros, event: event._id });
+      await ctx.db.patch("builtinSessions", p.session, { reserveEvent: event._id });
       return null;
     },
   },
@@ -1228,9 +1234,11 @@ export const KINDS: Record<string, KindRule> = {
     },
     async apply(ctx, event) {
       // Settlements logged before reversals could claim a hold carry no reclaimedMicros.
-      const p = event.payload as { citizen: Id<"citizens">; mode: MoneyMode; returnedMicros: number; reclaimedMicros?: number };
+      const p = event.payload as { citizen: Id<"citizens">; session: Id<"builtinSessions">; mode: MoneyMode; returnedMicros: number; reclaimedMicros?: number };
       const back = p.returnedMicros - (p.reclaimedMicros ?? 0);
       if (back > 0) await creditTokens(ctx, { citizen: p.citizen, mode: p.mode, micros: back, event: event._id, kind: "giftBack" });
+      // Marks the row, however the event was written, so no second settlement passes the check.
+      await ctx.db.patch("builtinSessions", p.session, { settleEvent: event._id });
       return null;
     },
   },
@@ -1945,15 +1953,36 @@ async function reversedBefore(ctx: QueryCtx, row: Doc<"stripePayments">): Promis
   let takenMicros = 0;
   let backMicros = 0;
   for (const e of earlier) {
-    const p = e.payload as { fromBalanceMicros?: number; fromHolds?: { backMicros?: number }[] };
+    const p = e.payload as { fromBalanceMicros?: number; fromHolds?: { session?: string; takenMicros?: number; backMicros?: number }[] };
     takenMicros += p.fromBalanceMicros ?? 0;
-    for (const h of p.fromHolds ?? []) backMicros += h.backMicros ?? 0;
+    for (const h of p.fromHolds ?? []) {
+      backMicros += h.backMicros ?? 0;
+      // A claim on a session's hold is balance the citizen had set aside to spend: it counts as taken from the balance.
+      if (h.session) takenMicros += h.takenMicros ?? 0;
+    }
   }
   return { takenMicros, backMicros };
 }
 
 /**
+ * The citizen's unsettled built-in agent session in these books, and how much
+ * of its hold earlier reversals have not claimed. At most one session is
+ * unsettled at a time, and it is the citizen's newest.
+ */
+async function sessionHold(ctx: QueryCtx, citizen: Id<"citizens">, mode: MoneyMode): Promise<{ session: Id<"builtinSessions">; unclaimedMicros: number } | null> {
+  const session = await ctx.db.query("builtinSessions").withIndex("by_citizen_started", (q) => q.eq("citizen", citizen)).order("desc").first();
+  if (!session || session.status === "closed" || !session.reserveEvent) return null;
+  const reserve = await ctx.db.get("events", session.reserveEvent);
+  if ((reserve?.payload as { mode?: unknown } | undefined)?.mode !== mode) return null;
+  return { session: session._id, unclaimedMicros: Math.max(0, session.holdMicros - (session.claimMicros ?? 0)) };
+}
+
+/**
  * What reversing `reversedCents` more of a payment takes back, and from where.
+ * A built-in agent session's hold is balance the citizen set aside to spend,
+ * so it counts as balance: taken right after the free balance, before any
+ * place on a code, and paid at the session's settlement from what it leaves
+ * unused.
  * Balance comes back in proportion to the cents reversed, counted on the
  * running total so a full reversal returns exactly what the payment is worth
  * now. Never more than was paid. Only what no rule can reach is shortfall.
@@ -1969,9 +1998,15 @@ export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, r
   let fromBalanceMicros = 0;
   let rest = clawbackMicros;
   if (row.for === "tokens") {
-    // The balance first.
+    // The balance first, then what a session holds of it.
     fromBalanceMicros = Math.min(rest, await available(ctx, row.citizen, row.mode));
     rest -= fromBalanceMicros;
+    const held = rest > 0 ? await sessionHold(ctx, row.citizen, row.mode) : null;
+    if (held && held.unclaimedMicros > 0) {
+      const takenMicros = Math.min(rest, held.unclaimedMicros);
+      fromHolds.push({ session: held.session, takenMicros, backMicros: 0, usesAfter: 0 });
+      rest -= takenMicros;
+    }
     // Then gifts this balance set aside on the buyer's own codes and that no one took yet, oldest code first.
     if (rest > 0) {
       const codes = await ctx.db
@@ -1987,21 +2022,6 @@ export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, r
         const take = takeFromHold(gift.heldMicros, gift.micros, rest);
         fromHolds.push({ invite: code._id, takenMicros: take.takenMicros, backMicros: take.backMicros, usesAfter: inviteJoins(code).length + take.placesLeft });
         rest -= take.takenMicros;
-      }
-    }
-    // Then a built-in agent session's hold, in these books, that earlier reversals have not claimed yet.
-    // At most one session is unsettled at a time, and it is the citizen's newest.
-    if (rest > 0) {
-      const session = await ctx.db.query("builtinSessions")
-        .withIndex("by_citizen_started", (q) => q.eq("citizen", row.citizen)).order("desc").first();
-      const reserve = session && session.status !== "closed" && session.reserveEvent ? await ctx.db.get("events", session.reserveEvent) : null;
-      const mode = (reserve?.payload as { mode?: unknown } | undefined)?.mode;
-      if (session && reserve && mode === row.mode) {
-        const takenMicros = Math.min(rest, session.holdMicros - (session.claimMicros ?? 0));
-        if (takenMicros > 0) {
-          fromHolds.push({ session: session._id, takenMicros, backMicros: 0, usesAfter: 0 });
-          rest -= takenMicros;
-        }
       }
     }
   } else if (row.for === "gifts") {
@@ -2023,6 +2043,13 @@ export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, r
       const room = (await returnedByCode(ctx, hold.invite)) + before.backMicros - before.takenMicros;
       fromBalanceMicros = Math.max(0, Math.min(rest, room, await available(ctx, row.citizen, row.mode)));
       rest -= fromBalanceMicros;
+      // What a session holds of that balance, within the same room.
+      const held = rest > 0 ? await sessionHold(ctx, row.citizen, row.mode) : null;
+      const takenMicros = held ? Math.max(0, Math.min(rest, room - fromBalanceMicros, held.unclaimedMicros)) : 0;
+      if (held && takenMicros > 0) {
+        fromHolds.push({ session: held.session, takenMicros, backMicros: 0, usesAfter: 0 });
+        rest -= takenMicros;
+      }
     }
   }
   return { clawbackMicros, fromBalanceMicros, fromHolds, shortfallMicros: rest };

@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, internal } from "../convex/_generated/api";
-import { estimateCostMicros, spendLimitCents } from "../convex/builtin";
-import { CLOSING_AT_MOST, POLL_QUIET_AT_MOST, STARTING_AT_MOST, STARTS_PER_DAY, TIDY_AFTER_MINUTES, WATCH_EVERY } from "../convex/builtinAgent";
+import type { Id } from "../convex/_generated/dataModel";
+import { estimateCostMicros, settle, spendLimitCents } from "../convex/builtin";
+import {
+  CLOSING_AT_MOST, FINAL_READS, POLL_QUIET_AT_MOST, READ_EVERY, REASONS, RESTARTS_AT_MOST, SESSION_AT_MOST, STARTING_AT_MOST, STARTS_PER_DAY,
+  TIDY_AFTER_MINUTES, WATCH_EVERY,
+} from "../convex/builtinAgent";
 import { neededToStart } from "../convex/checks";
 import { signWebhook } from "../convex/stripe";
 import { LAW } from "../convex/law";
@@ -106,9 +110,9 @@ async function later(t: World, ms: number) {
     await vi.advanceTimersByTimeAsync(Math.min(1000, until - Date.now()));
     await t.finishInProgressScheduledFunctions();
   }
-  // Work the last step scheduled to run at once.
-  for (let i = 0; i < 3; i++) {
-    await vi.advanceTimersByTimeAsync(0);
+  // Work the last step scheduled to run at once. A timer set during a fake tick is due a millisecond later.
+  for (let i = 0; i < 4; i++) {
+    await vi.advanceTimersByTimeAsync(1);
     await t.finishInProgressScheduledFunctions();
   }
 }
@@ -121,7 +125,7 @@ async function opened() {
   const row = (await sessionRow(who.t))!;
   const session = row._id;
   const pump = (gen = row.pumpGen) => who.t.action(internal.builtinAgent.pump, { session, gen });
-  const finish = () => who.t.action(internal.builtinAgent.finish, { session, reason: "test ended" });
+  const finish = () => who.t.action(internal.builtinAgent.finish, { session, reason: "closed" });
   return { ...who, session, pump, finish };
 }
 
@@ -203,6 +207,7 @@ test("a failed launch deletes the vault, revokes the key and returns the entire 
   fake.failures.set(`POST ${sessions}`, 503);
   const { t, start, state, keys } = await citizen();
   await expect(start()).rejects.toThrow(/START_FAILED/);
+  await later(t, 0);
   expect(fake.requests.at(-1)).toMatchObject({ method: "DELETE", path: vault });
   expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
   expect(await state()).toMatchObject({ balanceMicros: starting, session: { status: "closed", returnedMicros: hold } });
@@ -240,7 +245,10 @@ test("the local estimate stops a busy session even if OpenAI's spend reading lag
   fake.session.status = "in_progress";
   fake.session.usage.output_tokens = 37_000;
   await pump();
-  // The cautious estimate stopped it; OpenAI's lagging 20 cents is below what the tokens cost at list price, so that is charged.
+  // OpenAI never says the session stopped, so after the last reading Holo settles on what it kept.
+  await later(t, FINAL_READS * READ_EVERY);
+  expect(fake.requests.filter((r) => r.method === "GET" && r.path === remote)).toHaveLength(1 + FINAL_READS);
+  // The cautious estimate stopped it; OpenAI's lagging 20 cents was never final and is below what the tokens cost at list price, so that is charged.
   const cost = estimateCostMicros(model, { inputTokens: 100, cachedTokens: 0, outputTokens: 37_000 }, 0, "list");
   const drawn = priceMicros(cost, surcharge);
   expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([remote, vault]);
@@ -336,15 +344,18 @@ test("five consecutive polling failures end the session; a successful read reset
   for (let i = 0; i < 4; i++) await pump();
   expect(await sessionRow(t)).toMatchObject({ status: "open", pumpFailures: 4 });
   await pump();
-  expect(await sessionRow(t)).toMatchObject({ status: "closed", pumpFailures: 5 });
+  expect(await sessionRow(t)).toMatchObject({ status: "closing", pumpFailures: 5, closingReason: REASONS.silent });
+  await later(t, FINAL_READS * READ_EVERY);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed" });
 });
 
 test("a missing remote session settles from the last readings and still deletes the vault", async () => {
-  const { pump, state } = await opened();
+  const { t, pump, state } = await opened();
   await pump();
   fake.failures.set(`GET ${remote}`, 404);
   fake.failures.set(`DELETE ${remote}`, 404);
   await pump();
+  await later(t, 0);
   expect(await state()).toMatchObject({
     session: { status: "closed", closingReason: "the session ended at OpenAI", drawnMicros: priceMicros(200_000, surcharge) },
   });
@@ -352,7 +363,7 @@ test("a missing remote session settles from the last readings and still deletes 
 });
 
 test("idle time starts at the last busy poll, and an old closed chat disappears", async () => {
-  const { pump, state } = await opened();
+  const { t, pump, state } = await opened();
   vi.setSystemTime(Date.now() + 21 * 60_000);
   fake.session.status = "in_progress";
   await pump();
@@ -362,6 +373,7 @@ test("idle time starts at the last busy poll, and an old closed chat disappears"
   expect(await state()).toMatchObject({ session: { status: "open" } });
   vi.setSystemTime(Date.now() + 60_000);
   await pump();
+  await later(t, 0);
   expect(await state()).toMatchObject({ session: { status: "closed", closingReason: "it sat idle for 20 minutes" } });
   vi.setSystemTime(Date.now() + 86_400_010);
   expect(await state()).toMatchObject({ session: null, lines: [] });
@@ -403,9 +415,10 @@ test("retries of a failed deletion stop after a few", async () => {
 });
 
 test("switching the agent off still ends an open session and returns its unused hold", async () => {
-  const { pump, state, keys, me } = await opened();
+  const { t, pump, state, keys, me } = await opened();
   vi.stubEnv("HOLO_BUILTIN_AGENT", undefined);
   await pump();
+  await later(t, 0);
   expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
   expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([remote, vault]);
   const row = await me.query(api.billing.transactions, {});
@@ -504,17 +517,23 @@ test("a launch that dies after making the vault and the remote session: the watc
   expect(await t.mutation(internal.builtinAgent.acquired, { session, vault: "vault_late" })).toBe(false);
 });
 
-test("a close that dies after marking the session closing is finished by the watch, once", async () => {
-  const { t, id, session, keys } = await opened();
-  await t.mutation(internal.builtinAgent.closing, { session, reason: "you closed it" });
-  await later(t, CLOSING_AT_MOST + WATCH_EVERY);
+test("a close that dies after marking the session closing is settled by the watch from what the row kept, once", async () => {
+  const { t, id, session, keys, pump } = await opened();
+  await pump();
+  // Closing begins, and nothing ever runs the close-out: no reading after this one, no deletion.
+  expect(await t.mutation(internal.builtinAgent.stop, { session, reason: "closed" })).toBe(true);
+  const requests = fake.requests.length;
+  // Settled in the watch's own mutation; deleting at OpenAI is left to the retries, the first a minute later.
+  await later(t, CLOSING_AT_MOST + WATCH_EVERY + TIDY_AFTER_MINUTES[0]! * 60_000);
+  expect((await sessionRow(t))!.leftAtOpenAI).toBeUndefined();
+  expect(fake.requests.slice(requests).map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${remote}/events`, `DELETE ${remote}`, `DELETE ${vault}`]);
   const drawn = priceMicros(200_000, surcharge);
   expect(await sessionRow(t)).toMatchObject({ status: "closed", closingReason: "you closed it", drawnMicros: drawn, returnedMicros: hold - drawn });
   expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
   expect(replayBalances(await events(t)).get(id)).toBe(starting - drawn);
   // The first close wakes up late: nothing more happens.
-  await t.action(internal.builtinAgent.rescue, { session });
-  await t.action(internal.builtinAgent.finish, { session, reason: "late" });
+  await t.action(internal.builtinAgent.closeOut, { session });
+  await t.action(internal.builtinAgent.finish, { session, reason: "closed" });
   expect(await settledOnce(t)).toHaveLength(1);
 });
 
@@ -571,14 +590,14 @@ test("a long history of sessions does not grow what minting or listing keys read
   expect(listed.at(-2)!.revokedAt).toBe(80);
 });
 
-test("settling charges OpenAI's own count, never below list price, with the sandbox clock stopped when closing began", async () => {
+test("settling charges OpenAI's final count; without one, never below list price, with the sandbox clock stopped when closing began", async () => {
   const { t, session } = await opened();
   // Stage C's numbers: OpenAI counted 51 cents; the cautious estimate was higher.
   fake.session.usage = { input_tokens: 387_499, input_tokens_details: { cached_tokens: 359_583 }, output_tokens: 2_312 };
   fake.session.spend_control.consumed = 51;
-  await t.mutation(internal.builtinAgent.closing, { session, reason: "you closed it" });
+  await t.mutation(internal.builtinAgent.stop, { session, reason: "closed" });
   vi.setSystemTime(Date.now() + 60 * 60_000);
-  await t.action(internal.builtinAgent.rescue, { session });
+  await t.action(internal.builtinAgent.closeOut, { session });
   const usage = { inputTokens: 387_499, cachedTokens: 359_583, outputTokens: 2_312 };
   expect(estimateCostMicros(model, usage, 0)).toBeGreaterThan(510_000);
   expect(estimateCostMicros(model, usage, 0, "list")).toBeLessThan(510_000);
@@ -587,9 +606,10 @@ test("settling charges OpenAI's own count, never below list price, with the sand
   fake.session.spend_control.consumed = null as unknown as number;
   fake.session.created_at = Math.floor(Date.now() / 1000);
   const other = await opened();
-  await other.t.mutation(internal.builtinAgent.closing, { session: other.session, reason: "you closed it" });
+  await other.t.mutation(internal.builtinAgent.stop, { session: other.session, reason: "closed" });
   vi.setSystemTime(Date.now() + 60 * 60_000);
-  await other.t.action(internal.builtinAgent.rescue, { session: other.session });
+  await other.t.action(internal.builtinAgent.closeOut, { session: other.session });
+  await later(other.t, FINAL_READS * READ_EVERY);
   expect((await settledOnce(other.t))[0]!.payload).toMatchObject({ costMicros: estimateCostMicros(model, usage, 0, "list") });
 });
 
@@ -609,9 +629,21 @@ const buy = (citizenId: string, usd: number) => ({
     metadata: { citizen: citizenId, holo_kind: "tokens", pack_usd: String(usd) },
   } },
 });
-const refund = (cents: number) => ({ type: "charge.refunded", data: { object: { id: "ch_builtin", payment_intent: "pi_builtin", amount_refunded: cents } } });
+const refund = (cents: number, intent = "pi_builtin") => ({ type: "charge.refunded", data: { object: { id: `ch_${intent}`, payment_intent: intent, amount_refunded: cents } } });
 const balanceOf = (t: World, id: string) => t.run(async (ctx) => (await ctx.db.query("tokenBalances").collect()).find((b) => b.citizen === id)?.micros ?? 0);
-const books = async (t: World) => replayBooks(await events(t), { inviteOfMade: new Map(), paidOfFunded: new Map(), eventOfPayment: new Map() });
+const books = async (t: World) => {
+  const { log, invites, paid, payments } = await t.run(async (ctx) => ({
+    log: await ctx.db.query("events").collect(),
+    invites: await ctx.db.query("invites").collect(),
+    paid: await ctx.db.query("invitePayments").collect(),
+    payments: await ctx.db.query("stripePayments").collect(),
+  }));
+  return replayBooks(log, {
+    inviteOfMade: new Map(invites.map((i) => [i.made as string, i._id as string])),
+    paidOfFunded: new Map(paid.map((r) => [r.event as string, r._id as string])),
+    eventOfPayment: new Map(payments.map((r) => [r._id as string, r.event as string])),
+  });
+};
 
 test("a refund while the hold is out takes back the unused hold too: buy $5, start, refund, failed launch ends where a refund with no session does", async () => {
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
@@ -622,13 +654,13 @@ test("a refund while the hold is out takes back the unused hold too: buy $5, sta
   const noSession = await balanceOf(plain.t, plain.id);
   expect(noSession).toBe(0);
   // With the hold out when the refund comes, and the launch then failing.
-  const { t, id } = await citizen(0);
+  const { t, id, me, state } = await citizen(0);
   await stripe(t, buy(id, 5));
   const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
   await stripe(t, refund(500));
   const reversal = (await events(t)).find((e) => e.kind === "payment.reversed")!.payload;
   expect(reversal).toMatchObject({ clawbackMicros: 5_000_000, fromBalanceMicros: 5_000_000 - hold, fromHolds: [{ session, takenMicros: hold }], shortfallMicros: 0 });
-  await t.action(internal.builtinAgent.finish, { session, reason: "it could not start" });
+  await t.action(internal.builtinAgent.finish, { session, reason: "couldNotStart" });
   expect((await settledOnce(t))[0]!.payload).toMatchObject({ returnedMicros: hold, claimMicros: hold, reclaimedMicros: hold });
   expect(await balanceOf(t, id)).toBe(noSession);
   const replayed = await books(t);
@@ -636,6 +668,12 @@ test("a refund while the hold is out takes back the unused hold too: buy $5, sta
   expect(replayed.balances.get(id) ?? 0).toBe(noSession);
   expect(await sessionRow(t)).toMatchObject({ status: "closed" });
   expect((await lines(t)).at(-1)!.text).toContain("went to a payment Stripe took back");
+  // Review 2, finding 7: the page shows what came back (nothing) and what paid the refund, and Billing adds up to the balance.
+  expect(await state()).toMatchObject({ session: { returnedMicros: 0, reclaimedMicros: hold } });
+  const billing = (await me.query(api.billing.transactions, {}))!.rows;
+  expect(billing.map((r) => [r.kind, r.micros])).toEqual([["refund", -(5_000_000 - hold)], ["draw", -hold], ["pack", 5_000_000]]);
+  expect(billing.reduce((sum, r) => sum + r.micros, 0)).toBe(await balanceOf(t, id));
+  expect(rowLabel(billing[0]!)).toContain("$5.00");
 });
 
 test("a refund while a session spends: what it used counts as spent, the rest pays the refund", async () => {
@@ -645,11 +683,316 @@ test("a refund while a session spends: what it used counts as spent, the rest pa
   const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
   await t.mutation(internal.builtinAgent.acquired, { session, vault: "vault_test", openaiSession: "sess_test", remoteCreatedAt: Date.now() });
   await stripe(t, refund(500));
-  await t.action(internal.builtinAgent.finish, { session, reason: "you closed it" });
+  await t.action(internal.builtinAgent.finish, { session, reason: "closed" });
   const drawn = priceMicros(200_000, surcharge);
   expect((await settledOnce(t))[0]!.payload).toMatchObject({ drawnMicros: drawn, returnedMicros: hold - drawn, claimMicros: hold, reclaimedMicros: hold - drawn });
   expect(await balanceOf(t, id)).toBe(0);
   const replayed = await books(t);
   expect(replayed.problems).toEqual([]);
   expect(replayed.balances.get(id) ?? 0).toBe(0);
+});
+
+// Review 2.
+
+test("review 2, finding 4: OpenAI's final count is charged even below the list estimate", async () => {
+  const { t, finish } = await opened();
+  // OpenAI says 20 cents for a finished session whose tokens and sandbox time come to a little more at list price.
+  fake.session.usage.output_tokens = 5_063;
+  expect(estimateCostMicros(model, { inputTokens: 100, cachedTokens: 0, outputTokens: 5_063 }, 0, "list")).toBeGreaterThan(200_000);
+  await finish();
+  expect((await settledOnce(t))[0]!.payload).toMatchObject({ costMicros: 200_000, drawnMicros: priceMicros(200_000, surcharge) });
+  expect(await sessionRow(t)).toMatchObject({ reconciled: true });
+});
+
+test("review 2, finding 4: the reading after cancelling is kept before anything is deleted, and settles the session when OpenAI then loses it", async () => {
+  const { t, session, pump } = await opened();
+  await pump();
+  expect(await sessionRow(t)).toMatchObject({ consumedCents: 20 });
+  // Closing begins while OpenAI is still finishing the turn, at 51 cents.
+  fake.session.status = "in_progress";
+  fake.session.usage = { input_tokens: 387_499, input_tokens_details: { cached_tokens: 359_583 }, output_tokens: 2_312 };
+  fake.session.spend_control.consumed = 51;
+  await t.mutation(internal.builtinAgent.stop, { session, reason: "closed" });
+  await t.action(internal.builtinAgent.closeOut, { session });
+  expect(await sessionRow(t)).toMatchObject({ status: "closing", consumedCents: 51, reconciled: false });
+  expect(fake.requests.filter((r) => r.method === "DELETE")).toHaveLength(0);
+  expect(await scheduled(t, "closeOut")).toHaveLength(1);
+  // The next reading finds the session gone. The kept 51 cents is charged, not the 20 known before closing.
+  fake.failures.set(`GET ${remote}`, 404);
+  await later(t, READ_EVERY);
+  expect((await settledOnce(t))[0]!.payload).toMatchObject({ costMicros: 510_000, consumedCents: 51 });
+  const settled = (await events(t)).findIndex((e) => e.kind === "agent.settled");
+  expect(settled).toBeGreaterThan(-1);
+  expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([remote, vault]);
+});
+
+test("review 2, finding 3: the start timeout ends only a session still starting, decided in one mutation", async () => {
+  const view = { usage: null, consumedCents: 0, status: "idle" };
+  // The timeout commits first. The launch's attach is refused, and what the launch made is handed over and deleted.
+  const a = await citizen();
+  const first = await a.t.mutation(internal.builtinAgent.begin, { citizen: a.id });
+  vi.setSystemTime(Date.now() + STARTING_AT_MOST + 1000);
+  await a.t.mutation(internal.builtinAgent.watch, { session: first.session });
+  expect(await sessionRow(a.t)).toMatchObject({ status: "closing", closingReason: REASONS.couldNotStart });
+  await expect(a.t.mutation(internal.builtinAgent.attach, {
+    session: first.session, vault: "vault_test", openaiSession: "sess_test", remoteCreatedAt: Date.now(), input: "Build.", view,
+  })).rejects.toThrow();
+  await a.t.mutation(internal.builtinAgent.launchFailed, { session: first.session, vault: "vault_test", openaiSession: "sess_test", remoteCreatedAt: Date.now() });
+  await later(a.t, 0);
+  // The remote session existed, so what OpenAI counted for it is charged.
+  expect(await sessionRow(a.t)).toMatchObject({ status: "closed", returnedMicros: hold - priceMicros(200_000, surcharge) });
+  expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([remote, vault]);
+  // The attach commits first. The timeout check that follows leaves the open session alone.
+  const b = await citizen();
+  const second = await b.t.mutation(internal.builtinAgent.begin, { citizen: b.id });
+  vi.setSystemTime(Date.now() + STARTING_AT_MOST + 1000);
+  await b.t.mutation(internal.builtinAgent.attach, {
+    session: second.session, vault: "vault_test", openaiSession: "sess_test", remoteCreatedAt: Date.now(), input: "Build.", view,
+  });
+  await b.t.mutation(internal.builtinAgent.watch, { session: second.session });
+  expect(await sessionRow(b.t)).toMatchObject({ status: "open" });
+  // A launch that failed after its attach went through leaves its open session alone too.
+  await b.t.mutation(internal.builtinAgent.launchFailed, { session: second.session, vault: "vault_test", openaiSession: "sess_test" });
+  expect(await sessionRow(b.t)).toMatchObject({ status: "open" });
+});
+
+test("review 2, finding 3: a citizen's close is kept by the mutation that takes it", async () => {
+  const { t, me, session } = await opened();
+  await me.action(api.builtinAgent.close, {});
+  // Before any scheduled work runs, the session is already closing for the citizen's reason.
+  expect(await sessionRow(t)).toMatchObject({ _id: session, status: "closing", closingReason: REASONS.closed });
+  await later(t, 0);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", closingReason: REASONS.closed });
+});
+
+test("review 2, finding 2: a session that OpenAI keeps calling busy, with no usage and no spend, ends at its deadline and returns its hold", async () => {
+  const { t, id, session, keys, state } = await opened();
+  fake.session.status = "in_progress";
+  fake.session.usage = null as unknown as typeof fake.session.usage;
+  fake.session.spend_control.consumed = 0;
+  await later(t, POLL_QUIET_AT_MOST);
+  expect(await sessionRow(t)).toMatchObject({ status: "open" });
+  vi.setSystemTime((await sessionRow(t))!.deadlineAt!);
+  await t.mutation(internal.builtinAgent.watch, { session });
+  expect(await sessionRow(t)).toMatchObject({ status: "closing", closingReason: REASONS.longest });
+  await later(t, FINAL_READS * READ_EVERY);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed" });
+  expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
+  expect(await settledOnce(t)).toHaveLength(1);
+  const { balanceMicros } = (await state()) as { balanceMicros: number };
+  expect(replayBalances(await events(t)).get(id)).toBe(balanceMicros);
+  expect((await lines(t)).at(-1)!.text).toContain(`Ended: ${REASONS.longest}`);
+  expect(SESSION_AT_MOST).toBe(3 * 60 * 60_000);
+});
+
+test("review 2, finding 2: polling loops that die before writing anything are restarted only a few times, then the session ends", async () => {
+  const { t, session } = await opened();
+  for (let i = 0; i <= RESTARTS_AT_MOST; i++) {
+    // The loop the watch started last never wrote anything.
+    await t.run((ctx) => ctx.db.patch("builtinSessions", session, { pumpGen: 1000 + i }));
+    vi.setSystemTime(Date.now() + POLL_QUIET_AT_MOST + 1000);
+    await t.mutation(internal.builtinAgent.watch, { session });
+    expect(await sessionRow(t)).toMatchObject({ status: i < RESTARTS_AT_MOST ? "open" : "closing" });
+  }
+  expect(await sessionRow(t)).toMatchObject({ closingReason: REASONS.silent });
+  await later(t, 0);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed" });
+  expect(await settledOnce(t)).toHaveLength(1);
+});
+
+test("review 2, finding 2: a session from before the watch gets a deadline and a watch once, and ends on the usual terms", async () => {
+  const { t, session } = await opened();
+  // As a row written before this change: no deadline and no watch.
+  await t.run(async (ctx) => {
+    await ctx.db.patch("builtinSessions", session, { deadlineAt: undefined });
+    for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+      if (job.name.endsWith(":watch") && job.state.kind === "pending") await ctx.scheduler.cancel(job._id);
+    }
+  });
+  vi.setSystemTime(Date.now() + SESSION_AT_MOST);
+  expect(await t.mutation(internal.builtinAgent.watchUnfinished, {})).toBe(1);
+  expect(await t.mutation(internal.builtinAgent.watchUnfinished, {})).toBe(0);
+  await later(t, 0);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", closingReason: REASONS.longest });
+  expect(await settledOnce(t)).toHaveLength(1);
+});
+
+test("review 2, finding 5: a settlement written through the log marks its session, so the close-out credits nothing more", async () => {
+  const { t, id, session, pump } = await opened();
+  await pump();
+  await t.mutation(internal.builtinAgent.stop, { session, reason: "closed" });
+  const reserve = (await events(t)).find((e) => e.kind === "agent.reserved")!;
+  const amounts = settle({ holdMicros: hold, costMicros: 200_000, surcharge });
+  await t.mutation(internal.log.append, {
+    reality: "main", author: reserve.author, kind: "agent.settled", visibility: "private",
+    payload: {
+      citizen: id, session, reserveEvent: reserve._id, reservedMicros: hold, costMicros: 200_000, ...amounts,
+      claimMicros: 0, reclaimedMicros: 0, consumedCents: 20, usage: null, model, mode: (reserve.payload as { mode: string }).mode,
+    },
+  });
+  expect((await sessionRow(t))!.settleEvent).toBeDefined();
+  await t.action(internal.builtinAgent.closeOut, { session });
+  expect(await settledOnce(t)).toHaveLength(1);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", drawnMicros: amounts.drawnMicros, returnedMicros: amounts.returnedMicros });
+  expect(await balanceOf(t, id)).toBe(starting - amounts.drawnMicros);
+  expect(replayBalances(await events(t)).get(id)).toBe(starting - amounts.drawnMicros);
+  // A hold must name a new session of the citizen's own, for that session's amount.
+  const hold2 = { reality: "main" as const, author: reserve.author, kind: "agent.reserved", visibility: "private" as const };
+  const mode = (reserve.payload as { mode: string }).mode;
+  await expect(t.mutation(internal.log.append, { ...hold2, payload: { citizen: id, session, reservedMicros: hold, mode, model } })).rejects.toThrow(/BAD_PAYLOAD/);
+  await expect(t.mutation(internal.log.append, { ...hold2, payload: { citizen: id, session: id, reservedMicros: hold, mode, model } })).rejects.toThrow(/BAD_PAYLOAD/);
+});
+
+test("review 2, finding 6: plans the agent left waiting for balance are dropped when its session ends, and the citizen is told", async () => {
+  const { t, id, finish } = await opened();
+  const row = (await sessionRow(t))!;
+  await t.run(async (ctx) => {
+    const plan = await ctx.storage.store(new Blob(["{}"]));
+    await ctx.db.insert("waitingChecks", {
+      citizen: id, key: row.key, keyName: "Built-in agent", planHash: "h", plan, name: "a wall", createdAt: Date.now(), expiresAt: Date.now() + 86_400_000, state: "waiting",
+    });
+  });
+  await finish();
+  expect(await t.run((ctx) => ctx.db.query("waitingChecks").collect())).toEqual([]);
+  expect((await lines(t)).at(-1)!.text).toContain("A plan it left waiting for balance was dropped, since no agent is left to ask for the result.");
+});
+
+test("review 2, finding 9: an error OpenAI writes never reaches the page, and the session's remote ids are masked in relayed lines", async () => {
+  const { t, pump, state } = await opened();
+  fake.items.push({ id: "said", type: "message", role: "assistant", content: [{ type: "output_text", text: "I used vault_test and sess_test." }] });
+  await pump();
+  fake.session.status = "failed";
+  (fake.session as Record<string, unknown>).error = { message: "Internal failure in vault_test for sess_test" };
+  await pump();
+  await later(t, 0);
+  const shown = JSON.stringify([await state(), await lines(t)]);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", closingReason: REASONS.failed });
+  expect(shown).not.toContain("Internal failure");
+  expect(shown).not.toContain("vault_test");
+  expect(shown).not.toContain("sess_test");
+  expect((await lines(t)).find((l) => l.itemId === "said")!.text).toBe("I used •••• and ••••.");
+});
+
+// Review 2, finding 1: a session's hold counts as balance in a reversal, before any place on a code.
+
+async function payDues(t: World, citizen: string) {
+  const now = Date.now();
+  await t.mutation(internal.log.append, {
+    reality: "main", author: { kind: "system", name: "stripe" }, kind: "dues.paid", visibility: "private",
+    payload: {
+      citizen, mode: "sandbox", amountCents: 100, periodStart: now - 1000, periodEnd: now + 30 * 86_400_000, stripeAt: Math.floor(now / 1000),
+      stripe: { eventId: `evt_dues_${citizen}`, invoiceId: "in_1", customerId: "cus_1", subscriptionId: `sub_${citizen}` },
+    },
+  });
+}
+
+/** The sovereign invites bea, who pays her dues. */
+async function bea() {
+  vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
+  const { t, me } = await citizen(0);
+  const { code } = await me.mutation(api.invites.make, {});
+  const result = await t.mutation(api.claim.redeemInvite, { code, name: "bea" });
+  if (result.status !== "complete") throw new Error("redeem failed");
+  const id = result.tokens.userId as Id<"citizens">;
+  await payDues(t, id);
+  return { t, id, as: t.withIdentity(sessionIdentity(result.tokens.accessToken)) };
+}
+
+const giftBuy = (citizenId: string, uses: number, intent: string) => ({
+  type: "checkout.session.completed",
+  data: { object: {
+    id: `cs_gift_${stripeEvents}`, object: "checkout.session", mode: "payment", payment_status: "paid", currency: "usd",
+    amount_total: uses * 500, client_reference_id: citizenId, customer: "cus_1", payment_intent: intent,
+    metadata: { citizen: citizenId, holo_kind: "invite_gift", uses: String(uses), price_cents: String(uses * 500) },
+  } },
+});
+
+async function outcome(t: World, citizenId: Id<"citizens">, invite: Id<"invites">) {
+  const code = (await t.run((ctx) => ctx.db.get("invites", invite)))!;
+  const replayed = await books(t);
+  expect(replayed.problems).toEqual([]);
+  const balance = await balanceOf(t, citizenId);
+  expect(replayed.balances.get(citizenId) ?? 0).toBe(balance);
+  if (code.gift?.funding === "balance") expect(replayed.held.get(invite) ?? 0).toBe(code.gift.heldMicros);
+  const reversal = (await events(t)).find((e) => e.kind === "payment.reversed")!.payload as { shortfallMicros: number; clawbackMicros: number };
+  return {
+    balance, uses: code.uses, cancelled: code.cancelledAt !== undefined, heldMicros: code.gift?.heldMicros,
+    clawbackMicros: reversal.clawbackMicros, shortfallMicros: reversal.shortfallMicros,
+  };
+}
+
+test("review 2, finding 1: a paid invitation cancelled unused and then reversed takes the hold of a session started since, as if no session were open", async () => {
+  async function history(withSession: boolean) {
+    const { t, id, as } = await bea();
+    await stripe(t, giftBuy(id, 1, "pi_gift"));
+    const payment = (await as.query(api.invites.mine, {}))!.paidWaiting[0]!.id;
+    const made = await as.mutation(api.invites.reveal, { payment });
+    // Cancelled unused: the $5 comes back to her balance. She then spends $5.20 of what she holds.
+    await as.mutation(api.invites.cancel, { id: made.id });
+    await t.mutation(internal.tokens.draw, { name: "bea", modelCostMicros: 4_000_000, memo: "a wall" });
+    const session = withSession ? (await t.mutation(internal.builtinAgent.begin, { citizen: id })).session : null;
+    await stripe(t, refund(500, "pi_gift"));
+    if (session) {
+      const taken = (await events(t)).find((e) => e.kind === "payment.reversed")!.payload as { fromHolds: { session?: string; takenMicros: number }[] };
+      expect(taken.fromHolds).toEqual([expect.objectContaining({ session, takenMicros: hold })]);
+      await t.action(internal.builtinAgent.finish, { session, reason: "couldNotStart" });
+      expect((await settledOnce(t))[0]!.payload).toMatchObject({ returnedMicros: hold, reclaimedMicros: hold });
+    }
+    return await outcome(t, id, made.id);
+  }
+  const control = await history(false);
+  expect(control.balance).toBe(0);
+  expect(await history(true)).toEqual(control);
+});
+
+test("review 2, finding 1: a pack reversed while a session holds part of it leaves a one-place code whole, as if no session were open", async () => {
+  async function history(withSession: boolean) {
+    const { t, id, as } = await bea();
+    await stripe(t, buy(id, 10));
+    // A one-place code sets aside $5 of her balance.
+    const made = await as.mutation(api.invites.make, { uses: 1 });
+    const session = withSession ? (await t.mutation(internal.builtinAgent.begin, { citizen: id })).session : null;
+    await stripe(t, refund(900));
+    if (session) await t.action(internal.builtinAgent.finish, { session, reason: "couldNotStart" });
+    return await outcome(t, id, made.id);
+  }
+  const control = await history(false);
+  expect(control).toMatchObject({ uses: 1, cancelled: false, heldMicros: 5_000_000, shortfallMicros: 0 });
+  expect(await history(true)).toEqual(control);
+});
+
+test("review 2, finding 8: ids a failed launch reports after its session was settled are added to the deletions and deleted", async () => {
+  const { t, id, keys } = await citizen();
+  const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
+  // The watch ends and settles the launch before it hears back from OpenAI.
+  await later(t, STARTING_AT_MOST + WATCH_EVERY);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", returnedMicros: hold });
+  expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
+  // The launch then learns the ids of what it made, too late to own the session.
+  expect(await t.mutation(internal.builtinAgent.acquired, { session, vault: "vault_test", openaiSession: "sess_test", remoteCreatedAt: Date.now() })).toBe(false);
+  await t.mutation(internal.builtinAgent.launchFailed, { session, vault: "vault_test", openaiSession: "sess_test", remoteCreatedAt: Date.now() });
+  expect(await sessionRow(t)).toMatchObject({ leftAtOpenAI: "sess_test, vault_test" });
+  await later(t, 0);
+  expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([remote, vault]);
+  expect((await sessionRow(t))!.leftAtOpenAI).toBeUndefined();
+  expect(await settledOnce(t)).toHaveLength(1);
+});
+
+test("review 2, finding 8: each deletion retry schedules the next before it calls OpenAI, so one that dies still has a successor", async () => {
+  const { t, session, finish } = await opened();
+  fake.failures.set(`DELETE ${vault}`, 500);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await finish();
+    expect(await sessionRow(t)).toMatchObject({ leftAtOpenAI: "vault_test" });
+    // A retry takes its turn and dies before reaching OpenAI.
+    const before = (await scheduled(t, "tidy")).length;
+    expect(await t.mutation(internal.builtinAgent.tidying, { session })).toMatchObject({ vault: "vault_test" });
+    expect((await scheduled(t, "tidy")).length).toBe(before + 1);
+    fake.failures.delete(`DELETE ${vault}`);
+    await later(t, (TIDY_AFTER_MINUTES[0]! + TIDY_AFTER_MINUTES[1]!) * 60_000 + 1000);
+    expect((await sessionRow(t))!.leftAtOpenAI).toBeUndefined();
+  } finally {
+    warn.mockRestore();
+  }
 });

@@ -55,11 +55,15 @@ export function settledCostMicros(a: { estimateMicros: number; consumedCents: nu
 }
 
 /**
- * What a finished session is charged: OpenAI's own count, never below what its
- * tokens and sandbox time cost at list price, since OpenAI's count can lag.
- * With no usage reading at all, the cautious figure.
+ * What a finished session is charged. OpenAI's own count once the session has
+ * stopped (reconciled), even when it is below the list estimate. Without that,
+ * the larger of the last count and what the tokens and sandbox time cost at
+ * list price; with no usage reading at all, the cautious figure.
  */
-export function finalCostMicros(a: { model: string; usage: Usage | null; sandboxMinutes: number; consumedCents: number | null; estimateMicros: number }): number {
+export function finalCostMicros(a: {
+  model: string; usage: Usage | null; sandboxMinutes: number; consumedCents: number | null; estimateMicros: number; reconciled: boolean;
+}): number {
+  if (a.reconciled && a.consumedCents !== null) return a.consumedCents * MICROS_PER_CENT;
   if (!a.usage) return settledCostMicros(a);
   return Math.max((a.consumedCents ?? 0) * MICROS_PER_CENT, estimateCostMicros(a.model, a.usage, a.sandboxMinutes, "list"));
 }

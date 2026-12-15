@@ -245,12 +245,16 @@ describe("internal functions", () => {
         "acts.stall",
         "agents.mintFor",
         "agents.revokeFor",
+        // Ends one built-in agent session now and settles it on the usual terms, for an operator or a trial (convex/builtinAgent.ts).
+        "builtinAgent.finish",
         // A built-in agent trial on a world nobody can sign in to: found a citizen by the sovereign's invite, then start, send, read and close as that citizen. All refuse unless HOLO_BUILTIN_AGENT=1 (convex/builtinAgent.ts).
         "builtinAgent.trialCitizen",
         "builtinAgent.trialClose",
         "builtinAgent.trialRead",
         "builtinAgent.trialSend",
         "builtinAgent.trialStart",
+        // Run once after deploying the watch: gives sessions started before it a deadline and a watch (convex/builtinAgent.ts).
+        "builtinAgent.watchUnfinished",
         "claim.mint",
         "claim.mintFor",
         "invites.makeForSovereign",

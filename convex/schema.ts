@@ -285,13 +285,21 @@ export default defineSchema({
     closingAt: v.optional(v.number()),
     /** What Stripe reversals claimed from this hold: paid back to them from the unused hold at settlement. */
     claimMicros: v.optional(v.number()),
+    /** The part of the claim the unused hold paid at settlement; returnedMicros less this came back to the balance. */
+    reclaimedMicros: v.optional(v.number()),
+    /** The watch moves an open session to closing here, and settles a close that has not finished soon after. Absent on rows from before it. */
+    deadlineAt: v.optional(v.number()),
+    /** Polling loops the watch restarted in a row with none of them writing. */
+    restarts: v.optional(v.number()),
+    /** The last reading was taken after the turn was cancelled and the session had stopped, so its count is final. */
+    reconciled: v.optional(v.boolean()),
     closingReason: v.optional(v.string()),
     closedAt: v.optional(v.number()),
     settleEvent: v.optional(v.id("events")),
     drawnMicros: v.optional(v.number()),
     returnedMicros: v.optional(v.number()),
     overrunMicros: v.optional(v.number()),
-    /** Remote resources not deleted yet. Deletion is retried a few times; after that the sovereign deletes them. */
+    /** Remote ids not deleted yet, comma-separated. Deletion runs after settling and is retried a few times; after that the sovereign deletes them. */
     leftAtOpenAI: v.optional(v.string()),
     tidyTries: v.optional(v.number()),
   })
