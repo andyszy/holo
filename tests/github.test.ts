@@ -250,7 +250,9 @@ describe("the pure readers", () => {
   test("the petition line is exactly the first line", () => {
     expect(petitionLine("Petition: 12")).toBe(12);
     expect(petitionLine("Petition: 12\r\nMore words")).toBe(12);
-    expect(petitionLine("Petition:3")).toBe(3);
+    expect(petitionLine("Petition:3")).toBeNull();
+    expect(petitionLine("Petition:  3")).toBeNull();
+    expect(petitionLine("Petition: 3 ")).toBeNull();
     expect(petitionLine(" Petition: 12")).toBeNull();
     expect(petitionLine("Petition: 0")).toBeNull();
     expect(petitionLine("Petition: 12 and 13")).toBeNull();

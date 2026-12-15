@@ -60,7 +60,8 @@ function objOf(v: unknown): Json | null {
 export function petitionLine(body: unknown): number | null {
   if (typeof body !== "string") return null;
   const first = body.replace(/\r\n/g, "\n").split("\n")[0] ?? "";
-  const m = /^Petition:\s*([1-9]\d{0,8})\s*$/.exec(first);
+  // The same rule the steward's review program applies: one space, the number, nothing else.
+  const m = /^Petition: ([1-9]\d{0,8})$/.exec(first);
   return m ? Number(m[1]) : null;
 }
 
