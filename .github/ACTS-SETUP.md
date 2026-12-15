@@ -82,7 +82,7 @@ The steward App needs these repository permissions and nothing more: Checks read
 
 ## Restoring a snapshot
 
-Each push to `main` leaves an artifact named `holo-<time>-<commit>` on its Enact run, kept for 90 days. Restoring one replaces everything in production with the state at that moment, so it is a last resort.
+Each push to `main` leaves an artifact named `holo-<time>-<commit>` on its Enact run, kept for 14 days. Restoring one replaces everything in production with the state at that moment, so it is a last resort.
 
 38. Download the artifact from the Enact run's page and unzip it to get the `.zip.age` file.
 39. Run `age -d -i ~/holo-snapshot.key -o snap.zip holo-<time>-<commit>.zip.age`.
