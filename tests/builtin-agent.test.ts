@@ -394,7 +394,7 @@ test("a trial from the command line founds its own citizen and runs the same ses
   vi.runOnlyPendingTimers();
   await t.finishInProgressScheduledFunctions();
   const open = await t.query(internal.builtinAgent.trialRead, { name });
-  expect(open.session).toMatchObject({ status: "open", openaiSession: "sess_test", vault: "vault_test", holdMicros: hold });
+  expect(open.session).toMatchObject({ status: "open", openaiSession: "sess_test", vault: "vault_test", holdMicros: hold, keyRevoked: false });
   expect(open.lines.map((l) => l.text)).toContain("Build one small sandcastle.");
   expect(open.lines[0]!.text).toBe(buildPrompt("holo.build", "$HOLO_KEY"));
 
@@ -405,7 +405,7 @@ test("a trial from the command line founds its own citizen and runs the same ses
   const closed = await t.query(internal.builtinAgent.trialRead, { name });
   expect(closed).toMatchObject({
     balanceMicros: before.balanceMicros - drawn,
-    session: { status: "closed", closingReason: "you closed it", consumedCents: 20, drawnMicros: drawn, returnedMicros: hold - drawn },
+    session: { status: "closed", closingReason: "you closed it", consumedCents: 20, drawnMicros: drawn, returnedMicros: hold - drawn, keyRevoked: true },
   });
   const keys = await t.run((ctx) => ctx.db.query("agentKeys").collect());
   expect(keys.filter((k) => k.citizen === id).every((k) => k.revokedAt !== undefined)).toBe(true);

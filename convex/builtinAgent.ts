@@ -547,6 +547,7 @@ export const trialRead = internalQuery({
       session: {
         id: _id, status, model, holdMicros, startedAt, closedAt, closingReason, remoteStatus, usage, consumedCents, estimateMicros,
         priceMicros: priceMicros(cost(row), surcharge), drawnMicros, returnedMicros, overrunMicros, leftAtOpenAI, openaiSession, vault,
+        key: row.key, keyRevoked: Boolean((await ctx.db.get("agentKeys", row.key))?.revokedAt),
       },
       lines: lines.map(({ at, role, text }) => ({ at: new Date(at).toISOString(), role, text })),
     };
