@@ -10,6 +10,11 @@
   ],
   "LAWS/civil/agents.md": [
    {
+    "hash": "87bf7bd1d741fc59e56dee8dd65888f775204c0c",
+    "date": "2026-12-14T14:01:49-10:00",
+    "subject": "A visitor's agent may ask where its person stands, through a key the page gives it"
+   },
+   {
     "hash": "02cd2f19905d20fe981022a7d6747c76f9b5d6c9",
     "date": "2026-12-14T13:56:36-10:00",
     "subject": "An agent may ask where its own citizen stands: GET /api/v1/person"
@@ -36,6 +41,11 @@
    }
   ],
   "LAWS/civil/citizenship.md": [
+   {
+    "hash": "87bf7bd1d741fc59e56dee8dd65888f775204c0c",
+    "date": "2026-12-14T14:01:49-10:00",
+    "subject": "A visitor's agent may ask where its person stands, through a key the page gives it"
+   },
    {
     "hash": "4e6c223edf9be7fb10486401529daa4aae32ea05",
     "date": "2026-12-14T12:18:41-10:00",
@@ -109,6 +119,11 @@
    }
   ],
   "LAWS/civil/sand.md": [
+   {
+    "hash": "87bf7bd1d741fc59e56dee8dd65888f775204c0c",
+    "date": "2026-12-14T14:01:49-10:00",
+    "subject": "A visitor's agent may ask where its person stands, through a key the page gives it"
+   },
    {
     "hash": "6834d0906bdd6f3d078389f8387c94cbd7e732ce",
     "date": "2026-12-14T03:43:54-10:00",
@@ -264,6 +279,11 @@
    }
   ],
   "LAWS/natural/presence.md": [
+   {
+    "hash": "87bf7bd1d741fc59e56dee8dd65888f775204c0c",
+    "date": "2026-12-14T14:01:49-10:00",
+    "subject": "A visitor's agent may ask where its person stands, through a key the page gives it"
+   },
    {
     "hash": "02cd2f19905d20fe981022a7d6747c76f9b5d6c9",
     "date": "2026-12-14T13:56:36-10:00",
