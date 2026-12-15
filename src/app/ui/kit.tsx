@@ -5,6 +5,13 @@
  * Two materials (proposals/ui-v1): clear glass for the chrome over the world
  * (the `glass` classes in globals.css) and a solid drawer for anything read
  * for more than a glance (the themes below).
+ *
+ * Glass suits small things: a round button, a pill, a chip of a few words.
+ * Over a large area it looks odd. Anything over the world that carries a
+ * sentence, a list or more than one action is a solid card (`panel` in
+ * chrome/style.ts, as the notices and the inspector's card are). A label fixed
+ * to a place in the world is plain text with a soft shadow, as the captions
+ * over twinkles and construction sites are.
  */
 import type { MouseEvent, ReactNode } from "react";
 

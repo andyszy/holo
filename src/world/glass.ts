@@ -1,7 +1,7 @@
 /**
  * Clear liquid glass for the interface's chrome, drawn by the renderer.
  *
- * Every element with `data-glass` (round buttons, pills, toasts, site labels)
+ * Every element with `data-glass` (round buttons, pills, the composer bar)
  * gets a pane here: the world behind it, bent near the rim like the edge of a
  * lens, with a thin bright rim, a faint inner shade and a soft shadow just
  * outside. Nothing is blurred. The DOM keeps the text and icons on top.

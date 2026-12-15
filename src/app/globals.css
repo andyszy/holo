@@ -45,7 +45,11 @@ body {
 
 /*
  * Chrome: the few controls that sit over the world. Clear glass with a bright
- * rim and a soft shadow, nothing frosted behind it. An element with the
+ * rim and a soft shadow, nothing frosted behind it. Glass is for small
+ * controls only: a round button, a pill, a chip of a few words. Anything that
+ * carries a sentence, a list or more than one action is a solid card
+ * (`panel` in src/app/ui/chrome/style.ts), and a label fixed to a place in the
+ * world is plain text with a soft shadow. An element with the
  * `data-glass` attribute is one the renderer's glass pass draws
  * (src/world/glass.ts); while that pass is on, the root carries
  * data-glass-pass="on" and the CSS stand-in below steps aside.
