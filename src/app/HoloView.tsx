@@ -13,7 +13,7 @@ import DrawerPill from "./ui/chrome/DrawerPill";
 import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
 import { type Notice, noticePage, noticesThatFit, siteNoticeText, standPoint } from "./ui/chrome/noticeRules";
-import Notices, { Veil, VEIL_MS } from "./ui/chrome/Notices";
+import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
 import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportHeight, useViewportWidth, useWidth } from "./ui/chrome/placement";
 import SiteLabels from "./ui/chrome/SiteLabels";
@@ -43,9 +43,13 @@ const NOTICE_FLOOR = EDGE + 40 + RISE + 40 + GAP;
 const PHONE_NOTICE_FLOOR = PHONE_COMPOSER_BOTTOM + 48 + GAP;
 /** The phone's drawer sheet covers this share of the screen's height (globals.css). */
 const PHONE_SHEET = 0.62;
-/** A guess at one notice's height with the gap under it: one line on a computer, up to three on a phone. */
-const NOTICE_HEIGHT = 60;
-const PHONE_NOTICE_HEIGHT = 96;
+/**
+ * A guess at one notice card's height with the gap under it: a lead line, a
+ * line or two of detail and the row of actions; a phone's narrower card wraps
+ * about as much as a computer's.
+ */
+const NOTICE_HEIGHT = 112 + NOTICE_GAP;
+const PHONE_NOTICE_HEIGHT = 112 + NOTICE_GAP;
 
 interface DrawerState {
   open: boolean;
@@ -402,14 +406,15 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   const noticeTop = phone ? PHONE_CTA_TOP + CTA_HEIGHT + GAP : EDGE;
   const noticeRoom = viewportHeight - noticeTop - (phone ? (drawer.open ? viewportHeight * PHONE_SHEET + GAP : PHONE_NOTICE_FLOOR) : NOTICE_FLOOR);
   const noticeLimit = noticesThatFit(noticeRoom, phone ? PHONE_NOTICE_HEIGHT : NOTICE_HEIGHT);
-  const toastWidth = phone ? viewport - 32 : Math.min(640, viewport - drawerWidth - 2 * (drawer.open ? EDGE : EDGE + 40 + GAP));
-  const toastStyle: CSSProperties = {
+  // The notices stack in the top right corner, one width for all: on a phone, the screen less its margins, under the top row;
+  // on a computer NOTICE_WIDTH, narrower only when an open drawer leaves less room than that.
+  const noticeWidth = phone ? viewport - 2 * EDGE : Math.min(NOTICE_WIDTH, viewport - drawerWidth - 2 * EDGE);
+  const noticeStyle: CSSProperties = {
     position: "fixed",
-    left: 0,
+    right: safe.right(EDGE),
     top: safe.top(noticeTop),
-    width: Math.max(0, toastWidth),
+    width: Math.max(0, noticeWidth),
     maxHeight: Math.max(0, noticeRoom),
-    transform: `translateX(${phone ? viewport / 2 : (drawerWidth + viewport) / 2}px) translateX(-50%)`,
     zIndex: Z_CHROME,
   };
 
@@ -418,9 +423,12 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   const viewLabel = behind ? "See through your own eyes" : "See yourself from behind";
   const soundLabel = muted ? "Turn sound on" : playing ? "Turn sound off" : "Sound starts with your first click or key press";
   const hideDrawerButton = drawer.open && !phone;
-  /** How wide the drawer's pill may grow: on a phone, the top row less the account button; elsewhere, up to the notices. */
-  const closedToastWidth = Math.min(640, viewport - 2 * (EDGE + 40 + GAP));
-  const pillRoom = (phone ? viewport - 2 * EDGE : (viewport - closedToastWidth) / 2 - GAP - EDGE) - (accountOnTop ? 40 + GAP : 0);
+  /**
+   * How wide the drawer's pill may grow: on a phone, the top row less the account button; elsewhere, what it had
+   * beside the centred notices of before (a third of a wide screen at most), and never into the notices' corner.
+   */
+  const pillCap = Math.min((viewport - Math.min(640, viewport - 2 * (EDGE + 40 + GAP))) / 2 - GAP - EDGE, viewport - 2 * EDGE - NOTICE_WIDTH - GAP);
+  const pillRoom = (phone ? viewport - 2 * EDGE : pillCap) - (accountOnTop ? 40 + GAP : 0);
   const openProfile = () => (me ? openDrawer({ kind: "profile" }) : togglePanel("account"));
   const personLabel = me ? `${me.name}: profile` : "Visitor";
 
@@ -545,7 +553,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
             />
           )}
 
-          <Notices notices={notices} limit={noticeLimit} style={toastStyle} onAct={actOnNotice} onDone={dismiss} />
+          <Notices notices={notices} limit={noticeLimit} style={noticeStyle} onAct={actOnNotice} onDone={dismiss} />
 
           <div ref={measureRow} style={{ position: "fixed", right: safe.right(EDGE), bottom: safe.bottom(EDGE), display: "flex", gap: GAP, alignItems: "center", zIndex: Z_CHROME }}>
             {/* On a phone the walking pad is beside this row, so Build and Legislate show their icons alone. */}

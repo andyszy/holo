@@ -260,7 +260,7 @@ a.glass {
   }
 }
 
-/* A notice: in over 150 ms; out over 150 ms at the end of its minute, or gone at once when dismissed. */
+/* The first-visit tip (src/app/ui/chrome/WorldTip.tsx): in over 150 ms, out over 150 ms at the end of its time. */
 .chrome-toast {
   animation: chrome-in 150ms ease-out;
 }
@@ -273,6 +273,35 @@ a.glass {
   to {
     opacity: 0;
   }
+}
+
+/*
+ * A notice card (src/app/ui/chrome/Notices.tsx): in over 160 ms, dropping a
+ * few pixels into its place at the top of the stack; out over 150 ms at the
+ * end of its minute, or gone at once when dismissed.
+ */
+.notice-in {
+  animation: notice-in 160ms ease-out;
+}
+
+.notice-out {
+  animation: chrome-out 150ms ease-in both;
+}
+
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.notice-card button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
 }
 
 /* The world dims and comes back while "Go there" sets the person down (src/app/ui/chrome/Notices.tsx). */
@@ -352,7 +381,9 @@ a.glass {
     animation: none;
   }
   .chrome-toast,
-  .chrome-toast-out {
+  .chrome-toast-out,
+  .notice-in,
+  .notice-out {
     animation: none;
   }
 }
