@@ -652,7 +652,7 @@ export const STARTERS: Record<string, Starter> = {
       columns: num(6, 1, 64, "Panes across u, from u = 0 to u = 1. Whole numbers end in whole panes."),
       rows: num(3, 1, 64, "Panes up v, from v = 0 to v = 1."),
       share: num(0.7, 0, 1, "Share of the panes that light up at night: 0 none, 1 every one."),
-      strength: num(1, 0, 20, "Brightness of a lit pane. The night's exposure is high, so 1 already reads as bright; above 2 panes burn white."),
+      strength: num(1, 0, 20, "Brightness of a lit pane. 1 reads as a lit room at night; the light keeps its colour up to about 5 and whitens toward 20."),
     },
     build: (p) => {
       const lit = c(p, "light").map((x) => x * n(p, "strength")) as Rgb;

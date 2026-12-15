@@ -78,12 +78,43 @@ function inverseFilm(c: V3): V3 {
 /** 0 by day, 1 at night: the eye loses colour in the dark (scotopic shift). */
 export const nightVision = uniform(0);
 
+/**
+ * How much a pixel at night is a light the eye sees in colour (a window, a
+ * lantern) rather than the moonlit world: bright in scene radiance, before
+ * exposure, strongly coloured, and with red or green above blue. Moonlit
+ * ground, sea, clouds and sky are blue-most, and the moon's disc and the
+ * stars are nearly grey, so they score 0 and keep the night grade exactly. A
+ * blue light scores 0 too, and the grade's blue shift leaves it blue. Every
+ * edge is eased, so a light fading in has no rim.
+ */
+function lightAtNight(color: V3, lum: Node<"float">): Node<"float"> {
+  const peak = max(max(color.x, color.y), max(color.z, 1e-6));
+  const chroma = peak.sub(min(min(color.x, color.y), color.z)).div(peak);
+  const warm = max(color.x, color.y).sub(color.z).div(peak);
+  return smoothstep(0.12, 0.35, lum).mul(smoothstep(0.35, 0.55, chroma)).mul(smoothstep(0.05, 0.2, warm));
+}
+
+/**
+ * The film curve for a light: the curve on its brightest channel with the
+ * others kept in proportion, so amber stays amber instead of flattening to
+ * white channel by channel. Very strong lights (more than about 12 after
+ * exposure) go over to the plain curve and whiten as before.
+ */
+function filmHoldingHue(x: V3): V3 {
+  const peak = max(max(x.x, x.y), max(x.z, 1e-6));
+  const held = filmCurve(vec3(peak, peak, peak)).mul(pow(max(x.div(peak), vec3(1e-6)), vec3(0.7)));
+  return mix(held, filmCurve(x), smoothstep(12, 60, peak));
+}
+
 export function installFilmToneMapping(renderer: WebGPURenderer): void {
   const film = Fn(([color, exposure]: [V3, Node<"float">]) => {
     const lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
     const scotopic = vec3(0.55, 0.75, 1.15).mul(lum);
-    const seen = mix(color, scotopic, nightVision.mul(0.7));
-    return sRGBTransferEOTF(filmCurve(seen.mul(exposure)));
+    // Lights keep their colour at night; everything else takes the night grade.
+    const light = lightAtNight(color, lum).mul(nightVision);
+    const seen = mix(color, scotopic, nightVision.mul(0.7).mul(float(1).sub(light)));
+    const x = seen.mul(exposure);
+    return sRGBTransferEOTF(mix(filmCurve(x), filmHoldingHue(x), light));
   });
   (renderer.library as unknown as { addToneMapping(fn: unknown, id: number): void }).addToneMapping(
     film,
