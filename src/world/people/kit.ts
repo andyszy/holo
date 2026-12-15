@@ -34,6 +34,7 @@ export const SLOT = {
   sun: 11, // a fixed warm yellow
   accent3: 12,
   blush: 13, // a quiet flush of the skin
+  eyeShape: 14, // a flat eye, its shape and colour cut in the shader
 } as const;
 export type Slot = (typeof SLOT)[keyof typeof SLOT];
 

@@ -33,7 +33,10 @@ import type { Outfit, PuppetLook } from "./puppet";
 import { pick, pickApart, stirred, stream } from "./sprout";
 
 /** How many heads tall a person stands: the one number that sets the head against the body. */
-export const LOCAL_HEADS = 4.6;
+export const LOCAL_HEADS = 5.4;
+/** Eyes, brows, blush and smile, relative to the head: larger than life so a small head still reads as a face at 20 m. */
+export const FACE = 1.2;
+const SWIM_LEAN = 0.52;
 
 // --- Measures, in metres, for a person of height 1. ---
 const STATURE = 1.69;
@@ -188,6 +191,40 @@ function slant(g: BufferGeometry, from: number, slope: number): BufferGeometry {
     if (y < from) p.setY(i, y - slope * p.getX(i) * smooth(from, from - 0.12, y));
   }
   g.computeVertexNormals();
+  return g;
+}
+
+/** The flat eyes: where each sits on the head (centre x, centre y, and the unit the shapes are drawn in), absolute metres. */
+const EYE_X = 0.43 * HX;
+const EYE_Y = HCY - 0.08 * HY;
+const EYE_R = 0.235 * HY;
+
+/** A small grid laid on the head's surface over one eye, out past every shape the shader can cut from it. */
+function eyePatch(side: number): BufferGeometry {
+  const n = 6;
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const idx: number[] = [];
+  for (let j = 0; j <= n; j++) {
+    for (let i = 0; i <= n; i++) {
+      const u = -1.3 + (2.6 * i) / n;
+      const v = -1.3 + (2.6 * j) / n;
+      const h = onHead(side * EYE_X + u * EYE_R, EYE_Y + v * EYE_R, 0.0025);
+      pos.push(h.at.x, h.at.y, h.at.z);
+      nrm.push(h.n.x, h.n.y, h.n.z);
+    }
+  }
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const a = j * (n + 1) + i;
+      // Wound to face out, toward -z.
+      idx.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new Float32BufferAttribute(nrm, 3));
+  g.setIndex(idx);
   return g;
 }
 
@@ -447,31 +484,27 @@ function buildHead(): BufferGeometry {
   }
   b.add(lofted(rings, 2, 12, 1), SLOT.skin);
 
-  // Eyes with a glint, brows, a nose, cheeks, ears, a smile.
-  const eyeY = HCY - 0.07 * HY;
+  // Flat eyes, a nose, cheeks, ears and a short smile. At five and a half heads the head is small,
+  // so the blush and smile are drawn FACE times their islet-like size to read from 20 m.
+  const F = FACE * HY;
   for (const side of [-1, 1]) {
-    const ex = side * 0.37 * HX;
-    const e = onHead(ex, eyeY, 0.002);
-    b.add(face(blob(0.1 * HY, 0.145 * HY, 0.065 * HY, 6, 4), e.at, e.n), SLOT.eye, { eye: 1 });
-    const g = e.at.clone().add(e.n.clone().multiplyScalar(0.007)).add(new Vector3(-0.03 * HY, 0.05 * HY, 0));
-    b.add(place(blob(0.035 * HY, 0.035 * HY, 0.02 * HY, 4, 3), [g.x, g.y, g.z]), SLOT.white, { eye: 1 });
-    const lid = [-1, -0.4, 0.4, 1].map((u) => onHead(ex + u * 0.1 * HY, eyeY - 0.01 * HY + 0.035 * HY * (1 - u * u), 0.003).at);
-    b.add(tube(lid, () => 0.024 * HY, 4, false), SLOT.eye, { eye: 2 });
-    const brow = [-1, -0.3, 0.4, 1].map((u) => onHead(ex + u * 0.15 * HY + side * 0.02 * HY, eyeY + 0.27 * HY + 0.045 * HY * (1 - u * u) - side * u * 0.012 * HY, 0.004).at);
-    b.add(tube(brow, (t) => 0.026 * HY * (1 - 0.3 * Math.abs(t - 0.4)), 4), SLOT.hair);
+    // The flat eye: a patch on the head where the shader cuts the shape (resting, glad, blink, effort).
+    b.add(eyePatch(side), SLOT.eyeShape, { eye: 3 });
     const k = onHead(side * 0.55 * HX, HCY - 0.33 * HY, 0.001);
-    b.add(face(blob(0.17 * HY, 0.1 * HY, 0.03 * HY, 6, 3), k.at, k.n), SLOT.blush);
+    b.add(face(blob(0.17 * F, 0.1 * F, 0.03 * HY, 6, 3), k.at, k.n), SLOT.blush);
     const er = headRing(HCY - 0.1 * HY);
     b.add(place(blob(0.07 * HY, 0.21 * HY, 0.15 * HY, 6, 4), [side * (er.rx - 0.01 * HY), HCY - 0.12 * HY, er.cz + 0.08 * HY], [0, side * 0.35, 0]), SLOT.skin);
   }
   const nose = onHead(0, HCY - 0.3 * HY, -0.01 * HY);
   b.add(face(blob(0.075 * HY, 0.085 * HY, 0.1 * HY, 6, 4), nose.at, nose.n.clone().add(new Vector3(0, -0.3, 0))), SLOT.skin);
   const smile: Vector3[] = [];
+  // A short quiet curve.
+  const half = 0.11;
   for (let i = 0; i <= 4; i++) {
-    const x = (-0.2 + (i / 4) * 0.4) * HY;
-    smile.push(onHead(x, HCY - 0.52 * HY + (2.2 * x * x) / HY, 0.003).at);
+    const x = (-half + (i / 4) * 2 * half) * F;
+    smile.push(onHead(x, HCY - 0.52 * HY + (2.2 * x * x) / F, 0.003).at);
   }
-  b.add(tube(smile, (t) => 0.021 * HY * (1 - 0.35 * Math.abs(t - 0.5) * 2), 4), SLOT.eye);
+  b.add(tube(smile, (t) => 0.021 * F * (1 - 0.35 * Math.abs(t - 0.5) * 2), 4), SLOT.eye);
 
   // Hair: a soft cap with a hairline, and a side-swept fringe.
   b.add(hairCap(14, 6), SLOT.hair);
@@ -613,24 +646,35 @@ function buildTorso(): BufferGeometry {
       for (const v of [TANK, DRESS]) b.add(tube(strap, () => 0.012, 3, false), SLOT.main, { variant: UPPER_VARIANT + v * 2 + k });
     }
   }
-  // The aloha shirt's open collar: a V of skin and two lapels; buttons.
+  // The aloha shirt's open collar: a shallow V of skin no wider than the neck, and two flat collar points in the shirt's colour.
   b.add(
     lofted(
       [
-        { y: CHEST_Y - 0.03, rx: 0, rz: 0, cz: -0.137 },
-        { y: CHEST_Y - 0.01, rx: 0.012, rz: 0.006, cz: -0.137 },
-        { y: SHOULDER_LINE - 0.01, rx: 0.055, rz: 0.008, cz: -0.122 },
-        { y: SHOULDER_LINE + 0.03, rx: 0, rz: 0, cz: -0.105 },
+        { y: SHOULDER_LINE - 0.06, rx: 0, rz: 0, cz: -0.125 },
+        { y: SHOULDER_LINE - 0.045, rx: 0.008, rz: 0.004, cz: -0.124 },
+        { y: SHOULDER_LINE + 0.005, rx: 0.04, rz: 0.005, cz: -0.108 },
+        { y: SHOULDER_LINE + 0.03, rx: 0, rz: 0, cz: -0.096 },
       ],
       2,
-      6,
+      4,
       1,
     ),
     SLOT.skin,
     { variant: UPPER_ANY + ALOHA },
   );
+  const point = lofted(
+    [
+      { y: -0.062, rx: 0, rz: 0 },
+      { y: -0.056, rx: 0.004, rz: 0.003 },
+      { y: 0, rx: 0.03, rz: 0.004 },
+      { y: 0.004, rx: 0, rz: 0 },
+    ],
+    2,
+    4,
+    1,
+  );
   for (const side of [-1, 1]) {
-    b.add(place(blob(0.026, 0.085, 0.008, 5, 4), [side * 0.052, SHOULDER_LINE - 0.045, -0.13], [-0.2, side * 0.35, -side * 0.42]), SLOT.main, { variant: UPPER_ANY + ALOHA });
+    b.add(place(point.clone(), [side * 0.058, SHOULDER_LINE + 0.012, -0.112], [-0.35, 0, -side * 0.55]), SLOT.main, { variant: UPPER_ANY + ALOHA });
   }
   for (const y of [CHEST_Y - 0.08, WAIST_Y]) b.add(place(blob(0.008, 0.008, 0.004, 4, 3), [0, y, -0.134]), SLOT.white, { variant: UPPER_ANY + ALOHA });
   // The tee's ribbed neck.
@@ -666,8 +710,9 @@ function buildThigh(): BufferGeometry {
         [0.102, hem + 0.004],
         [0.102, hem + 0.03],
         [0.098, hem + 0.036],
-        [0.098, HIP_Y + 0.02],
-        [0, HIP_Y + 0.04],
+        [0.098, HIP_Y - 0.04],
+        [0.084, HIP_Y + 0.02],
+        [0, HIP_Y + 0.06],
       ],
       8,
     ),
@@ -697,8 +742,8 @@ function buildShin(): BufferGeometry {
     SLOT.skin,
   );
   // A bare foot on a sandal: the sole, and a thong strap.
-  b.add(place(blob(0.036, 0.026, 0.1, 7, 4), [0, 0.034, -0.042]), SLOT.skin);
-  b.add(place(blob(0.044, 0.011, 0.118, 7, 3), [0, 0.011, -0.04]), SLOT.shoe);
+  b.add(place(blob(0.036, 0.026, 0.1, 7, 4), [0, 0.042, -0.042]), SLOT.skin);
+  b.add(place(blob(0.046, 0.018, 0.122, 7, 3), [0, 0.016, -0.04]), SLOT.shoe);
   for (const side of [-1, 1]) {
     b.add(tube([new Vector3(side * 0.036, 0.022, -0.03), new Vector3(side * 0.022, 0.054, -0.07), new Vector3(0, 0.044, -0.11)], () => 0.0065, 3, false), SLOT.shoe);
   }
@@ -750,11 +795,12 @@ function buildForearm(): BufferGeometry {
   b.add(
     lofted(
       [
-        { y: TIPS_Y, rx: 0, rz: 0, cz: -0.012 },
-        { y: TIPS_Y + 0.012, rx: 0.013, rz: 0.026, cz: -0.012 },
-        { y: W - 0.08, rx: 0.018, rz: 0.04, cz: -0.008 },
-        { y: W - 0.035, rx: 0.021, rz: 0.043, cz: -0.004 },
-        { y: W - 0.005, rx: 0.02, rz: 0.03, cz: 0 },
+        // A rounded mitt, wider than the wrist.
+        { y: TIPS_Y, rx: 0, rz: 0, cz: -0.01 },
+        { y: TIPS_Y + 0.008, rx: 0.016, rz: 0.032, cz: -0.01 },
+        { y: TIPS_Y + 0.03, rx: 0.023, rz: 0.05, cz: -0.009 },
+        { y: W - 0.04, rx: 0.024, rz: 0.052, cz: -0.006 },
+        { y: W - 0.005, rx: 0.02, rz: 0.032, cz: 0 },
         { y: W + 0.06, rx: 0.026, rz: 0.031 },
         { y: ELBOW_Y - 0.08, rx: 0.039, rz: 0.04 },
         { y: ELBOW_Y - 0.03, rx: ELBOW_R, rz: ELBOW_R },
@@ -767,7 +813,7 @@ function buildForearm(): BufferGeometry {
     SLOT.skin,
   );
   // The thumb, on the front of the hand.
-  b.add(tube([new Vector3(0, W - 0.02, -0.03), new Vector3(0, W - 0.055, -0.048), new Vector3(0, W - 0.085, -0.052)], (t) => 0.013 - 0.003 * t, 5), SLOT.skin);
+  b.add(tube([new Vector3(0, W - 0.025, -0.04), new Vector3(0, W - 0.06, -0.058), new Vector3(0, W - 0.09, -0.06)], (t) => 0.014 - 0.003 * t, 4), SLOT.skin);
   return b.done(limbShade, [0, ELBOW_Y, 0]);
 }
 
@@ -792,6 +838,12 @@ function buildFar(): BufferGeometry {
   b.add(place(drum(0.045, 0.045, 0.12, 6), [0, C - 0.01, 0]), SLOT.skin);
   b.add(place(blob(HX, HY, HZ, 8, 6), [0, HCY, 0.004]), SLOT.skin);
   b.add(place(blob(HX * 1.06, HY * 0.72, HZ * 1.06, 8, 4), [0, HCY + 0.32 * HY, 0.015]), SLOT.hair);
+  // Two eye marks that still read at 20 m.
+  for (const side of [-1, 1]) {
+    const x = side * EYE_X;
+    const z = -HZ * Math.sqrt(Math.max(0, 1 - (x / HX) ** 2 - ((EYE_Y - HCY) / HY) ** 2)) + 0.002;
+    b.add(place(blob(0.5 * EYE_R * 2, 0.4 * EYE_R * 2, 0.012, 5, 3), [x, EYE_Y - 0.3 * EYE_R, z]), SLOT.eyeShape, { eye: 4 });
+  }
   const crown = HCY + 0.6 * HY;
   for (let t = SUN; t <= VISOR; t++) {
     const r = t === CAP || t === VISOR ? 0.26 * HAT_K : t === WOVEN ? 0.6 * HAT_K : t === BUCKET ? 0.42 * HAT_K : t === SUN ? 0.56 * HAT_K : 0.5 * HAT_K;
@@ -815,12 +867,69 @@ const BOTTOMS = [0x23406e, 0x3b5f8f, 0x8b5a3c, 0x3a3a44, 0xefe9dc, 0xd9a441, 0xa
 const SHOES = [0x6b3a1f, 0x8b5a2b, 0x2b2b33, 0xd7263d, 0x2e78c7, 0xf3efe6, 0xe9a03b];
 const PETAL = [0xf25c78, 0xffd23f, 0xfaf7f0, 0xff7b39, 0xb06ae0, 0xe63946];
 const STRAW = [0xe8c97f, 0xdcb66a, 0xf0dca8];
+/** Fallbacks when a straw or a hair colour sits too close: straw darkens to a tan weave, hair runs to black or grey. */
+const STRAW_ALL = [...STRAW, 0xa8834a, 0x7a5a32, 0xf7f1e3, 0x4a3524];
+const HAIR_ALL = [...HAIR, 0xc9c2b8, 0x111014];
 const BIRD = [0xe63946, 0x3a86ff, 0xffd23f, 0xf3efe6, 0x2ec4b6];
 const HATS = [0xe4572e, 0x2e78c7, 0xf6d04d, 0xf3efe6, 0x26a69a, 0xe8607a, 0x23406e, 0xff8c42, 0x6a4fa8, 0xe9d8b4, 0x4fb3df];
 /** Twelve ways the hash can fall: six hats, four of hair alone, two with a flower behind the ear. */
 const TOP_BY_SLOT = [SUN, CAP, BUCKET, BOATER, WOVEN, VISOR, 0, 0, 1, 0, 0, 1];
 
+/** A colour in OKLab (L from 0 to 1), so distances follow what the eye sees. */
+export function oklab(c: number): [number, number, number] {
+  const lin = (v: number) => {
+    const x = v / 255;
+    return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  };
+  const r = lin((c >> 16) & 255);
+  const g = lin((c >> 8) & 255);
+  const b = lin(c & 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+
+/** How far apart two colours look, in OKLab. */
+export function seen(a: number, b: number): number {
+  const [l1, a1, b1] = oklab(a);
+  const [l2, a2, b2] = oklab(b);
+  return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+}
+
+/**
+ * The least OKLab distance between anything a person wears (or their hair) and their skin, and between a hat and the hair under it.
+ * 0.14 fails the pairs that read wrong on the beach (brown shorts on brown skin 0.098, sandy hair on pale skin 0.123)
+ * and passes the ones that read clearly (black hair on the deepest skin 0.150, navy on deep skin 0.147).
+ */
+export const LOCAL_APART = 0.14;
+
+/** `c`, or the next entry of `list` after it that stands clear of every colour in `from`; the clearest entry if none does. */
+function clearOf(c: number, list: readonly number[], from: number[], fixed: { n: number }): number {
+  const ok = (x: number) => from.every((f) => seen(x, f) >= LOCAL_APART);
+  if (ok(c)) return c;
+  fixed.n++;
+  const at = Math.max(0, list.indexOf(c));
+  for (let k = 1; k <= list.length; k++) {
+    const x = list[(at + k) % list.length]!;
+    if (ok(x)) return x;
+  }
+  let best = c;
+  let far = -1;
+  for (const x of list) {
+    const d = Math.min(...from.map((f) => seen(x, f)));
+    if (d > far) [best, far] = [x, d];
+  }
+  return best;
+}
+
 function dress(name: string): Outfit {
+  return dressAndCount(name).outfit;
+}
+
+/** The outfit, and how many of its colours had to move off the skin or hair. */
+export function dressAndCount(name: string): { outfit: Outfit; redraws: number } {
+  const fixed = { n: 0 };
   const r = stream(name);
   const top = TOP_BY_SLOT[stirred(name) % TOP_BY_SLOT.length]!;
   r();
@@ -828,11 +937,14 @@ function dress(name: string): Outfit {
   const upper = pick(r, [ALOHA, ALOHA, TEE, TEE, TANK, DRESS]);
   const lower = upper === DRESS ? 3 : pick(r, [SHORTS, SHORTS, SHORTS, SKIRT, PAREO]);
   const build = r() < 0.5 ? 0 : 1;
-  const main = pick(r, CLOTH);
-  const second = pickApart(r, BOTTOMS, [main]);
-  const hair = r() < 0.08 ? 0xc9c2b8 : pick(r, HAIR);
+  // Skin is drawn from its own stream, so the colours worn can be kept clear of it.
+  const skin = pick(stream(name + "~skin"), SKIN);
+  const main = clearOf(pick(r, CLOTH), CLOTH, [skin], fixed);
+  const second = clearOf(pickApart(r, BOTTOMS, [main]), BOTTOMS, [skin], fixed);
+  const hair = clearOf(r() < 0.08 ? 0xc9c2b8 : pick(r, HAIR), HAIR_ALL, [skin], fixed);
   const straw = top === BOATER || top === WOVEN;
-  const accent = top === 1 ? pick(r, PETAL) : straw ? pick(r, STRAW) : hat ? pickApart(r, HATS, [main]) : hair;
+  const accent =
+    top === 1 ? pick(r, PETAL) : straw ? clearOf(pick(r, STRAW), STRAW_ALL, [skin, hair], fixed) : hat ? clearOf(pickApart(r, HATS, [main]), HATS, [skin, hair], fixed) : hair;
   const accent2 = top === 1 ? 0xffc93c : pickApart(r, CLOTH, [main, accent]);
   const trimRoll = r();
   const can = TRIMS[top] ?? [];
@@ -846,13 +958,14 @@ function dress(name: string): Outfit {
   if (hat && hairStyle === 3) hairStyle = 4;
   if (hat && hairStyle === 5) hairStyle = 1;
   const B = BUILDS[build]!;
-  return {
-    skin: pick(r, SKIN),
+  const shoe = clearOf(pick(r, SHOES), SHOES, [skin], fixed);
+  const outfit: Outfit = {
+    skin,
     main,
     second,
     accent,
     hair,
-    shoe: pick(r, SHOES),
+    shoe,
     accent2,
     accent3,
     pattern,
@@ -867,6 +980,7 @@ function dress(name: string): Outfit {
     height: 0.95 + r() * 0.11,
     width: 0.96 + r() * 0.08,
   };
+  return { outfit, redraws: fixed.n };
 }
 
 export function localLook(): PuppetLook {
@@ -906,8 +1020,12 @@ export function localLook(): PuppetLook {
     },
     nameTop,
     nameHeight: nameTop + 0.14,
-    // Swimming leans the body forward 0.35 rad: this keeps the head and the tops of the shoulders out of the water.
-    swimLift: 0.47,
+    // A swimmer leans 30 degrees into the stroke, and rides with the water at the collarbone:
+    // feet at -1.51, collarbone SHOULDER_LINE * cos(lean) above them.
+    swimLean: SWIM_LEAN,
+    swimLift: 1.51 + 0.02 - SHOULDER_LINE * Math.cos(SWIM_LEAN),
+    waterFade: true,
+    eyes: { x: EYE_X, y: EYE_Y - NECK[1], r: EYE_R },
     skinGlow: 0.1,
     bandY: CHEST_Y,
     dress,

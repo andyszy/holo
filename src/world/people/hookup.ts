@@ -11,7 +11,8 @@
  * Query parameters (bench only, ?bench=1):
  *   ?people=N     N made-up people walking about (benchCrowd.ts), for timing
  *   ?look=NAME    draw the figure as stroll, pebble, coat (figure.ts), sprout
- *                 (sprout.ts), rambler (rambler.ts), islet (islet.ts) or local (local.ts)
+ *                 (sprout.ts), rambler (rambler.ts), islet (islet.ts) or local (local.ts, the default)
+ *   ?mood=rest|glad|blink|effort   hold the local look's flat eyes in one mood
  * On the bench `window.__holoPeople.set(rows)` draws any rows a script hands
  * it, for pictures, and `window.__holoPeople.clock(ms, dt)` pins the people's
  * clock to `ms` with frames `dt` seconds apart (null lets it run again), so a
@@ -24,6 +25,7 @@ import type { Walker } from "@/world/walker";
 import type { World } from "@/world/World";
 import { benchCrowd } from "./benchCrowd";
 import { isLookName } from "./figure";
+import { holdEyeMood } from "./puppet";
 import { hereNow } from "./hereNow";
 import { createPeople, type PersonRow } from "./People";
 import { MOVING_INTERVAL_MS } from "./rates";
@@ -35,7 +37,7 @@ export interface PeopleHookup {
 
 declare global {
   interface Window {
-    __holoPeople?: { set(rows: PersonRow[]): void; drawn(): number; clock(ms: number | null, dt?: number): void };
+    __holoPeople?: { set(rows: PersonRow[]): void; drawn(): number; clock(ms: number | null, dt?: number): void};
   }
 }
 
@@ -54,6 +56,10 @@ export function attachPeople(opts: {
   const bench = params.get("bench") === "1";
   const lookParam = params.get("look");
   const look = bench && isLookName(lookParam) ? lookParam : undefined;
+  const mood = bench ? params.get("mood") : null;
+  holdEyeMood(
+    mood === "rest" ? { blink: 0, glad: 0, effort: 0 } : mood === "glad" ? { blink: 0, glad: 1, effort: 0 } : mood === "blink" ? { blink: 1, glad: 0, effort: 0 } : mood === "effort" ? { blink: 0, glad: 0, effort: 1 } : null,
+  );
   // The bench has no server clock; its made-up crowd runs on this machine's.
   let pinnedMs: number | null = null;
   let pinnedDt = 1 / 60;

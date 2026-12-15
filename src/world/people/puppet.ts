@@ -25,6 +25,7 @@ import {
   abs,
   atan,
   attribute,
+  cameraPosition,
   clamp,
   float,
   floor,
@@ -37,9 +38,11 @@ import {
   mod,
   positionGeometry,
   positionLocal,
+  positionWorld,
   sRGBTransferEOTF,
   select,
   sin,
+  smoothstep,
   step,
   varying,
   vec2,
@@ -139,12 +142,56 @@ export interface PuppetLook {
   skinGlow?: number;
   /** Top of the tallest hair or hat at height 1, metres: where a name label can sit above. */
   nameTop?: number;
+  /** Seen from above the sea, what is under the surface tints to sea colour and fades, so a swimmer does not show as a standing figure. */
+  waterFade?: boolean;
+  /** How far a swimmer leans forward, radians (0.35 if not set). */
+  swimLean?: number;
+  /** Flat eyes cut in the shader (kit SLOT.eyeShape): each eye's centre and drawing unit on the head piece, metres from the neck. */
+  eyes?: { x: number; y: number; r: number };
   dress(name: string): Outfit;
 }
 
 /** Past this a person is drawn as the far shape (with a little hysteresis). */
 const FAR_METRES = 42;
 const NEAR_METRES = 38;
+
+/** What the eyes show, 0..1 each. */
+export interface EyeMood {
+  blink: number;
+  glad: number;
+  effort: number;
+}
+
+/** The mood the eyes aim for: shut in a blink; glad in the air and for a moment after landing; effort when running or swimming. */
+export function eyeTarget(open: number, gladFor: number, running: number, swim: number): EyeMood {
+  return { blink: open ? 0 : 1, glad: gladFor > 0 ? 1 : 0, effort: Math.min(1, Math.max(running, swim)) };
+}
+
+let moodOverride: EyeMood | null = null;
+/** For pictures on the bench: hold every face in one mood (null lets them run). */
+export function holdEyeMood(m: EyeMood | null): void {
+  moodOverride = m;
+}
+
+/** Ease the eyes toward their mood (most of the way in about 120 ms) and pack them, with where the head looks, into one float. */
+export function eyeCode(st: PuppetState, open: number, running: number, swim: number, dt: number): number {
+  if (st.air > 0.08) st.gladFor = 1;
+  else st.gladFor = Math.max(0, st.gladFor - dt);
+  const aim = moodOverride ?? eyeTarget(open, st.gladFor, running, swim);
+  const k = 1 - Math.exp(-dt / 0.04);
+  st.blinkE += (aim.blink - st.blinkE) * k;
+  st.gladE += (aim.glad - st.gladE) * k;
+  st.effortE += (aim.effort - st.effortE) * k;
+  // A blink is quick: let it shut at once and open over the ease.
+  if (aim.blink === 1) st.blinkE = 1;
+  return packEyes(st.blinkE, st.gladE, st.effortE, Math.max(-1, Math.min(1, st.lookYaw / 0.55)));
+}
+
+/** Four 6-bit values in one float (24 bits are exact). */
+export function packEyes(blink: number, glad: number, effort: number, look: number): number {
+  const q = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 63);
+  return q(blink) + 64 * q(glad) + 4096 * q(effort) + 262144 * q((look + 1) / 2);
+}
 
 /** Pack an sRGB hex colour into one float: 24 bits fit a float exactly. */
 const pack = (hex: number) => hex & 0xffffff;
@@ -166,6 +213,11 @@ export class PuppetState {
   lookTarget = 0;
   lookIn = 2;
   far = false;
+  /** Eye moods, eased 0..1: closed, glad, effort; and how long glad lasts yet. */
+  blinkE = 0;
+  gladE = 0;
+  effortE = 0;
+  gladFor = 0;
   private rng: number;
 
   constructor(look: PuppetLook, name: string) {
@@ -207,7 +259,7 @@ class Piece {
   private readonly pal0: InstancedBufferAttribute;
   private readonly pal1: InstancedBufferAttribute;
 
-  constructor(geometry: BufferGeometry, capacity: number, bandY: number, skinGlow = 0) {
+  constructor(geometry: BufferGeometry, capacity: number, bandY: number, skinGlow = 0, waterFade = false, eyes?: PuppetLook["eyes"]) {
     const make = () => {
       const a = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
       a.setUsage(DynamicDrawUsage);
@@ -216,7 +268,7 @@ class Piece {
     this.dyn = make();
     this.pal0 = make();
     this.pal1 = make();
-    this.mesh = new InstancedMesh(geometry, puppetMaterial(this.dyn, this.pal0, this.pal1, bandY, skinGlow), capacity);
+    this.mesh = new InstancedMesh(geometry, puppetMaterial(this.dyn, this.pal0, this.pal1, bandY, skinGlow, waterFade, eyes), capacity);
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
@@ -271,6 +323,53 @@ function unpack(f: F): V3 {
 
 /** 1 where a == k (both whole numbers as floats). */
 const is = (a: F, k: number): F => step(abs(a.sub(k)), float(0.5)) as unknown as F;
+
+/** The flat eyes' two colours, linear: a warm white and an ink close to black, so one of them always stands 4.5:1 off the skin. */
+export const EYE_WARM = [1, 0.96, 0.88] as const;
+export const EYE_INK = [0.002, 0.0018, 0.0025] as const;
+const WARM = vec3(...EYE_WARM);
+const INK = vec3(...EYE_INK);
+/** Relative luminance (WCAG) of a linear colour. */
+const lum = (c: V3): F => c.x.mul(0.2126).add(c.y.mul(0.7152)).add(c.z.mul(0.0722)) as unknown as F;
+
+/** Signed distance to an ellipse with radii (a, b), roughly, in the same units. */
+function ellipse(u: F, v: F, a: number, b: number): F {
+  return length(vec2(u.div(a), v.div(b))).sub(1).mul(Math.min(a, b)) as unknown as F;
+}
+
+/**
+ * A flat eye, cut from a patch laid over it: warm white with a thin ink rim and a solid ink pupil, lidded by a flat top.
+ * (u, v) are eye units, u outward from the nose and v up; `hx` is u in head x (the same on both eyes).
+ * Moods ease in as 0..1: blink, glad, effort, and look (-1..1) for where the pupil drifts.
+ * Returns the colour, how much of the patch is eye (0 outside), and how bright it is lit from within.
+ */
+export function flatEye(u: F, v: F, hx: F, blink: F, glad: F, effort: F, look: F): { colour: V3; mask: F; glow: F } {
+  // Effort narrows the resting eye to 70% of its height, about its middle.
+  const squeeze = mix(float(1), float(0.7), effort);
+  const ve = v.add(0.27).div(squeeze).sub(0.27);
+  // Resting: a half-oval, flat on top.
+  const rest = max(ellipse(u, ve.sub(0.42), 0.92, 1.38), ve.sub(0.42)).mul(squeeze);
+  // Glad: a solid arch, flat underneath, a third as thick as it is wide.
+  const arch = max(max(ellipse(u, v.add(0.35), 1, 0.95), ellipse(u, v.add(0.35), 0.34, 0.3).negate()), v.add(0.35).negate());
+  // Blink: a thin flat line as wide as the eye.
+  const line = length(vec2(max(abs(u).sub(0.88), 0), v.add(0.12))).sub(0.12);
+  const d = mix(mix(rest, arch, glad), line, blink) as unknown as F;
+  const mask = inside(d);
+  // A thin ink rim along the edge (a blink is all rim: one ink line).
+  const rim = inside(d.add(0.13).negate());
+  // The pupil, lidded by the flat top, drifts where the head looks; it hides in a blink and in a smile.
+  const open = blink.oneMinus().mul(glad.oneMinus());
+  const pupil = inside(length(vec2(hx.sub(look.mul(0.28)), v.add(0.12))).sub(0.55)).mul(open);
+  const dark = max(rim, pupil) as unknown as F;
+  return { colour: mix(WARM, INK, dark) as unknown as V3, mask, glow: dark.oneMinus() as unknown as F };
+}
+
+/** A far figure's eye mark: ink on pale skin, warm white on deep, whichever stands further off it. */
+function farEyeMark(skin: V3): { colour: V3; glow: F } {
+  // Ink stands further from the skin than white once (y + 0.05)^2 > (white + 0.05) * (ink + 0.05): luminances 0.971 and 0.0019.
+  const inkWins = step(Math.sqrt(1.021 * 0.0519), lum(skin).add(0.05));
+  return { colour: mix(WARM, INK, inkWins) as unknown as V3, glow: inkWins.oneMinus() as unknown as F };
+}
 
 /** Antialiased "inside" for a signed distance d (negative inside), in any units. */
 function inside(d: F): F {
@@ -330,7 +429,7 @@ function weave(p: V3): F {
 }
 
 /** The painted figure's material: lit by the world's sun and sky, faded by dithering so figures need no sorting. */
-function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAttribute, pal1A: InstancedBufferAttribute, bandY: number, skinGlow: number): Material {
+function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAttribute, pal1A: InstancedBufferAttribute, bandY: number, skinGlow: number, waterFade: boolean, eyes?: PuppetLook["eyes"]): Material {
   const m = skyLitMaterial("Person");
   const tag = attribute("tag", "vec4") as unknown as V4;
   const dyn = instancedDynamicBufferAttribute(dynA, "vec4") as unknown as V4;
@@ -372,9 +471,10 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
     ),
   );
   const show = select(vid.lessThan(-0.5), float(1), step(abs(vid.sub(want)), float(0.5)));
-  // A blink swaps the open eyes for closed ones (tag.z 1 open, 2 closed).
-  const shut = step(dyn.y, float(0.5));
-  const eyeShow = select(tag.z.lessThan(0.5), float(1), select(tag.z.lessThan(1.5), shut.oneMinus(), shut));
+  // dyn.y packs the eyes' moods, each 0..63: blink + 64 glad + 4096 effort + 262144 look (see eyeCode).
+  // A blink swaps the old round eyes for closed ones (tag.z 1 open, 2 closed); flat eyes (3, 4) are always there.
+  const shut = step(float(31.5), mod(dyn.y, 64));
+  const eyeShow = select(tag.z.lessThan(0.5), float(1), select(tag.z.lessThan(1.5), shut.oneMinus(), select(tag.z.lessThan(2.5), shut, float(1))));
   // positionLocal is already placed by the instance here; a hidden part folds to a point.
   m.positionNode = (positionLocal as unknown as V3).mul(show.mul(eyeShow));
 
@@ -405,15 +505,50 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
   const onCloth = is(slotV, 1);
   const pat = patternMask(pidV, p, bandY).mul(onCloth);
   const woven = mix(float(1), weave(p), is(slotV, 10));
-  m.colorNode = mix(base, patC, clamp(pat, 0, 1)).mul(woven).mul(shade);
+  const lit = mix(base, patC, clamp(pat, 0, 1)).mul(woven).mul(shade);
+  // Under the sea (its surface is near y = 0), seen from above it: tint to sea colour and fade with depth.
+  const under = waterFade
+    ? (varying(positionWorld.y.negate(), "vPuppetDepth") as unknown as F).toVar()
+    : null;
+  const dry = cameraPosition.y.greaterThan(0);
+  const sunk = under ? select(dry, smoothstep(float(0.02), float(0.24), under), float(0)) : null;
+  let face: V3 = lit;
+  let eyeMask: F | null = null;
+  let eyeGlow: F | null = null;
+  if (eyes) {
+    const code = varying(dyn.y, "vPuppetMood") as unknown as F;
+    const blink = mod(code, 64).div(63) as unknown as F;
+    const glad = mod(floor(code.div(64)), 64).div(63) as unknown as F;
+    const effort = mod(floor(code.div(4096)), 64).div(63) as unknown as F;
+    const look = floor(code.div(262144)).div(63).mul(2).sub(1) as unknown as F;
+    const side = select(p.x.lessThan(0), float(-1), float(1));
+    const hx = p.x.sub(side.mul(eyes.x)).div(eyes.r) as unknown as F;
+    const u = hx.mul(side) as unknown as F;
+    const v = p.y.sub(eyes.y).div(eyes.r) as unknown as F;
+    const skinF = varying(skin, "vPuppetSkin") as unknown as V3;
+    const e = flatEye(u, v, hx, blink, glad, effort, look);
+    // The far marks (tag.z 4) are whole and always open.
+    const far = farEyeMark(skinF);
+    const eyeZ = varying(tag.z, "vPuppetEyeKind") as unknown as F;
+    const isFar = step(float(3.5), eyeZ);
+    const onEye = is(slotV, 14);
+    face = mix(lit, mix(e.colour, far.colour, isFar), onEye) as unknown as V3;
+    // A hard edge: hashed transparency would speckle a soft one.
+    eyeMask = mix(float(1), mix(step(float(0.5), e.mask), float(1), isFar), onEye) as unknown as F;
+    eyeGlow = mix(e.glow, far.glow, isFar).mul(onEye) as unknown as F;
+  }
+  m.colorNode = under ? mix(face, vec3(0.04, 0.3, 0.32), select(dry, smoothstep(float(-0.04), float(0.12), under).mul(0.75), float(0))) : face;
   const eye = is(slotV, 6);
   m.roughnessNode = mix(float(0.8), float(0.22), eye);
   m.metalnessNode = float(0);
   // The glint in each eye catches light even in shade.
   const glint = base.mul(is(slotV, 7)).mul(0.5);
-  m.emissiveNode = skinGlow > 0 ? glint.add(base.mul(is(slotV, 0).add(is(slotV, 13))).mul(skinGlow)) : glint;
+  const skinLit = skinGlow > 0 ? glint.add(base.mul(is(slotV, 0).add(is(slotV, 13))).mul(skinGlow)) : glint;
+  // Flat eyes are lit from within, so they hold at dusk and at night.
+  m.emissiveNode = eyeGlow ? skinLit.add(WARM.mul(eyeGlow).mul(0.75)) : skinLit;
   m.alphaHash = true;
-  m.opacityNode = fade;
+  const seenFade = eyeMask ? fade.mul(eyeMask) : fade;
+  m.opacityNode = sunk ? seenFade.mul(sunk.oneMinus()) : seenFade;
   return m;
 }
 
@@ -475,7 +610,7 @@ export class PuppetDrawer {
     this.capacity = capacity;
     const L = this.look;
     const piece = (g: BufferGeometry, n: number) => {
-      const p = new Piece(g, n, L.bandY, L.skinGlow ?? 0);
+      const p = new Piece(g, n, L.bandY, L.skinGlow ?? 0, L.waterFade ?? false, L.eyes);
       this.scene.add(p.mesh);
       return p;
     };
@@ -546,7 +681,7 @@ export class PuppetDrawer {
     const breathe = 1 + 0.014 * Math.sin(t * 1.9) * (1 - gait);
     const swayRoll = 0.022 * Math.sin(t * 0.83) * still * (1 - f.swim);
     const roll = M.waddle * s * gait * (1 - 0.5 * run) + swayRoll;
-    const lean = -M.lean * run * f.gait - 0.35 * f.swim;
+    const lean = -M.lean * run * f.gait - (L.swimLean ?? 0.35) * f.swim;
     const stretch = 0.06 * st.air;
     const sq = st.squash + stepSquash + stretch;
     const swimBob = f.swim * 0.035 * Math.sin(f.now * 0.0021 + f.phase);
@@ -587,7 +722,7 @@ export class PuppetDrawer {
     this.m.multiply(this.r.makeRotationY(st.lookYaw));
     this.m.multiply(this.r.makeRotationZ(tilt));
     this.m.multiply(this.r.makeRotationX(nod));
-    this.head.set(n, this.m, st, fade, eyeOpen);
+    this.head.set(n, this.m, st, fade, eyeCode(st, eyeOpen, run * f.gait, f.swim, dt));
 
     // Legs and arms, in opposition.
     for (let lr = 0; lr < 2; lr++) {
