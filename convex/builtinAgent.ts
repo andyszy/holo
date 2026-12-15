@@ -414,7 +414,9 @@ export const settleSession = internalMutation({
     await ctx.db.patch("builtinSessions", session, {
       ...meter, status: "closed", closedAt: event.at, settleEvent: event.id, drawnMicros, returnedMicros, overrunMicros, leftAtOpenAI,
     });
-    await writeLine(ctx, row, "notice", `Ended: ${row.closingReason}. It used ${dollars(drawnMicros)} of the ${dollars(row.holdMicros)} held; ${dollars(returnedMicros)} is back in your balance.`);
+    // Exact to the hundredth of a cent, so what it used and what came back add up to the hold.
+    const exact = (micros: number) => `$${(micros / 1_000_000).toFixed(micros % 10_000 === 0 ? 2 : 4)}`;
+    await writeLine(ctx, row, "notice", `Ended: ${row.closingReason}. It used ${exact(drawnMicros)} of the ${exact(row.holdMicros)} held; ${exact(returnedMicros)} is back in your balance.`);
     return null;
   },
 });
