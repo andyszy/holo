@@ -646,22 +646,7 @@ function buildTorso(): BufferGeometry {
       for (const v of [TANK, DRESS]) b.add(tube(strap, () => 0.012, 3, false), SLOT.main, { variant: UPPER_VARIANT + v * 2 + k });
     }
   }
-  // The aloha shirt's open collar: a shallow V of skin no wider than the neck, and two flat collar points in the shirt's colour.
-  b.add(
-    lofted(
-      [
-        { y: SHOULDER_LINE - 0.06, rx: 0, rz: 0, cz: -0.125 },
-        { y: SHOULDER_LINE - 0.045, rx: 0.008, rz: 0.004, cz: -0.124 },
-        { y: SHOULDER_LINE + 0.005, rx: 0.04, rz: 0.005, cz: -0.108 },
-        { y: SHOULDER_LINE + 0.03, rx: 0, rz: 0, cz: -0.096 },
-      ],
-      2,
-      4,
-      1,
-    ),
-    SLOT.skin,
-    { variant: UPPER_ANY + ALOHA },
-  );
+  // The aloha shirt is closed at the neck: two small flat collar points, a shade darker than the shirt, either side of it.
   const point = lofted(
     [
       { y: -0.062, rx: 0, rz: 0 },
@@ -674,7 +659,7 @@ function buildTorso(): BufferGeometry {
     1,
   );
   for (const side of [-1, 1]) {
-    b.add(place(point.clone(), [side * 0.058, SHOULDER_LINE + 0.012, -0.112], [-0.35, 0, -side * 0.55]), SLOT.main, { variant: UPPER_ANY + ALOHA });
+    b.add(place(point.clone(), [side * 0.058, SHOULDER_LINE + 0.012, -0.112], [-0.35, 0, -side * 0.55]), SLOT.main, { variant: UPPER_ANY + ALOHA, dim: 0.8 });
   }
   for (const y of [CHEST_Y - 0.08, WAIST_Y]) b.add(place(blob(0.008, 0.008, 0.004, 4, 3), [0, y, -0.134]), SLOT.white, { variant: UPPER_ANY + ALOHA });
   // The tee's ribbed neck.

@@ -200,14 +200,16 @@ interface Piece {
   slot: Slot;
   variant: number;
   eye: number;
+  /** A multiplier on the baked shade: below 1 for a darker piece of the same colour. */
+  dim: number;
 }
 
 /** Gathers tagged parts and merges them into one geometry. */
 export class Build {
   private readonly pieces: Piece[] = [];
 
-  add(g: BufferGeometry, slot: Slot, opts: { variant?: number; eye?: number } = {}): this {
-    this.pieces.push({ g, slot, variant: opts.variant ?? -1, eye: opts.eye ?? 0 });
+  add(g: BufferGeometry, slot: Slot, opts: { variant?: number; eye?: number; dim?: number } = {}): this {
+    this.pieces.push({ g, slot, variant: opts.variant ?? -1, eye: opts.eye ?? 0, dim: opts.dim ?? 1 });
     return this;
   }
 
@@ -224,7 +226,7 @@ export class Build {
         tag[i * 4] = p.slot;
         tag[i * 4 + 1] = p.variant;
         tag[i * 4 + 2] = p.eye;
-        tag[i * 4 + 3] = shade(pos.getX(i), pos.getY(i), pos.getZ(i), nrm.getY(i));
+        tag[i * 4 + 3] = shade(pos.getX(i), pos.getY(i), pos.getZ(i), nrm.getY(i)) * p.dim;
       }
       p.g.setAttribute("tag", new BufferAttribute(tag, 4));
     }
