@@ -45,7 +45,11 @@ body {
 
 /*
  * Chrome: the few controls that sit over the world. Clear glass with a bright
- * rim and a soft shadow, nothing frosted behind it. An element with the
+ * rim and a soft shadow, nothing frosted behind it. Glass is for small
+ * controls only: a round button, a pill, a chip of a few words. Anything that
+ * carries a sentence, a list or more than one action is a solid card
+ * (`panel` in src/app/ui/chrome/style.ts), and a label fixed to a place in the
+ * world is plain text with a soft shadow. An element with the
  * `data-glass` attribute is one the renderer's glass pass draws
  * (src/world/glass.ts); while that pass is on, the root carries
  * data-glass-pass="on" and the CSS stand-in below steps aside.
@@ -98,6 +102,45 @@ a.glass {
 :root[data-glass-pass="on"] .glass[data-glass] {
   background: transparent;
   box-shadow: none;
+}
+
+/* A quiet button on a dark solid card over the world. Every action on a card is one; an underline is kept for a link inside a sentence. */
+.card-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  background: transparent;
+  color: #fff;
+  font: 600 13px/1 var(--holo-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.card-btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.card-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.card-btn:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+@media (hover: hover) {
+  .card-btn:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.5);
+    background: rgba(255, 255, 255, 0.12);
+  }
+}
+@media (pointer: coarse) {
+  .card-btn {
+    min-height: 40px;
+  }
 }
 
 /* Drawer */
@@ -260,7 +303,7 @@ a.glass {
   }
 }
 
-/* A notice: in over 150 ms; out over 150 ms at the end of its minute, or gone at once when dismissed. */
+/* The first-visit tip (src/app/ui/chrome/WorldTip.tsx): in over 150 ms, out over 150 ms at the end of its time. */
 .chrome-toast {
   animation: chrome-in 150ms ease-out;
 }
@@ -272,6 +315,63 @@ a.glass {
 @keyframes chrome-out {
   to {
     opacity: 0;
+  }
+}
+
+/*
+ * A notice card (src/app/ui/chrome/Notices.tsx): in over 160 ms, dropping a
+ * few pixels into its place at the top of the stack; out over 150 ms at the
+ * end of its minute, or gone at once when dismissed.
+ */
+.notice-in {
+  animation: notice-in 160ms ease-out;
+}
+
+.notice-out {
+  animation: chrome-out 150ms ease-in both;
+}
+
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+/* A card's close button: an icon in a 28 px round hit area, filled on hover like a card button, with no border. */
+.card-x {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: #fff;
+  cursor: pointer;
+}
+
+/* A row of a menu on a dark panel (menuRow in src/app/ui/chrome/style.ts). */
+.card-row:focus-visible,
+.card-x:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.card-row:active,
+.card-x:active {
+  background: rgba(255, 255, 255, 0.18);
+}
+@media (hover: hover) {
+  .card-row:hover,
+  .card-x:hover {
+    background: rgba(255, 255, 255, 0.12);
   }
 }
 
@@ -336,6 +436,38 @@ a.glass {
   cursor: not-allowed;
 }
 
+/* A text field on a dark solid card: BuildDialog's email field, at a card button's height and corner. */
+.card-field {
+  flex: 1 1 160px;
+  min-width: 0;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  text-shadow: none;
+  font: 400 14px/1 var(--holo-font);
+}
+.card-field::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+}
+@media (pointer: coarse) {
+  .card-field {
+    height: 40px;
+  }
+}
+
+/* A card button that is on, such as the composer's "#general": the chip's filled look, kept on hover and press. */
+.card-btn[aria-pressed="true"],
+.card-btn[aria-pressed="true"]:hover:not(:disabled),
+.card-btn[aria-pressed="true"]:active:not(:disabled) {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.9);
+  color: #101722;
+}
+
 .chrome-range {
   width: 100%;
   min-width: 120px;
@@ -352,7 +484,9 @@ a.glass {
     animation: none;
   }
   .chrome-toast,
-  .chrome-toast-out {
+  .chrome-toast-out,
+  .notice-in,
+  .notice-out {
     animation: none;
   }
 }

@@ -2,8 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { FONT } from "../kit";
-import { Z_CHROME } from "./style";
+import { caption, Z_CHROME } from "./style";
 
 /** Where a click on the world landed, and which click it was (a new click starts the tip again). */
 export interface TipAt {
@@ -26,6 +25,7 @@ const BELOW = 18;
  * The one piece of help shown outside the `?` menu, by the owner's wish: a
  * click on the world that did not drag says how to get about. Placed once,
  * under the pointer and inside the window; it never takes the pointer.
+ * Plain words with a soft shadow, like the captions over the world, never glass.
  */
 export default function WorldTip({ at, onDone }: { at: TipAt; onDone(): void }) {
   const el = useRef<HTMLDivElement>(null);
@@ -57,9 +57,9 @@ export default function WorldTip({ at, onDone }: { at: TipAt; onDone(): void }) 
     <div
       ref={el}
       role="status"
-      className={leaving ? "glass chrome-toast-out" : "glass chrome-toast"}
-      data-glass=""
+      className={leaving ? "chrome-toast-out" : "chrome-toast"}
       style={{
+        ...caption,
         position: "fixed",
         left: 0,
         top: 0,
@@ -68,10 +68,8 @@ export default function WorldTip({ at, onDone }: { at: TipAt; onDone(): void }) 
         pointerEvents: "none",
         width: "max-content",
         maxWidth: `calc(100vw - ${2 * MARGIN}px)`,
-        minHeight: 32,
-        padding: "7px 14px",
-        font: `600 13.5px/1.35 ${FONT}`,
         textAlign: "center",
+        textWrap: "balance",
       }}
     >
       Drag to look around. Walk with W A S D or the arrow keys.

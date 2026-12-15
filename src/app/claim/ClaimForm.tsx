@@ -110,7 +110,7 @@ function PhoneSteps({
             </p>
           ) : null}
           <p style={{ margin: "18px 0 0" }}>
-            <button type="button" disabled={busy} style={styles.textButton} onClick={onBack}>
+            <button type="button" disabled={busy} className="card-btn" onClick={onBack}>
               {backLabel}
             </button>
           </p>
@@ -176,11 +176,11 @@ function PhoneSteps({
             {p.note}
           </p>
         ) : null}
-        <p style={{ margin: "18px 0 0", display: "flex", gap: 18, flexWrap: "wrap" }}>
-          <button type="button" disabled={busy} style={styles.textButton} onClick={() => void p.resend()}>
+        <p style={{ margin: "18px 0 0", display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" disabled={busy} className="card-btn" onClick={() => void p.resend()}>
             Text it again
           </button>
-          <button type="button" disabled={busy} style={styles.textButton} onClick={p.back}>
+          <button type="button" disabled={busy} className="card-btn" onClick={p.back}>
             Use a different number
           </button>
         </p>
@@ -211,12 +211,11 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
       <main style={styles.main}>
         <h1 style={styles.h1}>Welcome, {me.name}.</h1>
         <p>This browser is signed in. Your name is yours for good.</p>
-        <p>
-          <Link href="/" style={styles.link}>
+        <p style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Link href="/" className="card-btn" style={{ textDecoration: "none" }}>
             Go to the island
           </Link>
-          {" · "}
-          <button type="button" style={styles.textButton} onClick={() => void signOut()}>
+          <button type="button" className="card-btn" onClick={() => void signOut()}>
             Sign out
           </button>
         </p>
@@ -365,7 +364,7 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
           >
             {pending ? "Joining…" : `Become ${step.name}`}
           </button>
-          <button type="button" disabled={pending} style={{ ...styles.textButton, marginTop: 14 }} onClick={() => setStep({ kind: "name", code: step.code, proof: step.proof })}>
+          <button type="button" disabled={pending} className="card-btn" style={{ marginTop: 14 }} onClick={() => setStep({ kind: "name", code: step.code, proof: step.proof })}>
             Change name
           </button>
         </div>
@@ -408,11 +407,12 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
       </form>
       {texts ? (
         <p style={{ margin: "28px 0 0", paddingTop: 18, borderTop: "1px solid #3a4650" }}>
-          Already a citizen?{" "}
+          Already a citizen?
           <button
             type="button"
             disabled={pending}
-            style={styles.textButton}
+            className="card-btn"
+            style={{ marginLeft: 10 }}
             onClick={() => {
               setError(null);
               setStep({ kind: "signIn" });
@@ -462,6 +462,4 @@ const styles = {
     fontFamily: "inherit",
   },
   error: { color: "#ffb4a8", marginTop: 14 },
-  link: { color: "#9fd3ff" },
-  textButton: { background: "none", border: 0, color: "#9fd3ff", cursor: "pointer", font: "inherit", padding: 0, textDecoration: "underline" },
 };
