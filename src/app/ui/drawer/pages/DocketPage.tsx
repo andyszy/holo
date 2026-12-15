@@ -147,8 +147,8 @@ function Row({ p, onOpen }: { p: DocketPetition; onOpen(): void }) {
         >
           {p.takenDown ? `Taken down by the ${p.takenDown.by}` : firstLine(p.text)}
         </span>
-        <span style={{ display: "block", margin: "1px 0 0", font: `500 12.5px/1.4 ${FONT}`, color: C.muted }}>
-          {p.by} · {shortDate(p.filedAt)}
+        <span style={{ display: "block", margin: "1px 0 0", font: `500 12.5px/1.4 ${FONT}`, color: C.muted, overflowWrap: "anywhere" }}>
+          {p.by}{p.agent ? ` · filed by ${p.agent}` : ""} · {shortDate(p.filedAt)}
         </span>
       </button>
     </li>
@@ -282,8 +282,8 @@ export function PetitionPage({ number, me, onNavigate }: { number: number; me: M
       <PageHead kicker="Petition · public · permanent" title={`Petition ${petition.number}`} />
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 8px", margin: "-6px 0 14px" }}>
         <StatusTag status={petition.status} act={act} stalled={stalled} />
-        <span style={{ font: `500 13.5px/1.4 ${FONT}`, color: C.muted }}>
-          · Filed by {petition.by} on {shortDate(petition.filedAt)}
+        <span style={{ font: `500 13.5px/1.4 ${FONT}`, color: C.muted, overflowWrap: "anywhere" }}>
+          · {petition.agent ? `${petition.by} · filed by ${petition.agent}` : `Filed by ${petition.by}`} on {shortDate(petition.filedAt)}
         </span>
         {me?.role === "sovereign" ? <TakedownControl target={petition.id} down={petition.takenDown !== null} what="petition" /> : null}
       </div>

@@ -74,6 +74,9 @@ describe("a bill's trail", () => {
     const bill = docket.bills[0]!;
     expect(bill).toMatchObject({ pr: 7, url: URL, branch: "bill/1-ships-offshore", state: "enacted", headSha: HEAD, mergeSha: MERGE, act: { number: 1, sha: MERGE }, stalled: null });
     expect(bill.trail.map((s) => s.step)).toEqual(["opened", "ready", "reviewed", "merged", "enacted"]);
+    const shown = { status: "enacted", ruling: { decision: "accepted", reasons: "The reasons." }, bills: [{ pr: 7, state: "enacted", act: 1, trail: bill.trail }] };
+    expect(await (await t.fetch("/api/v1/petitions/1")).json()).toMatchObject(shown);
+    expect(await (await t.fetch("/api/v1/petitions")).json()).toMatchObject({ petitions: [shown] });
     expect(bill.trail.every((s, i) => i === 0 || s.at >= bill.trail[i - 1]!.at)).toBe(true);
     // The steward's words, its advice apart, and the law before and after as plain text.
     expect(bill.reviews).toHaveLength(1);

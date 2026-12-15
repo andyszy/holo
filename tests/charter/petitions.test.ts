@@ -238,6 +238,73 @@ test("a visitor reads the docket, newest first and in pages, and any one petitio
   expect(log.page.map((e) => e.kind)).toEqual(expect.arrayContaining(["petition.filed", "petition.withdrawn"]));
 });
 
+test("an agent files for its citizen and shares the browser's limits", async () => {
+  const t = world();
+  const a = await andy(t);
+  const bea = await citizen(t, a, "bea");
+  const { key } = await bea.as.mutation(api.agents.mint, { name: "Shipwright" });
+  const file = (text: string) => t.fetch("/api/v1/petitions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}` },
+    body: JSON.stringify({ text, citizen: a.id, agent: "Someone else" }),
+  });
+  const long = await file("x".repeat(law.maxPetitionCharacters + 1));
+  expect(long.status).toBe(422);
+  expect(await long.json()).toMatchObject({ error: { code: "PETITION_TOO_LONG" } });
+
+  const filed = await file("Let ships sail.");
+  expect(filed.status).toBe(201);
+  expect(await filed.json()).toEqual({ number: 1, link: expect.stringMatching(/^https?:\/\/[^/]+\/\?petition=1$/) });
+  const [event] = await petitionEvents(t);
+  expect(event!.author).toEqual({ kind: "citizen", id: bea.id });
+  expect(event!.payload).toEqual({ number: 1, text: "Let ships sail.", agent: "Shipwright" });
+  expect((await docket(t)).page[0]).toMatchObject({ by: "bea", agent: "Shipwright" });
+
+  for (let i = 1; i < law.petitionsPerCitizenPerDay; i++) await bea.as.mutation(api.petitions.file, { text: `From the browser ${i}` });
+  await expect(bea.as.mutation(api.petitions.file, { text: "One more" })).rejects.toThrow(/PETITION_LIMIT/);
+  const over = await file("One more");
+  expect(over.status).toBe(422);
+  expect(await over.json()).toMatchObject({ error: { code: "PETITION_LIMIT" } });
+});
+
+test("the HTTP docket and a single petition are public, with the newest first", async () => {
+  const t = world();
+  const a = await andy(t);
+  await a.as.mutation(api.petitions.file, { text: "First" });
+  await t.mutation(internal.petitions.fileFor, { citizen: a.id, text: "Second", agent: "Shipwright" });
+  const res = await t.fetch("/api/v1/petitions?limit=1");
+  expect(res.status).toBe(200);
+  const first = (await res.json()) as { petitions: unknown[]; continueCursor: string };
+  expect(first).toMatchObject({ isDone: false, petitions: [{ number: 2, text: "Second", by: "andy", agent: "Shipwright", status: "filed", bills: [] }] });
+  const one = await t.fetch("/api/v1/petitions/2");
+  expect(one.status).toBe(200);
+  expect(await one.json()).toEqual(first.petitions[0]);
+  const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
+  const next = await t.fetch(`/api/v1/petitions?cursor=${encodeURIComponent(first.continueCursor)}`, { headers: { authorization: `Bearer ${key}` } });
+  expect(await next.json()).toMatchObject({ isDone: true, petitions: [{ number: 1, text: "First", agent: null }] });
+  const missing = await t.fetch("/api/v1/petitions/99");
+  expect(missing.status).toBe(404);
+  expect(await missing.json()).toMatchObject({ error: { code: "NO_SUCH_PETITION", details: null } });
+});
+
+test("asking and filing both need a citizen's agent key", async () => {
+  const t = world();
+  const visitor = await t.mutation(internal.sand.issueVisitorKey, {});
+  for (const route of ["/api/v1/petitions", "/api/v1/steward"]) {
+    const post = (key?: string) => t.fetch(route, { method: "POST", headers: key ? { authorization: `Bearer ${key}` } : {}, body: JSON.stringify({ text: "Hello" }) });
+    const refused = await post(visitor.key);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: { code: "NEEDS_CITIZENSHIP", beyondSand: expect.any(String) } });
+    const missing = await post();
+    expect(missing.status).toBe(401);
+    expect(await missing.json()).toMatchObject({ error: { code: "NO_KEY" } });
+    const bad = await post("holo_ak_unknown");
+    expect(bad.status).toBe(401);
+    expect(await bad.json()).toMatchObject({ error: { code: "BAD_KEY" } });
+  }
+  expect(await petitionEvents(t)).toEqual([]);
+});
+
 test("a takedown hides a petition's words and keeps its number, author, date and status; putting it back shows them again", async () => {
   const t = world();
   const a = await andy(t);
@@ -283,9 +350,11 @@ test("the docket rebuilds from the log alone", async () => {
   const t = world();
   const a = await andy(t);
   const bea = await citizen(t, a, "bea");
-  await a.as.mutation(api.petitions.file, { text: "one" });
+  await t.mutation(internal.log.append, {
+    reality: "main", author: { kind: "citizen", id: a.id }, kind: "petition.filed", payload: { number: 1, text: "one" }, visibility: "public",
+  });
   await bea.as.mutation(api.petitions.file, { text: "two" });
-  await bea.as.mutation(api.petitions.file, { text: "three" });
+  await t.mutation(internal.petitions.fileFor, { citizen: bea.id, text: "three", agent: "Shipwright" });
   await bea.as.mutation(api.petitions.withdraw, { number: 2 });
   const log = (await events(t)).sort((x, y) => x.seq - y.seq);
   await a.as.mutation(api.takedowns.takeDown, { target: log.find((e) => e.kind === "petition.filed" && (e.payload as { number: number }).number === 3)!._id, reason: "Spam." });
@@ -297,7 +366,7 @@ test("the docket rebuilds from the log alone", async () => {
   const rebuilt = new Map<string, Rebuilt>();
   const down = new Map<string, { takedown: string; reason: string }>();
   for (const e of (await events(t)).sort((x, y) => x.seq - y.seq)) {
-    const p = e.payload as { number: number; text: string; petition: string; target: string; takedown: string; reason: string };
+    const p = e.payload as { number: number; text: string; agent?: string; petition: string; target: string; takedown: string; reason: string };
     if (e.kind === "petition.filed" && e.author.kind === "citizen") {
       rebuilt.set(e._id, {
         reality: e.reality,
@@ -305,6 +374,7 @@ test("the docket rebuilds from the log alone", async () => {
         event: e._id,
         author: e.author.id,
         by: citizens.get(e.author.id)!,
+        ...(p.agent !== undefined ? { agent: p.agent } : {}),
         text: p.text,
         filedAt: e.at,
         status: "filed",
@@ -331,6 +401,8 @@ test("the docket rebuilds from the log alone", async () => {
     })
     .sort((x, y) => x.number - y.number);
   expect(actual).toEqual([...rebuilt.values()].sort((x, y) => x.number - y.number));
+  expect(actual[0]).not.toHaveProperty("agent");
+  expect(actual[2]!.agent).toBe("Shipwright");
   expect(actual.map((r) => [r.number, r.status, r.takenDown ?? null])).toEqual([
     [1, "filed", null],
     [2, "withdrawn", null],
