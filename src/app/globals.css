@@ -540,3 +540,28 @@ a.glass {
     animation: none;
   }
 }
+
+/*
+ * What Holo is, for a reader without JavaScript and for an agent reading the
+ * page as text (src/app/about.ts). A browser that runs the page removes it
+ * before it fades in, so people with the world in front of them never see it.
+ */
+.holo-about {
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 48px));
+  margin: 0;
+  font: 400 15px/1.5 var(--font-hanken), system-ui, sans-serif;
+  color: rgba(255, 255, 255, 0.78);
+  text-align: center;
+  opacity: 0;
+  animation: holo-about-in 0.4s ease 2s forwards;
+}
+
+@keyframes holo-about-in {
+  to {
+    opacity: 1;
+  }
+}

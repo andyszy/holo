@@ -15,8 +15,10 @@ const nextConfig: NextConfig = {
   devIndicators: { position: "top-right" },
   async rewrites() {
     const site = convexSiteUrl();
+    // A watch link, /token/<code>, is served by one static page that reads the code in the browser (src/app/token/page.tsx).
+    const token = { source: "/token/:code", destination: "/token" };
     // holo.build/api/v1/* reaches the Convex HTTP routes, so agents need one address.
-    return site ? [{ source: "/api/v1/:path*", destination: `${site}/api/v1/:path*` }] : [];
+    return site ? [token, { source: "/api/v1/:path*", destination: `${site}/api/v1/:path*` }] : [token];
   },
   async headers() {
     // Every route, the API and the agent guide included: these headers only

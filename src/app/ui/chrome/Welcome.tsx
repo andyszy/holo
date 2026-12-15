@@ -46,13 +46,35 @@ export function markWelcomed(): void {
   for (const l of listeners) l();
 }
 
-export default function Welcome({ phone, style, onAct, onClose }: { phone: boolean; style: CSSProperties; onAct(a: WelcomeAction): void; onClose(): void }) {
+/**
+ * The card. With `lead`, `body` and `actions` it says something else in the
+ * same place and shape: the card a person sees when they open their agent's
+ * link (watchRules.ts).
+ */
+export default function Welcome({
+  phone,
+  style,
+  onAct,
+  onClose,
+  lead = WELCOME_LEAD,
+  body = WELCOME_BODY,
+  actions,
+}: {
+  phone: boolean;
+  style: CSSProperties;
+  onAct(a: WelcomeAction): void;
+  onClose(): void;
+  lead?: string;
+  body?: string;
+  actions?: WelcomeAction[];
+}) {
+  const buttons = actions ?? welcomeActions(phone);
   return (
-    <div role="region" aria-label={WELCOME_LEAD} data-welcome="" className="chrome-in" style={{ ...panel, padding: "14px 12px 16px 18px", ...style }}>
+    <div role="region" aria-label={lead} data-welcome="" className="chrome-in" style={{ ...panel, padding: "14px 12px 16px 18px", ...style }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <p style={{ flex: 1, minWidth: 0, margin: "1px 0 0", textWrap: "pretty" }}>
-          <span style={{ display: "block", font: `600 15.5px/1.35 ${FONT}` }}>{WELCOME_LEAD}</span>
-          <span style={{ display: "block", marginTop: 4, font: `400 14px/1.45 ${FONT}`, ...dim }}>{WELCOME_BODY}</span>
+          <span style={{ display: "block", font: `600 15.5px/1.35 ${FONT}` }}>{lead}</span>
+          <span style={{ display: "block", marginTop: 4, font: `400 14px/1.45 ${FONT}`, ...dim }}>{body}</span>
         </p>
         <button type="button" aria-label="Dismiss" title="Dismiss" onClick={onClose} className="card-x" style={{ margin: "-4px -4px 0 0" }}>
           <Icon size={16}>
@@ -60,21 +82,23 @@ export default function Welcome({ phone, style, onAct, onClose }: { phone: boole
           </Icon>
         </button>
       </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-        {welcomeActions(phone).map((a) => (
-          <button
-            key={a}
-            type="button"
-            className="card-btn"
-            onClick={(e) => {
-              unfocus(e);
-              onAct(a);
-            }}
-          >
-            {welcomeLabel(a)}
-          </button>
-        ))}
-      </div>
+      {buttons.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+          {buttons.map((a) => (
+            <button
+              key={a}
+              type="button"
+              className="card-btn"
+              onClick={(e) => {
+                unfocus(e);
+                onAct(a);
+              }}
+            >
+              {welcomeLabel(a)}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
