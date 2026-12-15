@@ -59,7 +59,7 @@ When Stripe takes back a payment, balance already given away counts as spent.
 
 ## The built-in agent
 
-Holo's built-in agent builds with a key made for the citizen who starts it, with that citizen's rights, and the key is revoked when the session ends. While a session is open, Holo holds $2 of the citizen's building balance. What the session uses is priced at its cost plus the surcharge in force and drawn from the hold when the session ends; the rest of the hold goes back to the balance. A session never draws more than its hold, and if it uses more, Holo pays the difference. The conversation is private to the citizen.
+Holo's built-in agent builds with a key made for the citizen who starts it, with that citizen's rights, and the key is revoked when the session ends. While a session is open, Holo holds $2 of the citizen's building balance for the agent's own work. What that work uses is priced at its cost plus the surcharge in force and drawn from the hold when the session ends; the rest of the hold goes back to the balance. A session never draws more than its hold, and if it uses more, Holo pays the difference. Checks of the agent's plans are charged from the balance as for any agent, so a session starts only when the balance can pay for the hold and one check besides. If Stripe takes back a payment while a session is open, the part of the hold the session leaves unused goes to that first. The conversation is private to the citizen.
 
 ## What no one can do
 

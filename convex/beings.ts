@@ -168,7 +168,9 @@ export const mine = query({
   handler: async (ctx) => {
     const me = await currentCitizen(ctx);
     if (!me) return [];
-    const keys = (await ctx.db.query("agentKeys").withIndex("by_citizen", (q) => q.eq("citizen", me._id)).collect()).filter((k) => !k.revokedAt);
+    const keys = await ctx.db.query("agentKeys")
+      .withIndex("by_citizen_revoked", (q) => q.eq("citizen", me._id).eq("revokedAt", undefined))
+      .take(LAW.natural.building.maxAgentKeysPerCitizen);
     const now = Date.now();
     const held = await ctx.db.query("waitingChecks").withIndex("by_citizen", (q) => q.eq("citizen", me._id)).order("desc").take(50);
     return await Promise.all(

@@ -198,8 +198,8 @@ function Talk({ state }: { state: CitizenState }) {
       ) : (
         <>
           <p style={body}>
-            Holo&apos;s own agent builds with you, using your key and your building balance. It holds {amount(state.holdMicros)} of your balance while it works;
-            you pay only what it uses, and the rest comes back when it ends.
+            Holo&apos;s own agent builds with you, using your key and your building balance. It holds {amount(state.holdMicros)} of your balance for its own work
+            while it works; you pay only what it uses, and the rest comes back when it ends. Checks of its plans are charged from your balance, as for any agent.
           </p>
           <p style={{ ...body, ...tabular }}>Balance now: {amount(state.balanceMicros)}</p>
           <Button primary disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : "Start"}</Button>

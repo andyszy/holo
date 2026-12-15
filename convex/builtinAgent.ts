@@ -19,11 +19,12 @@ import { type ActionCtx, internalAction, internalMutation, internalQuery, type M
 import { mintKey, revokeKeyRow } from "./agents";
 import {
   addEnvCredential, type AgentsApiOptions, atCap, cancelTurn, type ChatLine, createSession, createVault,
-  deleteSession, deleteVault, estimateCostMicros, getSession, holdMicros, lineOf, listItems, PRICES,
+  deleteSession, deleteVault, estimateCostMicros, finalCostMicros, getSession, holdMicros, lineOf, listItems, PRICES,
   redact, sendMessage, type SessionView, settle, settledCostMicros, spendLimitCents,
 } from "./builtin";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
+import { neededToStart } from "./checks";
 import { citizenAction } from "./functions";
 import { inviteForSovereign } from "./invites";
 import { requireBuiltinAgent } from "./kinds";
@@ -38,6 +39,25 @@ import { priceMicros } from "../src/law/money";
 type Session = Doc<"builtinSessions">;
 const surcharge = LAW.civil.money.tokenSurcharge;
 const MINUTE = 60_000;
+const DAY = 1440 * MINUTE;
+/** Starts a citizen may make in a day, failed ones included. */
+export const STARTS_PER_DAY = 10;
+
+/**
+ * Every session has a watch, scheduled when its hold is taken, that runs
+ * until the session is settled, with or without the switch. Each stage has a
+ * longest time: a launch makes three calls of at most 30 seconds, a poll at
+ * most six, and Convex stops any action after ten minutes. Past it, the watch
+ * takes over: it ends a launch that never finished, restarts a polling loop
+ * that went quiet, and finishes a close that never settled. Settling happens
+ * once, whoever gets there first.
+ */
+export const WATCH_EVERY = 2 * MINUTE;
+export const STARTING_AT_MOST = 5 * MINUTE;
+export const POLL_QUIET_AT_MOST = 5 * MINUTE;
+export const CLOSING_AT_MOST = 11 * MINUTE;
+/** Retries of a failed remote deletion after settling, minutes after the one before. */
+export const TIDY_AFTER_MINUTES = [1, 5, 15, 60, 240];
 
 function settings() {
   requireBuiltinAgent();
@@ -116,12 +136,21 @@ export const begin = internalMutation({
     if (last && last.status !== "closed") refuse("ALREADY_OPEN", "You already have a built-in agent session.");
     const me = await ctx.db.get("citizens", citizen);
     if (!me) refuse("NOT_A_CITIZEN", "Sign in first.");
-    const key = await mintKey(ctx, me, "Built-in agent");
     const now = Date.now();
+    const today = await ctx.db.query("builtinSessions")
+      .withIndex("by_citizen_started", (q) => q.eq("citizen", citizen).gt("startedAt", now - DAY)).take(STARTS_PER_DAY);
+    if (today.length >= STARTS_PER_DAY) refuse("SLOW_DOWN", `The built-in agent can start ${STARTS_PER_DAY} times a day for one citizen. Try again tomorrow.`);
+    // Checks of its plans are charged from the balance as for any agent, so the first one must be able to start.
+    const have = await available(ctx, citizen, booksMode());
+    if (have < hold + neededToStart()) {
+      refuse("NEEDS_BALANCE", `The built-in agent holds ${dollars(hold)} of your balance while it works, and checking its plans needs a little more beside that. Your balance holds ${dollars(have)}. Add to it on the Billing page.`);
+    }
+    const key = await mintKey(ctx, me, "Built-in agent");
     const session = await ctx.db.insert("builtinSessions", {
       citizen, key: key.id, status: "starting", holdMicros: hold, model, estimateMicros: 0,
       pumpGen: 0, pumpFailures: 0, startedAt: now, lastActivityAt: now,
     });
+    await ctx.scheduler.runAfter(WATCH_EVERY, internal.builtinAgent.watch, { session });
     const reserve = await appendEvent(ctx, {
       reality: "main",
       author: { kind: "citizen", id: citizen },
@@ -146,10 +175,15 @@ function reading({ usage, consumedCents, status }: SessionView): Reading {
   return { usage, consumedCents, status: redact(status) };
 }
 
+/** The sandbox's time so far. It stops when closing begins, so slow cleanup costs the citizen nothing. */
+function sandboxMinutes(row: Pick<Session, "remoteCreatedAt" | "startedAt" | "closingAt">) {
+  return (Math.min(Date.now(), row.closingAt ?? Infinity) - (row.remoteCreatedAt ?? row.startedAt)) / MINUTE;
+}
+
 /** Cumulative readings can be absent, especially just after cancellation. Keep the last ones. */
 function metered(row: Session, view?: Reading) {
   const usage = view?.usage ?? row.usage;
-  const minutes = (Date.now() - (row.remoteCreatedAt ?? row.startedAt)) / MINUTE;
+  const minutes = sandboxMinutes(row);
   return {
     usage,
     consumedCents: view?.consumedCents ?? row.consumedCents,
@@ -165,12 +199,23 @@ export const attach = internalMutation({
     const row = await ctx.db.get("builtinSessions", session);
     if (row?.status !== "starting") refuse("NOT_STARTING", "The session has already ended.");
     await ctx.db.patch("builtinSessions", session, {
-      ...remote, ...metered({ ...row, ...remote }, view), status: "open", lastActivityAt: Date.now(),
+      ...remote, ...metered({ ...row, ...remote }, view), status: "open", lastActivityAt: Date.now(), lastPumpAt: Date.now(),
     });
     await writeLine(ctx, row, "person", input);
     await writeLine(ctx, row, "notice", `Started. ${dollars(row.holdMicros)} of your balance is held while it works; you pay what it uses and the rest comes back when it ends.`);
     await ctx.scheduler.runAfter(0, internal.builtinAgent.pump, { session, gen: row.pumpGen });
     return null;
+  },
+});
+
+/** Keeps each remote id as soon as it exists, so the watch can delete it. False once the launch no longer owns the session. */
+export const acquired = internalMutation({
+  args: { session: vSession, vault: v.optional(v.string()), openaiSession: v.optional(v.string()), remoteCreatedAt: v.optional(v.number()) },
+  handler: async (ctx, { session, ...remote }): Promise<boolean> => {
+    const row = await ctx.db.get("builtinSessions", session);
+    if (row?.status !== "starting") return false;
+    await ctx.db.patch("builtinSessions", session, remote);
+    return true;
   },
 });
 
@@ -191,6 +236,7 @@ async function launch(ctx: ActionCtx, citizen: Id<"citizens">): Promise<Id<"buil
     const vault = await createVault(api, { name: "Holo", externalUserId: session });
     if (!vault.ok || redact(vault.value.id) !== vault.value.id) throw new Error("Vault unavailable");
     remote.vault = vault.value.id;
+    if (!(await ctx.runMutation(internal.builtinAgent.acquired, { session, vault: remote.vault }))) throw new Error("Ended");
     const credential = await addEnvCredential(api, remote.vault, {
       name: "Holo", secretName: "HOLO_KEY", secretValue: key, allowedHosts: [siteHost],
     });
@@ -203,13 +249,15 @@ async function launch(ctx: ActionCtx, citizen: Id<"citizens">): Promise<Id<"buil
     if (!created.ok || redact(created.value.id) !== created.value.id) throw new Error("Session unavailable");
     remote.openaiSession = created.value.id;
     remote.remoteCreatedAt = created.value.createdAt * 1000;
+    if (!(await ctx.runMutation(internal.builtinAgent.acquired, { session, ...remote }))) throw new Error("Ended");
     await ctx.runMutation(internal.builtinAgent.attach, {
       session, vault: remote.vault, openaiSession: remote.openaiSession, remoteCreatedAt: remote.remoteCreatedAt,
       input, view: reading(created.value),
     });
   } catch {
     // Even a failed attach can leave a live session. Never forward a launcher exception.
-    await end(ctx, api, { session, reason: "it could not start", ...remote });
+    // If the watch already ended the session, it may not know what this launch made after: delete that here.
+    if (!(await end(ctx, api, { session, reason: "it could not start", ...remote }))) await cleanUp(api, session, remote);
     refuse("START_FAILED", "The built-in agent could not start. Try again in a moment.");
   }
   return session;
@@ -323,7 +371,7 @@ export const record = internalMutation({
     const lastActivityAt = active ? now : row.lastActivityAt;
     const pumpFailures = failure ? row.pumpFailures + 1 : 0;
     const meter = metered(row, view);
-    await ctx.db.patch("builtinSessions", session, { ...meter, cursor: cursor ?? row.cursor, lastActivityAt, pumpFailures });
+    await ctx.db.patch("builtinSessions", session, { ...meter, cursor: cursor ?? row.cursor, lastActivityAt, pumpFailures, lastPumpAt: now });
     if (failure === "gone") return "the session ended at OpenAI";
     if (view?.status === "budget_reached" || atCap({ holdMicros: row.holdMicros, costMicros: cost(meter), surcharge })) {
       return "it reached the most this session may spend";
@@ -399,7 +447,7 @@ export const closing = internalMutation({
   handler: async (ctx, { session, reason, gen, ...remote }): Promise<Session | null> => {
     const row = await ctx.db.get("builtinSessions", session);
     if (!row || (row.status !== "starting" && row.status !== "open") || (gen !== undefined && gen !== row.pumpGen)) return null;
-    const patch = { ...remote, status: "closing" as const, closingReason: redact(reason) };
+    const patch = { ...remote, status: "closing" as const, closingReason: redact(reason), closingAt: Date.now() };
     await ctx.db.patch("builtinSessions", session, patch);
     return { ...row, ...patch };
   },
@@ -415,14 +463,21 @@ export const settleSession = internalMutation({
     const key = await ctx.db.get("agentKeys", row.key);
     if (key) await revokeKeyRow(ctx, key);
     const meter = metered(row, view);
-    const costMicros = cost(meter);
+    const costMicros = finalCostMicros({
+      model: row.model, usage: meter.usage ?? null, sandboxMinutes: sandboxMinutes(row),
+      consumedCents: meter.consumedCents ?? null, estimateMicros: meter.estimateMicros,
+    });
     const amounts = settle({ holdMicros: row.holdMicros, costMicros, surcharge });
+    // A Stripe reversal during the session claimed the hold; the unused part pays that claim first.
+    const claimMicros = row.claimMicros ?? 0;
+    const reclaimedMicros = Math.min(claimMicros, amounts.returnedMicros);
     const event = await appendEvent(ctx, {
       reality: "main",
       author: { kind: "citizen", id: row.citizen },
       kind: "agent.settled",
       payload: {
         citizen: row.citizen, session, reserveEvent: reserve._id, reservedMicros: row.holdMicros, costMicros, ...amounts,
+        claimMicros, reclaimedMicros,
         consumedCents: meter.consumedCents ?? null, usage: meter.usage ?? null, model: row.model, mode: reserve.payload.mode,
       },
       visibility: "private",
@@ -431,54 +486,168 @@ export const settleSession = internalMutation({
     await ctx.db.patch("builtinSessions", session, {
       ...meter, status: "closed", closedAt: event.at, settleEvent: event.id, drawnMicros, returnedMicros, overrunMicros, leftAtOpenAI,
     });
+    if (leftAtOpenAI) await ctx.scheduler.runAfter(TIDY_AFTER_MINUTES[0]! * MINUTE, internal.builtinAgent.tidy, { session });
     // Exact to the hundredth of a cent, so what it used and what came back add up to the hold.
     const exact = (micros: number) => `$${(micros / 1_000_000).toFixed(micros % 10_000 === 0 ? 2 : 4)}`;
-    await writeLine(ctx, row, "notice", `Ended: ${row.closingReason}. It used ${exact(drawnMicros)} of the ${exact(row.holdMicros)} held; ${exact(returnedMicros)} is back in your balance.`);
+    const back = reclaimedMicros > 0
+      ? `${exact(reclaimedMicros)} went to a payment Stripe took back, and ${exact(returnedMicros - reclaimedMicros)} is back in your balance.`
+      : `${exact(returnedMicros)} is back in your balance.`;
+    await writeLine(ctx, row, "notice", `Ended: ${row.closingReason}. It used ${exact(drawnMicros)} of the ${exact(row.holdMicros)} held; ${back}`);
     return null;
   },
 });
 
 const wait = () => new Promise<void>((resolve) => setTimeout(resolve, 3000));
 
-async function end(
-  ctx: ActionCtx, api: AgentsApiOptions | null,
-  args: { session: Id<"builtinSessions">; reason: string; gen?: number; vault?: string; openaiSession?: string; remoteCreatedAt?: number },
-): Promise<void> {
-  const row = await ctx.runMutation(internal.builtinAgent.closing, args);
-  if (!row) return;
-  let view: Reading | undefined;
+type Remote = { openaiSession?: string; vault?: string };
+
+/** Deletes the remote session and vault. Returns the ids still there. Logs only the local session and why, never a remote id. */
+async function removeRemote(api: AgentsApiOptions | null, session: Id<"builtinSessions">, remote: Remote): Promise<string[]> {
   const left: string[] = [];
-  if (!api) left.push(...[row.openaiSession, row.vault].filter((id): id is string => !!id));
-  else if (row.openaiSession) {
-    await cancelTurn(api, row.openaiSession);
+  const failed = (id: string, what: string, why: string) => {
+    left.push(id);
+    console.warn(`Built-in agent session ${session}: ${what} was not deleted (${why}).`);
+  };
+  if (remote.openaiSession) {
+    if (!api) failed(remote.openaiSession, "the remote session", "no OpenAI key");
+    else {
+      for (let attempt = 0; ; attempt++) {
+        const removed = await deleteSession(api, remote.openaiSession);
+        if (removed.ok) break;
+        if (removed.status !== 409 || attempt >= 5) {
+          failed(remote.openaiSession, "the remote session", `HTTP ${removed.status}`);
+          break;
+        }
+        await wait();
+      }
+    }
+  }
+  if (remote.vault) {
+    if (!api) failed(remote.vault, "the vault", "no OpenAI key");
+    else {
+      const removed = await deleteVault(api, remote.vault);
+      if (!removed.ok) failed(remote.vault, "the vault", `HTTP ${removed.status}`);
+    }
+  }
+  return left;
+}
+
+/** Cancels the turn, reads the final usage, then deletes what is at OpenAI. */
+async function cleanUp(api: AgentsApiOptions | null, session: Id<"builtinSessions">, remote: Remote) {
+  let view: Reading | undefined;
+  if (api && remote.openaiSession) {
+    await cancelTurn(api, remote.openaiSession);
     for (let attempt = 0; attempt <= 4; attempt++) {
       if (attempt) await wait();
-      const last = await getSession(api, row.openaiSession);
+      const last = await getSession(api, remote.openaiSession);
       if (!last.ok) break;
       view = { ...reading(last.value), consumedCents: last.value.consumedCents ?? view?.consumedCents ?? null };
       if (view.usage) break;
     }
-    for (let attempt = 0; ; attempt++) {
-      const removed = await deleteSession(api, row.openaiSession);
-      if (removed.ok) break;
-      if (removed.status !== 409 || attempt >= 5) {
-        left.push(row.openaiSession);
-        break;
-      }
-      await wait();
-    }
   }
-  if (api && row.vault && !(await deleteVault(api, row.vault)).ok) left.push(row.vault);
-  for (const id of left) console.warn(id);
-  await ctx.runMutation(internal.builtinAgent.settleSession, {
-    session: row._id, view, leftAtOpenAI: left.length ? left.join(", ") : undefined,
-  });
+  return { view, left: await removeRemote(api, session, remote) };
+}
+
+async function wrapUp(ctx: ActionCtx, api: AgentsApiOptions | null, row: Session): Promise<void> {
+  const { view, left } = await cleanUp(api, row._id, row);
+  await ctx.runMutation(internal.builtinAgent.settleSession, { session: row._id, view, leftAtOpenAI: left.length ? left.join(", ") : undefined });
+}
+
+/** True if this caller won the close and settled it. */
+async function end(
+  ctx: ActionCtx, api: AgentsApiOptions | null,
+  args: { session: Id<"builtinSessions">; reason: string; gen?: number; vault?: string; openaiSession?: string; remoteCreatedAt?: number },
+): Promise<boolean> {
+  const row = await ctx.runMutation(internal.builtinAgent.closing, args);
+  if (!row) return false;
+  await wrapUp(ctx, api, row);
+  return true;
 }
 
 export const finish = internalAction({
   args: finishArgs,
   handler: async (ctx, args): Promise<null> => {
     await end(ctx, openai(), args);
+    return null;
+  },
+});
+
+/** The session's watch (see WATCH_EVERY). No flag check: it must finish sessions after the switch is off. */
+export const watch = internalMutation({
+  args: { session: vSession },
+  handler: async (ctx, { session }): Promise<null> => {
+    const row = await ctx.db.get("builtinSessions", session);
+    if (!row || row.status === "closed") return null;
+    const now = Date.now();
+    if (row.status === "starting" && now - row.startedAt >= STARTING_AT_MOST) {
+      await ctx.scheduler.runAfter(0, internal.builtinAgent.finish, { session, reason: "it could not start" });
+    } else if (row.status === "open" && now - (row.lastPumpAt ?? row.startedAt) >= POLL_QUIET_AT_MOST) {
+      const gen = row.pumpGen + 1;
+      await ctx.db.patch("builtinSessions", session, { pumpGen: gen, lastPumpAt: now });
+      await ctx.scheduler.runAfter(0, internal.builtinAgent.pump, { session, gen });
+    } else if (row.status === "closing" && now - (row.closingAt ?? row.startedAt) >= CLOSING_AT_MOST) {
+      // One takeover at a time: the next look comes after the takeover itself must have stopped.
+      await ctx.scheduler.runAfter(0, internal.builtinAgent.rescue, { session });
+      await ctx.scheduler.runAfter(CLOSING_AT_MOST, internal.builtinAgent.watch, { session });
+      return null;
+    }
+    await ctx.scheduler.runAfter(WATCH_EVERY, internal.builtinAgent.watch, { session });
+    return null;
+  },
+});
+
+export const unsettled = internalQuery({
+  args: { session: vSession },
+  handler: async (ctx, { session }): Promise<Session | null> => {
+    const row = await ctx.db.get("builtinSessions", session);
+    return row?.status === "closing" ? row : null;
+  },
+});
+
+/** Finishes a close whose action stopped before settling. */
+export const rescue = internalAction({
+  args: { session: vSession },
+  handler: async (ctx, { session }): Promise<null> => {
+    const row = await ctx.runQuery(internal.builtinAgent.unsettled, { session });
+    if (row) await wrapUp(ctx, openai(), row);
+    return null;
+  },
+});
+
+export const leftover = internalQuery({
+  args: { session: vSession },
+  handler: async (ctx, { session }) => {
+    const row = await ctx.db.get("builtinSessions", session);
+    if (!row?.leftAtOpenAI) return null;
+    const left = row.leftAtOpenAI.split(", ");
+    return {
+      openaiSession: row.openaiSession && left.includes(row.openaiSession) ? row.openaiSession : undefined,
+      vault: row.vault && left.includes(row.vault) ? row.vault : undefined,
+    };
+  },
+});
+
+export const tidied = internalMutation({
+  args: { session: vSession, left: v.array(v.string()) },
+  handler: async (ctx, { session, left }): Promise<null> => {
+    const row = await ctx.db.get("builtinSessions", session);
+    if (!row) return null;
+    const tries = (row.tidyTries ?? 0) + 1;
+    await ctx.db.patch("builtinSessions", session, { leftAtOpenAI: left.length ? left.join(", ") : undefined, tidyTries: tries });
+    const next = TIDY_AFTER_MINUTES[tries];
+    if (left.length && next !== undefined) await ctx.scheduler.runAfter(next * MINUTE, internal.builtinAgent.tidy, { session });
+    return null;
+  },
+});
+
+/** Retries a failed deletion, a few times. No flag check, for the same reason as the watch. */
+export const tidy = internalAction({
+  args: { session: vSession },
+  handler: async (ctx, { session }): Promise<null> => {
+    const job = await ctx.runQuery(internal.builtinAgent.leftover, { session });
+    if (!job) return null;
+    const left = await removeRemote(openai(), session, job);
+    await ctx.runMutation(internal.builtinAgent.tidied, { session, left });
     return null;
   },
 });

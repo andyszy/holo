@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, internal } from "../convex/_generated/api";
 import { estimateCostMicros, spendLimitCents } from "../convex/builtin";
+import { CLOSING_AT_MOST, POLL_QUIET_AT_MOST, STARTING_AT_MOST, STARTS_PER_DAY, TIDY_AFTER_MINUTES, WATCH_EVERY } from "../convex/builtinAgent";
+import { neededToStart } from "../convex/checks";
+import { signWebhook } from "../convex/stripe";
 import { LAW } from "../convex/law";
 import { buildPrompt } from "../src/app/ui/chrome/buildPrompt";
 import { rowLabel } from "../src/app/ui/drawer/pages/transactions";
@@ -84,7 +87,7 @@ async function citizen(usd = 5) {
   if (result.status !== "complete") throw new Error("claim failed");
   const me = t.withIdentity(sessionIdentity(result.tokens.accessToken));
   const id = (await me.query(api.citizens.whoAmI, {}))!.id;
-  await t.mutation(internal.tokens.grant, { name: "andy", usd, memo: "test balance" });
+  if (usd > 0) await t.mutation(internal.tokens.grant, { name: "andy", usd, memo: "test balance" });
   const state = () => me.query(api.builtinAgent.state, {});
   const start = () => me.action(api.builtinAgent.start, {});
   const keys = () => me.query(api.agents.list, {});
@@ -93,6 +96,22 @@ async function citizen(usd = 5) {
 }
 
 const events = (t: World) => t.run((ctx) => ctx.db.query("events").collect());
+const scheduled = (t: World, name: string) =>
+  t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((j) => j.name.endsWith(`:${name}`) && j.state.kind === "pending"));
+
+/** Lets time pass a second at a time, running whatever falls due, including work scheduled to run at once. */
+async function later(t: World, ms: number) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    await vi.advanceTimersByTimeAsync(Math.min(1000, until - Date.now()));
+    await t.finishInProgressScheduledFunctions();
+  }
+  // Work the last step scheduled to run at once.
+  for (let i = 0; i < 3; i++) {
+    await vi.advanceTimersByTimeAsync(0);
+    await t.finishInProgressScheduledFunctions();
+  }
+}
 const sessionRow = (t: World) => t.run((ctx) => ctx.db.query("builtinSessions").unique());
 const lines = (t: World) => t.run((ctx) => ctx.db.query("builtinLines").collect());
 
@@ -114,6 +133,7 @@ test("off means no session, key, hold, scheduled work or network", async () => {
   const scheduled = () => t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
   const jobs = await scheduled();
   expect(await state()).toEqual({ enabled: false });
+  expect(await me.query(api.citizens.whoAmI, {})).toMatchObject({ builtinAgent: false });
   expect(await t.query(api.builtinAgent.state, {})).toEqual({ enabled: false });
   await expect(start()).rejects.toThrow(/NOT_ENABLED/);
   await expect(send("hello")).rejects.toThrow(/NOT_ENABLED/);
@@ -220,7 +240,8 @@ test("the local estimate stops a busy session even if OpenAI's spend reading lag
   fake.session.status = "in_progress";
   fake.session.usage.output_tokens = 37_000;
   await pump();
-  const cost = estimateCostMicros(model, { inputTokens: 100, cachedTokens: 0, outputTokens: 37_000 }, 0);
+  // The cautious estimate stopped it; OpenAI's lagging 20 cents is below what the tokens cost at list price, so that is charged.
+  const cost = estimateCostMicros(model, { inputTokens: 100, cachedTokens: 0, outputTokens: 37_000 }, 0, "list");
   const drawn = priceMicros(cost, surcharge);
   expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([remote, vault]);
   expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
@@ -346,15 +367,36 @@ test("idle time starts at the last busy poll, and an old closed chat disappears"
   expect(await state()).toMatchObject({ session: null, lines: [] });
 });
 
-test("a failed deletion records only the resource id and does not strand the key or hold", async () => {
-  const { t, finish, keys } = await opened();
+test("a failed deletion logs only the local session and why, does not strand the key or hold, and is retried", async () => {
+  const { t, session, finish, keys } = await opened();
   fake.failures.set(`DELETE ${vault}`, 500);
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     await finish();
-    expect(warn.mock.calls).toEqual([["vault_test"]]);
+    expect(warn.mock.calls).toEqual([[`Built-in agent session ${session}: the vault was not deleted (HTTP 500).`]]);
     expect(await sessionRow(t)).toMatchObject({ status: "closed", leftAtOpenAI: "vault_test", returnedMicros: hold - priceMicros(200_000, surcharge) });
     expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
+    fake.failures.delete(`DELETE ${vault}`);
+    await later(t, TIDY_AFTER_MINUTES[0]! * 60_000 + 1000);
+    expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === vault)).toHaveLength(2);
+    expect(await sessionRow(t)).toMatchObject({ tidyTries: 1 });
+    expect((await sessionRow(t))!.leftAtOpenAI).toBeUndefined();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("retries of a failed deletion stop after a few", async () => {
+  const { t, finish } = await opened();
+  fake.failures.set(`DELETE ${vault}`, 500);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await finish();
+    await later(t, TIDY_AFTER_MINUTES.reduce((a, b) => a + b, 0) * 60_000 + 60_000);
+    expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === vault)).toHaveLength(1 + TIDY_AFTER_MINUTES.length);
+    expect(await sessionRow(t)).toMatchObject({ leftAtOpenAI: "vault_test", tidyTries: TIDY_AFTER_MINUTES.length });
+    expect(await scheduled(t, "tidy")).toHaveLength(0);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("vault_test");
   } finally {
     warn.mockRestore();
   }
@@ -428,4 +470,186 @@ test("the deployment's own site serves the quick start and its examples only whi
   vi.stubEnv("HOLO_BUILTIN_AGENT", undefined);
   expect((await t.fetch("/build")).status).toBe(404);
   expect((await t.fetch("/build/castle.json")).status).toBe(404);
+});
+
+const settledOnce = async (t: World) => (await events(t)).filter((e) => e.kind === "agent.settled");
+
+test("a launch that dies after the hold is taken is ended by the watch, even with the agent switched off: hold back, key revoked", async () => {
+  const { t, id, keys } = await citizen();
+  const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
+  expect(await keys()).toMatchObject([{ revokedAt: null }]);
+  vi.stubEnv("HOLO_BUILTIN_AGENT", undefined);
+  await later(t, STARTING_AT_MOST + WATCH_EVERY);
+  expect(await sessionRow(t)).toMatchObject({ _id: session, status: "closed", closingReason: "it could not start", returnedMicros: hold });
+  expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
+  expect(replayBalances(await events(t)).get(id)).toBe(starting);
+  expect(await settledOnce(t)).toHaveLength(1);
+  // The watch looks once more, finds the session settled and stops.
+  await later(t, WATCH_EVERY);
+  expect(await scheduled(t, "watch")).toHaveLength(0);
+});
+
+test("a launch that dies after making the vault and the remote session: the watch deletes both from the ids kept as each arrived", async () => {
+  const { t, id, keys } = await citizen();
+  const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
+  expect(await t.mutation(internal.builtinAgent.acquired, { session, vault: "vault_test" })).toBe(true);
+  expect(await t.mutation(internal.builtinAgent.acquired, { session, openaiSession: "sess_test", remoteCreatedAt: Date.now() })).toBe(true);
+  await later(t, STARTING_AT_MOST + WATCH_EVERY);
+  expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([remote, vault]);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", closingReason: "it could not start" });
+  expect((await sessionRow(t))!.leftAtOpenAI).toBeUndefined();
+  expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
+  expect(await settledOnce(t)).toHaveLength(1);
+  // A launch still running when the watch took over learns it no longer owns the session.
+  expect(await t.mutation(internal.builtinAgent.acquired, { session, vault: "vault_late" })).toBe(false);
+});
+
+test("a close that dies after marking the session closing is finished by the watch, once", async () => {
+  const { t, id, session, keys } = await opened();
+  await t.mutation(internal.builtinAgent.closing, { session, reason: "you closed it" });
+  await later(t, CLOSING_AT_MOST + WATCH_EVERY);
+  const drawn = priceMicros(200_000, surcharge);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", closingReason: "you closed it", drawnMicros: drawn, returnedMicros: hold - drawn });
+  expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
+  expect(replayBalances(await events(t)).get(id)).toBe(starting - drawn);
+  // The first close wakes up late: nothing more happens.
+  await t.action(internal.builtinAgent.rescue, { session });
+  await t.action(internal.builtinAgent.finish, { session, reason: "late" });
+  expect(await settledOnce(t)).toHaveLength(1);
+});
+
+test("a polling loop that went quiet is restarted by the watch, which then ends the session when the agent is off", async () => {
+  const { t, id, session, keys } = await opened();
+  // Every scheduled poll is now stale: the loop is lost.
+  await t.run((ctx) => ctx.db.patch("builtinSessions", session, { pumpGen: 99 }));
+  const polls = () => fake.requests.filter((r) => r.method === "GET" && r.path === remote).length;
+  const before = polls();
+  await later(t, POLL_QUIET_AT_MOST + WATCH_EVERY);
+  expect(polls()).toBeGreaterThan(before);
+  expect((await sessionRow(t))!.pumpGen).toBeGreaterThan(99);
+  vi.stubEnv("HOLO_BUILTIN_AGENT", undefined);
+  await t.run((ctx) => ctx.db.patch("builtinSessions", session, { pumpGen: 200 }));
+  await later(t, POLL_QUIET_AT_MOST + WATCH_EVERY);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", closingReason: "the built-in agent was switched off" });
+  expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
+  expect(replayBalances(await events(t)).get(id)).toBe(starting - priceMicros(200_000, surcharge));
+});
+
+test("starting needs the hold and one check besides, so the agent's first check never waits", async () => {
+  const short = await citizen(hold / 1_000_000);
+  await expect(short.start()).rejects.toThrow(/NEEDS_BALANCE/);
+  expect(await sessionRow(short.t)).toBeNull();
+  const enough = await citizen((hold + neededToStart()) / 1_000_000);
+  await enough.start();
+  expect(await enough.state()).toMatchObject({ session: { status: "open" }, balanceMicros: neededToStart() });
+});
+
+test("a citizen can start the agent only so many times a day", async () => {
+  const { t, id, start } = await citizen();
+  await t.run(async (ctx) => {
+    const key = await ctx.db.insert("agentKeys", { citizen: id, name: "Built-in agent", hash: "h", createdAt: Date.now(), revokedAt: Date.now() });
+    for (let i = 0; i < STARTS_PER_DAY; i++) {
+      await ctx.db.insert("builtinSessions", {
+        citizen: id, key, status: "closed", holdMicros: hold, model, estimateMicros: 0, pumpGen: 0, pumpFailures: 0, startedAt: Date.now() - i, lastActivityAt: Date.now(),
+      });
+    }
+  });
+  await expect(start()).rejects.toThrow(/SLOW_DOWN/);
+  vi.setSystemTime(Date.now() + 86_400_000 + 1000);
+  await start();
+});
+
+test("a long history of sessions does not grow what minting or listing keys reads", async () => {
+  const { t, id, keys, start } = await citizen();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 80; i++) await ctx.db.insert("agentKeys", { citizen: id, name: "Built-in agent", hash: `old${i}`, createdAt: i, revokedAt: i + 1 });
+  });
+  await start();
+  const listed = await keys();
+  expect(listed.filter((k) => k.revokedAt === null)).toHaveLength(1);
+  expect(listed.filter((k) => k.revokedAt !== null)).toHaveLength(50);
+  expect(listed.at(-2)!.revokedAt).toBe(80);
+});
+
+test("settling charges OpenAI's own count, never below list price, with the sandbox clock stopped when closing began", async () => {
+  const { t, session } = await opened();
+  // Stage C's numbers: OpenAI counted 51 cents; the cautious estimate was higher.
+  fake.session.usage = { input_tokens: 387_499, input_tokens_details: { cached_tokens: 359_583 }, output_tokens: 2_312 };
+  fake.session.spend_control.consumed = 51;
+  await t.mutation(internal.builtinAgent.closing, { session, reason: "you closed it" });
+  vi.setSystemTime(Date.now() + 60 * 60_000);
+  await t.action(internal.builtinAgent.rescue, { session });
+  const usage = { inputTokens: 387_499, cachedTokens: 359_583, outputTokens: 2_312 };
+  expect(estimateCostMicros(model, usage, 0)).toBeGreaterThan(510_000);
+  expect(estimateCostMicros(model, usage, 0, "list")).toBeLessThan(510_000);
+  expect((await settledOnce(t))[0]!.payload).toMatchObject({ costMicros: 510_000, drawnMicros: priceMicros(510_000, surcharge) });
+  // OpenAI's count missing: list price, for five minutes of sandbox, though the cleanup took an hour.
+  fake.session.spend_control.consumed = null as unknown as number;
+  fake.session.created_at = Math.floor(Date.now() / 1000);
+  const other = await opened();
+  await other.t.mutation(internal.builtinAgent.closing, { session: other.session, reason: "you closed it" });
+  vi.setSystemTime(Date.now() + 60 * 60_000);
+  await other.t.action(internal.builtinAgent.rescue, { session: other.session });
+  expect((await settledOnce(other.t))[0]!.payload).toMatchObject({ costMicros: estimateCostMicros(model, usage, 0, "list") });
+});
+
+const SECRET = "whsec_test_builtin_0123456789";
+let stripeEvents = 0;
+async function stripe(t: World, event: Record<string, unknown>) {
+  const body = JSON.stringify({ id: `evt_builtin_${++stripeEvents}`, livemode: false, created: 1_950_000_000, ...event });
+  const at = Math.floor(Date.now() / 1000);
+  const res = await t.fetch("/stripe/webhook", { method: "POST", headers: { "Stripe-Signature": `t=${at},v1=${await signWebhook(body, at, SECRET)}` }, body });
+  expect(res.status).toBe(200);
+}
+const buy = (citizenId: string, usd: number) => ({
+  type: "checkout.session.completed",
+  data: { object: {
+    id: `cs_builtin_${stripeEvents}`, object: "checkout.session", mode: "payment", payment_status: "paid", currency: "usd",
+    amount_total: usd * 100, client_reference_id: citizenId, customer: "cus_1", payment_intent: "pi_builtin",
+    metadata: { citizen: citizenId, holo_kind: "tokens", pack_usd: String(usd) },
+  } },
+});
+const refund = (cents: number) => ({ type: "charge.refunded", data: { object: { id: "ch_builtin", payment_intent: "pi_builtin", amount_refunded: cents } } });
+const balanceOf = (t: World, id: string) => t.run(async (ctx) => (await ctx.db.query("tokenBalances").collect()).find((b) => b.citizen === id)?.micros ?? 0);
+const books = async (t: World) => replayBooks(await events(t), { inviteOfMade: new Map(), paidOfFunded: new Map(), eventOfPayment: new Map() });
+
+test("a refund while the hold is out takes back the unused hold too: buy $5, start, refund, failed launch ends where a refund with no session does", async () => {
+  vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
+  // With no session.
+  const plain = await citizen(0);
+  await stripe(plain.t, buy(plain.id, 5));
+  await stripe(plain.t, refund(500));
+  const noSession = await balanceOf(plain.t, plain.id);
+  expect(noSession).toBe(0);
+  // With the hold out when the refund comes, and the launch then failing.
+  const { t, id } = await citizen(0);
+  await stripe(t, buy(id, 5));
+  const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
+  await stripe(t, refund(500));
+  const reversal = (await events(t)).find((e) => e.kind === "payment.reversed")!.payload;
+  expect(reversal).toMatchObject({ clawbackMicros: 5_000_000, fromBalanceMicros: 5_000_000 - hold, fromHolds: [{ session, takenMicros: hold }], shortfallMicros: 0 });
+  await t.action(internal.builtinAgent.finish, { session, reason: "it could not start" });
+  expect((await settledOnce(t))[0]!.payload).toMatchObject({ returnedMicros: hold, claimMicros: hold, reclaimedMicros: hold });
+  expect(await balanceOf(t, id)).toBe(noSession);
+  const replayed = await books(t);
+  expect(replayed.problems).toEqual([]);
+  expect(replayed.balances.get(id) ?? 0).toBe(noSession);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed" });
+  expect((await lines(t)).at(-1)!.text).toContain("went to a payment Stripe took back");
+});
+
+test("a refund while a session spends: what it used counts as spent, the rest pays the refund", async () => {
+  vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
+  const { t, id } = await citizen(0);
+  await stripe(t, buy(id, 5));
+  const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
+  await t.mutation(internal.builtinAgent.acquired, { session, vault: "vault_test", openaiSession: "sess_test", remoteCreatedAt: Date.now() });
+  await stripe(t, refund(500));
+  await t.action(internal.builtinAgent.finish, { session, reason: "you closed it" });
+  const drawn = priceMicros(200_000, surcharge);
+  expect((await settledOnce(t))[0]!.payload).toMatchObject({ drawnMicros: drawn, returnedMicros: hold - drawn, claimMicros: hold, reclaimedMicros: hold - drawn });
+  expect(await balanceOf(t, id)).toBe(0);
+  const replayed = await books(t);
+  expect(replayed.problems).toEqual([]);
+  expect(replayed.balances.get(id) ?? 0).toBe(0);
 });

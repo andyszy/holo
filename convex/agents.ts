@@ -24,8 +24,8 @@ export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: 
   // A key's name is shown in the record of what it built, so it follows the plaque rules.
   const problem = publicTextProblem(clean, LAW.natural.building, "A key's name");
   if (problem) refuse("BAD_NAME", problem);
-  const live = (await ctx.db.query("agentKeys").withIndex("by_citizen", (q) => q.eq("citizen", citizen._id)).collect()).filter((k) => !k.revokedAt);
   const max = LAW.natural.building.maxAgentKeysPerCitizen;
+  const live = await ctx.db.query("agentKeys").withIndex("by_citizen_revoked", (q) => q.eq("citizen", citizen._id).eq("revokedAt", undefined)).take(max);
   if (live.length >= max) refuse("TOO_MANY_KEYS", `You hold ${live.length} keys; the law allows ${max}. Revoke one first.`);
   const key = randomSecret("holo_ak_");
   const hash = await keyedHash(PURPOSE, key);
@@ -58,13 +58,18 @@ export const revoke = citizenMutation({
   },
 });
 
-/** Your keys, without their secrets. */
+/** How many revoked keys the list shows, newest first: each built-in agent session leaves one. */
+const REVOKED_SHOWN = 50;
+
+/** Your live keys and your most recently revoked ones, without their secrets, oldest first. */
 export const list = query({
   args: {},
   handler: async (ctx) => {
     const me = await currentCitizen(ctx);
     if (!me) return [];
-    const rows = await ctx.db.query("agentKeys").withIndex("by_citizen", (q) => q.eq("citizen", me._id)).collect();
+    const live = await ctx.db.query("agentKeys").withIndex("by_citizen_revoked", (q) => q.eq("citizen", me._id).eq("revokedAt", undefined)).take(LAW.natural.building.maxAgentKeysPerCitizen);
+    const revoked = await ctx.db.query("agentKeys").withIndex("by_citizen_revoked", (q) => q.eq("citizen", me._id).gt("revokedAt", 0)).order("desc").take(REVOKED_SHOWN);
+    const rows = [...live, ...revoked].sort((a, b) => a._creationTime - b._creationTime);
     return rows.map((k) => ({ id: k._id, name: k.name, createdAt: k.createdAt, revokedAt: k.revokedAt ?? null, lastUsedAt: k.lastUsedAt ?? null }));
   },
 });

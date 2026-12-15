@@ -1203,18 +1203,21 @@ export const KINDS: Record<string, KindRule> = {
       if (typeof p.reservedMicros !== "number" || p.reservedMicros !== held.reservedMicros || p.session !== held.session || p.mode !== held.mode || p.model !== held.model) {
         refuse("BAD_PAYLOAD", "The settlement must match the hold.");
       }
-      const citizen = draft.author.id;
-      const done = await ctx.db.query("events")
-        .withIndex("by_kind_citizen", (q) => q.eq("reality", draft.reality).eq("kind", "agent.settled").eq("payload.citizen", citizen))
-        .filter((q) => q.eq(q.field("payload.reserveEvent"), reserve._id))
-        .first();
-      if (done) refuse("ALREADY_SETTLED", "That hold has already been settled.");
+      // The session row records its settlement, so this reads one row however many sessions came before.
+      const sessionId = ctx.db.normalizeId("builtinSessions", String(held.session));
+      const session = sessionId ? await ctx.db.get("builtinSessions", sessionId) : null;
+      if (!session || session.citizen !== draft.author.id || session.reserveEvent !== reserve._id) refuse("BAD_PAYLOAD", "A settlement names its session.");
+      if (session.settleEvent) refuse("ALREADY_SETTLED", "That hold has already been settled.");
       if (typeof p.costMicros !== "number" || !Number.isSafeInteger(p.costMicros) || p.costMicros < 0) {
         refuse("BAD_PAYLOAD", "A cost is a whole number of micro-dollars, zero or more.");
       }
       const amounts = settle({ holdMicros: p.reservedMicros, costMicros: p.costMicros, surcharge: LAW.civil.money.tokenSurcharge });
-      exactKeys(p, ["citizen", "session", "reserveEvent", "reservedMicros", "costMicros", ...Object.keys(amounts), "consumedCents", "usage", "model", "mode"], "A settlement");
+      exactKeys(p, ["citizen", "session", "reserveEvent", "reservedMicros", "costMicros", ...Object.keys(amounts), "claimMicros", "reclaimedMicros", "consumedCents", "usage", "model", "mode"], "A settlement");
       if (Object.entries(amounts).some(([field, value]) => p[field] !== value)) refuse("BAD_PAYLOAD", "A settlement returns exactly the unused hold.");
+      const claim = session.claimMicros ?? 0;
+      if (p.claimMicros !== claim || p.reclaimedMicros !== Math.min(claim, amounts.returnedMicros)) {
+        refuse("BAD_PAYLOAD", "A settlement pays what Stripe reversals claimed from the hold before anything goes back to the balance.");
+      }
       const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
       if (p.consumedCents !== null && !count(p.consumedCents)) refuse("BAD_PAYLOAD", "Spending is reported in whole cents.");
       if (p.usage !== null) {
@@ -1224,8 +1227,10 @@ export const KINDS: Record<string, KindRule> = {
       }
     },
     async apply(ctx, event) {
-      const p = event.payload as { citizen: Id<"citizens">; mode: MoneyMode; returnedMicros: number };
-      if (p.returnedMicros > 0) await creditTokens(ctx, { citizen: p.citizen, mode: p.mode, micros: p.returnedMicros, event: event._id, kind: "giftBack" });
+      // Settlements logged before reversals could claim a hold carry no reclaimedMicros.
+      const p = event.payload as { citizen: Id<"citizens">; mode: MoneyMode; returnedMicros: number; reclaimedMicros?: number };
+      const back = p.returnedMicros - (p.reclaimedMicros ?? 0);
+      if (back > 0) await creditTokens(ctx, { citizen: p.citizen, mode: p.mode, micros: back, event: event._id, kind: "giftBack" });
       return null;
     },
   },
@@ -1815,10 +1820,15 @@ async function liveTakedown(ctx: QueryCtx, takedown: Doc<"events">): Promise<Doc
 type StripeIds = { eventId: string; subscriptionId?: string | null; paymentIntentId?: string | null; chargeId?: string | null };
 type DuesPayload = { citizen: string; mode: MoneyMode; stripeAt: number; stripe: StripeIds & { subscriptionId: string } };
 
-/** Gifts a reversal takes from one hold: a code's, or a paid invitation's whose code is not made yet. */
+/**
+ * Gifts a reversal takes from one hold: a code's, or a paid invitation's whose
+ * code is not made yet. Or a claim on a built-in agent session's hold, paid at
+ * its settlement from what the session did not use (backMicros and usesAfter 0).
+ */
 export interface HoldTake {
   invite?: Id<"invites">;
   paid?: Id<"invitePayments">;
+  session?: Id<"builtinSessions">;
   /** Taken back for Stripe. */
   takenMicros: number;
   /** What was left of a place the take emptied part of: back to the maker's balance, so nothing vanishes. */
@@ -1979,6 +1989,21 @@ export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, r
         rest -= take.takenMicros;
       }
     }
+    // Then a built-in agent session's hold, in these books, that earlier reversals have not claimed yet.
+    // At most one session is unsettled at a time, and it is the citizen's newest.
+    if (rest > 0) {
+      const session = await ctx.db.query("builtinSessions")
+        .withIndex("by_citizen_started", (q) => q.eq("citizen", row.citizen)).order("desc").first();
+      const reserve = session && session.status !== "closed" && session.reserveEvent ? await ctx.db.get("events", session.reserveEvent) : null;
+      const mode = (reserve?.payload as { mode?: unknown } | undefined)?.mode;
+      if (session && reserve && mode === row.mode) {
+        const takenMicros = Math.min(rest, session.holdMicros - (session.claimMicros ?? 0));
+        if (takenMicros > 0) {
+          fromHolds.push({ session: session._id, takenMicros, backMicros: 0, usesAfter: 0 });
+          rest -= takenMicros;
+        }
+      }
+    }
   } else if (row.for === "gifts") {
     const hold = await giftHold(ctx, row);
     // What the code (or the payment, before its code) still holds for places no one took goes first.
@@ -2006,7 +2031,7 @@ export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, r
 /** Whether a payload's holds are exactly the ones the rule takes from, in order. */
 function sameHolds(a: unknown, b: HoldTake[]): boolean {
   if (!Array.isArray(a) || a.length !== b.length) return false;
-  const key = (h: Partial<HoldTake>) => [h.invite ?? null, h.paid ?? null, h.takenMicros, h.backMicros, h.usesAfter].join("|");
+  const key = (h: Partial<HoldTake>) => [h.invite ?? null, h.paid ?? null, h.session ?? null, h.takenMicros, h.backMicros, h.usesAfter].join("|");
   return b.every((h, i) => key(a[i] as Partial<HoldTake>) === key(h));
 }
 
@@ -2031,6 +2056,10 @@ async function applyPaymentReversal(ctx: MutationCtx, event: Written): Promise<v
     if (h.invite) {
       const code = (await ctx.db.get("invites", h.invite)) as Doc<"invites">;
       await ctx.db.patch("invites", code._id, { uses: h.usesAfter, gift: { ...code.gift!, heldMicros: code.gift!.heldMicros - gone } });
+    } else if (h.session) {
+      // The hold already left the balance. The claim is paid when the session settles.
+      const session = (await ctx.db.get("builtinSessions", h.session)) as Doc<"builtinSessions">;
+      await ctx.db.patch("builtinSessions", session._id, { claimMicros: (session.claimMicros ?? 0) + h.takenMicros });
     } else if (h.paid) {
       const paid = (await ctx.db.get("invitePayments", h.paid)) as Doc<"invitePayments">;
       await ctx.db.patch("invitePayments", paid._id, { uses: h.usesAfter, heldMicros: paid.heldMicros - gone, ...(h.usesAfter === 0 ? { closedBy: event._id } : {}) });

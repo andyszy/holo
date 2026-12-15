@@ -35,21 +35,33 @@ const SANDBOX_MINUTE_MICROS = usd(0.03) / 20;
 
 /**
  * The session doesn't say which requests were long or which tokens were
- * written to cache. Use short rates, counting all uncached input as writes.
+ * written to cache. Use short rates. To decide when to stop, count all
+ * uncached input as cache writes ("cautious"); as a floor under what is
+ * charged, count it as plain input ("list").
  */
-export function estimateCostMicros(model: string, usage: Usage, sandboxMinutes: number): number {
+export function estimateCostMicros(model: string, usage: Usage, sandboxMinutes: number, uncachedAs: "cautious" | "list" = "cautious"): number {
   const price = Object.hasOwn(PRICES, model) ? PRICES[model] : undefined;
   if (!price) throw new Error("No price is known for this agent model.");
   const rates = price.short;
   const uncached = Math.max(0, usage.inputTokens - usage.cachedTokens);
-  const tokens = uncached * rates.cacheWrite + usage.cachedTokens * rates.cached + usage.outputTokens * rates.output;
+  const tokens = uncached * (uncachedAs === "cautious" ? rates.cacheWrite : rates.input) + usage.cachedTokens * rates.cached + usage.outputTokens * rates.output;
   const minutes = Math.max(5, Math.ceil(sandboxMinutes));
   return Math.ceil(tokens / 1_000_000) + minutes * SANDBOX_MINUTE_MICROS;
 }
 
-/** Usage is best-effort. Never settle below what OpenAI itself says the session spent. */
+/** What the session has used so far, for stopping it: the cautious estimate, or OpenAI's count if that is higher. */
 export function settledCostMicros(a: { estimateMicros: number; consumedCents: number | null }): number {
   return Math.max(a.estimateMicros, (a.consumedCents ?? 0) * MICROS_PER_CENT);
+}
+
+/**
+ * What a finished session is charged: OpenAI's own count, never below what its
+ * tokens and sandbox time cost at list price, since OpenAI's count can lag.
+ * With no usage reading at all, the cautious figure.
+ */
+export function finalCostMicros(a: { model: string; usage: Usage | null; sandboxMinutes: number; consumedCents: number | null; estimateMicros: number }): number {
+  if (!a.usage) return settledCostMicros(a);
+  return Math.max((a.consumedCents ?? 0) * MICROS_PER_CENT, estimateCostMicros(a.model, a.usage, a.sandboxMinutes, "list"));
 }
 
 export function holdMicros(capUsd: number): number {

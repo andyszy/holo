@@ -279,14 +279,21 @@ export default defineSchema({
     pumpFailures: v.number(),
     startedAt: v.number(),
     lastActivityAt: v.number(),
+    /** When the polling loop last wrote. The session's watch restarts a loop that has gone quiet. */
+    lastPumpAt: v.optional(v.number()),
+    /** When closing began: sandbox time stops counting here, and the watch takes over a close that never finished. */
+    closingAt: v.optional(v.number()),
+    /** What Stripe reversals claimed from this hold: paid back to them from the unused hold at settlement. */
+    claimMicros: v.optional(v.number()),
     closingReason: v.optional(v.string()),
     closedAt: v.optional(v.number()),
     settleEvent: v.optional(v.id("events")),
     drawnMicros: v.optional(v.number()),
     returnedMicros: v.optional(v.number()),
     overrunMicros: v.optional(v.number()),
-    /** Remote resources the sovereign still needs to delete. */
+    /** Remote resources not deleted yet. Deletion is retried a few times; after that the sovereign deletes them. */
     leftAtOpenAI: v.optional(v.string()),
+    tidyTries: v.optional(v.number()),
   })
     .index("by_citizen_started", ["citizen", "startedAt"])
     .index("by_status", ["status"]),
@@ -635,7 +642,8 @@ export default defineSchema({
     lastUsedAt: v.optional(v.number()),
   })
     .index("by_hash", ["hash"])
-    .index("by_citizen", ["citizen"]),
+    .index("by_citizen", ["citizen"])
+    .index("by_citizen_revoked", ["citizen", "revokedAt"]),
 
   /** Construction sites: ephemeral, like presence. Not part of the permanent record. */
   sites: defineTable({
