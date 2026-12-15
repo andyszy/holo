@@ -6,7 +6,7 @@
 import yaml from "js-yaml";
 
 import { tryTokenSplit } from "./money";
-import type { AgentsLaw, BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, PetitionsLaw, ProtectedThing, SandLaw, SpeechLaw, StewardLaw, TierName } from "./types";
+import type { AgentsLaw, BillsLaw, BuildingLaw, Law, LawFiles, MoneyLaw, NaturalLaw, PetitionsLaw, ProtectedThing, SandLaw, SpeechLaw, StewardLaw, TierName } from "./types";
 
 const TIER_NAMES: readonly TierName[] = ["high", "medium", "low"];
 
@@ -286,6 +286,14 @@ export function lawFrom(files: LawFiles): Law {
     throw new Error(`LAWS/${stf}: "max_steward_message_characters" must be a whole number`);
   }
 
+  const bif = "civil/bills.md";
+  const bi = fileData(files, bif);
+  const bills: BillsLaw = {
+    reviewReserveUsd: num(bi, "review_reserve_usd", bif, true),
+    maxBillChangedLines: num(bi, "max_bill_changed_lines", bif, true),
+  };
+  if (!Number.isInteger(bills.maxBillChangedLines)) throw new Error(`LAWS/${bif}: "max_bill_changed_lines" must be a whole number`);
+
   return {
     natural: { ...naturalLawFrom(files), presence, building },
     civil: {
@@ -297,6 +305,7 @@ export function lawFrom(files: LawFiles): Law {
       agents,
       petitions,
       steward,
+      bills,
     },
   };
 }

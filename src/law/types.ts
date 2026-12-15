@@ -138,7 +138,7 @@ export interface ProtectedThing {
 /** Every number of law the server enforces. Built from the same front matter as NaturalLaw. */
 export interface Law {
   natural: NaturalLaw & { presence: PresenceLaw; building: BuildingLaw };
-  civil: { citizenship: CitizenshipLaw; money: MoneyLaw; protected: ProtectedThing[]; sand: SandLaw; speech: SpeechLaw; agents: AgentsLaw; petitions: PetitionsLaw; steward: StewardLaw };
+  civil: { citizenship: CitizenshipLaw; money: MoneyLaw; protected: ProtectedThing[]; sand: SandLaw; speech: SpeechLaw; agents: AgentsLaw; petitions: PetitionsLaw; steward: StewardLaw; bills: BillsLaw };
 }
 
 /** Raw front matter of every file under LAWS/, keyed by path relative to LAWS/. */
@@ -206,4 +206,12 @@ export interface StewardLaw {
   stewardMessagesPerCitizenPerDay: number;
   /** Longest message a citizen may send the steward, in characters. */
   maxStewardMessageCharacters: number;
+}
+
+/** LAWS/civil/bills.md: bills that carry out accepted petitions, and the acts they become. */
+export interface BillsLaw {
+  /** Set aside for one review when deciding whether the month's budget has room for it, in US dollars. */
+  reviewReserveUsd: number;
+  /** Most lines one bill may change. */
+  maxBillChangedLines: number;
 }
