@@ -14,6 +14,8 @@ import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/
 import KeysPanel from "./ui/chrome/KeysPanel";
 import { type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, standPoint } from "./ui/chrome/noticeRules";
 import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
+import Welcome, { markWelcomed, useWelcomeStored } from "./ui/chrome/Welcome";
+import { welcomeShows, type WelcomeAction } from "./ui/chrome/welcomeRules";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
 import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportHeight, useViewportWidth, useWidth } from "./ui/chrome/placement";
 import SiteLabels from "./ui/chrome/SiteLabels";
@@ -49,6 +51,8 @@ const PHONE_SHEET = 0.62;
  * tallest common card is the estimate, so the stack never runs into the chrome below.
  */
 const NOTICE_HEIGHT = 114 + NOTICE_GAP;
+/** The visitor's welcome card on a computer; on a phone it takes the screen's width less its margins. */
+const WELCOME_WIDTH = 430;
 
 interface DrawerState {
   open: boolean;
@@ -88,6 +92,9 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   /** The Build dialog, opened on its waitlist form or not. */
   const [build, setBuild] = useState<{ waitlist: boolean } | null>(null);
   const [composer, setComposer] = useState(false);
+  /** The visitor copied the line for their agent in this visit (the page holds no record of it after). */
+  const [copiedLine, setCopiedLine] = useState(false);
+  const welcomeStored = useWelcomeStored();
   const [drawer, setDrawer] = useState<DrawerState>({ open: false, page: null, theme: LIGHT, loaded: false });
 
   const phone = useMedia(PHONE_QUERY);
@@ -279,6 +286,15 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
 
   // Closing the last open thing gives the keyboard back to the walker.
   const anyOpen = build !== null || panel !== null || composer || drawer.open;
+  // The welcome card stands aside while anything else is open, and comes back when it closes, until it is put away.
+  const showWelcome = welcomeShows({ ready, me, stored: welcomeStored, busy: anyOpen });
+  const actOnWelcome = useCallback(
+    (a: WelcomeAction) => {
+      markWelcomed();
+      openBuild(a === "waitlist");
+    },
+    [openBuild],
+  );
   const wasOpen = useRef(false);
   useEffect(() => {
     if (wasOpen.current && !anyOpen) view?.focus();
@@ -552,6 +568,26 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
             />
           )}
 
+          {showWelcome && (
+            <Welcome
+              phone={phone}
+              style={
+                phone
+                  ? { position: "fixed", left: safe.left(EDGE), right: safe.right(EDGE), bottom: safe.bottom(PHONE_COMPOSER_BOTTOM), zIndex: Z_CHROME }
+                  : {
+                      position: "fixed",
+                      left: 0,
+                      bottom: safe.bottom(EDGE + RISE),
+                      width: Math.min(WELCOME_WIDTH, viewport - drawerWidth - 2 * EDGE),
+                      transform: `translateX(${(drawerWidth + viewport) / 2}px) translateX(-50%)`,
+                      zIndex: Z_CHROME,
+                    }
+              }
+              onAct={actOnWelcome}
+              onClose={markWelcomed}
+            />
+          )}
+
           <Notices notices={notices} limit={noticeLimit} style={noticeStyle} onAct={actOnNotice} onDone={dismiss} />
 
           <div ref={measureRow} style={{ position: "fixed", right: safe.right(EDGE), bottom: safe.bottom(EDGE), display: "flex", gap: GAP, alignItems: "center", zIndex: Z_CHROME }}>
@@ -666,6 +702,9 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
             <BuildDialog
               citizenId={me ? me.id : null}
               waitlist={build.waitlist}
+              copied={copiedLine}
+              onCopied={() => setCopiedLine(true)}
+              onJoined={markWelcomed}
               onOpenKeys={() => {
                 setBuild(null);
                 ctaByKeyboard.current = false;

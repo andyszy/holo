@@ -106,6 +106,8 @@ a.glass {
 
 /* A quiet button on a dark solid card over the world. Every action on a card is one; an underline is kept for a link inside a sentence. */
 .card-btn {
+  /* A link drawn as a card button measures like a button: its border inside the height. */
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -140,6 +142,44 @@ a.glass {
 @media (pointer: coarse) {
   .card-btn {
     min-height: 40px;
+  }
+}
+/* The one action a card is for (Copy, Join the waitlist): filled, the same size as its quiet neighbours. */
+.card-btn.card-btn-solid {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.92);
+  color: #101722;
+}
+.card-btn.card-btn-solid:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.78);
+}
+@media (hover: hover) {
+  .card-btn.card-btn-solid:hover:not(:disabled) {
+    border-color: transparent;
+    background: #fff;
+  }
+}
+/* A text field on a card, as tall as the card's buttons. */
+.card-field {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font: 400 14px/1 var(--holo-font);
+}
+.card-field::placeholder {
+  color: rgba(255, 255, 255, 0.55);
+}
+@media (pointer: coarse) {
+  .card-field {
+    height: 40px;
+    /* 16 px keeps iOS from zooming the page when the field takes the keyboard. */
+    font-size: 16px;
   }
 }
 

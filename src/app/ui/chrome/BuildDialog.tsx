@@ -8,9 +8,9 @@ import { holdsMyKey, myAgentKey } from "@/net/myKey";
 import { pageVisitorKey } from "@/net/visitorKey";
 import { LAW } from "../../../../convex/law";
 import { FONT, MONO } from "../kit";
-import { INVITE_ONLY } from "./AccountPanel";
 import { buildPrompt, maskKey } from "./buildPrompt";
 import { panel, Z_DIALOG } from "./style";
+import { BUILD_SANDCASTLE, JOIN_WAITLIST, offerSandcastle } from "./welcomeRules";
 
 const WAITLIST_SAYS: Record<WaitlistResult, string> = {
   ok: "You’re on the list.",
@@ -20,20 +20,10 @@ const WAITLIST_SAYS: Record<WaitlistResult, string> = {
   NO_SERVER: "That didn’t go through. Try again in a moment.",
 };
 
-const quiet = { color: "rgba(255,255,255,0.72)" };
+/** The line over the waitlist: what it is for. */
+export const MORE_THAN_SAND = "Want to build more than sand? Citizenship is by invite.";
 
-const button = {
-  height: 32,
-  padding: "0 14px",
-  borderRadius: 16,
-  border: 0,
-  background: "rgba(255,255,255,0.92)",
-  color: "#101722",
-  font: `600 13.5px/1 ${FONT}`,
-  cursor: "pointer",
-  whiteSpace: "nowrap",
-  flex: "none",
-} as const;
+const quiet = { color: "rgba(255,255,255,0.72)" };
 
 const link = {
   padding: 0,
@@ -60,19 +50,30 @@ type KeyState = { s: "getting" } | { s: "making" } | { s: "ready"; key: string }
  * visitor's line builds in sand and carries a visitor key this page got when
  * the panel opened, so the key is ready before Copy is tapped (Safari and
  * phones allow a clipboard write only inside the tap). While that key lasts
- * the page tells its agent alone where the visitor stands. A visitor also gets
- * the way in (an invite code) and the waitlist.
+ * the page tells its agent alone where the visitor stands. Under the line a
+ * visitor finds the waitlist, ready to type in, and the way in for an invite
+ * code. Opened on the waitlist, the dialog shows only that part and makes no
+ * key; "Build a sandcastle" there turns it to the line.
  */
 export default function BuildDialog({
   citizenId,
   waitlist: startOnWaitlist,
+  copied: copiedBefore,
+  onCopied,
+  onJoined,
   onOpenKeys,
   onClose,
 }: {
   /** The signed-in citizen's id, or null for a visitor. */
   citizenId: string | null;
-  /** Open with the waitlist form showing (from the account menu). */
+  /** Open on the waitlist alone (from the welcome card, the account menu or the drawer). */
   waitlist: boolean;
+  /** The line was copied earlier in this visit. */
+  copied: boolean;
+  /** The line was copied, by the button or by hand. */
+  onCopied(): void;
+  /** The visitor's address is on the waitlist. */
+  onJoined(): void;
   /** Open the Profile page, where keys are listed and turned off. */
   onOpenKeys(): void;
   onClose(): void;
@@ -82,7 +83,9 @@ export default function BuildDialog({
   const [keyState, setKeyState] = useState<KeyState>(() => (citizenId !== null && !holdsMyKey(citizenId) ? { s: "making" } : { s: "getting" }));
   const [attempt, setAttempt] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [waitlist, setWaitlist] = useState(startOnWaitlist && !citizen);
+  /** A visitor's dialog shows the line to copy with the waitlist under it, or the waitlist alone. */
+  const [mode, setMode] = useState<"build" | "waitlist">(startOnWaitlist && !citizen ? "waitlist" : "build");
+  const building = citizen || mode === "build";
   const [email, setEmail] = useState("");
   const [sending, setSending] = useState(false);
   const [answer, setAnswer] = useState<WaitlistResult | null>(null);
@@ -105,7 +108,7 @@ export default function BuildDialog({
   const shown = key === null ? prompt : buildPrompt(host, maskKey(key), citizen ? "citizen" : "visitor");
 
   useEffect(() => {
-    if (citizenId !== null) return;
+    if (citizenId !== null || mode !== "build") return;
     // A visitor: this page's visitor key, made now (or reused while it lasts) so Copy has it at the tap.
     let live = true;
     void pageVisitorKey().then((r) => {
@@ -114,7 +117,7 @@ export default function BuildDialog({
     return () => {
       live = false;
     };
-  }, [citizenId]);
+  }, [citizenId, mode]);
 
   useEffect(() => {
     if (citizenId === null) return;
@@ -150,6 +153,7 @@ export default function BuildDialog({
     try {
       await navigator.clipboard.writeText(prompt);
       setCopied(true);
+      onCopied();
     } catch {
       // No clipboard here: select the line so it can be copied by hand (onCopy puts the whole key in).
       const el = line.current;
@@ -169,6 +173,7 @@ export default function BuildDialog({
     const result = await joinWaitlist(email.trim());
     setSending(false);
     setAnswer(result);
+    if (result === "ok") onJoined();
   }
 
   // Keep Tab inside the card while it is open.
@@ -212,27 +217,32 @@ export default function BuildDialog({
         }}
       >
         <h2 id="chrome-build-title" style={{ margin: "0 0 6px", font: `700 20px/1.25 ${FONT}` }}>
-          Build something
+          {citizen ? "Build something" : building ? BUILD_SANDCASTLE : JOIN_WAITLIST}
         </h2>
-        <p style={{ margin: 0 }}>Copy this to your own agent, such as Claude Code or Codex:</p>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, padding: "8px 8px 8px 12px", borderRadius: 10, background: "rgba(255,255,255,0.08)" }}>
-          <div
-            ref={line}
-            data-build-prompt=""
-            onCopy={(e) => {
-              // Copying the masked line by hand still gives the agent the whole key.
-              if (prompt === null) return;
-              e.preventDefault();
-              e.clipboardData.setData("text/plain", prompt);
-            }}
-            style={{ flex: 1, font: `500 13.5px/1.45 ${MONO}`, userSelect: shown === null ? "none" : "all", overflowWrap: "anywhere", ...(shown === null ? quiet : null) }}
-          >
-            {shown ?? (keyState.s === "getting" ? (citizen ? "Getting your key…" : "Getting a key…") : keyState.s === "making" ? "Making your key…" : "No key yet.")}
-          </div>
-          <button ref={copyButton} type="button" style={{ ...button, opacity: prompt === null ? 0.6 : 1 }} disabled={prompt === null} onClick={() => void copy()}>
-            {copied ? "Copied" : "Copy"}
-          </button>
-        </div>
+        {building && (
+          <>
+            <p style={{ margin: 0 }}>Copy this line and paste it to your own AI agent, such as Claude Code or Codex:</p>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, padding: "8px 8px 8px 12px", borderRadius: 10, background: "rgba(255,255,255,0.08)" }}>
+              <div
+                ref={line}
+                data-build-prompt=""
+                onCopy={(e) => {
+                  // Copying the masked line by hand still gives the agent the whole key.
+                  if (prompt === null) return;
+                  e.preventDefault();
+                  e.clipboardData.setData("text/plain", prompt);
+                  onCopied();
+                }}
+                style={{ flex: 1, font: `500 13.5px/1.45 ${MONO}`, userSelect: shown === null ? "none" : "all", overflowWrap: "anywhere", ...(shown === null ? quiet : null) }}
+              >
+                {shown ?? (keyState.s === "getting" ? (citizen ? "Getting your key…" : "Getting a key…") : keyState.s === "making" ? "Making your key…" : "No key yet.")}
+              </div>
+              <button ref={copyButton} type="button" className="card-btn card-btn-solid" style={{ flex: "none" }} disabled={prompt === null} onClick={() => void copy()}>
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </>
+        )}
         {citizen ? (
           keyState.s === "full" ? (
             <p role="alert" style={{ margin: "12px 0 0", fontSize: 14 }}>
@@ -249,7 +259,7 @@ export default function BuildDialog({
               </p>
               <button
                 type="button"
-                style={button}
+                className="card-btn card-btn-solid"
                 onClick={() => {
                   setKeyState(citizenId !== null && holdsMyKey(citizenId) ? { s: "getting" } : { s: "making" });
                   setAttempt((n) => n + 1);
@@ -267,86 +277,69 @@ export default function BuildDialog({
               .
             </p>
           )
-        ) : (
+        ) : building ? (
           <>
-            <p style={{ margin: "12px 0 0", fontSize: 14 }}>
-              Anyone can build in sand, and the sea takes it back after {LAW.civil.sand.lifetimeHours} hours. Citizens build to last.
+            <p style={{ margin: "12px 0 0", fontSize: 14, textWrap: "pretty" }}>
+              Your agent builds it in sand on the beach, and the tide takes it back after {LAW.civil.sand.lifetimeHours} hours.
             </p>
             {key !== null && (
-              <p style={{ ...quiet, margin: "8px 0 0", fontSize: 13.5 }}>
+              <p style={{ ...quiet, margin: "8px 0 0", fontSize: 13.5, textWrap: "pretty" }}>
                 The key in this line lets your agent see where you stand while this page is open, so it can build in front of you. No one else sees you.
               </p>
             )}
           </>
-        )}
+        ) : null}
         {!citizen && (
-          <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.18)", fontSize: 13.5 }}>
-            {waitlist ? (
-              answer === "ok" ? (
-                <p role="status" style={{ margin: 0 }}>
+          <div style={{ fontSize: 13.5, ...(building ? { marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.18)" } : { marginTop: 2 }) }}>
+            {answer === "ok" ? (
+              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                <p role="status" style={{ margin: 0, flex: 1, fontSize: 14.5, whiteSpace: "nowrap" }}>
                   {WAITLIST_SAYS.ok}
                 </p>
-              ) : (
-                <form onSubmit={(e) => void join(e)} noValidate>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <input
-                      ref={emailField}
-                      type="email"
-                      autoComplete="email"
-                      inputMode="email"
-                      aria-label="Email address"
-                      placeholder="you@example.com"
-                      value={email}
-                      onChange={(e) => {
-                        setEmail(e.currentTarget.value);
-                        setAnswer(null);
-                      }}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        height: 32,
-                        boxSizing: "border-box",
-                        padding: "0 12px",
-                        borderRadius: 16,
-                        border: "1px solid rgba(255,255,255,0.35)",
-                        background: "rgba(255,255,255,0.06)",
-                        color: "#fff",
-                        font: `400 14px/1 ${FONT}`,
-                      }}
-                    />
-                    <button type="submit" style={{ ...button, opacity: sending ? 0.6 : 1 }} disabled={sending || email.trim() === ""}>
-                      Join
-                    </button>
-                  </div>
-                  {answer && (
-                    <p role="alert" style={{ margin: "8px 0 0" }}>
-                      {WAITLIST_SAYS[answer]}
-                    </p>
-                  )}
-                  <p style={{ ...quiet, margin: "8px 0 0", fontSize: 12.5 }}>
-                    Holo keeps your address and nothing else about you, uses it only to send an invite, and deletes it when you ask.
-                  </p>
-                </form>
-              )
-            ) : (
-              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                <span style={{ flex: 1, whiteSpace: "nowrap", marginRight: 6 }}>{INVITE_ONLY}</span>
-                <Link href="/claim" className="card-btn" style={{ textDecoration: "none" }}>
-                  Enter invite code
-                </Link>
-                <button
-                  type="button"
-                  className="card-btn"
-                  onClick={() => {
-                    setWaitlist(true);
-                    // The form replaces this row; give it the keyboard once it is there.
-                    window.requestAnimationFrame(() => emailField.current?.focus());
-                  }}
-                >
-                  Join the waitlist
-                </button>
+                {offerSandcastle({ joined: true, copied: copiedBefore, building }) && (
+                  <button type="button" className="card-btn" onClick={() => setMode("build")}>
+                    {BUILD_SANDCASTLE}
+                  </button>
+                )}
               </div>
+            ) : (
+              <form onSubmit={(e) => void join(e)} noValidate>
+                <p style={{ margin: "0 0 10px", fontSize: 14, textWrap: "pretty" }}>{MORE_THAN_SAND}</p>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    ref={emailField}
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    aria-label="Email address"
+                    placeholder="you@example.com"
+                    className="card-field"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.currentTarget.value);
+                      setAnswer(null);
+                    }}
+                  />
+                  <button type="submit" className="card-btn card-btn-solid" style={{ flex: "none" }} disabled={sending || email.trim() === ""}>
+                    {JOIN_WAITLIST}
+                  </button>
+                </div>
+                {answer && (
+                  <p role="alert" style={{ margin: "8px 0 0" }}>
+                    {WAITLIST_SAYS[answer]}
+                  </p>
+                )}
+                <p style={{ ...quiet, margin: "8px 0 0", fontSize: 12.5, textWrap: "pretty" }}>
+                  Holo keeps your address and nothing else about you, uses it only to send an invite, and deletes it when you ask.
+                </p>
+              </form>
             )}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 12 }}>
+              <span style={{ ...quiet, flex: 1 }}>Have an invite code?</span>
+              <Link href="/claim" className="card-btn" style={{ textDecoration: "none" }}>
+                Enter invite code
+              </Link>
+            </div>
           </div>
         )}
       </div>
