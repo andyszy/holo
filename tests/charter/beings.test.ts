@@ -18,7 +18,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { LAW } from "../../convex/law";
 import { agentName } from "../../src/hooks/agent";
 import { agentCaption, agentMark, agentWords, moonCaption } from "../../src/world/beings/label";
-import { type World, world } from "../setup";
+import { sessionIdentity, type World, world } from "../setup";
 
 const QUIET_MS = LAW.civil.agents.seenAtWorkSeconds * 1000;
 const HASH = createHash("sha256").update(readFileSync("CHARTER.md", "utf8")).digest("hex");
@@ -117,11 +117,21 @@ test("rows are swept after ten minutes", async () => {
 
 test("the moon: out of office without the office, in office with it, ruling while the desk holds a live claim", async () => {
   const t = world();
-  expect(await t.query(api.beings.sky, {})).toEqual({ inOffice: false, budgetSpent: false, ruling: false, lastRuling: null });
+  expect(await t.query(api.beings.sky, {})).toEqual({
+    inOffice: false,
+    budgetSpent: false,
+    ruling: false,
+    lastRuling: null,
+    desk: null,
+    reviewing: null,
+    spentCents: 0,
+    budgetCents: LAW.civil.steward.stewardBudgetUsdPerMonth * 100,
+  });
   Object.assign(process.env, OFFICE);
-  expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: true, ruling: false });
+  expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: true, ruling: false, desk: null });
   await t.run(async (ctx) => await ctx.db.insert("stewardClaim", { number: 1, claimedAt: Date.now(), expiresAt: Date.now() + 60_000 }));
-  expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: true, ruling: true });
+  // The desk names the petition; with no such petition on the docket, its title is empty.
+  expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: true, ruling: true, desk: { petition: 1, title: "" } });
   // A claim left behind past its time is not ruling.
   vi.advanceTimersByTime(61_000);
   expect(await t.query(api.beings.sky, {})).toMatchObject({ ruling: false });
@@ -149,8 +159,67 @@ test("the moon goes out when the month's steward lines on the public books reach
   expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: true, budgetSpent: false });
   await spend(2, budgetCents - 1, Date.now() - 60_000);
   expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: true, budgetSpent: false });
+  expect(await t.query(api.beings.sky, {})).toMatchObject({ spentCents: budgetCents - 1, budgetCents });
   await spend(3, 1, Date.now());
-  expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: false, budgetSpent: true });
+  expect(await t.query(api.beings.sky, {})).toMatchObject({ inOffice: false, budgetSpent: true, spentCents: budgetCents });
+});
+
+test("the moon is reviewing while an open bill waits for the steward's review of its newest commit", async () => {
+  const t = world();
+  Object.assign(process.env, OFFICE);
+  const mika = await citizen(t, "mika");
+  const ids = await t.run(async (ctx) => {
+    const event = await ctx.db.insert("events", {
+      reality: "main",
+      seq: 1,
+      at: Date.now(),
+      author: { kind: "citizen", id: mika.id },
+      kind: "petition.filed",
+      payload: { number: 7 },
+      visibility: "public",
+      law: "LAWS/civil/petitions.md",
+    });
+    await ctx.db.insert("petitions", { reality: "main", number: 7, event, author: mika.id, by: "mika", text: "\nA bench by the pond\nso we can sit.", filedAt: Date.now(), status: "filed", history: [] });
+    const bill = await ctx.db.insert("bills", { reality: "main", pr: 12, petition: 7, petitionEvent: event, url: "https://example.invalid/12", branch: "bill/7", state: "under_test", headSha: "a1", openedAt: Date.now(), trail: [], reviews: [] });
+    return { event, bill };
+  });
+  expect(await t.query(api.beings.sky, {})).toMatchObject({ reviewing: { petition: 7, title: "A bench by the pond", pr: 12 } });
+  // A review of the newest commit ends it; a new commit starts it again.
+  await t.run(async (ctx) => {
+    const review = await ctx.db.insert("events", { reality: "main", seq: 2, at: Date.now(), author: { kind: "system", name: "steward" }, kind: "bill.reviewed", payload: { headSha: "a1" }, visibility: "public", law: "LAWS/civil/steward.md" });
+    await ctx.db.patch("bills", ids.bill, { reviews: [{ event: review, at: Date.now(), checkRun: 1, verdict: "pass" }] });
+  });
+  expect(await t.query(api.beings.sky, {})).toMatchObject({ reviewing: null });
+  await t.run(async (ctx) => await ctx.db.patch("bills", ids.bill, { headSha: "b2" }));
+  expect(await t.query(api.beings.sky, {})).toMatchObject({ reviewing: { petition: 7 } });
+  // Out of office, the steward reviews nothing.
+  for (const k of Object.keys(OFFICE)) delete process.env[k];
+  expect(await t.query(api.beings.sky, {})).toMatchObject({ reviewing: null });
+});
+
+test("another person's quiet key never reaches a public query: only its own citizen hears of it", async () => {
+  const t = world();
+  const { code } = await t.mutation(internal.claim.mint, {});
+  const claimed = await t.mutation(api.claim.claim, { code });
+  if (claimed.status !== "complete") throw new Error("claim failed");
+  const andyAs = t.withIdentity(sessionIdentity(claimed.tokens.accessToken));
+  const invite = await andyAs.mutation(api.invites.make, {});
+  const joined = await t.mutation(api.claim.redeemInvite, { code: invite.code, name: "bea" });
+  if (joined.status !== "complete") throw new Error("redeem failed");
+  const beaAs = t.withIdentity(sessionIdentity(joined.tokens.accessToken));
+  // bea has a key that has done nothing: a quiet key.
+  await beaAs.mutation(api.agents.mint, { name: "bea's quiet one" });
+  const heard = async (as: { query: World["query"] }) =>
+    JSON.stringify([await as.query(api.beings.atWork, {}), await as.query(api.beings.sky, {}), await as.query(api.beings.mine, {})]);
+  for (const as of [t, andyAs]) {
+    const said = await heard(as);
+    expect(said).not.toContain("quiet one");
+    expect(said).not.toContain(joined.tokens.userId);
+  }
+  expect(await t.query(api.beings.mine, {})).toEqual([]);
+  expect(await andyAs.query(api.beings.mine, {})).toEqual([]);
+  // bea alone hears of her own key, as quiet.
+  expect(await beaAs.query(api.beings.mine, {})).toEqual([{ name: "bea's quiet one", atWork: null, waiting: false }]);
 });
 
 // ---- What an agent asks to be called (LAWS/civil/agents.md, "Seen at work") ----
