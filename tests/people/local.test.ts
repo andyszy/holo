@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { shownTriangles } from "@/world/people/kit";
 import { LOCAL_APART, LOCAL_SKIN, dressAndCount, localLook, seen } from "@/world/people/local";
-import { EYE_INK, EYE_SHAPE, EYE_WARM, eyeTarget, packEyes } from "@/world/people/puppet";
+import { EYE_INK, EYE_SHAPE, EYE_WARM, eyeTarget, packEyes, packFade } from "@/world/people/puppet";
 
 /** WCAG relative luminance of an sRGB hex colour, and of a linear one. */
 const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -81,5 +81,16 @@ describe("local: eyes", () => {
     const L = localLook();
     const near = shownTriangles(L.torso) + shownTriangles(L.head) + 2 * (shownTriangles(L.leg) + shownTriangles(L.shin!) + shownTriangles(L.arm) + shownTriangles(L.forearm!));
     expect(near).toBeLessThanOrEqual(4000);
+  });
+});
+
+describe("local: swimming", () => {
+  it("packs the fade and the sea level under a figure into one float exactly", () => {
+    for (const [fade, sea] of [[0, 0], [1, -0.67], [0.5, 0.47], [1, 4], [0, -4]] as const) {
+      const x = packFade(fade, sea);
+      expect(Math.fround(x)).toBe(x);
+      expect(Math.abs((x % 256) / 255 - fade)).toBeLessThanOrEqual(0.5 / 255);
+      expect(Math.abs(Math.floor(x / 256) / 100 - 4 - sea)).toBeLessThanOrEqual(0.005);
+    }
   });
 });
