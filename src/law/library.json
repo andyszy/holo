@@ -40,6 +40,13 @@
     "subject": "The drawer and chrome, a lapping shore, real glass, and an agent guide that holds up to cold agents"
    }
   ],
+  "LAWS/civil/bills.md": [
+   {
+    "hash": "f841bcc40b794f53103120ae926a4ead09886eea",
+    "date": "2026-12-14T16:03:31-10:00",
+    "subject": "Law of bills and acts: what a bill is, the grounds for refusing one, and reviews on the steward's budget"
+   }
+  ],
   "LAWS/civil/citizenship.md": [
    {
     "hash": "87bf7bd1d741fc59e56dee8dd65888f775204c0c",
@@ -101,6 +108,11 @@
   ],
   "LAWS/civil/petitions.md": [
    {
+    "hash": "f841bcc40b794f53103120ae926a4ead09886eea",
+    "date": "2026-12-14T16:03:31-10:00",
+    "subject": "Law of bills and acts: what a bill is, the grounds for refusing one, and reviews on the steward's budget"
+   },
+   {
     "hash": "76bd8472cb0bb6e5658c426eb763fd0f8a4a69ee",
     "date": "2026-12-14T11:04:28-10:00",
     "subject": "The law of petitions, read into the server's law"
@@ -148,6 +160,11 @@
    }
   ],
   "LAWS/civil/steward.md": [
+   {
+    "hash": "f841bcc40b794f53103120ae926a4ead09886eea",
+    "date": "2026-12-14T16:03:31-10:00",
+    "subject": "Law of bills and acts: what a bill is, the grounds for refusing one, and reviews on the steward's budget"
+   },
    {
     "hash": "b70f8469e1debf316629e29066d98c2af1bdce02",
     "date": "2026-12-14T11:54:46-10:00",
