@@ -36,7 +36,7 @@ import { flare, place, type Anchor, type Flight, type P3 } from "./motion";
 import { MOTE_SECONDS, stewardDirection } from "./stewardSky";
 import { TRAIL, TRAIL_STEP, TwinkleDrawer } from "./twinkles";
 import { statusMarkElement, type StatusKind } from "@/app/ui/StatusMark";
-import { agentCaption, agentMark, agentWords } from "./label";
+import { agentCaption, agentMark, agentWords, moonCaption } from "./label";
 import { pressSlop } from "../touch";
 
 /** The layer the sea's reflection leaves out (World.ts DETAIL_LAYER): twinkles are too small to mirror. */
@@ -471,16 +471,8 @@ export function attachBeings(opts: {
     ray.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1, 0.5).unproject(camera).sub(camera.position).normalize();
     return steward.hit(ray);
   };
-  const moonWords = () => {
-    const w = steward.wanted;
-    return w.inOffice < 0.5
-      ? sky?.budgetSpent
-        ? "The steward · out of office until next month"
-        : "The steward · out of office"
-      : w.working > 0.5
-        ? "The steward · ruling on a petition"
-        : "The steward · in office";
-  };
+  /** The moon's caption: text only, like a twinkle's, in words since the moon has no mark. */
+  const moonWords = () => moonCaption(steward.wanted, sky?.budgetSpent ?? false);
   /**
    * A click or a tap that landed on a twinkle. Today it holds the caption up a
    * few seconds; this is where a fuller card for the twinkle would open.

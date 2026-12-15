@@ -25,3 +25,10 @@ export function agentWords(name: string | null, called: string | null, doing?: s
   const who = agentCaption(name, called);
   return doing ? `${who} · ${doing}` : who;
 }
+
+/** What pointing at the steward's moon says (LAWS/civil/steward.md, "In the sky"). */
+export function moonCaption(look: { inOffice: number; working: number }, budgetSpent: boolean): string {
+  if (budgetSpent) return "the steward · out until next month";
+  if (look.inOffice < 0.5) return "the steward · out of office";
+  return look.working > 0.5 ? "the steward · ruling on a petition" : "the steward · in office";
+}
