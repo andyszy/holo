@@ -40,6 +40,8 @@ import {
 import type { Node, NodeMaterial } from "three/webgpu";
 import { SkyMesh } from "three/addons/objects/SkyMesh.js";
 
+import type { StewardSky } from "./beings/stewardSky";
+
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
   return t * t * (3 - 2 * t);
@@ -69,7 +71,7 @@ export class Sky {
   private readonly spin = new Matrix4();
   private readonly pole = new Vector3(0, Math.sin(0.314), -Math.cos(0.314));
 
-  constructor() {
+  constructor(steward?: StewardSky) {
     this.mesh = new SkyMesh();
     this.mesh.name = "Sky";
     this.mesh.scale.setScalar(20000);
@@ -107,7 +109,9 @@ export class Sky {
       const star = smoothstep(0.12, 0.0, d).mul(bright).mul(twinkle).mul(1.2);
       const tint = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.9, 0.75), hash3(cell.add(9.0)));
       const aboveHorizon = smoothstep(0.0, 0.12, dir.y);
-      color.addAssign(tint.mul(star).mul(night).mul(aboveHorizon));
+      // The steward on the pole hides the stars behind it (src/world/beings/stewardSky.ts).
+      const stewardLight = steward ? steward.shade(dir) : vec4(0, 0, 0, 0);
+      color.addAssign(tint.mul(star).mul(night).mul(aboveHorizon).mul(float(1).sub(stewardLight.w)));
 
       // The moon: a lit disc with a soft halo.
       const cosMoon = dot(dir, moonDir);
@@ -116,6 +120,7 @@ export class Sky {
       const moonUp = smoothstep(-0.02, 0.05, moonDir.y);
       color.addAssign(vec3(0.85, 0.88, 0.95).mul(disc.mul(0.9).add(halo)).mul(moonUp).mul(float(0.35).add(night.mul(0.65))));
 
+      color.addAssign(stewardLight.xyz);
       return vec4(color, 1.0);
     })();
     material.needsUpdate = true;

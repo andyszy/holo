@@ -13,6 +13,7 @@ import { CloudSky } from "./cloudSky";
 import { LabSky, installFilmToneMapping, nightVision } from "./labSky";
 import type { QualitySettings } from "./quality";
 import { Sky } from "./sky";
+import { StewardSky } from "./beings/stewardSky";
 import { WeatherClock, newWeather } from "./weather";
 
 const smooth = (a: number, b: number, x: number) => {
@@ -31,6 +32,10 @@ const DECK_SCALE = 0.95;
 
 export type CloudMode = "auto" | "lab" | "mesh";
 
+/** The steward's radiance scale: by night in the sky's own units, by day as a share of the horizon's brightness. */
+const STEWARD_NIGHT_GAIN = 0.85;
+const STEWARD_DAY_GAIN = 2.2;
+
 /** Light the sea should use: direction and colour of its highlight. */
 export interface SeaLight {
   direction: Vector3;
@@ -40,8 +45,10 @@ export interface SeaLight {
 }
 
 export class SkyDirector {
+  /** The steward on the pole, drawn inside whichever sky is in use (src/world/beings/stewardSky.ts). */
+  readonly steward = new StewardSky();
   /** three's SkyMesh sky; its lights are used in both modes. */
-  readonly sky = new Sky();
+  readonly sky = new Sky(this.steward);
   readonly lab: LabSky | null = null;
   readonly clouds: CloudSky | null = null;
   readonly seaLight: SeaLight = { direction: new Vector3(0, 1, 0), color: [1, 1, 1], daylight: 1 };
@@ -77,7 +84,7 @@ export class SkyDirector {
     const useLab = mode === "lab" || (mode === "auto" && webgpu && quality.clouds !== null);
     if (useLab) {
       this.clouds = new CloudSky(this.cloudSettings ?? { scale: 0.2, quality: 0 }, "cumulus", seed);
-      this.lab = new LabSky(this.clouds.canvas);
+      this.lab = new LabSky(this.clouds.canvas, this.steward);
       installFilmToneMapping(renderer);
     } else {
       renderer.toneMapping = AgXToneMapping;
@@ -145,6 +152,7 @@ export class SkyDirector {
         this.seaLight.color = [0.15 * moonUp, 0.175 * moonUp, 0.225 * moonUp];
       }
       this.seaLight.daylight = daylight;
+      this.steward.update(sun, 1 - daylight, 0.9 - 0.5 * daylight, this.motion, this.motionDt);
       return;
     }
 
@@ -172,6 +180,20 @@ export class SkyDirector {
     this.seaLight.direction.copy(body);
     this.seaLight.color = [r.direct[0] * up, r.direct[1] * up, r.direct[2] * up];
     this.seaLight.daylight = daylight;
+    // The steward is as bright as the sky round it by day, and lights itself at night.
+    const horizonLum = 0.2126 * r.horizon[0] + 0.7152 * r.horizon[1] + 0.0722 * r.horizon[2];
+    const night = this.lab.night.value;
+    this.steward.update(sun, night, STEWARD_NIGHT_GAIN * night + horizonLum * STEWARD_DAY_GAIN * (1 - night), this.motion, this.motionDt);
+  }
+
+  private motion = 0;
+  private motionDt = 0;
+
+  /** World time that drives things moving on their own (World.seek's `motion`), for the steward's slow turning. */
+  setMotion(t: number): void {
+    const dt = t - this.motion;
+    this.motionDt = dt > 0 && dt < 1 ? dt : 0;
+    this.motion = t;
   }
 
   /**

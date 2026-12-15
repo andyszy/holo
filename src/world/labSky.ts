@@ -49,6 +49,8 @@ import {
 import { MeshBasicNodeMaterial, NoBlending, QuadMesh, RenderTarget, type Node, type WebGPURenderer } from "three/webgpu";
 
 import type { SkyLight } from "./cloudSky";
+import type { StewardSky } from "./beings/stewardSky";
+import { LATITUDE_DEG } from "./clock";
 
 type V3 = Node<"vec3">;
 
@@ -142,7 +144,7 @@ export class LabSky {
   /** Analytic sky only (no clouds), in scene units. */
   readonly clearRadiance: (dir: V3) => V3;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, steward?: StewardSky) {
     this.texture = new CanvasTexture(canvas);
     this.texture.flipY = false;
     this.texture.generateMipmaps = false;
@@ -197,12 +199,13 @@ export class LabSky {
       const deck = cheap ? this.deck(dir, clearSky, true) : texture(this.deckTarget.texture, screenUV);
       col.assign(mix(col, deck.xyz, deck.w.mul(open)));
       open.mulAssign(float(1).sub(deck.w));
+      // The steward hangs on the pole; behind it nothing shows, and clouds pass in front of it.
+      const stewardLight = steward ? steward.shade(dir, cheap) : vec4(0, 0, 0, 0);
+      const behind = open.mul(float(1).sub(stewardLight.w));
+      // The stars turn about the pole, where the steward hangs (src/world/clock.ts LATITUDE_DEG).
       const ang = this.starSpin;
-      const sd = vec3(
-        dir.x.mul(cos(ang)).sub(dir.y.mul(sin(ang))),
-        dir.x.mul(sin(ang)).add(dir.y.mul(cos(ang))),
-        dir.z,
-      ).mul(240.0);
+      const pole = vec3(0, Math.sin((LATITUDE_DEG * Math.PI) / 180), -Math.cos((LATITUDE_DEG * Math.PI) / 180));
+      const sd = dir.mul(cos(ang)).add(pole.cross(dir).mul(sin(ang))).add(pole.mul(dot(pole, dir)).mul(float(1).sub(cos(ang)))).mul(240.0);
       const cell = floor(sd);
       const h = hash3(cell);
       const jitter = vec3(hash3(cell.add(17.0)), hash3(cell.add(43.0)), hash3(cell.add(71.0))).mul(0.6).add(0.2);
@@ -212,19 +215,20 @@ export class LabSky {
       const star = smoothstep(0.16, 0.0, dd).mul(bright).mul(twinkle).mul(1.3);
       const tint = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.9, 0.75), hash3(cell.add(9.0)));
       const above = smoothstep(0.0, 0.1, dir.y);
-      col.addAssign(tint.mul(star).mul(this.night).mul(above).mul(open));
+      col.addAssign(tint.mul(star).mul(this.night).mul(above).mul(behind));
       if (!cheap) {
         // A faint Milky Way: a band of mottled glow across the star field.
         const band = exp(abs(dot(sd.div(240.0), vec3(0.32, 0.55, -0.77))).mul(-9.0));
         const mottle = mx_fractal_noise_float(sd.mul(1 / 22), 3, 2.0, 0.55, 1).mul(0.5).add(0.5);
         col.addAssign(vec3(0.55, 0.6, 0.8).mul(band.mul(mottle.mul(mottle)).mul(0.018))
-          .mul(this.night).mul(above).mul(open));
+          .mul(this.night).mul(above).mul(behind));
       }
       // The moon's disc and its glow, when it is the light.
       const moonMu = dot(dir, this.lightDir);
       const disc = smoothstep(0.99993, 0.99996, moonMu);
       const glow = exp(float(1).sub(moonMu).mul(-900)).mul(0.25);
       col.addAssign(vec3(1.0, 0.97, 0.9).mul(disc.mul(6).add(glow)).mul(this.night).mul(above.mul(0.8).add(0.2)));
+      col.addAssign(stewardLight.xyz.mul(open));
       return col;
     });
     const sample = build(false);
