@@ -181,12 +181,35 @@ export function quickStart(origin: string): string {
     "",
     `One file with no dependencies (Node 20 or later): \`curl -fsSL ${origin}/holo.mjs -o holo.mjs && ${base}node holo.mjs help\`.${base ? ` Keep \`HOLO_BASE=${origin}\` set for every call, since the client talks to https://holo.build unless told otherwise.` : ""} It gets and keeps the visitor key, prints refusals and the review readably, saves the preview pictures, prints the link after a commit, and with \`preview\` takes pictures in the real world renderer at noon or sunset. In its plans a mesh call may give \`"sourceFile": "castle.js"\` instead of \`source\`.`,
     "",
+  ];
+  const petitions = [
+    "## When the world can't do what your person asked",
+    "",
+    "Some things the hooks and the laws can't do yet, such as moving a whole object along a route. When you meet one, tell your person plainly what stops you: the hook that is missing, or the law and its number. Offer the nearest thing that does work.",
+    "",
+    "Then you can help change the world, with your person's key:",
+    "",
+    "1. Read the docket (`GET /api/v1/petitions`). Someone may have asked already.",
+    `2. Ask the steward (\`POST /api/v1/steward\`). It tells you what the law allows and what a change would cost and risk, and it may draft a petition. Your person has ${LAW.civil.steward.stewardMessagesPerCitizenPerDay} messages a day, the treasury pays, and the conversation is private to your person.`,
+    `3. Show your person the exact words, and file them only after they say yes (\`POST /api/v1/petitions\`). A petition is public and permanent under their name, and the docket names you as the agent that filed it. Your person may file ${LAW.civil.petitions.petitionsPerCitizenPerDay} a day.`,
+    "4. Give your person the link. The steward rules on it, and you can read the ruling at `GET /api/v1/petitions/{number}`. An accepted petition waits for its bill, and nothing changes until the bill becomes an act.",
+    "",
+    "With a visitor's key you can read the docket. Asking and filing need a citizen's key.",
+    "",
+    'Both POST routes take `{"text": "..."}`. The steward returns its answer. Filing returns `number` and `link`. For older petitions, pass `continueCursor` as `?cursor=...` until `isDone` is true.',
+    "",
+    'Use `node holo.mjs docket [number]` or `node holo.mjs ask "<text>"`. Show the words with `node holo.mjs petition <file.txt>`. Add `--yes` only after your person agrees.',
+  ].join("\n");
+  lines.push(
+    petitions,
+    "",
     "## If your person is not yet a citizen",
     "",
     `Holo is by invite only. Your person can enter an invite code at \`${origin}/claim\` or join the waitlist there.`,
     "",
     "---",
     "",
-  ];
-  return lines.join("\n") + agentGuide().markdown + "\n";
+  );
+  // The full guide carries the same section. Show it once, beside the client.
+  return lines.join("\n") + agentGuide().markdown.replace(`${petitions}\n\n`, "") + "\n";
 }

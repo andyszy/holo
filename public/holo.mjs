@@ -19,6 +19,10 @@ Commands:
   visitor [--show]             get a visitor key (sand on the beach only), save it to ~/.holo/visitor-key
   terrain <x> <z>              ground height at a point (metres, sea level 0)
   near <x> <z> [radius]        what stands near a point, and the protected places
+  docket [number]              read the newest petitions or one petition by number;
+                               use --cursor from the last page to read older ones
+  ask "<text>"                 ask the steward privately and wait for the answer
+  petition <file.txt> [--yes]  show the words; add --yes to file after your person agrees
   site <x> <z> <radius> "<title>" <etaMinutes>
                                claim a construction site; people in the world see the sign
   release [siteId]             give up the site you claimed (site keeps its id in ~/.holo/site)
@@ -60,7 +64,7 @@ function parseArgs(argv) {
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
-      else if (["show", "headless"].includes(k)) flags[k] = true;
+      else if (["show", "headless", "yes"].includes(k)) flags[k] = true;
       else if (i + 1 < argv.length) flags[k] = argv[++i];
       else throw usage(`--${k} needs a value.`);
     } else rest.push(a);
@@ -110,7 +114,7 @@ async function call(method, route, body, auth = true) {
 function failed(r) {
   const e = r.json?.error ?? {};
   const law = e.law ? ` (${e.law})` : "";
-  const refusal = r.status === 422 || r.status === 429;
+  const refusal = r.status === 403 || r.status === 422 || r.status === 429;
   let msg = `${e.code ?? `HTTP ${r.status}`}: ${e.message ?? "no message"}${law}`;
   if (e.code === "BAD_KEY" || e.code === "NO_KEY") msg += "\nGet a new visitor key with `node holo.mjs visitor`, or ask your person for a new agent key.";
   return new Exit(refusal ? 1 : 2, msg);
@@ -123,6 +127,50 @@ const num = (v, name) => {
 };
 const f2 = (n) => (Math.round(n * 100) / 100).toString();
 const v3 = (a) => `(${a.map(f2).join(", ")})`;
+
+async function docket(number) {
+  const page = flags.cursor ? `?cursor=${encodeURIComponent(flags.cursor)}` : "";
+  const route = number === undefined ? `/petitions${page}` : `/petitions/${num(number, "number")}`;
+  const r = await call("GET", route, undefined, false);
+  if (r.status !== 200) throw failed(r);
+  const petitions = number === undefined ? r.json.petitions : [r.json];
+  if (!petitions.length) console.log("No petitions yet.");
+  for (const p of petitions) {
+    console.log(`Petition ${p.number} by ${p.by}${p.agent ? `, filed by ${p.agent}` : ""}: ${p.status}`);
+    console.log(p.takenDown ? `Taken down: ${p.takenDown.reason}` : p.text);
+    if (p.ruling) console.log(`${p.ruling.summary}\n${p.ruling.reasons}\nCost and risk: ${p.ruling.costAndRisk}`);
+    for (const b of p.bills) console.log(`Bill ${b.pr}: ${b.state}${b.act ? ` (Act ${b.act})` : ""}${b.stalled ? ` (stalled at ${b.stalled.step})` : ""} ${b.url}`);
+  }
+  if (number === undefined && !r.json.isDone) console.log(`older: node holo.mjs docket --cursor ${r.json.continueCursor}`);
+}
+
+async function ask(text) {
+  const r = await call("POST", "/steward", { text });
+  if (r.status !== 200) throw failed(r);
+  const { reply, charterClauses, lawFiles, draftPetition } = r.json;
+  console.log(reply);
+  const cited = [...charterClauses, ...lawFiles];
+  if (cited.length) console.log(`Cited: ${cited.join(", ")}`);
+  if (draftPetition) console.log(`Draft petition:\n${draftPetition}`);
+}
+
+async function petition(file) {
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (e) {
+    throw usage(`Could not read ${file} (${e.message}).`);
+  }
+  console.log("A petition is public and permanent under your person's name.");
+  console.log(text);
+  if (flags.yes !== true) {
+    console.log("After your person agrees to these words, run the same command with --yes.");
+    return;
+  }
+  const r = await call("POST", "/petitions", { text });
+  if (r.status !== 201) throw failed(r);
+  console.log(`Petition ${r.json.number}\nlink for your person: ${r.json.link}`);
+}
 
 function readPlan(file) {
   if (!file) throw usage("Give the plan file: node holo.mjs check plan.json");
@@ -378,6 +426,14 @@ async function main() {
       }
       return;
     }
+    case "docket":
+      return await docket(args[0]);
+    case "ask":
+      if (args.length !== 1) throw usage('Give: node holo.mjs ask "<text>"');
+      return await ask(args[0]);
+    case "petition":
+      if (args.length !== 1) throw usage("Give: node holo.mjs petition file.txt");
+      return await petition(args[0]);
     case "site": {
       if (args.length < 5) throw usage('Give: node holo.mjs site <x> <z> <radius> "<title>" <etaMinutes>');
       const body = { x: num(args[0], "x"), z: num(args[1], "z"), radius: num(args[2], "radius"), title: args[3], etaMinutes: num(args[4], "etaMinutes") };

@@ -6,11 +6,12 @@
  * once it comes (convex/rulings.ts). The ruling is copied onto the row by its
  * event's apply, so the docket reads one row per petition.
  */
-import { paginationOptsValidator } from "convex/server";
+import { type PaginationOptions, paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 
+import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { query, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { appendEvent } from "./log";
@@ -25,6 +26,7 @@ async function shown(ctx: QueryCtx, row: Doc<"petitions">) {
     /** The filing event: what a takedown names. */
     id: row.event,
     by: row.by,
+    agent: row.agent ?? null,
     text: notice ? "" : row.text,
     filedAt: row.filedAt,
     status: row.status,
@@ -54,16 +56,20 @@ async function byNumber(ctx: QueryCtx, number: number): Promise<Doc<"petitions">
     .first();
 }
 
+async function pageOf(ctx: QueryCtx, paginationOpts: PaginationOptions) {
+  const numItems = Math.min(Math.max(1, Math.floor(paginationOpts.numItems)), 100);
+  return await ctx.db
+    .query("petitions")
+    .withIndex("by_reality_number", (q) => q.eq("reality", "main"))
+    .order("desc")
+    .paginate({ ...paginationOpts, numItems });
+}
+
 /** The docket, newest first, a page at a time. Anyone may read it. */
 export const docket = query({
   args: { paginationOpts: paginationOptsValidator },
   handler: async (ctx, { paginationOpts }) => {
-    const numItems = Math.min(Math.max(1, Math.floor(paginationOpts.numItems)), 100);
-    const result = await ctx.db
-      .query("petitions")
-      .withIndex("by_reality_number", (q) => q.eq("reality", "main"))
-      .order("desc")
-      .paginate({ ...paginationOpts, numItems });
+    const result = await pageOf(ctx, paginationOpts);
     return { ...result, page: await Promise.all(result.page.map((row) => shown(ctx, row))) };
   },
 });
@@ -78,11 +84,45 @@ export const one = query({
   },
 });
 
-/** File a petition as the signed-in citizen. The law of petitions checks it as the event is written. */
-export const file = citizenMutation({
-  args: { text: v.string() },
+/** Read the bill's progress with the petition, so the two agree even as a bill moves. */
+async function shownForAgent(ctx: QueryCtx, row: Doc<"petitions">) {
+  const bills = row.ruling?.decision === "accepted"
+    ? await ctx.db.query("bills").withIndex("by_reality_petition", (q) => q.eq("reality", row.reality).eq("petition", row.number)).take(50)
+    : [];
+  return {
+    ...(await shown(ctx, row)),
+    bills: bills.map((b) => ({
+      pr: b.pr,
+      url: b.url,
+      state: b.state,
+      trail: b.trail.map(({ step, at }) => ({ step, at })),
+      act: b.act ?? null,
+      stalled: b.stalled ? { step: b.stalled.step, at: b.stalled.at, sha: b.stalled.sha } : null,
+    })),
+  };
+}
+
+export const docketForAgent = internalQuery({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { paginationOpts }) => {
+    const { page, isDone, continueCursor } = await pageOf(ctx, paginationOpts);
+    return { petitions: await Promise.all(page.map((row) => shownForAgent(ctx, row))), isDone, continueCursor };
+  },
+});
+
+export const oneForAgent = internalQuery({
+  args: { number: v.number() },
+  handler: async (ctx, { number }) => {
+    const row = await byNumber(ctx, number);
+    return row ? await shownForAgent(ctx, row) : null;
+  },
+});
+
+/** The law of petitions checks the filing as the event is written. */
+export const fileFor = internalMutation({
+  args: { citizen: v.id("citizens"), text: v.string(), agent: v.optional(v.string()) },
   returns: v.object({ number: v.number() }),
-  handler: async (ctx, { text }) => {
+  handler: async (ctx, { citizen, text, agent }) => {
     // Line endings pasted from Windows become plain newlines rather than a refusal.
     const clean = text.replace(/\r\n/g, "\n").trim();
     const newest = await ctx.db
@@ -93,9 +133,9 @@ export const file = citizenMutation({
     const number = (newest?.number ?? 0) + 1;
     await appendEvent(ctx, {
       reality: "main",
-      author: { kind: "citizen", id: ctx.citizen._id },
+      author: { kind: "citizen", id: citizen },
       kind: "petition.filed",
-      payload: { number, text: clean },
+      payload: { number, text: clean, ...(agent !== undefined ? { agent } : {}) },
       visibility: "public",
       law: "LAWS/civil/petitions.md",
     });
@@ -103,6 +143,12 @@ export const file = citizenMutation({
     await wakeSteward(ctx);
     return { number };
   },
+});
+
+export const file = citizenMutation({
+  args: { text: v.string() },
+  returns: v.object({ number: v.number() }),
+  handler: async (ctx, { text }): Promise<{ number: number }> => await ctx.runMutation(internal.petitions.fileFor, { citizen: ctx.citizen._id, text }),
 });
 
 /** Withdraw one of your own petitions while it waits. It stays on the docket, marked withdrawn. */

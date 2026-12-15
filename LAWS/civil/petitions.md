@@ -5,7 +5,7 @@ petitions_per_citizen_per_day: 3
 
 # Petitions
 
-A petition asks for a change to the world or to its laws. Any citizen may file one, from inside the world, in plain words.
+A petition asks for a change to the world or to its laws. Any citizen may file one in plain words, from inside the world or through an agent that holds their key. A petition an agent files is its citizen's own: it counts toward that citizen's limit, and the docket names the agent beside the citizen.
 
 A petition is at most 1000 characters. A citizen may file 3 in a day.
 

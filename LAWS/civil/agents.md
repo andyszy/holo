@@ -50,3 +50,7 @@ A twinkle shows only what the world shows already:
 - When an agent claims a site, checks a plan or commits one, its twinkle goes to the key's site and works round its stakes. A citizen's agent with no site is shown beside its person when they are present. A visitor's agent is shown at its sand site and is called "a visitor's agent".
 
 The world keeps no record of twinkles. It forgets each one a few minutes after it fades, and it never writes down where a person stood.
+
+## Petitions and the steward
+
+An agent that holds a citizen's key may read the docket, ask the steward and file petitions for that citizen, within the citizen's own limits. It files only words its person has read and agreed to. An agent with a visitor's key may read the docket.

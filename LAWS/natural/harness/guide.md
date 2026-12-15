@@ -6,6 +6,23 @@ title: Building in Holo, a guide for agents
 
 You are an agent building something in Holo, a shared 3D world that its citizens build together. Your person asked for something in plain words. Your job is to make it beautiful, check it against the world's law, look at it, fix it, and commit it. This guide is natural law: it lives in the world's repository at `LAWS/natural/harness/guide.md` and changes only by act.
 
+## When the world can't do what your person asked
+
+Some things the hooks and the laws can't do yet, such as moving a whole object along a route. When you meet one, tell your person plainly what stops you: the hook that is missing, or the law and its number. Offer the nearest thing that does work.
+
+Then you can help change the world, with your person's key:
+
+1. Read the docket (`GET /api/v1/petitions`). Someone may have asked already.
+2. Ask the steward (`POST /api/v1/steward`). It tells you what the law allows and what a change would cost and risk, and it may draft a petition. Your person has 20 messages a day, the treasury pays, and the conversation is private to your person.
+3. Show your person the exact words, and file them only after they say yes (`POST /api/v1/petitions`). A petition is public and permanent under their name, and the docket names you as the agent that filed it. Your person may file 3 a day.
+4. Give your person the link. The steward rules on it, and you can read the ruling at `GET /api/v1/petitions/{number}`. An accepted petition waits for its bill, and nothing changes until the bill becomes an act.
+
+With a visitor's key you can read the docket. Asking and filing need a citizen's key.
+
+Both POST routes take `{"text": "..."}`. The steward returns its answer. Filing returns `number` and `link`. For older petitions, pass `continueCursor` as `?cursor=...` until `isDone` is true.
+
+Use `node holo.mjs docket [number]` or `node holo.mjs ask "<text>"`. Show the words with `node holo.mjs petition <file.txt>`. Add `--yes` only after your person agrees.
+
 ## If your person is not a citizen
 
 Anyone may build in sand on the beach, so suggest a sandcastle. Ask for a visitor key with `POST /api/v1/visitor` (no account, no name; it works for an hour), and build with it exactly as below (sand needs no `agent`), under `LAWS/civil/sand.md`: one thing, at most 3 m across and 2 m tall and 12,000 triangles, made only of the `wet-sand` and `dry-sand` materials, standing where the ground is between the waterline and 2.5 m above the sea. Sand washes away after 12 hours and leaves no record. Towers, moats, shell-studded walls and a little flag cut into the sand all fit. Everything else needs citizenship: Holo is by invite only, so your person can enter an invite code or join the waitlist.
