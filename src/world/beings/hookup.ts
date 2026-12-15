@@ -54,8 +54,12 @@ const PERSON_HEIGHT = 1.6;
 const VISIT_DESCEND_AT = MOTE_SECONDS * 0.6;
 const VISIT_FLY_SECONDS = 6;
 const VISIT_STAY_SECONDS = 14;
-/** A pointer resting within this many pixels of a twinkle points at it. */
+/** A pointer resting within this many pixels of a twinkle points at it (more on a coarse pointer). */
 const POINT_PIXELS = 18;
+const POINT_PIXELS_COARSE = 26;
+/** Once a caption is up it stays while the pointer is within this many pixels of the thing, so a moving light does not flicker. */
+const KEEP_PIXELS = 28;
+const KEEP_PIXELS_COARSE = 38;
 /** A click or a tap is one moment on a light that keeps moving, so it may land a little further off. */
 const TAP_PIXELS = 30;
 
@@ -485,6 +489,34 @@ export function attachBeings(opts: {
     const r = (Math.tan((STEWARD_RADIUS_DEG * Math.PI) / 180) / Math.tan((camera.fov * Math.PI) / 360)) * (rect.height / 2);
     return { x: c.x, y: c.y - r };
   };
+  /** The moon's centre and radius on screen, or null when it is behind the eye. */
+  const moonDisc = (camera: PerspectiveCamera, rect: DOMRect) => {
+    const c = screenAt(tmp.copy(camera.position).addScaledVector(stewardDirection(moonDir), 10), camera, rect);
+    if (!c) return null;
+    return { x: c.x, y: c.y, r: (Math.tan((STEWARD_RADIUS_DEG * Math.PI) / 180) / Math.tan((camera.fov * Math.PI) / 360)) * (rect.height / 2) };
+  };
+  /** Whether the pointer at (x, y) is still within `keep` pixels of what it already points at, measured where it is this frame. */
+  const stillUnder = (pick: BeingPick, x: number, y: number, keep: number, camera: PerspectiveCamera, rect: DOMRect): boolean => {
+    if (pick.kind === "person") {
+      const h = opts.people?.heads().find((p) => p.citizen === pick.citizen);
+      const s = h && h.visible > 0.05 ? personOnScreen(h, camera, rect) : null;
+      if (!s) return false;
+      const half = Math.max(keep * 0.6, Math.max(8, s.feet - s.top) * 0.28) + (keep - POINT_PIXELS) * 0.5;
+      return Math.abs(x - s.x) <= half && y >= s.top - keep && y <= s.feet + keep * 0.3;
+    }
+    if (pick.kind === "steward" && pick.twinkle === null) {
+      const m = moonDisc(camera, rect);
+      return !!m && Math.hypot(x - m.x, y - m.y) <= m.r + (keep - POINT_PIXELS);
+    }
+    const b = beings.get(pick.kind === "agent" ? pick.id : (pick.twinkle ?? ""));
+    const s = b && b.bright > 0.05 ? screenAt(b.at, camera, rect) : null;
+    return !!s && Math.hypot(x - s.x, y - s.y) <= keep;
+  };
+  /** What the resting pointer pointed at last frame; kept while it stays near (KEEP_PIXELS). */
+  let hovered: BeingPick | null = null;
+  const coarse = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+  const pointPixels = coarse ? POINT_PIXELS_COARSE : POINT_PIXELS;
+  const keepPixels = coarse ? KEEP_PIXELS_COARSE : KEEP_PIXELS;
   /** The steward's state, as the moon shows it. */
   const reviewingNow = () => !!sky && !sky.ruling && sky.reviewing !== null;
   const moonNow = () => moonState(steward.wanted, sky?.budgetSpent ?? false, reviewingNow());
@@ -535,7 +567,9 @@ export function attachBeings(opts: {
       heldTop = null;
     }
     if (held?.kind === "person" && heldNow) hidden.push(held.citizen);
-    const hovered = hover ? pickUnder(hover.x, hover.y, POINT_PIXELS, camera, rect) : null;
+    // Tested every frame against where things are now; what the pointer already points at holds until it is KEEP_PIXELS off.
+    if (!hover) hovered = null;
+    else if (!hovered || !stillUnder(hovered, hover.x, hover.y, keepPixels, camera, rect)) hovered = pickUnder(hover.x, hover.y, pointPixels, camera, rect);
     const hoverNow = hovered && !samePick(hovered, held) ? captionFor(hovered, camera, rect) : null;
     if (hoverNow) {
       hoverCaption.show(hoverNow, vw);
