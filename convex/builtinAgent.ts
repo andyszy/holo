@@ -25,6 +25,7 @@ import {
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenAction } from "./functions";
+import { inviteForSovereign } from "./invites";
 import { requireBuiltinAgent } from "./kinds";
 import { LAW } from "./law";
 import { booksMode } from "./ledger";
@@ -177,38 +178,43 @@ export const attach = internalMutation({
 export const start = citizenAction({
   args: {},
   handler: async (ctx): Promise<null> => {
-    const { api, model, siteHost, cloudHost } = settings();
-    const input = buildPrompt(siteHost, "$HOLO_KEY");
-    const { session, key, holdMicros: hold } = await ctx.runMutation(internal.builtinAgent.begin, { citizen: ctx.citizen._id });
-    const remote: { vault?: string; openaiSession?: string; remoteCreatedAt?: number } = {};
-    try {
-      const vault = await createVault(api, { name: "Holo", externalUserId: session });
-      if (!vault.ok || redact(vault.value.id) !== vault.value.id) throw new Error("Vault unavailable");
-      remote.vault = vault.value.id;
-      const credential = await addEnvCredential(api, remote.vault, {
-        name: "Holo", secretName: "HOLO_KEY", secretValue: key, allowedHosts: [siteHost],
-      });
-      if (!credential.ok) throw new Error("Credential unavailable");
-      const created = await createSession(api, {
-        model, instructions: instructions(model), input, vaultIds: [remote.vault],
-        allowedDomains: [...new Set([siteHost, cloudHost])], spendLimitCents: spendLimitCents(hold, surcharge),
-        idleExpiryMinutes: 60, metadata: { holo_session: session }, containerSize: "small",
-      });
-      if (!created.ok || redact(created.value.id) !== created.value.id) throw new Error("Session unavailable");
-      remote.openaiSession = created.value.id;
-      remote.remoteCreatedAt = created.value.createdAt * 1000;
-      await ctx.runMutation(internal.builtinAgent.attach, {
-        session, vault: remote.vault, openaiSession: remote.openaiSession, remoteCreatedAt: remote.remoteCreatedAt,
-        input, view: reading(created.value),
-      });
-    } catch {
-      // Even a failed attach can leave a live session. Never forward a launcher exception.
-      await end(ctx, api, { session, reason: "it could not start", ...remote });
-      refuse("START_FAILED", "The built-in agent could not start. Try again in a moment.");
-    }
+    await launch(ctx, ctx.citizen._id);
     return null;
   },
 });
+
+async function launch(ctx: ActionCtx, citizen: Id<"citizens">): Promise<Id<"builtinSessions">> {
+  const { api, model, siteHost, cloudHost } = settings();
+  const input = buildPrompt(siteHost, "$HOLO_KEY");
+  const { session, key, holdMicros: hold } = await ctx.runMutation(internal.builtinAgent.begin, { citizen });
+  const remote: { vault?: string; openaiSession?: string; remoteCreatedAt?: number } = {};
+  try {
+    const vault = await createVault(api, { name: "Holo", externalUserId: session });
+    if (!vault.ok || redact(vault.value.id) !== vault.value.id) throw new Error("Vault unavailable");
+    remote.vault = vault.value.id;
+    const credential = await addEnvCredential(api, remote.vault, {
+      name: "Holo", secretName: "HOLO_KEY", secretValue: key, allowedHosts: [siteHost],
+    });
+    if (!credential.ok) throw new Error("Credential unavailable");
+    const created = await createSession(api, {
+      model, instructions: instructions(model), input, vaultIds: [remote.vault],
+      allowedDomains: [...new Set([siteHost, cloudHost])], spendLimitCents: spendLimitCents(hold, surcharge),
+      idleExpiryMinutes: 60, metadata: { holo_session: session }, containerSize: "small",
+    });
+    if (!created.ok || redact(created.value.id) !== created.value.id) throw new Error("Session unavailable");
+    remote.openaiSession = created.value.id;
+    remote.remoteCreatedAt = created.value.createdAt * 1000;
+    await ctx.runMutation(internal.builtinAgent.attach, {
+      session, vault: remote.vault, openaiSession: remote.openaiSession, remoteCreatedAt: remote.remoteCreatedAt,
+      input, view: reading(created.value),
+    });
+  } catch {
+    // Even a failed attach can leave a live session. Never forward a launcher exception.
+    await end(ctx, api, { session, reason: "it could not start", ...remote });
+    refuse("START_FAILED", "The built-in agent could not start. Try again in a moment.");
+  }
+  return session;
+}
 
 export const outgoing = internalMutation({
   args: { citizen: v.id("citizens"), text: v.string() },
@@ -241,24 +247,28 @@ export const sent = internalMutation({
 export const send = citizenAction({
   args: { text: v.string() },
   handler: async (ctx, { text }): Promise<null> => {
-    const { api } = settings();
-    const clean = text.trim();
-    if (!clean) refuse("EMPTY_MESSAGE", "Write something to the agent first.");
-    if ([...clean].length > 4000) refuse("MESSAGE_TOO_LONG", "A message can be at most 4,000 characters.");
-    if (/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/.test(text)) refuse("BAD_CHARACTERS", "Use plain text and line breaks only.");
-    const message = redact(clean);
-    const { session, remote, line } = await ctx.runMutation(internal.builtinAgent.outgoing, { citizen: ctx.citizen._id, text: message });
-    const result = await sendMessage(api, remote, message, line);
-    if (!result.ok) {
-      const why = result.status === 404 ? "the session ended" : result.retryable ? "OpenAI is not answering right now" : "OpenAI declined it";
-      const failure = `Your message did not reach the agent because ${why}.`;
-      await ctx.runMutation(internal.builtinAgent.sent, { session, failure });
-      refuse("SEND_FAILED", failure);
-    }
-    await ctx.runMutation(internal.builtinAgent.sent, { session });
+    await message(ctx, ctx.citizen._id, text);
     return null;
   },
 });
+
+async function message(ctx: ActionCtx, citizen: Id<"citizens">, text: string): Promise<void> {
+  const { api } = settings();
+  const clean = text.trim();
+  if (!clean) refuse("EMPTY_MESSAGE", "Write something to the agent first.");
+  if ([...clean].length > 4000) refuse("MESSAGE_TOO_LONG", "A message can be at most 4,000 characters.");
+  if (/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/.test(text)) refuse("BAD_CHARACTERS", "Use plain text and line breaks only.");
+  const redacted = redact(clean);
+  const { session, remote, line } = await ctx.runMutation(internal.builtinAgent.outgoing, { citizen, text: redacted });
+  const result = await sendMessage(api, remote, redacted, line);
+  if (!result.ok) {
+    const why = result.status === 404 ? "the session ended" : result.retryable ? "OpenAI is not answering right now" : "OpenAI declined it";
+    const failure = `Your message did not reach the agent because ${why}.`;
+    await ctx.runMutation(internal.builtinAgent.sent, { session, failure });
+    refuse("SEND_FAILED", failure);
+  }
+  await ctx.runMutation(internal.builtinAgent.sent, { session });
+}
 
 export const requestClose = internalMutation({
   args: { citizen: v.id("citizens") },
@@ -462,6 +472,92 @@ export const finish = internalAction({
   args: finishArgs,
   handler: async (ctx, args): Promise<null> => {
     await end(ctx, openai(), args);
+    return null;
+  },
+});
+
+/*
+ * A trial on a world nobody can sign in to by phone (a dev world with texts
+ * off), run with deploy access from the command line:
+ * `npx convex run builtinAgent:trialStart '{"name":"…"}'`. Each acts for the
+ * citizen it names exactly as start, send, state and close act for the
+ * signed-in citizen, through the same code. Off unless HOLO_BUILTIN_AGENT=1.
+ */
+const vName = { name: v.string() };
+
+async function named(ctx: QueryCtx, name: string): Promise<Doc<"citizens">> {
+  requireBuiltinAgent();
+  const citizen = await ctx.db.query("citizens").withIndex("by_name", (q) => q.eq("name", name.trim())).unique();
+  if (!citizen) refuse("NO_SUCH_CITIZEN", `No citizen is named "${name}".`);
+  return citizen;
+}
+
+/**
+ * Found a fresh citizen for the trial, invited by the sovereign through the
+ * same steps as `invites:makeForSovereign` and redeeming the code at /claim
+ * (convex/citizens.ts createFromInvite). The code never leaves this
+ * transaction, and the citizen has no way to sign in. It arrives with the
+ * invitation's gift when payments are open; add a balance with `tokens:grant`.
+ */
+export const trialCitizen = internalMutation({
+  args: vName,
+  returns: v.object({ citizen: v.id("citizens"), name: v.string() }),
+  handler: async (ctx, { name }) => {
+    requireBuiltinAgent();
+    const { id: invite } = await inviteForSovereign(ctx, 1);
+    const citizen: Id<"citizens"> = await ctx.runMutation(internal.citizens.createFromInvite, {
+      method: { name: "inviteCode", profile: { name: name.trim(), invite } },
+    });
+    return { citizen, name: name.trim() };
+  },
+});
+
+export const trialWho = internalQuery({
+  args: vName,
+  handler: async (ctx, { name }): Promise<Id<"citizens">> => (await named(ctx, name))._id,
+});
+
+export const trialStart = internalAction({
+  args: vName,
+  handler: async (ctx, { name }): Promise<{ session: Id<"builtinSessions"> }> => {
+    const citizen = await ctx.runQuery(internal.builtinAgent.trialWho, { name });
+    return { session: await launch(ctx, citizen) };
+  },
+});
+
+export const trialSend = internalAction({
+  args: { ...vName, text: v.string() },
+  handler: async (ctx, { name, text }): Promise<null> => {
+    await message(ctx, await ctx.runQuery(internal.builtinAgent.trialWho, { name }), text);
+    return null;
+  },
+});
+
+/** The newest session's meter and its whole relay, as the citizen's page would show it, plus the remote ids for the bill and the cleanup. */
+export const trialRead = internalQuery({
+  args: vName,
+  handler: async (ctx, { name }) => {
+    const citizen = await named(ctx, name);
+    const row = await newest(ctx, citizen._id);
+    if (!row) return { balanceMicros: await available(ctx, citizen._id), session: null, lines: [] };
+    const lines = await ctx.db.query("builtinLines").withIndex("by_session_at", (q) => q.eq("session", row._id)).order("asc").take(500);
+    const { _id, status, model, holdMicros, startedAt, closedAt, closingReason, remoteStatus, usage, consumedCents, estimateMicros, drawnMicros, returnedMicros, overrunMicros, leftAtOpenAI, openaiSession, vault } = row;
+    return {
+      balanceMicros: await available(ctx, citizen._id),
+      session: {
+        id: _id, status, model, holdMicros, startedAt, closedAt, closingReason, remoteStatus, usage, consumedCents, estimateMicros,
+        priceMicros: priceMicros(cost(row), surcharge), drawnMicros, returnedMicros, overrunMicros, leftAtOpenAI, openaiSession, vault,
+      },
+      lines: lines.map(({ at, role, text }) => ({ at: new Date(at).toISOString(), role, text })),
+    };
+  },
+});
+
+export const trialClose = internalMutation({
+  args: vName,
+  handler: async (ctx, { name }): Promise<null> => {
+    const citizen = await named(ctx, name);
+    await ctx.runMutation(internal.builtinAgent.requestClose, { citizen: citizen._id });
     return null;
   },
 });

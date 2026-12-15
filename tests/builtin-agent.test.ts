@@ -375,3 +375,58 @@ test("switching the agent off still ends an open session and returns its unused 
     session: { status: "closed", closingReason: "the built-in agent was switched off" },
   });
 });
+
+test("a trial from the command line founds its own citizen and runs the same session through to settlement", async () => {
+  const { t } = await citizen();
+  const name = "trial-builder";
+  const { citizen: id } = await t.mutation(internal.builtinAgent.trialCitizen, { name });
+  const founded = await t.run((ctx) => ctx.db.get("citizens", id));
+  expect(founded).toMatchObject({ name, role: "citizen" });
+  expect(founded!.invitedBy).toBeDefined();
+  await t.mutation(internal.tokens.grant, { name, usd: 5, memo: "trial balance" });
+  const before = await t.query(internal.builtinAgent.trialRead, { name });
+  expect(before.session).toBeNull();
+  // The sovereign's invitation carries the law's gift while payments are open, so the grant comes on top of it.
+  expect(before.balanceMicros).toBeGreaterThanOrEqual(starting);
+
+  await t.action(internal.builtinAgent.trialStart, { name });
+  await t.action(internal.builtinAgent.trialSend, { name, text: "Build one small sandcastle." });
+  vi.runOnlyPendingTimers();
+  await t.finishInProgressScheduledFunctions();
+  const open = await t.query(internal.builtinAgent.trialRead, { name });
+  expect(open.session).toMatchObject({ status: "open", openaiSession: "sess_test", vault: "vault_test", holdMicros: hold });
+  expect(open.lines.map((l) => l.text)).toContain("Build one small sandcastle.");
+  expect(open.lines[0]!.text).toBe(buildPrompt("holo.build", "$HOLO_KEY"));
+
+  await t.mutation(internal.builtinAgent.trialClose, { name });
+  vi.runOnlyPendingTimers();
+  await t.finishInProgressScheduledFunctions();
+  const drawn = priceMicros(200_000, surcharge);
+  const closed = await t.query(internal.builtinAgent.trialRead, { name });
+  expect(closed).toMatchObject({
+    balanceMicros: before.balanceMicros - drawn,
+    session: { status: "closed", closingReason: "you closed it", consumedCents: 20, drawnMicros: drawn, returnedMicros: hold - drawn },
+  });
+  const keys = await t.run((ctx) => ctx.db.query("agentKeys").collect());
+  expect(keys.filter((k) => k.citizen === id).every((k) => k.revokedAt !== undefined)).toBe(true);
+  expect(replayBalances(await events(t)).get(id)).toBe(before.balanceMicros - drawn);
+
+  vi.stubEnv("HOLO_BUILTIN_AGENT", undefined);
+  await expect(t.mutation(internal.builtinAgent.trialCitizen, { name: "another-trial" })).rejects.toThrow(/NOT_ENABLED/);
+  await expect(t.query(internal.builtinAgent.trialRead, { name })).rejects.toThrow(/NOT_ENABLED/);
+});
+
+test("the deployment's own site serves the quick start and its examples only while the agent is on", async () => {
+  const t = world();
+  const guide = await t.fetch("/build");
+  expect(guide.status).toBe(200);
+  const text = await guide.text();
+  expect(text).toMatch(/^# Build in Holo/);
+  expect(text).toMatch(/Base URL: `https?:\/\/[^`]+\/api\/v1`/);
+  const castle = await t.fetch("/build/castle.json");
+  expect((await castle.json()).calls.at(-1)).toMatchObject({ hook: "object.place", name: "Sandcastle" });
+  expect((await t.fetch("/build/nothing.json")).status).toBe(404);
+  vi.stubEnv("HOLO_BUILTIN_AGENT", undefined);
+  expect((await t.fetch("/build")).status).toBe(404);
+  expect((await t.fetch("/build/castle.json")).status).toBe(404);
+});

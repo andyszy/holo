@@ -20,6 +20,8 @@ import { personAnswer, VISITOR_AWAY_MESSAGE } from "./person";
 import { watchLink } from "./watch";
 import { AGENT_NAME_HEADER, agentName } from "../src/hooks/agent";
 import { groundHeight } from "../src/hooks/terrain";
+import { EXAMPLES } from "../src/app/build/examples";
+import { originOf, quickStart } from "../src/app/build/quickstart";
 
 const http = httpRouter();
 
@@ -393,6 +395,25 @@ route("/api/v1/visitor/where", "DELETE", async (ctx, req) => {
   if (agent instanceof Response) return agent;
   await ctx.runMutation(internal.person.clearVisitorReading, { visitorKey: agent.visitorKey });
   return noContent();
+});
+
+// The built-in agent's Build line reads `<HOLO_SITE_URL>/build`. A world with no
+// Next site in front of it (a dev world) sets HOLO_SITE_URL to this deployment's
+// own site address, so these serve the same quick start and worked examples that
+// holo.build/build serves from Next, with this address in their links. They answer
+// 404 unless HOLO_BUILTIN_AGENT=1.
+const builtinOff = () => (process.env.HOLO_BUILTIN_AGENT === "1" ? null : fail(404, "NOT_FOUND", "Read holo.build/build."));
+route("/build", "GET", async (_ctx, req) =>
+  builtinOff() ?? new Response(quickStart(originOf(req)), { headers: { "content-type": "text/markdown; charset=utf-8" } }),
+);
+http.route({
+  pathPrefix: "/build/",
+  method: "GET",
+  handler: httpAction(async (_ctx, req) => {
+    const file = new URL(req.url).pathname.slice("/build/".length);
+    const example = EXAMPLES.find((e) => e.file === file);
+    return builtinOff() ?? (example ? json(example.plan()) : fail(404, "NOT_FOUND", "No such example. The quick start at /build lists them."));
+  }),
 });
 
 // Stripe's webhook: the only way money is recorded (convex/payments.ts).

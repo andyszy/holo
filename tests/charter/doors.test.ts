@@ -245,6 +245,12 @@ describe("internal functions", () => {
         "acts.stall",
         "agents.mintFor",
         "agents.revokeFor",
+        // A built-in agent trial on a world nobody can sign in to: found a citizen by the sovereign's invite, then start, send, read and close as that citizen. All refuse unless HOLO_BUILTIN_AGENT=1 (convex/builtinAgent.ts).
+        "builtinAgent.trialCitizen",
+        "builtinAgent.trialClose",
+        "builtinAgent.trialRead",
+        "builtinAgent.trialSend",
+        "builtinAgent.trialStart",
         "claim.mint",
         "claim.mintFor",
         "invites.makeForSovereign",
@@ -470,6 +476,9 @@ describe("the HTTP routes", () => {
         "DELETE /api/v1/visitor/where",
         // A watch link's page asks what its code shows: a visitor key's site or sand build, which anyone can see (convex/watch.ts).
         "POST /api/v1/watch",
+        // The quick start and its worked examples on the deployment's own site address, for the built-in agent on a world with no Next site in front; 404 unless HOLO_BUILTIN_AGENT=1 (convex/http.ts).
+        "GET /build",
+        "GET /build/*",
         "POST /stripe/webhook",
         // GitHub's signed webhook for bills (convex/github.ts): the docket's only source for them.
         "POST /github",

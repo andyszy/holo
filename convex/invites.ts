@@ -297,15 +297,20 @@ export const makeForSovereign = internalMutation({
   args: { uses: v.optional(v.number()), giftUsd: v.optional(v.number()) },
   returns: v.object({ code: v.string(), expiresAt: v.number() }),
   handler: async (ctx, { uses, giftUsd }) => {
-    const sovereign = await ctx.db
-      .query("citizens")
-      .withIndex("by_name", (q) => q.eq("name", LAW.civil.citizenship.foundingCitizenName))
-      .unique();
-    if (!sovereign || sovereign.role !== "sovereign") refuse("NO_SOVEREIGN", "The sovereign has not claimed his name yet.");
-    const { code, expiresAt } = await makeInvite(ctx, sovereign, uses ?? 1, undefined, namedGift(sovereign, giftUsd));
+    const { code, expiresAt } = await inviteForSovereign(ctx, uses ?? 1, giftUsd);
     return { code, expiresAt };
   },
 });
+
+/** An invite on the sovereign's behalf, for `makeForSovereign` and the built-in agent's command-line trial (convex/builtinAgent.ts). */
+export async function inviteForSovereign(ctx: MutationCtx, uses: number, giftUsd?: number): Promise<{ id: Id<"invites">; code: string; expiresAt: number }> {
+  const sovereign = await ctx.db
+    .query("citizens")
+    .withIndex("by_name", (q) => q.eq("name", LAW.civil.citizenship.foundingCitizenName))
+    .unique();
+  if (!sovereign || sovereign.role !== "sovereign") refuse("NO_SOVEREIGN", "The sovereign has not claimed his name yet.");
+  return await makeInvite(ctx, sovereign, uses, undefined, namedGift(sovereign, giftUsd));
+}
 
 /**
  * The gift the signed-in citizen arrived with, if their invitation carried
