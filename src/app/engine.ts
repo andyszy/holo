@@ -44,6 +44,7 @@ import { createVisitorReporter } from "@/world/people/visitorReport";
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { hereNow } from "@/world/people/hereNow";
 import { attachPeople } from "@/world/people/hookup"; // people
+import { attachBeings } from "@/world/beings/hookup"; // agents' twinkles and the steward
 import { ViewRig } from "@/world/view/thirdPerson";
 import { loadView, saveView, visitorLook, type ViewMode } from "@/world/view/viewChoice";
 
@@ -264,6 +265,8 @@ export async function startHolo(
         own: bench ? undefined : rig.own,
         visitorLook: bench ? undefined : visitorLook(storage("sessionStorage")),
       });
+  // Agents at work and the steward's twinkles (src/world/beings/hookup.ts).
+  const beings = objects.preview ? null : attachBeings({ world, params, viewHeight: () => container.clientHeight, exposure: () => renderer.toneMappingExposure });
   // The view from behind frames whatever look people are drawn in.
   if (people) rig.fit(people.figure.stature, people.figure.swimLift);
   // A visitor's page tells the agent holding its visitor key where the visitor
@@ -293,6 +296,7 @@ export async function startHolo(
     stopClockSync();
     objects.dispose(); // objects layer
     people?.dispose(); // people
+    beings?.dispose();
     stopVisitorWatch();
     visitorReport?.dispose();
     window.removeEventListener("resize", resize);
