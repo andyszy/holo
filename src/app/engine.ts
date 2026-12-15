@@ -42,6 +42,7 @@ import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
 import { createVisitorReporter } from "@/world/people/visitorReport";
 import { attachInspect, type InspectView } from "@/world/inspect";
+import { hereNow } from "@/world/people/hereNow";
 import { attachPeople } from "@/world/people/hookup"; // people
 import { ViewRig } from "@/world/view/thirdPerson";
 import { loadView, saveView, visitorLook, type ViewMode } from "@/world/view/viewChoice";
@@ -240,9 +241,9 @@ export async function startHolo(
     bench || options.preview ? "first" : loadView(storage("localStorage")),
     (x, z) => world.water.surfaceHeight(x, z),
   );
-  // Development only: the camera, the view and the scene, for scripted measurements.
+  // Development only: the camera, the view, the scene and who is here, for scripted measurements.
   if (process.env.NODE_ENV === "development" && !bench) {
-    (window as unknown as { __holoDev?: object }).__holoDev = { camera, rig, walker, world };
+    (window as unknown as { __holoDev?: object }).__holoDev = { camera, rig, walker, world, hereNow };
   }
 
   // The server keeps the one clock. The scene follows it through src/net, which
