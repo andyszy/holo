@@ -12,7 +12,8 @@
  *   ?people=N     N made-up people walking about (benchCrowd.ts), for timing.
  *                 In development this works on the live page too, for pictures.
  *   ?look=NAME    draw the figure as stroll, pebble, coat (figure.ts), sprout
- *                 (sprout.ts), rambler (rambler.ts) or islet (islet.ts)
+ *                 (sprout.ts), rambler (rambler.ts), islet (islet.ts) or local (local.ts, the default)
+ *   ?mood=rest|glad|blink|effort   hold the local look's flat eyes in one mood
  *   ?sendlog=1    development only, not the bench: send as if signed in, to
  *                 nowhere, and keep every send in window.__holoSendLog, so a
  *                 script can see what would go to the server.
@@ -28,6 +29,7 @@ import type { Walker } from "@/world/walker";
 import type { World } from "@/world/World";
 import { benchCrowd } from "./benchCrowd";
 import { isLookName } from "./figure";
+import { holdEyeMood } from "./puppet";
 import { hereNow } from "./hereNow";
 import type { OwnBody } from "./own";
 import { createPeople, type PersonRow } from "./People";
@@ -69,6 +71,10 @@ export function attachPeople(opts: {
   const devCrowd = !bench && process.env.NODE_ENV === "development" && params.has("people");
   const lookParam = params.get("look");
   const look = bench && isLookName(lookParam) ? lookParam : undefined;
+  const mood = bench ? params.get("mood") : null;
+  holdEyeMood(
+    mood === "rest" ? { blink: 0, glad: 0, effort: 0 } : mood === "glad" ? { blink: 0, glad: 1, effort: 0 } : mood === "blink" ? { blink: 1, glad: 0, effort: 0 } : mood === "effort" ? { blink: 0, glad: 0, effort: 1 } : null,
+  );
   // The bench has no server clock; its made-up crowd runs on this machine's.
   let pinnedMs: number | null = null;
   let pinnedDt = 1 / 60;

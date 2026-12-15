@@ -36,7 +36,7 @@ function highest(g: BufferGeometry): Float32Array {
 
 /** A look's own name height, where it gives one (local.ts). */
 function nameTopOf(look: PuppetLook): number | undefined {
-  const t = (look as PuppetLook & { nameTop?: number }).nameTop;
+  const t = look.nameTop;
   return typeof t === "number" && Number.isFinite(t) ? t : undefined;
 }
 

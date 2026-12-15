@@ -54,7 +54,7 @@ const TRIM_BIRD = 2;
 const TRIMS: Record<number, number[]> = { [SUN]: [TRIM_FLOWER, TRIM_BIRD], [CAP]: [TRIM_BIRD], [BUCKET]: [TRIM_FLOWER], [BOATER]: [TRIM_FLOWER, TRIM_BIRD] };
 export const ISLET_GARMENTS = ["puffed top", "flower shirt", "tee", "dress"] as const;
 
-const smooth = (e0: number, e1: number, x: number) => {
+export const smooth = (e0: number, e1: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
 };
@@ -72,20 +72,20 @@ function shade(_x: number, y: number, z: number, ny: number): number {
   return ground * underHead * (0.86 + 0.14 * (ny * 0.5 + 0.5));
 }
 
-function group(parts: BufferGeometry[], at: [number, number, number], rot: [number, number, number], scale = 1): BufferGeometry[] {
+export function group(parts: BufferGeometry[], at: [number, number, number], rot: [number, number, number], scale = 1): BufferGeometry[] {
   const m = new Matrix4().compose(new Vector3(...at), new Quaternion().setFromEuler(new Euler(...rot)), new Vector3(scale, scale, scale));
   for (const p of parts) p.applyMatrix4(m);
   return parts;
 }
 
 /** A surface of revolution through (radius, height) points, outside on the right as you walk the profile. */
-function revolve(profile: [number, number][], seg: number): BufferGeometry {
+export function revolve(profile: [number, number][], seg: number): BufferGeometry {
   const rings: Ring[] = profile.map(([r, y]) => ({ y, rx: r, rz: r }));
   return lofted(rings, 2, seg, 1);
 }
 
 /** A hat brim from radius r0 to r1, dropping `droop` at the edge, with a rounded rim. */
-function brim(r0: number, r1: number, droop: number, thick: number, seg: number): BufferGeometry {
+export function brim(r0: number, r1: number, droop: number, thick: number, seg: number): BufferGeometry {
   const y = (s: number) => -droop * s * s;
   return revolve(
     [
@@ -151,7 +151,7 @@ function hairCap(seg: number, rows: number): BufferGeometry {
 }
 
 /** A five-petalled flower facing out along `dir` at `at`. Petals in `petal`, heart in sun yellow. */
-function addFlower(b: Build, at: Vector3, dir: Vector3, size: number, variant: number, petal: (typeof SLOT)[keyof typeof SLOT]): void {
+export function addFlower(b: Build, at: Vector3, dir: Vector3, size: number, variant: number, petal: (typeof SLOT)[keyof typeof SLOT]): void {
   for (let k = 0; k < 5; k++) {
     const a = (k / 5) * Math.PI * 2;
     const g = place(blob(0.03 * size, 0.042 * size, 0.012 * size, 6, 4), [Math.sin(a) * 0.04 * size, Math.cos(a) * 0.04 * size, 0], [0, 0, -a]);
@@ -161,7 +161,7 @@ function addFlower(b: Build, at: Vector3, dir: Vector3, size: number, variant: n
 }
 
 /** A small bird sitting at `at`, turned `yaw`. Body in `body`. */
-function addBird(b: Build, at: [number, number, number], yaw: number, size: number, variant: number, body: (typeof SLOT)[keyof typeof SLOT], detail: number): void {
+export function addBird(b: Build, at: [number, number, number], yaw: number, size: number, variant: number, body: (typeof SLOT)[keyof typeof SLOT], detail: number): void {
   const w = detail;
   const parts = {
     body: place(blob(0.055, 0.05, 0.075, 6 + w, 4 + w), [0, 0.045, 0]),

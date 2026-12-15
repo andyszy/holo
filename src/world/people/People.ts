@@ -49,6 +49,7 @@ import { colorFor } from "./palette";
 import { APPEAR_SECONDS, LEAVE_SECONDS, PRESENCE_TIMEOUT_MS } from "./rates";
 import { PuppetDrawer, type PuppetState } from "./puppet";
 import { isletLook } from "./islet";
+import { localLook } from "./local";
 import { ramblerLook } from "./rambler";
 import { sproutLook } from "./sprout";
 import { NAME_GAP, headTops, statureOf } from "./tops";
@@ -68,7 +69,7 @@ export interface PeopleOptions {
   groundHeight: (x: number, z: number) => number;
   /** The server's clock now, ms (synced; see src/net/clock.ts). */
   serverNowMs: () => number;
-  /** Which figure to draw. */
+  /** Which figure to draw (DEFAULT_LOOK if not set). */
   look?: LookName;
   /** Layer for the names and contact shadows: one the sea's reflection does not draw. */
   detailLayer?: number;
@@ -87,13 +88,12 @@ export interface People {
   dispose(): void;
 }
 
-/** The look everyone is drawn with. Islet waits on the owner's approval: "sprout" switches back. */
-export const DEFAULT_LOOK: LookName = "islet";
-
 /** A missing row is held this long before fading, in case it comes straight back (a fresh start after a jump). */
 const GONE_GRACE_SECONDS = 0.35;
 /** Feet this far under the sea are swimming (the walker floats them at -1.51 m). */
 const SWIM_FEET_Y = -1.35;
+/** The figure everyone is drawn as, unless the bench asks for another with ?look=. */
+export const DEFAULT_LOOK: LookName = "local";
 /** How far a swimmer is lifted, so head and shoulders ride above the surface. */
 const SWIM_LIFT = 0.3;
 /** Metres covered in one full stride cycle (two steps), walking. */
@@ -189,7 +189,7 @@ function contactShadowMaterial(fade: InstancedBufferAttribute): Material {
 export function createPeople(scene: Scene, options: PeopleOptions): People {
   const lookName: LookName = options.look ?? DEFAULT_LOOK;
   const look: FigureLook | null = isClassicLook(lookName) ? LOOKS[lookName]() : null;
-  const puppets = look ? null : new PuppetDrawer(scene, lookName === "sprout" ? sproutLook() : lookName === "islet" ? isletLook() : ramblerLook());
+  const puppets = look ? null : new PuppetDrawer(scene, lookName === "sprout" ? sproutLook() : lookName === "islet" ? isletLook() : lookName === "local" ? localLook() : ramblerLook());
   const stride = puppets ? puppets.stride : STRIDE;
   const swimLift = puppets ? puppets.swimLift : SWIM_LIFT;
   const nameHeight = puppets ? puppets.nameHeight : look!.nameHeight;

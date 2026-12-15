@@ -3,16 +3,17 @@ import { describe, expect, it } from "vitest";
 import { isLookName } from "@/world/people/figure";
 import { isletLook } from "@/world/people/islet";
 import { shownTriangles, triangles } from "@/world/people/kit";
+import { localLook } from "@/world/people/local";
 import { ramblerLook } from "@/world/people/rambler";
 import { sproutLook } from "@/world/people/sprout";
 
 describe("painted looks", () => {
-  for (const make of [sproutLook, ramblerLook, isletLook]) {
+  for (const make of [sproutLook, ramblerLook, isletLook, localLook]) {
     const look = make();
     const limbs = [look.leg, look.shin, look.arm, look.forearm].filter((g) => g !== undefined);
     const parts = [look.torso, look.head, ...limbs, ...limbs];
-    // Islet people are adults, sized from about 1.6 to 1.8 m; the others stand no taller than their model.
-    const tallest = look.name === "islet" ? 1.05 : 1;
+    // Islet and local people are adults, sized from about 1.6 to 1.8 m; the others stand no taller than their model.
+    const tallest = look.name === "islet" ? 1.05 : look.name === "local" ? 1.06 : 1;
     const near = parts.reduce((n, g) => n + shownTriangles(g), 0);
     const all = parts.reduce((n, g) => n + triangles(g), 0);
 
@@ -42,6 +43,10 @@ describe("painted looks", () => {
       look.head.computeBoundingBox();
       const top = look.head.boundingBox!.max.y + look.neck[1];
       expect(top).toBeLessThan(1.95);
+      if (look.nameTop !== undefined) {
+        expect(look.nameTop).toBeCloseTo(top, 5);
+        expect(look.nameHeight).toBeGreaterThan(look.nameTop);
+      }
     });
   }
 });
