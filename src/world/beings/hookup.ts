@@ -38,6 +38,7 @@ import { MOTE_SECONDS, STEWARD_RADIUS_DEG, stewardDirection } from "./stewardSky
 import { TRAIL, TRAIL_STEP, TwinkleDrawer } from "./twinkles";
 import type { StatusKind } from "@/app/ui/StatusMark";
 import type { PersonHead } from "@/world/people/People";
+import { siteCaptionId, type CaptionLayout } from "../captionLayout";
 import { makeCaption, type Caption } from "./caption";
 import { agentActWords, agentCaption, agentMark, agentWords, moonState } from "./label";
 
@@ -126,7 +127,8 @@ export interface BeingsHookup {
    * top, and the point its mark sits over, so a card can hang above it or, near
    * the top of the screen, below the thing. Null when it is off the screen.
    */
-  anchor(): { x: number; top: number; under: number } | null;
+  /** Where the card hangs; `span`, the card's size, so it also clears any caption it would cover. */
+  anchor(span?: { w: number; h: number }): { x: number; top: number; under: number } | null;
   /** Whether a pick is still drawn on the screen. */
   onScreen(pick: BeingPick): boolean;
   dispose(): void;
@@ -169,6 +171,8 @@ export function attachBeings(opts: {
   setSites?: (sites: Site[]) => void;
   /** Everyone drawn (People.heads), for their captions and for picking them, and leaving a name off while its caption shows. */
   people?: { heads(): readonly PersonHead[]; hideNames(citizens: readonly string[]): void };
+  /** The one layout pass that keeps the world's captions apart (src/world/captionLayout.ts). */
+  captions?: CaptionLayout;
 }): BeingsHookup {
   const { world, params } = opts;
   /** The ground, or the sea's surface where the ground is under it (motion.ts standingHeight). */
@@ -524,21 +528,31 @@ export function attachBeings(opts: {
   const moonNow = () => moonState(steward.wanted, sky?.budgetSpent ?? false, reviewingNow());
 
   /** What a caption says for a pick, and the point (CSS pixels) its mark sits over; null when it is not on screen. */
-  const captionFor = (pick: BeingPick, camera: PerspectiveCamera, rect: DOMRect): (Caption & { x: number; y: number }) | null => {
+  type Placed = Caption & { x: number; y: number; id: string; depth: number; over?: string };
+  const captionFor = (pick: BeingPick, camera: PerspectiveCamera, rect: DOMRect): Placed | null => {
     if (pick.kind === "person") {
       const h = opts.people?.heads().find((p) => p.citizen === pick.citizen);
       const s = h && h.visible > 0.05 ? personOnScreen(h, camera, rect) : null;
-      return s && h ? { name: h.name, line: "", mark: "here", words: `${h.name} · in the world`, x: s.x, y: s.top } : null;
+      const depth = h ? camera.position.distanceTo(tmp.set(h.x, h.top, h.z)) : 0;
+      return s && h ? { name: h.name, line: "", mark: "here", words: `${h.name} · in the world`, x: s.x, y: s.top, id: `person:${h.citizen}`, depth } : null;
     }
     if (pick.kind === "steward" && pick.twinkle === null) {
       const top = moonTop(camera, rect);
       const m = moonNow();
-      return top ? { name: "the steward", line: m.line, mark: m.mark, words: `the steward · ${m.line}`, x: top.x, y: top.y } : null;
+      return top ? { name: "the steward", line: m.line, mark: m.mark, words: `the steward · ${m.line}`, x: top.x, y: top.y, id: "moon", depth: 1e9 } : null;
     }
     const b = beings.get(pick.kind === "agent" ? pick.id : (pick.twinkle ?? ""));
     const s = b && b.bright > 0.05 ? screenAt(b.at, camera, rect) : null;
-    // A twinkle is a point of light: its mark sits a little over it.
-    return b && s ? { name: b.caption, line: "", mark: b.mark, words: b.label, x: s.x, y: s.y - 6 } : null;
+    if (!b || !s) return null;
+    const a = b.flight.anchor;
+    // A twinkle is a point of light: its mark sits a little over it. At its site, its caption goes above the site's label.
+    return { name: b.caption, line: "", mark: b.mark, words: b.label, x: s.x, y: s.y - 6, id: `being:${b.id}`, depth: camera.position.distanceTo(b.at), over: a.kind === "site" ? siteCaptionId(a.x, a.z) : undefined };
+  };
+  /** Draw a caption where the shared layout puts it, and hand its box to the layout for the next frame. */
+  const showPlaced = (layer: ReturnType<typeof makeCaption>, c: Placed, vw: number) => {
+    const out = layer.show(c, vw, opts.captions?.lift(c.id) ?? 0);
+    opts.captions?.put({ id: c.id, x: out.x, bottom: out.bottom, w: out.w, h: out.h, depth: c.depth, over: c.over });
+    return out;
   };
 
   /** What is under a point, for a click or a tap (TAP_PIXELS) or a resting pointer (POINT_PIXELS). */
@@ -553,6 +567,7 @@ export function attachBeings(opts: {
     !!a && !!b && a.kind === b.kind && (a.kind === "agent" ? a.id === (b as typeof a).id : a.kind === "person" ? a.citizen === (b as typeof a).citizen : a.twinkle === (b as typeof a).twinkle);
   /** Where the held caption was drawn last frame, for the card. */
   let heldTop: { x: number; top: number; under: number } | null = null;
+  let heldId: string | null = null;
 
   const pointAt = (camera: PerspectiveCamera) => {
     lastCamera = camera;
@@ -562,8 +577,9 @@ export function attachBeings(opts: {
     const vw = window.innerWidth;
     const heldNow = held ? captionFor(held, camera, rect) : null;
     if (heldNow) {
-      const top = heldCaption.show(heldNow, vw);
+      const top = showPlaced(heldCaption, heldNow, vw);
       heldTop = { x: top.x, top: top.y, under: heldNow.y };
+      heldId = heldNow.id;
     } else {
       heldCaption.hide();
       heldTop = null;
@@ -574,7 +590,7 @@ export function attachBeings(opts: {
     else if (!hovered || !stillUnder(hovered, hover.x, hover.y, keepPixels, camera, rect)) hovered = pickUnder(hover.x, hover.y, pointPixels, camera, rect);
     const hoverNow = hovered && !samePick(hovered, held) ? captionFor(hovered, camera, rect) : null;
     if (hoverNow) {
-      hoverCaption.show(hoverNow, vw);
+      showPlaced(hoverCaption, hoverNow, vw);
       if (hovered?.kind === "person") hidden.push(hovered.citizen);
     } else hoverCaption.hide();
     opts.people?.hideNames(hidden);
@@ -690,8 +706,10 @@ export function attachBeings(opts: {
       held = pick;
       if (!pick) heldTop = null;
     },
-    anchor() {
-      return heldTop;
+    anchor(span) {
+      // The card stands over whatever stack ended up on top of its caption, clear of any caption it would cover.
+      const top = heldTop && heldId ? opts.captions?.topOver(heldId, span) : null;
+      return heldTop && top != null ? { ...heldTop, top: Math.min(heldTop.top, top) } : heldTop;
     },
     onScreen(pick) {
       return !!(lastCamera && lastRect && captionFor(pick, lastCamera, lastRect));

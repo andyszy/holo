@@ -14,6 +14,7 @@ import { CanvasTexture, SRGBColorSpace, Sprite, Vector3, type PerspectiveCamera,
 import { float, instancedDynamicBufferAttribute, texture, uniform, uv, vec2, vec4 } from "three/tsl";
 import { InstancedBufferAttribute, SpriteNodeMaterial } from "three/webgpu";
 
+import type { CaptionLayout } from "@/world/captionLayout";
 import { ensureFont, fontFamily } from "@/world/objects/text";
 
 /** Names this far away (metres) and nearer are fully shown; they fade out by FADE_END. */
@@ -117,7 +118,8 @@ export class NameLabels {
   private pending = 0;
   private readonly v = new Vector3();
 
-  constructor(scene: Scene, layer: number) {
+  /** `captions`: the shared pass that keeps every caption over the world apart; a shown name takes part and is lifted by it. */
+  constructor(scene: Scene, layer: number, private readonly captions?: CaptionLayout) {
     const w = SLOT_W * COLS;
     const h = SLOT_H * ROWS;
     this.canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(w, h) : Object.assign(document.createElement("canvas"), { width: w, height: h });
@@ -222,14 +224,24 @@ export class NameLabels {
     const sc = this.scales.array as Float32Array;
     const re = this.rects.array as Float32Array;
     const al = this.alphas.array as Float32Array;
+    const halfW = viewHeightPx * camera.aspect * 0.5;
+    const halfH = viewHeightPx * 0.5;
     for (let i = 0; i < n; i++) {
       const slot = this.slotOf[i]!;
+      // A shown name takes part in the shared caption layout, and is drawn as high as it lifts it.
+      let liftMetres = 0;
+      if (this.captions && this.vis[i]! > 0 && this.want[i]! > 0.05) {
+        const name = this.slots[slot]!.name;
+        const id = `name:${name}`;
+        this.captions.put({ id, x: halfW + this.sx[i]!, bottom: halfH - this.sy[i]! + this.hh[i]!, w: this.hw[i]! * 2, h: this.hh[i]! * 2, depth: this.dist[i]! });
+        liftMetres = (this.captions.lift(id) * Math.max(this.dist[i]!, 0.1)) / pxPerMetreAt1;
+      }
       // Smooth by slot (a name keeps its slot while it is shown), so fades survive reordering.
       this.shown[slot] = this.shown[slot]! + (this.vis[i]! - this.shown[slot]!) * rate;
       const h = labelHeight(this.dist[i]!);
       const s = this.slots[slot]!;
       off[i * 3] = this.px[i]!;
-      off[i * 3 + 1] = this.py[i]!;
+      off[i * 3 + 1] = this.py[i]! + liftMetres;
       off[i * 3 + 2] = this.pz[i]!;
       sc[i * 2] = h * (SLOT_W / SLOT_H) * s.fill;
       sc[i * 2 + 1] = h;

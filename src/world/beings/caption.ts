@@ -31,8 +31,12 @@ const MARK_PX = MARK_FONT_PX * 0.62;
 const EDGE = 8;
 
 export interface CaptionLayer {
-  /** Show `c` with its mark over (x, y), CSS pixels. Returns the stack's top centre. */
-  show(c: Caption & { x: number; y: number }, viewportWidth: number): { x: number; y: number };
+  /**
+   * Show `c` with its mark over (x, y), CSS pixels, drawn `lift` pixels higher
+   * (the shared layout's, src/world/captionLayout.ts). Returns the stack's top
+   * centre as drawn, and its box before the lift, for the layout.
+   */
+  show(c: Caption & { x: number; y: number }, viewportWidth: number, lift?: number): { x: number; y: number; w: number; h: number; bottom: number };
   hide(): void;
   remove(): void;
 }
@@ -70,7 +74,7 @@ export function makeCaption(): CaptionLayer {
   let shown = "";
   let size = { w: 0, h: 0 };
   return {
-    show(c, vw) {
+    show(c, vw, lift = 0) {
       const look = `${c.name}|${c.line}|${c.mark ?? ""}|${c.words}`;
       if (look !== shown) {
         shown = look;
@@ -86,8 +90,9 @@ export function makeCaption(): CaptionLayer {
       // The stack's foot sits one mark's height over the thing; it stays inside the window.
       const bottom = Math.max(EDGE + size.h, c.y - MARK_PX);
       const x = Math.min(Math.max(c.x, EDGE + size.w / 2), Math.max(EDGE + size.w / 2, vw - EDGE - size.w / 2));
-      el.style.transform = `translate(${x.toFixed(1)}px, ${bottom.toFixed(1)}px) translate(-50%, -100%)`;
-      return { x, y: bottom - size.h };
+      const drawn = Math.max(EDGE + size.h, bottom - lift);
+      el.style.transform = `translate(${x.toFixed(1)}px, ${drawn.toFixed(1)}px) translate(-50%, -100%)`;
+      return { x, y: drawn - size.h, w: size.w, h: size.h, bottom };
     },
     hide() {
       if (shown === "") return;

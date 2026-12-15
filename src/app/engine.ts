@@ -44,7 +44,8 @@ import { createVisitorReporter } from "@/world/people/visitorReport";
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { hereNow } from "@/world/people/hereNow";
 import { attachPeople } from "@/world/people/hookup"; // people
-import { attachBeings, type BeingPick, DEMO_STAND } from "@/world/beings/hookup"; // agents' twinkles and the steward
+import { attachBeings, type BeingPick, DEMO_STAND } from "@/world/beings/hookup";
+import { CaptionLayout } from "@/world/captionLayout"; // agents' twinkles and the steward
 import { ViewRig } from "@/world/view/thirdPerson";
 import { loadView, saveView, visitorLook, type ViewMode } from "@/world/view/viewChoice";
 
@@ -88,9 +89,11 @@ export interface HoloView {
   beings: {
     onPick(callback: (pick: BeingPick, x: number, y: number) => void): () => void;
     hold(pick: BeingPick | null): void;
-    anchor(): { x: number; top: number; under: number } | null;
+    anchor(span?: { w: number; h: number }): { x: number; top: number; under: number } | null;
     onScreen(pick: BeingPick): boolean;
   };
+  /** The one layout pass that keeps the world's captions apart (src/world/captionLayout.ts); the site labels take part. */
+  captions: CaptionLayout;
   /** Through your own eyes ("first") or from behind your own figure ("third"). */
   viewMode(): ViewMode;
   /** Switch the view (the camera eases there) and remember the choice in this browser. */
@@ -267,6 +270,9 @@ export async function startHolo(
   const worldTime = () => (frozenTime !== null && Number.isFinite(frozenTime) ? frozenTime : serverWorldTime());
   // Objects layer: placed objects, construction sites, drafts (src/world/objects/hookup.ts).
   const objects = attachObjects({ world, camera, params, now: worldTime(), preview: options.preview });
+  // Every caption over the world (site labels, names, twinkles, the moon) is kept apart by one pass a frame.
+  const captions = new CaptionLayout();
+  const stillMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   // People: everyone else drawn, and where you are sent (src/world/people/hookup.ts).
   const people = objects.preview ? null : attachPeople({
         world,
@@ -277,6 +283,7 @@ export async function startHolo(
         heading: () => rig.heading,
         own: bench ? undefined : rig.own,
         visitorLook: bench ? undefined : visitorLook(storage("sessionStorage")),
+        captions,
       });
   // Agents at work and the steward's twinkles (src/world/beings/hookup.ts).
   const beings = objects.preview ? null : attachBeings({
@@ -288,6 +295,7 @@ export async function startHolo(
         poseOf: people ? (citizen, out) => people.poseOf(citizen, out) : undefined,
         setSites: (sites) => objects.layer.setSites(sites),
         people: people ?? undefined,
+        captions,
       });
   // The view from behind frames whatever look people are drawn in.
   if (people) rig.fit(people.figure.stature, people.figure.swimLift);
@@ -441,6 +449,7 @@ export async function startHolo(
     if (pendingDraw) draw();
     const dt = last === null ? 1 / 60 : (now - last) / 1000;
     last = now;
+    captions.step(dt, stillMotion.matches);
     const scaleWas = controller.scale;
     const changed = controller.sample(dt * 1000, dt);
     if (changed || controller.scale !== scaleWas) world.setQuality(TIERS[controller.tier], pixelRatio());
@@ -492,6 +501,7 @@ export async function startHolo(
   const view: HoloView | null = objects.preview
     ? null
     : {
+        captions,
         project(x, y, z) {
           projected.set(x, y, z);
           const distance = projected.distanceTo(camera.position);
@@ -519,7 +529,7 @@ export async function startHolo(
             return () => pickListeners.delete(callback);
           },
           hold: (pick) => beings?.hold(pick),
-          anchor: () => beings?.anchor() ?? null,
+          anchor: (span) => beings?.anchor(span) ?? null,
           onScreen: (pick) => beings?.onScreen(pick) ?? false,
         },
         viewMode: () => rig.mode,

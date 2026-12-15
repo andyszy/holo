@@ -54,14 +54,14 @@ export default function BeingCard({
     const place = () => {
       frame = window.requestAnimationFrame(place);
       const el = ref.current;
-      const a = view.beings.anchor();
       if (!el) return;
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      const a = view.beings.anchor({ w, h: h + GAP });
       if (!a) {
         el.style.visibility = "hidden";
         return;
       }
-      const w = el.offsetWidth;
-      const h = el.offsetHeight;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const left = Math.min(Math.max(EDGE, a.x - w / 2), vw - EDGE - w);

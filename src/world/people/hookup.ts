@@ -22,6 +22,7 @@
  * clock to `ms` with frames `dt` seconds apart (null lets it run again), so a
  * script can step a walk frame by frame.
  */
+import type { CaptionLayout } from "../captionLayout";
 import type { PerspectiveCamera } from "three";
 
 import { watchMe, watchPresence, worldTime } from "@/net";
@@ -71,6 +72,8 @@ export function attachPeople(opts: {
   own?: OwnBody;
   /** The name a visitor's own figure is dressed from. */
   visitorLook?: string;
+  /** The shared pass that keeps the world's captions apart (src/world/captionLayout.ts). */
+  captions?: CaptionLayout;
 }): PeopleHookup {
   const { world, walker, params } = opts;
   const bench = params.get("bench") === "1";
@@ -86,6 +89,7 @@ export function attachPeople(opts: {
   let pinnedDt = 1 / 60;
   const serverNowMs = bench ? () => pinnedMs ?? Date.now() : () => worldTime() * 1000;
   const people = createPeople(world.scene, {
+    captions: opts.captions,
     groundHeight: (x, z) => world.groundHeight(x, z),
     waterHeight: (x, z) => world.water.surfaceHeight(x, z),
     serverNowMs,

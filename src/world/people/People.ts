@@ -43,6 +43,7 @@ import { InstancedBufferAttribute, MeshBasicNodeMaterial } from "three/webgpu";
 import { skyLitMaterial } from "@/world/objects/plaque";
 import { LOOKS, isClassicLook, type FigureLook, type LookName } from "./figure";
 import { hereNow } from "./hereNow";
+import type { CaptionLayout } from "../captionLayout";
 import { NameLabels } from "./labels";
 import type { OwnBody } from "./own";
 import { colorFor } from "./palette";
@@ -65,6 +66,8 @@ export interface PersonRow {
 }
 
 export interface PeopleOptions {
+  /** The shared pass that keeps the world's captions apart (src/world/captionLayout.ts); names take part. */
+  captions?: CaptionLayout;
   /** Ground height under (x, z), metres above the sea. */
   groundHeight: (x: number, z: number) => number;
   /** The sea's surface at (x, z) now, metres (Water.surfaceHeight), so swimmers ride the swell. Calm sea at 0 if not set. */
@@ -254,7 +257,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
   let arms: Part | null = null;
   let shadows!: Part;
   const shadowGeometry = new PlaneGeometry(CONTACT_SHADOW_SIZE, CONTACT_SHADOW_SIZE).rotateX(-Math.PI / 2);
-  const labels = new NameLabels(scene, detailLayer);
+  const labels = new NameLabels(scene, detailLayer, options.captions);
   const parts = () => [body, legs, arms, shadows];
 
   const build = (cap: number) => {
