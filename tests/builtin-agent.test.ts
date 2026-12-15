@@ -1,7 +1,6 @@
-import type { ApiFromModules } from "convex/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { api as publicApi, internal as generated } from "../convex/_generated/api";
+import { api, internal } from "../convex/_generated/api";
 import { estimateCostMicros, spendLimitCents } from "../convex/builtin";
 import { LAW } from "../convex/law";
 import { buildPrompt } from "../src/app/ui/chrome/buildPrompt";
@@ -10,9 +9,6 @@ import { priceMicros } from "../src/law/money";
 import { replayBalances, replayBooks } from "./charter/replay";
 import { CLAIM_SECRET, sessionIdentity, world, type World } from "./setup";
 
-type BuiltinApi = ApiFromModules<{ builtinAgent: typeof import("../convex/builtinAgent") }>;
-const api = publicApi as typeof publicApi & BuiltinApi;
-const internal = generated as typeof generated & BuiltinApi;
 const origin = "http://localhost:4321";
 const sessions = "/v1/agents/sessions";
 const remote = `${sessions}/sess_test`;

@@ -11,10 +11,9 @@
  * the relay, removes the remote session and vault, revokes the key and
  * returns the unused hold once. Holo pays anything above the hold.
  */
-import type { ApiFromModules } from "convex/server";
 import { v } from "convex/values";
 
-import { internal as generated } from "./_generated/api";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalAction, internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { mintKey, revokeKeyRow } from "./agents";
@@ -35,9 +34,6 @@ import { available } from "./tokens";
 import { buildPrompt } from "../src/app/ui/chrome/buildPrompt";
 import { priceMicros } from "../src/law/money";
 
-// The checked-in API predates this module. Derive its references just as codegen does.
-type BuiltinApi = ApiFromModules<{ builtinAgent: typeof import("./builtinAgent") }>;
-const internal = generated as typeof generated & BuiltinApi;
 type Session = Doc<"builtinSessions">;
 const surcharge = LAW.civil.money.tokenSurcharge;
 const MINUTE = 60_000;
