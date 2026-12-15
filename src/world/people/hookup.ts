@@ -29,10 +29,10 @@ import type { Walker } from "@/world/walker";
 import type { World } from "@/world/World";
 import { benchCrowd } from "./benchCrowd";
 import { isLookName } from "./figure";
-import { holdEyeMood } from "./puppet";
+import { holdEyeMood, probePoints } from "./puppet";
 import { hereNow } from "./hereNow";
 import type { OwnBody } from "./own";
-import { createPeople, type PersonRow } from "./People";
+import { createPeople, type PersonProbe, type PersonRow } from "./People";
 import { MOVING_INTERVAL_MS } from "./rates";
 import { createPresenceSender } from "./sender";
 
@@ -44,8 +44,8 @@ export interface PeopleHookup {
 
 declare global {
   interface Window {
-    __holoPeople?: { set(rows: PersonRow[]): void; drawn(): number; clock(ms: number | null, dt?: number): void };
     __holoSendLog?: { at: number; x: number; y: number; z: number; heading: number }[];
+    __holoPeople?: { set(rows: PersonRow[]): void; drawn(): number; clock(ms: number | null, dt?: number): void; probe(on: boolean): PersonProbe[]; sea(x: number, z: number): number };
   }
 }
 
@@ -81,6 +81,7 @@ export function attachPeople(opts: {
   const serverNowMs = bench ? () => pinnedMs ?? Date.now() : () => worldTime() * 1000;
   const people = createPeople(world.scene, {
     groundHeight: (x, z) => world.groundHeight(x, z),
+    waterHeight: (x, z) => world.water.surfaceHeight(x, z),
     serverNowMs,
     look,
     detailLayer: DETAIL_LAYER,
@@ -106,6 +107,12 @@ export function attachPeople(opts: {
     window.__holoPeople = {
       set: (rows) => people.set(rows),
       drawn: () => people.drawn,
+      // Track everyone's probe points from the next frame on (off again with false), and read the last frame's.
+      probe: (on) => {
+        probePoints(on);
+        return people.probes();
+      },
+      sea: (x, z) => world.water.surfaceHeight(x, z),
       clock: (ms, dt) => {
         pinnedMs = ms;
         pinnedDt = dt ?? 1 / 60;

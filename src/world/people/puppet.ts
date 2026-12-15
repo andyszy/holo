@@ -144,6 +144,10 @@ export interface PuppetLook {
   nameTop?: number;
   /** Seen from above the sea, what is under the surface tints to sea colour and fades, so a swimmer does not show as a standing figure. */
   waterFade?: boolean;
+  /** Collarbone height at height 1 while swimming (after the lean): a taller swimmer rides that much lower, a shorter one higher. */
+  swimCollar?: number;
+  /** Points tracked each frame while probing (probePoints): the sole in the shin's space, heel to toe; the chin in the head's; the right shoulder top in the chest's. */
+  probe?: { sole: [number, number, number][]; chin: [number, number, number]; shoulder: [number, number, number] };
   /** How far a swimmer leans forward, radians (0.35 if not set). */
   swimLean?: number;
   /** Flat eyes cut in the shader (kit SLOT.eyeShape): each eye's centre and drawing unit on the head piece, metres from the neck. */
@@ -193,6 +197,21 @@ export function packEyes(blink: number, glad: number, effort: number, look: numb
   return q(blink) + 64 * q(glad) + 4096 * q(effort) + 262144 * q((look + 1) / 2);
 }
 
+/**
+ * One float for the fade (0..1, in 1/255 steps) and the sea level under the figure (-4..4 m, in centimetres):
+ * the shader reads both from dyn.x, so the sea needs no new attribute. Exact in a float up to 2^24.
+ */
+export function packFade(fade: number, sea: number): number {
+  const cm = Math.round((Math.max(-4, Math.min(4, sea)) + 4) * 100);
+  return Math.round(Math.max(0, Math.min(1, fade)) * 255) + 256 * cm;
+}
+
+let probing = false;
+/** Bench only: track the probe points (PuppetLook.probe) of everyone drawn, each frame, into PuppetState.probe. */
+export function probePoints(on: boolean): void {
+  probing = on;
+}
+
 /** Pack an sRGB hex colour into one float: 24 bits fit a float exactly. */
 const pack = (hex: number) => hex & 0xffffff;
 
@@ -218,6 +237,10 @@ export class PuppetState {
   gladE = 0;
   effortE = 0;
   gladFor = 0;
+  /** The sea's surface under them, metres (FigureFrame.sea), for fading what is under it. */
+  sea = 0;
+  /** World points while probing (probePoints), per side where there are two: [right, left]. */
+  readonly probe = { sole: [[], []] as Vector3[][], chin: new Vector3(), shoulder: [new Vector3(), new Vector3()] };
   private rng: number;
 
   constructor(look: PuppetLook, name: string) {
@@ -280,7 +303,7 @@ class Piece {
     this.mesh.setMatrixAt(i, m);
     const k = st.packed;
     const d = this.dyn.array as Float32Array;
-    d[i * 4] = fade;
+    d[i * 4] = packFade(fade, st.sea);
     d[i * 4 + 1] = eyeOpen;
     d[i * 4 + 2] = k[8]!;
     d[i * 4 + 3] = k[9]!;
@@ -508,19 +531,20 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
   const pidV = varying(pid, "vPuppetPattern") as unknown as F;
   const patC = varying(unpack(dyn.z as unknown as F), "vPuppetPatternColour") as unknown as V3;
   const shade = varying(tag.w, "vPuppetShade") as unknown as F;
-  const fade = varying(dyn.x, "vPuppetFade") as unknown as F;
+  const fade = varying(mod(dyn.x, 256).div(255), "vPuppetFade") as unknown as F;
+  const seaLevel = floor(dyn.x.div(256)).div(100).sub(4);
 
   const p = varying(positionGeometry, "vPuppetLocal") as unknown as V3;
   const onCloth = is(slotV, 1);
   const pat = patternMask(pidV, p, bandY).mul(onCloth);
   const woven = mix(float(1), weave(p), is(slotV, 10));
   const lit = mix(base, patC, clamp(pat, 0, 1)).mul(woven).mul(shade);
-  // Under the sea (its surface is near y = 0), seen from above it: tint to sea colour and fade with depth.
+  // Under the sea, seen from above it: tint to sea colour and fade with depth below the surface where they are.
+  // Seen from under the water nothing fades: the depth reads as far above the surface.
   const under = waterFade
-    ? (varying(positionWorld.y.negate(), "vPuppetDepth") as unknown as F).toVar()
+    ? (varying(select(cameraPosition.y.greaterThan(seaLevel), seaLevel.sub(positionWorld.y), float(-10)), "vPuppetDepth") as unknown as F).toVar()
     : null;
-  const dry = cameraPosition.y.greaterThan(0);
-  const sunk = under ? select(dry, smoothstep(float(0.02), float(0.24), under), float(0)) : null;
+  const sunk = under ? smoothstep(float(0.02), float(0.24), under) : null;
   let face: V3 = lit;
   let eyeMask: F | null = null;
   let eyeGlow: F | null = null;
@@ -546,7 +570,7 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
     eyeMask = mix(float(1), mix(step(float(0.5), e.mask), float(1), isFar), onEye) as unknown as F;
     eyeGlow = mix(e.glow, far.glow, isFar).mul(onEye) as unknown as F;
   }
-  m.colorNode = under ? mix(face, vec3(0.04, 0.3, 0.32), select(dry, smoothstep(float(-0.04), float(0.12), under).mul(0.75), float(0))) : face;
+  m.colorNode = under ? mix(face, vec3(0.04, 0.3, 0.32), smoothstep(float(-0.04), float(0.12), under).mul(0.75)) : face;
   const eye = is(slotV, 6);
   m.roughnessNode = mix(float(0.8), float(0.22), eye);
   m.metalnessNode = float(0);
@@ -579,11 +603,15 @@ export interface FigureFrame {
   far: number;
   dt: number;
   now: number;
+  /** The sea's surface under them, metres (0 if not given): what is below it tints and fades. */
+  sea?: number;
 }
 
 export class PuppetDrawer {
   readonly nameHeight: number;
   readonly swimLift: number;
+  /** How far ahead of the feet a swimmer's shoulders ride, metres: where the sea under them is read. */
+  readonly swimReach: number;
   readonly stride: number;
   private torso!: Piece;
   private head!: Piece;
@@ -610,6 +638,7 @@ export class PuppetDrawer {
   ) {
     this.nameHeight = look.nameHeight;
     this.swimLift = look.swimLift;
+    this.swimReach = (look.swimCollar ?? 0) * Math.tan(look.swimLean ?? 0.35);
     this.stride = look.motion.stride;
   }
 
@@ -693,11 +722,13 @@ export class PuppetDrawer {
     const lean = -M.lean * run * f.gait - (L.swimLean ?? 0.35) * f.swim;
     const stretch = 0.06 * st.air;
     const sq = st.squash + stepSquash + stretch;
-    const swimBob = f.swim * 0.035 * Math.sin(f.now * 0.0021 + f.phase);
 
     // Root: feet on the ground, facing the heading.
     this.q.setFromAxisAngle(this.up, f.heading);
-    this.v.set(f.x, f.y + bounce + swimBob + L.swimLift * f.swim, f.z);
+    // A swimmer rides so the water sits at the collarbone, whatever their height.
+    const swimRise = (L.swimLift + (L.swimCollar ?? 0) * (1 - o.height)) * f.swim;
+    this.v.set(f.x, f.y + bounce + swimRise, f.z);
+    st.sea = f.sea ?? 0;
     const w = o.width * (1 - sq * 0.5);
     this.s.set(w, o.height * (1 + sq), w);
     this.root.compose(this.v, this.q, this.s);
@@ -732,6 +763,12 @@ export class PuppetDrawer {
     this.m.multiply(this.r.makeRotationZ(tilt));
     this.m.multiply(this.r.makeRotationX(nod));
     this.head.set(n, this.m, st, fade, eyeCode(st, eyeOpen, run * f.gait, f.swim, dt));
+    if (probing && L.probe) {
+      st.probe.chin.set(...L.probe.chin).applyMatrix4(this.m);
+      const [px, py, pz] = L.probe.shoulder;
+      st.probe.shoulder[0]!.set(px, py, pz).applyMatrix4(this.chest);
+      st.probe.shoulder[1]!.set(-px, py, pz).applyMatrix4(this.chest);
+    }
 
     // Legs and arms, in opposition.
     for (let lr = 0; lr < 2; lr++) {
@@ -754,6 +791,10 @@ export class PuppetDrawer {
         this.m.multiply(this.r.makeTranslation(L.knee[0], L.knee[1], L.knee[2]));
         this.m.multiply(this.r.makeRotationX(-bend));
         this.shins.set(n * 2 + lr, this.m, st, fade, 1);
+        if (probing && L.probe) {
+          const points = st.probe.sole[lr]!;
+          L.probe.sole.forEach((q, i) => (points[i] ??= new Vector3()).set(...q).applyMatrix4(this.m));
+        }
       }
 
       let armAngle = -M.armSwing * (1 + 0.8 * run) * gait * legPhase;
