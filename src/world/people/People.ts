@@ -43,6 +43,7 @@ import { InstancedBufferAttribute, MeshBasicNodeMaterial } from "three/webgpu";
 import { skyLitMaterial } from "@/world/objects/plaque";
 import { LOOKS, isClassicLook, type FigureLook, type LookName } from "./figure";
 import { hereNow } from "./hereNow";
+import type { CaptionLayout } from "../captionLayout";
 import { NameLabels } from "./labels";
 import type { OwnBody } from "./own";
 import { colorFor } from "./palette";
@@ -65,6 +66,8 @@ export interface PersonRow {
 }
 
 export interface PeopleOptions {
+  /** The shared pass that keeps the world's captions apart (src/world/captionLayout.ts); names take part. */
+  captions?: CaptionLayout;
   /** Ground height under (x, z), metres above the sea. */
   groundHeight: (x: number, z: number) => number;
   /** The sea's surface at (x, z) now, metres (Water.surfaceHeight), so swimmers ride the swell. Calm sea at 0 if not set. */
@@ -95,7 +98,22 @@ export interface People {
    * Your own citizen id finds your own figure.
    */
   poseOf(citizen: string, out: { x: number; y: number; z: number; heading: number }): number;
+  /** Everyone else drawn last frame, with where their feet and the top of their head were: for captions and picking. */
+  heads(): readonly PersonHead[];
+  /** Leave these citizens' names off the scene while a caption says them instead. */
+  hideNames(citizens: readonly string[]): void;
   dispose(): void;
+}
+
+/** One person drawn last frame: feet at (x, feet, z), the top of the head at `top`, and how visible. */
+export interface PersonHead {
+  citizen: string;
+  name: string;
+  x: number;
+  z: number;
+  feet: number;
+  top: number;
+  visible: number;
 }
 
 export interface PersonProbe {
@@ -141,6 +159,8 @@ interface Person {
   sea: number;
   /** A painted look's own moving state (puppet.ts). */
   puppet: PuppetState | null;
+  /** Where it was drawn last frame, for `heads`. */
+  head?: PersonHead;
 }
 
 /** One instanced part (body, legs, arms or contact shadows) with a per-instance fade. */
@@ -222,6 +242,8 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
   const people = new Map<string, Person>();
   const list: Person[] = [];
   let selfId: string | null = null;
+  let hiddenNames: readonly string[] = [];
+  const heads: PersonHead[] = [];
   let own: OwnBody | null = null;
   /** Your own figure's moving state, in `list` while it shows. */
   let ownP: Person | null = null;
@@ -235,7 +257,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
   let arms: Part | null = null;
   let shadows!: Part;
   const shadowGeometry = new PlaneGeometry(CONTACT_SHADOW_SIZE, CONTACT_SHADOW_SIZE).rotateX(-Math.PI / 2);
-  const labels = new NameLabels(scene, detailLayer);
+  const labels = new NameLabels(scene, detailLayer, options.captions);
   const parts = () => [body, legs, arms, shadows];
 
   const build = (cap: number) => {
@@ -378,6 +400,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     puppets?.begin();
     labels.begin();
     labels.setDaylight(daylight);
+    heads.length = 0;
     for (let k = list.length - 1; k >= 0; k--) {
       const p = list[k]!;
       const mine = p === ownP;
@@ -461,7 +484,15 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       // The name sits a little higher the farther it is, so it clears the head as it grows.
       if (!mine) {
         const above = topOf && p.puppet ? topOf(p.puppet.outfit) + NAME_GAP : nameHeight;
-        labels.add(p.name, pose.x, y + above + Math.min(0.35, far * 0.007) + swimLift * p.swim, pose.z, visible);
+        labels.add(p.name, pose.x, y + above + Math.min(0.35, far * 0.007) + swimLift * p.swim, pose.z, hiddenNames.includes(p.id) ? 0 : visible);
+        const h = (p.head ??= { citizen: p.id, name: p.name, x: 0, z: 0, feet: 0, top: 0, visible: 0 });
+        h.name = p.name;
+        h.x = pose.x;
+        h.z = pose.z;
+        h.feet = y;
+        h.top = y + above - NAME_GAP + swimLift * p.swim;
+        h.visible = visible;
+        heads.push(h);
       }
       n++;
     }
@@ -514,6 +545,10 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       out.z = p.pose.z;
       out.heading = p.pose.heading;
       return p.fade * p.pose.blink;
+    },
+    heads: () => heads,
+    hideNames(citizens) {
+      hiddenNames = citizens;
     },
     probes() {
       const out: PersonProbe[] = [];

@@ -31,7 +31,7 @@ While the treasury cannot carry this, the sovereign covers the shortfall, and th
 The steward hangs in the northern sky as a small moonstone moon on the pole, where the stars turn. It never sets, and everyone sees the same moon. It shows only what is public:
 
 - While the steward is in office, the moon glows with its own light, day and night.
-- While the steward is ruling on a petition, a ring of beads turns close round the moon. When the ruling lands on the docket, a small ring of light goes out from the moon, and a light leaves it and comes down over the island before it goes back.
+- While the steward is ruling on a petition or reviewing a bill, a ring of beads turns close round the moon. When the ruling lands on the docket, a small ring of light goes out from the moon, and a light leaves it and comes down over the island before it goes back.
 - When the steward is out of office, or the month's budget is spent, the moon's own light goes out and only the thin sunlit part is left, pale.
 
-The moon learns what is spent from the public books. Since the private answers reach the books the day after, the moon can go dark up to a day late. It never shows who talks with the steward, or when.
+The moon learns what is spent from the public books. Since the private answers reach the books the day after, the moon can go dark up to a day late. It never shows who talks with the steward, or when. Choosing the moon opens a card with what is on the steward's desk and the month's spending from the public books.
