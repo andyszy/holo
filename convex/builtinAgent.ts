@@ -353,22 +353,30 @@ export const pump = internalAction({
     if (!result.ok) {
       failure = result.status === 404 ? "gone" : "retry";
     } else {
-      pages: for (let page = 0; page < 5; page++) {
-        const batch = await listItems(api, job.remote, { after: cursor, limit: 50 });
+      // The cursor stops before the first unfinished item, so it is read again
+      // until it finishes. Finished items after it are relayed now, as they
+      // happen; record() writes each item once.
+      let held = false;
+      for (let page = 0, after = cursor; page < 5; page++) {
+        const batch = await listItems(api, job.remote, { after, limit: 50 });
         if (!batch.ok) {
           failure = batch.status === 404 ? "gone" : "retry";
           break;
         }
-        const before = cursor;
+        const before = after;
         for (const item of batch.value.items) {
           if (!item || typeof item !== "object") continue;
-          if ("status" in item && item.status === "in_progress") break pages;
+          if ("status" in item && item.status === "in_progress") {
+            held = true;
+            continue;
+          }
           if (!("id" in item) || typeof item.id !== "string" || !item.id || redact(item.id) !== item.id) continue;
           const line = lineOf(item);
           if (line && line.role !== "person") lines.push(line);
-          cursor = item.id;
+          after = item.id;
+          if (!held) cursor = item.id;
         }
-        if (!batch.value.hasMore || cursor === before) break;
+        if (!batch.value.hasMore || after === before) break;
       }
     }
     const reason = await ctx.runMutation(internal.builtinAgent.record, {

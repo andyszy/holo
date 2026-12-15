@@ -189,7 +189,7 @@ test("a failed launch deletes the vault, revokes the key and returns the entire 
   expect((await events(t)).at(-1)).toMatchObject({ kind: "agent.settled", payload: { costMicros: 0 } });
 });
 
-test("relay waits at unfinished work, skips people, redacts keys and deduplicates overlapping reads", async () => {
+test("relay passes finished lines beyond unfinished work, keeps its place at the work, skips people, redacts keys and writes each item once", async () => {
   const { t, pump, state } = await opened();
   const work = { id: "work", type: "command_execution", status: "in_progress", command: "build", output: "holo_ak_notARealKey" };
   fake.items.push(
@@ -200,7 +200,7 @@ test("relay waits at unfinished work, skips people, redacts keys and deduplicate
   );
   await pump();
   expect((await sessionRow(t))!.cursor).toBe("first");
-  expect((await lines(t)).slice(2)).toMatchObject([{ role: "agent", text: "Building." }]);
+  expect((await lines(t)).slice(2)).toMatchObject([{ role: "agent", text: "Building." }, { role: "agent", text: "Done." }]);
   work.status = "completed";
   fake.items.splice(2, 0, { ...fake.items[1]! });
   await pump();
@@ -209,8 +209,8 @@ test("relay waits at unfinished work, skips people, redacts keys and deduplicate
   expect((await sessionRow(t))!.cursor).toBe("last");
   expect((await lines(t)).slice(2)).toMatchObject([
     { role: "agent", text: "Building.", final: false },
-    { role: "work", text: "build\nholo_ak_••••", final: false },
     { role: "agent", text: "Done.", final: true },
+    { role: "work", text: "build\nholo_ak_••••", final: false },
   ]);
   expect(JSON.stringify(await state())).not.toContain("notARealKey");
 });
