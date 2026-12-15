@@ -139,6 +139,11 @@ a.glass {
     background: rgba(255, 255, 255, 0.12);
   }
 }
+.notice-action {
+  flex: none;
+  min-height: 28px;
+  padding: 0 9px;
+}
 @media (pointer: coarse) {
   .card-btn {
     min-height: 40px;
@@ -415,7 +420,7 @@ a.glass {
   }
 }
 
-/* The world dims and comes back while "Go there" sets the person down (src/app/ui/chrome/Notices.tsx). */
+/* The world dims during a move (src/app/ui/chrome/Notices.tsx). */
 .chrome-veil {
   position: fixed;
   inset: 0;

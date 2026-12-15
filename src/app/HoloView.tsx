@@ -12,7 +12,7 @@ import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
 import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
-import { type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, standPoint } from "./ui/chrome/noticeRules";
+import { type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, siteStandPoint, standPoint } from "./ui/chrome/noticeRules";
 import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
 import Welcome, { markWelcomed, useWelcomeStored } from "./ui/chrome/Welcome";
 import { welcomeShows, type WelcomeAction } from "./ui/chrome/welcomeRules";
@@ -45,11 +45,7 @@ const NOTICE_FLOOR = EDGE + 40 + RISE + 40 + GAP;
 const PHONE_NOTICE_FLOOR = PHONE_COMPOSER_BOTTOM + 48 + GAP;
 /** The phone's drawer sheet covers this share of the screen's height (globals.css). */
 const PHONE_SHEET = 0.62;
-/**
- * One notice card's height with the gap under it, as measured at 1440x900 and
- * 390x844: 76 px with no detail, 94 with one line of it, 114 with two. The
- * tallest common card is the estimate, so the stack never runs into the chrome below.
- */
+/** Allow room for a notice with wrapped text and the gap below it. */
 const NOTICE_HEIGHT = 114 + NOTICE_GAP;
 /** The visitor's welcome card on a computer; on a phone it takes the screen's width less its margins. */
 const WELCOME_WIDTH = 430;
@@ -227,32 +223,32 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
     [drawer, view],
   );
 
-  // "Go there": the world dims, the person is set down beside the thing facing it, and the world comes back.
+  // "Go": dim the world while the person moves.
   const [veil, setVeil] = useState(false);
   const veilTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(veilTimer.current), []);
   const actOnNotice = useCallback(
     (n: Notice, second = false) => {
+      const site = n.kind === "site" ? liveSites.find((s) => s.id === n.siteId) : null;
+      if (n.kind === "site" && (!site || site.expiresAt <= Date.now())) return;
       dismiss(n.id);
       // "Step in again": reload, so the code of the act just proclaimed arrives.
       if (second && n.kind === "act") return window.location.reload();
       const page = noticePage(n);
-      if (page) openDrawer(page);
-      else if (n.kind === "landed") {
-        // Taken down or gone since it landed: nothing to go to.
-        const o = objectNow(n.objectId);
-        const spot = o && view ? standPoint(o, view.groundHeight) : null;
-        if (!spot || !view) return;
-        window.clearTimeout(veilTimer.current);
-        setVeil(true);
-        veilTimer.current = window.setTimeout(() => {
-          view.standAt(spot.stand[0], spot.stand[1], spot.look[0], spot.look[1]);
-          view.focus();
-          setVeil(false);
-        }, VEIL_MS);
-      }
+      if (page) return openDrawer(page);
+      if (!view) return;
+      const object = n.kind === "landed" ? objectNow(n.objectId) : null;
+      const spot = site ? siteStandPoint(site, view.groundHeight) : object ? standPoint(object, view.groundHeight) : null;
+      if (!spot) return;
+      window.clearTimeout(veilTimer.current);
+      setVeil(true);
+      veilTimer.current = window.setTimeout(() => {
+        view.standAt(spot.stand[0], spot.stand[1], spot.look[0], spot.look[1]);
+        view.focus();
+        setVeil(false);
+      }, VEIL_MS);
     },
-    [dismiss, objectNow, openDrawer, view],
+    [dismiss, liveSites, objectNow, openDrawer, view],
   );
 
   const closeDrawer = useCallback(() => setDrawer((d) => ({ ...d, open: false, page: null })), []);
