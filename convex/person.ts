@@ -119,7 +119,14 @@ export const setVisitorReading = internalMutation({
   },
 });
 
-/** The visitor's page left: forget where they stood. */
+/**
+ * The visitor's page left: forget where they stood.
+ * HARDEN LATER: a tab killed without a pagehide (a crash, a closed laptop, a tab
+ * closed by a tool in the walk) never sends this, so the last reading stays on the
+ * key until the key is forgotten (its lifetime, at most an hour). The route stops
+ * answering with it once it is older than the presence timeout. Fix: clear readings
+ * older than the timeout from a cron, or schedule the clear on each write.
+ */
 export const clearVisitorReading = internalMutation({
   args: { visitorKey: v.id("visitorKeys") },
   handler: async (ctx, { visitorKey }) => {
