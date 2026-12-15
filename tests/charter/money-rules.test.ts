@@ -479,6 +479,119 @@ describe("invitations carry a gift", () => {
     await expectRebuilds(t);
   });
 
+  test("the sovereign names his gift: nothing is paid or set aside, each person who joins gets exactly it once, and untaken places cost nothing", async () => {
+    const t = world();
+    const a = await sovereign(t);
+    const books = () => t.run(async (ctx) => ({ treasury: (await ctx.db.query("treasury").collect()).length, reserve: (await ctx.db.query("reserve").collect()).length }));
+    const before = await books();
+    const { id, code } = await a.as.mutation(api.invites.make, { uses: 3, giftUsd: 20 });
+    const invite = await t.run(async (ctx) => await ctx.db.get("invites", id));
+    expect(invite!.gift).toMatchObject({ micros: 20_000_000, mode: "sandbox", funding: "sovereign", heldMicros: 0, given: [] });
+    expect(invite!.gift!.payment).toBeUndefined();
+    expect(await balanceOf(t, a.id)).toBe(0);
+    expect((await events(t)).find((e) => e.kind === "invite.made")!.payload).not.toHaveProperty("setAsideMicros");
+    expect(await t.run(async (ctx) => await ctx.db.query("invitePayments").collect())).toEqual([]);
+
+    const bea = await join(t, code, "bea");
+    const cal = await join(t, code, "cal");
+    expect(await balanceOf(t, bea.id)).toBe(20_000_000);
+    expect(await balanceOf(t, cal.id)).toBe(20_000_000);
+    expect(await bea.as.query(api.invites.myGift, {})).toMatchObject({ from: "andy", micros: 20_000_000 });
+    expect((await bea.as.query(api.billing.transactions, {}))!.rows.map((r) => [r.kind, r.who ?? null, r.micros])).toEqual([["giftIn", "andy", 20_000_000]]);
+    // One gift for each person, and none twice.
+    expect((await events(t)).filter((e) => e.kind === "invite.gift").map((e) => (e.payload as { micros: number }).micros)).toEqual([20_000_000, 20_000_000]);
+    await expect(
+      t.mutation(internal.log.append, {
+        reality: "main",
+        author: { kind: "system", name: "registrar" },
+        kind: "invite.gift",
+        payload: { invite: id, citizen: bea.id, giver: a.id, micros: 20_000_000, mode: "sandbox" },
+        visibility: "private",
+      }),
+    ).rejects.toThrow(/ALREADY_GIVEN/);
+    expect(await balanceOf(t, bea.id)).toBe(20_000_000);
+
+    // The place no one took: cancelling returns nothing, and neither does running out.
+    await a.as.mutation(api.invites.cancel, { id });
+    expect(await balanceOf(t, a.id)).toBe(0);
+    const two = await a.as.mutation(api.invites.make, { uses: 2, giftUsd: 7 });
+    await t.run(async (ctx) => await ctx.db.patch("invites", two.id, { expiresAt: Date.now() - 1 }));
+    await t.mutation(internal.invites.returnWhenRunOut, { id: two.id });
+    expect(await balanceOf(t, a.id)).toBe(0);
+    expect((await events(t)).filter((e) => e.kind === "invite.expired")).toEqual([]);
+    // No money came in, so neither fund moved.
+    expect(await books()).toEqual(before);
+    await expectRebuilds(t);
+  });
+
+  test("the command line names the sovereign's gift too; left out, his code carries the law's", async () => {
+    const t = world();
+    await sovereign(t);
+    const { code } = await t.mutation(internal.invites.makeForSovereign, { uses: 1, giftUsd: 40 });
+    const bea = await join(t, code, "bea");
+    expect(await balanceOf(t, bea.id)).toBe(40_000_000);
+    const plain = await t.mutation(internal.invites.makeForSovereign, {});
+    const cal = await join(t, plain.code, "cal");
+    expect(await balanceOf(t, cal.id)).toBe(GIFT);
+    await expect(t.mutation(internal.invites.makeForSovereign, { giftUsd: LAW.civil.citizenship.inviteGiftMaxUsd + 1 })).rejects.toThrow(/BAD_GIFT/);
+  });
+
+  test("a gift outside whole dollars from 1 to the law's most is refused, and nothing is made", async () => {
+    const t = world();
+    const a = await sovereign(t);
+    const most = LAW.civil.citizenship.inviteGiftMaxUsd;
+    for (const giftUsd of [0, -5, 2.5, most + 1, 1e9]) {
+      await expect(a.as.mutation(api.invites.make, { uses: 1, giftUsd })).rejects.toThrow(/BAD_GIFT/);
+    }
+    expect(await t.run(async (ctx) => await ctx.db.query("invites").collect())).toEqual([]);
+    for (const giftUsd of [1, most]) await a.as.mutation(api.invites.make, { uses: 1, giftUsd });
+    // The log's own check holds the same line, whoever writes the event.
+    for (const micros of [0, 20_500_000, (most + 1) * 1_000_000]) {
+      await expect(
+        t.mutation(internal.log.append, {
+          reality: "main",
+          author: { kind: "citizen", id: a.id },
+          kind: "invite.made",
+          payload: { expiresAt: Date.now() + 86_400_000, uses: 1, gift: { micros, funding: "sovereign" } },
+          visibility: "private",
+        }),
+      ).rejects.toThrow(/BAD_GIFT/);
+    }
+  });
+
+  test("a citizen who is not the sovereign cannot name a gift; their flow is the law's gift, unchanged", async () => {
+    const t = world();
+    const a = await sovereign(t);
+    const { code } = await a.as.mutation(api.invites.make, {});
+    const bea = await join(t, code, "bea");
+    await payDues(t, bea.id);
+    await deliver(t, pack(bea.id, 25));
+    const start = await balanceOf(t, bea.id);
+    await expect(bea.as.mutation(api.invites.make, { uses: 1, giftUsd: 20 })).rejects.toThrow(/NOT_PERMITTED/);
+    await expect(bea.as.mutation(api.invites.make, { uses: 1, giftUsd: LAW.civil.citizenship.inviteGiftUsd })).rejects.toThrow(/NOT_PERMITTED/);
+    // Nor by writing the event herself, as the sovereign's or from her balance.
+    for (const gift of [
+      { micros: 20_000_000, funding: "sovereign" },
+      { micros: 20_000_000, funding: "balance" },
+    ]) {
+      await expect(
+        t.mutation(internal.log.append, {
+          reality: "main",
+          author: { kind: "citizen", id: bea.id },
+          kind: "invite.made",
+          payload: { expiresAt: Date.now() + 86_400_000, uses: 1, gift, ...(gift.funding === "balance" ? { setAsideMicros: 20_000_000 } : {}) },
+          visibility: "private",
+        }),
+      ).rejects.toThrow(/BAD_PAYLOAD/);
+    }
+    expect(await balanceOf(t, bea.id)).toBe(start);
+    const made = await bea.as.mutation(api.invites.make, { uses: 1 });
+    const invite = await t.run(async (ctx) => await ctx.db.get("invites", made.id));
+    expect(invite!.gift).toMatchObject({ micros: GIFT, funding: "balance", heldMicros: GIFT });
+    expect(await balanceOf(t, bea.id)).toBe(start - GIFT);
+    await expectRebuilds(t);
+  });
+
   test("a citizen whose balance covers the gifts sets them aside; unused places come back on cancel and when the code runs out", async () => {
     const t = world();
     const a = await sovereign(t);

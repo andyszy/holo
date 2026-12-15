@@ -15,7 +15,7 @@ import { inviteHash, newCode } from "./claim";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
-import { giftToReturn, refuseOverAllowance, inviteGiftMicros, inviteJoins, inviteState, inviteUses, inviteUsesLeft, invitesLeft, unmadePaidInvites } from "./kinds";
+import { giftToReturn, refuseOverAllowance, inviteGiftMicros, inviteJoins, inviteState, inviteUses, inviteUsesLeft, invitesLeft, sovereignGiftProblem, unmadePaidInvites } from "./kinds";
 import { LAW } from "./law";
 import type { MoneyMode } from "./ledgerKinds";
 import { appendEvent } from "./log";
@@ -35,17 +35,19 @@ async function paying(ctx: QueryCtx, citizen: Id<"citizens">): Promise<boolean> 
 
 /**
  * How an invitation made now by `maker` for `uses` people carries its gift
- * (LAWS/civil/citizenship.md): the sovereign's free, a citizen's from their
- * balance when it holds all of it, otherwise paid for at Stripe first. Null
- * when no gift is carried (payments not open, or the law's gift is zero).
+ * (LAWS/civil/citizenship.md): the sovereign's free, at the amount he names
+ * (`sovereignMicros`) or the law's, a citizen's from their balance when it
+ * holds all of it, otherwise paid for at Stripe first. Null when no gift is
+ * carried (payments not open, or the law's gift is zero).
  */
 export async function giftPlan(
   ctx: QueryCtx,
   maker: Doc<"citizens">,
   uses: number,
+  sovereignMicros?: number,
 ): Promise<null | { micros: number; mode: MoneyMode; totalMicros: number; funding: "sovereign" | "balance" | "payment"; balanceMicros: number }> {
   const mode = currentMode();
-  const micros = inviteGiftMicros();
+  const micros = maker.role === "sovereign" && sovereignMicros !== undefined ? sovereignMicros : inviteGiftMicros();
   if (mode === null || micros === 0) return null;
   const totalMicros = micros * uses;
   const balanceMicros = await available(ctx, maker._id, mode);
@@ -58,12 +60,13 @@ async function makeInvite(
   maker: Doc<"citizens">,
   uses: number,
   paid?: Doc<"invitePayments">,
+  sovereignMicros?: number,
 ): Promise<{ id: Id<"invites">; code: string; expiresAt: number }> {
   const code = newCode();
   const hash = await inviteHash(code);
   if (hash === null) throw new Error("Set HOLO_CLAIM_SECRET (16+ characters) on the deployment first.");
   const expiresAt = Date.now() + LAW.civil.citizenship.inviteLifetimeDays * 86_400_000;
-  const plan = paid ? null : await giftPlan(ctx, maker, uses);
+  const plan = paid ? null : await giftPlan(ctx, maker, uses, sovereignMicros);
   if (plan?.funding === "payment") {
     // The law's own refusals come first: a code no payment could make is refused for what it is.
     const max = LAW.civil.citizenship.inviteCodeMaxUses;
@@ -107,16 +110,31 @@ async function makeInvite(
 }
 
 /**
+ * The gift the sovereign named for each person, in micro-dollars, checked; or
+ * undefined when none was named. Anyone else naming one is refused.
+ */
+function namedGift(maker: Doc<"citizens">, giftUsd: number | undefined): number | undefined {
+  if (giftUsd === undefined) return undefined;
+  if (maker.role !== "sovereign") refuse("NOT_PERMITTED", "Only the sovereign names the gift on his invitations.");
+  const problem = sovereignGiftProblem(giftUsd);
+  if (problem) refuse("BAD_GIFT", problem);
+  if (currentMode() === null) refuse("NO_GIFT", "No gift can be carried while payments are not open.");
+  return giftUsd * 1_000_000;
+}
+
+/**
  * Make an invite code good for `uses` people (1 if left out). The code comes
  * back once, here, and is never shown again. A citizen's invitation sets its
  * gifts aside from their balance; if the balance is short this refuses with
  * NEEDS_PAYMENT, and the gifts are paid for at Stripe instead
- * (`payments.startInviteCheckout`, then `reveal`).
+ * (`payments.startInviteCheckout`, then `reveal`). The sovereign may name the
+ * gift for each person in whole dollars (`giftUsd`); nothing is paid or set
+ * aside for it, and it is given when each person joins.
  */
 export const make = citizenMutation({
-  args: { uses: v.optional(v.number()) },
+  args: { uses: v.optional(v.number()), giftUsd: v.optional(v.number()) },
   returns: v.object({ id: v.id("invites"), code: v.string(), expiresAt: v.number() }),
-  handler: async (ctx, { uses }) => await makeInvite(ctx, ctx.citizen, uses ?? 1),
+  handler: async (ctx, { uses, giftUsd }) => await makeInvite(ctx, ctx.citizen, uses ?? 1, undefined, namedGift(ctx.citizen, giftUsd)),
 });
 
 /**
@@ -271,19 +289,20 @@ export const mine = query({
 
 /**
  * Make an invite on the sovereign's behalf, from the command line
- * (`npx convex run invites:makeForSovereign '{"uses":5}'`; `uses` defaults to
- * 1). Deploy access only. The code is printed once and kept nowhere but its hash.
+ * (`npx convex run invites:makeForSovereign '{"uses":5,"giftUsd":20}'`; `uses`
+ * defaults to 1, `giftUsd` to the law's gift). Deploy access only. The code is
+ * printed once and kept nowhere but its hash.
  */
 export const makeForSovereign = internalMutation({
-  args: { uses: v.optional(v.number()) },
+  args: { uses: v.optional(v.number()), giftUsd: v.optional(v.number()) },
   returns: v.object({ code: v.string(), expiresAt: v.number() }),
-  handler: async (ctx, { uses }) => {
+  handler: async (ctx, { uses, giftUsd }) => {
     const sovereign = await ctx.db
       .query("citizens")
       .withIndex("by_name", (q) => q.eq("name", LAW.civil.citizenship.foundingCitizenName))
       .unique();
     if (!sovereign || sovereign.role !== "sovereign") refuse("NO_SOVEREIGN", "The sovereign has not claimed his name yet.");
-    const { code, expiresAt } = await makeInvite(ctx, sovereign, uses ?? 1);
+    const { code, expiresAt } = await makeInvite(ctx, sovereign, uses ?? 1, undefined, namedGift(sovereign, giftUsd));
     return { code, expiresAt };
   },
 });
