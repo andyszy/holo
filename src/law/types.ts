@@ -190,6 +190,8 @@ export interface AgentsLaw {
   waitingCheckLifetimeHours: number;
   /** How long an agent's twinkle stays after its last act the world shows, seconds. */
   seenAtWorkSeconds: number;
+  /** Longest name an agent may ask to be called in the world, characters. */
+  maxAgentNameCharacters: number;
 }
 
 /** LAWS/civil/petitions.md: asking for a change, public and permanent. */

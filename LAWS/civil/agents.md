@@ -4,6 +4,7 @@ check_before_commit: true
 max_waiting_checks_per_citizen: 3
 waiting_check_lifetime_hours: 72
 seen_at_work_seconds: 90
+max_agent_name_characters: 24
 ---
 
 # Agents
@@ -39,7 +40,9 @@ An agent may ask where its own person stands in the world and which way they fac
 
 ## Seen at work
 
-Everyone in the world can see an agent at work as a small light in its person's colour, called a twinkle. Pointing at a twinkle says whose agent it is and what it is doing, such as "mika's agent, checking a plan". A twinkle fades 90 seconds after its agent last did something the world shows.
+Everyone in the world can see an agent at work as a small light in its person's colour, called a twinkle. Pointing at a twinkle, or tapping it, says whose agent it is and what it is doing, such as "mika's Claude, checking a plan". A twinkle fades 90 seconds after its agent last did something the world shows.
+
+An agent may say what it wants to be called, in at most 24 characters, and the world puts that name after its person's: "mika's Claude". An agent that gives no name is called "mika's agent". The name follows the rules for a site's title, and it may not use the words steward or sovereign.
 
 A twinkle shows only what the world shows already:
 
