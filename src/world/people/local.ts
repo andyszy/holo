@@ -1010,6 +1010,7 @@ export function localLook(): PuppetLook {
     swimLean: SWIM_LEAN,
     swimLift: 1.51 + 0.02 - SHOULDER_LINE * Math.cos(SWIM_LEAN),
     swimCollar: SHOULDER_LINE * Math.cos(SWIM_LEAN),
+    foot: [-0.04, 0.018, 0.122],
     probe: {
       // Along the bottom of the sandal's sole, heel to toe.
       sole: Array.from({ length: 9 }, (_, i): [number, number, number] => {
