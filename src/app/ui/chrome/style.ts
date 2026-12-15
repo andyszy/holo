@@ -1,5 +1,5 @@
 /**
- * What the chrome's pieces share: the dark reading panel, its links, and the
+ * What the chrome's pieces share: the dark reading panel, its menu rows, and the
  * margins every control keeps from the edges of the screen.
  */
 import type { CSSProperties } from "react";
@@ -49,21 +49,40 @@ export const cornerPanel: CSSProperties = {
   overflowY: "auto",
 };
 
-export const menuLink: CSSProperties = {
+/**
+ * A row of a menu on a panel: full width, no underline, filled on hover (the
+ * `card-row` class). The side padding is taken back by the margin, so the row's
+ * words line up with the panel's text.
+ */
+export const menuRow: CSSProperties = {
   display: "block",
-  width: "100%",
-  padding: "7px 0",
+  boxSizing: "border-box",
+  width: "calc(100% + 16px)",
+  margin: "0 -8px",
+  padding: "7px 8px",
   border: 0,
+  borderRadius: 7,
   background: "none",
   color: "#fff",
   font: `600 14px/1.4 ${FONT}`,
   textAlign: "left",
-  textDecoration: "underline",
-  textUnderlineOffset: 3,
+  textDecoration: "none",
   cursor: "pointer",
 };
 
 export const dim: CSSProperties = { color: "rgba(255,255,255,0.72)" };
+
+/**
+ * Words over the world with no box: white, with a soft dark shadow to read over
+ * sky, sea and sand. The twinkle caption's values (src/world/beings/hookup.ts),
+ * copied; the site labels, the first-visit tip and the composer's note use them.
+ */
+export const caption: CSSProperties = {
+  color: "#fff",
+  font: `600 15px/1.2 ${FONT}`,
+  textShadow: "0 1px 2px rgba(0, 0, 0, 0.6), 0 0 10px rgba(0, 0, 0, 0.35)",
+  filter: "drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.55))",
+};
 
 /** True while the keyboard belongs to a text field, so single-key shortcuts must leave it alone. */
 export function typing(target: EventTarget | null): boolean {

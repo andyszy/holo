@@ -1,7 +1,7 @@
 /**
  * Clear liquid glass for the interface's chrome, drawn by the renderer.
  *
- * Every element with `data-glass` (round buttons, pills, toasts, site labels)
+ * Every element with `data-glass` (the round buttons and the pills)
  * gets a pane here: the world behind it, bent near the rim like the edge of a
  * lens, with a thin bright rim, a faint inner shade and a soft shadow just
  * outside. Nothing is blurred. The DOM keeps the text and icons on top.
@@ -165,27 +165,32 @@ export function readPanes(canvas: HTMLElement, out: GlassPane[]): GlassPane[] {
 }
 
 /**
- * Bench only: about ten panes like the interface's, laid out for a window of
- * this size: four round buttons and a pill at the bottom right, the centred
- * "Build something" pill, a toast at the top and three site labels mid-screen.
+ * Bench only: the panes a citizen's page draws on a computer, laid out for a
+ * window of this size: three round buttons and the Build and Legislate pills
+ * at the bottom right, the name and balance pills at the bottom left and the
+ * drawer's pill at the top left. Notices, site labels, the composer and the
+ * first-visit tip are not glass.
  */
 export function benchPanes(width: number, height: number): GlassPane[] {
   const canvas = { left: 0, top: 0, width, height };
   const boxes: [number, number, number, number, number][] = [];
-  const edge = 16;
-  const gap = 8;
+  const edge = 20;
+  const gap = 10;
+  const low = height - edge - 40;
   let x = width - edge;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 3; i++) {
     x -= 40;
-    boxes.push([x, height - edge - 40, 40, 40, 20]);
+    boxes.push([x, low, 40, 40, 20]);
     x -= gap;
   }
-  boxes.push([x - 116, height - edge - 40, 116, 40, 20]);
-  boxes.push([width / 2 - 96, height * 0.78, 192, 48, 24]);
-  boxes.push([width / 2 - 210, edge, 420, 40, 20]);
-  boxes.push([width * 0.28 - 150, height * 0.42, 300, 32, 16]);
-  boxes.push([width * 0.55 - 140, height * 0.36, 280, 32, 16]);
-  boxes.push([width * 0.72 - 130, height * 0.5, 260, 32, 16]);
+  for (const w of [116, 90]) {
+    x -= w;
+    boxes.push([x, low, w, 40, 20]);
+    x -= gap;
+  }
+  boxes.push([edge, low, 100, 40, 20]);
+  boxes.push([edge + 100 + gap, low, 80, 40, 20]);
+  boxes.push([edge, edge, 206, 40, 20]);
   return boxes.map(([left, top, w, h, r]) => paneFromBox({ left, top, width: w, height: h }, canvas, r, 1));
 }
 

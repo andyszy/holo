@@ -11,7 +11,7 @@ import { aboutMinutes } from "../kit";
 
 /** A notice stays this long unless it is dismissed first. */
 export const NOTICE_MS = 60_000;
-/** How long a notice takes to fade out at the end of its time; the CSS (`chrome-toast-out`) matches. */
+/** How long a notice takes to fade out at the end of its time; the CSS (`notice-out`) matches. */
 export const NOTICE_FADE_MS = 150;
 /** The most notices shown at once; a new one past this pushes the oldest out. */
 export const MAX_NOTICES = 4;
@@ -74,6 +74,32 @@ export function writeShown(shown: ReadonlySet<string>): string {
 /** Plans still waiting for balance that have not had their notice yet. */
 export function freshWaiting<T extends { id: string; state: string }>(plans: readonly T[], shown: ReadonlySet<string>): T[] {
   return plans.filter((p) => p.state === "waiting" && !shown.has(p.id));
+}
+
+/**
+ * A notice's words as its card shows them: what happened, then the detail on a
+ * quieter second line. "mika's Claude claimed a site" over "A bench, about 10 min";
+ * "Act 3 is law" over its sentence; "ana in #general" over the post. A notice
+ * with no detail is all lead. Together they still read as `text`.
+ */
+export function noticeLines(n: Notice): { lead: string; rest: string | null } {
+  const at = (sep: string, from = 0) => {
+    const i = n.text.indexOf(sep, from);
+    return i > 0 && i + sep.length < n.text.length ? { lead: n.text.slice(0, i), rest: n.text.slice(i + sep.length) } : { lead: n.text, rest: null };
+  };
+  switch (n.kind) {
+    case "site":
+      return at(" · ");
+    case "act":
+      return /^Act \d+ is law: /.test(n.text) ? at(": ") : { lead: n.text, rest: null };
+    case "chat": {
+      const head = ` in #${n.channel}: `;
+      const i = n.text.indexOf(head);
+      return i > 0 ? { lead: n.text.slice(0, i + head.length - 2), rest: n.text.slice(i + head.length) || null } : { lead: n.text, rest: null };
+    }
+    default:
+      return { lead: n.text, rest: null };
+  }
 }
 
 /** The notice's button, besides Dismiss. */
@@ -260,11 +286,15 @@ export function standPoint(
   return [...stand, ...look].every(Number.isFinite) ? { stand, look } : null;
 }
 
+/** A phone shows at most this many notice cards at once: more would cover half its screen. */
+export const PHONE_MAX_NOTICES = 2;
+
 /**
  * How many notices fit between `top` and the chrome at the bottom (or the
- * phone's drawer sheet), from a fixed height per notice: at least one, at
- * most MAX_NOTICES.
+ * phone's drawer sheet), from a height per notice: at least one, at most
+ * `most`. The rest wait their turn: the hook keeps up to MAX_NOTICES, and an
+ * older one shows again when a newer one leaves, if its minute is not up.
  */
-export function noticesThatFit(available: number, perNotice: number): number {
-  return Math.max(1, Math.min(MAX_NOTICES, Math.floor(available / perNotice)));
+export function noticesThatFit(available: number, perNotice: number, most = MAX_NOTICES): number {
+  return Math.max(1, Math.min(most, MAX_NOTICES, Math.floor(available / perNotice)));
 }

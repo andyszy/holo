@@ -1,13 +1,30 @@
 "use client";
 
-import { type CSSProperties, useEffect, useState } from "react";
+/**
+ * The notices: cards in the top right corner, newest on top, all one width.
+ * They are the same dark, solid reading panel as the inspector's card
+ * (`panel` in ./style), with its card buttons and its close button, never
+ * glass: a notice carries a sentence and sometimes two actions.
+ */
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { FONT, Icon } from "../kit";
-import { actionLabel, NOTICE_FADE_MS, NOTICE_MS, type Notice, secondLabel } from "./noticeRules";
+import { FONT, Icon, unfocus } from "../kit";
+import { actionLabel, NOTICE_FADE_MS, NOTICE_MS, type Notice, noticeLines, secondLabel } from "./noticeRules";
+import { dim, panel } from "./style";
 
-/** One notice: its words, its button, and Dismiss. It leaves by itself after NOTICE_MS. */
-function NoticeCard({ notice, onAct, onDone }: { notice: Notice; onAct(n: Notice, second?: boolean): void; onDone(id: number): void }) {
+/** Every notice card is this wide on a computer; on a phone, the screen less its margins. */
+export const NOTICE_WIDTH = 340;
+/** The space between two cards in the stack. */
+export const NOTICE_GAP = 10;
+/** How long the others take to slide when a card arrives or leaves. */
+const SLIDE_MS = 180;
+/** Room around the column for the cards' soft shadows. */
+const SHADOW_ROOM = 24;
+
+/** One notice: its words, its buttons, and Dismiss. It leaves by itself after NOTICE_MS. */
+function NoticeCard({ notice, onAct, onDone, place }: { notice: Notice; onAct(n: Notice, second?: boolean): void; onDone(id: number): void; place(el: HTMLDivElement | null): void }) {
   const second = secondLabel(notice);
+  const { lead, rest } = noticeLines(notice);
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     const fade = window.setTimeout(() => setLeaving(true), NOTICE_MS - NOTICE_FADE_MS);
@@ -20,47 +37,65 @@ function NoticeCard({ notice, onAct, onDone }: { notice: Notice; onAct(n: Notice
 
   return (
     <div
+      ref={place}
       role="group"
       aria-label={notice.text}
       data-notice={notice.kind}
-      className={leaving ? "glass chrome-toast-out" : "glass chrome-toast"}
-      data-glass=""
-      style={{
-        pointerEvents: "auto",
-        width: "max-content",
-        maxWidth: "100%",
-        flexWrap: "wrap",
-        justifyContent: "flex-end",
-        rowGap: 6,
-        columnGap: 10,
-        padding: "6px 6px 6px 16px",
-        font: `600 14px/1.35 ${FONT}`,
-      }}
+      className={leaving ? "notice-card notice-out" : "notice-card notice-in"}
+      style={{ ...panel, pointerEvents: "auto", width: "100%", flex: "none", padding: "12px 12px 14px 16px" }}
     >
-      <span style={{ flex: "1 1 auto", minWidth: 0, padding: "4px 0", overflowWrap: "anywhere" }}>{notice.text}</span>
-      <span style={{ display: "flex", gap: 6, flex: "none" }}>
-        <button type="button" className="chrome-chip" onClick={() => onAct(notice)}>
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+        <p style={{ flex: 1, minWidth: 0, margin: "1px 0 0", overflowWrap: "anywhere", textWrap: "pretty" }}>
+          <span style={{ display: "block", font: `600 14.5px/1.4 ${FONT}` }}>{lead}</span>
+          {rest ? <span style={{ display: "block", marginTop: 2, font: `400 13.5px/1.45 ${FONT}`, ...dim }}>{rest}</span> : null}
+        </p>
+        <button
+          type="button"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={() => onDone(notice.id)}
+          className="card-x"
+          style={{ margin: "-4px -4px 0 0" }}
+        >
+          <Icon size={16}>
+            <path d="M6 6l12 12M18 6 6 18" />
+          </Icon>
+        </button>
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+        <button
+          type="button"
+          className="card-btn"
+          onClick={(e) => {
+            unfocus(e);
+            onAct(notice);
+          }}
+        >
           {actionLabel(notice)}
         </button>
         {second ? (
-          <button type="button" className="chrome-chip" onClick={() => onAct(notice, true)}>
+          <button
+            type="button"
+            className="card-btn"
+            onClick={(e) => {
+              unfocus(e);
+              onAct(notice, true);
+            }}
+          >
             {second}
           </button>
         ) : null}
-        <button type="button" className="chrome-chip" aria-label="Dismiss" title="Dismiss" style={{ width: 30, padding: 0, display: "grid", placeItems: "center" }} onClick={() => onDone(notice.id)}>
-          <Icon size={14}>
-            <path d="M6 6l12 12M18 6L6 18" />
-          </Icon>
-        </button>
-      </span>
+      </div>
     </div>
   );
 }
 
 /**
  * The notices, newest at the top, at most `limit` of them (the hook keeps four;
- * a short screen shows fewer). `style` places the column; `maxHeight` keeps it
- * clear of the chrome below, cutting off the oldest if the guess of how many fit was wrong.
+ * a short screen shows fewer). `style` places the column in the top right;
+ * `maxHeight` keeps it clear of the chrome below, cutting off the oldest if
+ * the guess of how many fit was wrong. When a card arrives or leaves, the
+ * others slide to their new places, unless the reader asked for less motion.
  */
 export default function Notices({
   notices,
@@ -76,16 +111,44 @@ export default function Notices({
   onDone(id: number): void;
 }) {
   const shown = notices.slice(-limit).reverse();
+  const cards = useRef(new Map<number, HTMLDivElement>());
+  const tops = useRef(new Map<number, number>());
+  const order = shown.map((n) => n.id).join(",");
+
+  // Slide the cards that moved from where they were to where they are now.
+  useLayoutEffect(() => {
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const before = tops.current;
+    const after = new Map<number, number>();
+    for (const [id, el] of cards.current) {
+      const top = el.offsetTop;
+      after.set(id, top);
+      const was = before.get(id);
+      if (still || was === undefined || was === top) continue;
+      el.animate([{ transform: `translateY(${was - top}px)` }, { transform: "none" }], { duration: SLIDE_MS, easing: "ease-out" });
+    }
+    tops.current = after;
+  }, [order]);
+
   return (
     <div
       role="region"
       aria-label="Notices"
       aria-live="polite"
-      className="chrome-move"
-      style={{ ...style, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, overflow: "hidden", pointerEvents: "none" }}
+      // The padding, taken back by the margin, keeps the cards' shadows from being cut off at the column's edge.
+      style={{ ...style, boxSizing: "content-box", padding: SHADOW_ROOM, margin: -SHADOW_ROOM, display: "flex", flexDirection: "column", gap: NOTICE_GAP, overflow: "hidden", pointerEvents: "none" }}
     >
       {shown.map((n) => (
-        <NoticeCard key={n.id} notice={n} onAct={onAct} onDone={onDone} />
+        <NoticeCard
+          key={n.id}
+          notice={n}
+          onAct={onAct}
+          onDone={onDone}
+          place={(el) => {
+            if (el) cards.current.set(n.id, el);
+            else cards.current.delete(n.id);
+          }}
+        />
       ))}
     </div>
   );

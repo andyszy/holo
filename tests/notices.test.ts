@@ -15,8 +15,10 @@ import {
   landedText,
   MAX_NOTICES,
   type Notice,
+  noticeLines,
   noticesThatFit,
   objectBounds,
+  PHONE_MAX_NOTICES,
   pushNotice,
   freshWaiting,
   giftText,
@@ -112,6 +114,10 @@ describe("the stack", () => {
     expect(noticesThatFit(200, 96)).toBe(2);
     expect(noticesThatFit(2000, 60)).toBe(4);
   });
+  it("shows a phone at most two, however tall its screen", () => {
+    expect(noticesThatFit(2000, 124, PHONE_MAX_NOTICES)).toBe(2);
+    expect(noticesThatFit(100, 124, PHONE_MAX_NOTICES)).toBe(1);
+  });
 });
 
 describe("site notices", () => {
@@ -198,5 +204,19 @@ describe("once-only notices: a waiting plan and the gift a citizen arrived with"
     expect(kept.size).toBe(ONCE_KEPT);
     expect(kept.has(`id${ONCE_KEPT + 9}`)).toBe(true);
     expect(kept.has("id0")).toBe(false);
+  });
+
+  it("split into what happened and the detail for the card, reading as the whole text together", () => {
+    const site: Notice = { id: 1, kind: "site", siteId: "s", text: siteNoticeText({ by: "mika", called: "Claude", title: "A bench by the tree", doneAbout: 25 * 60_000 }, 0) };
+    expect(noticeLines(site)).toEqual({ lead: "mika's Claude claimed a site", rest: "A bench by the tree, about 25 min" });
+    const chat: Notice = { id: 2, kind: "chat", channel: "general", count: 1, postId: "p", text: chatText("general", 1, { by: "ana", text: "Look: the tide is in" }) };
+    expect(noticeLines(chat)).toEqual({ lead: "ana in #general", rest: "Look: the tide is in" });
+    const many: Notice = { ...chat, count: 3, postId: null, text: chatText("general", 3, null) };
+    expect(noticeLines(many)).toEqual({ lead: "3 new posts in #general", rest: null });
+    const act: Notice = { id: 3, kind: "act", key: "k", petition: 4, stepIn: false, text: "Act 3 is law: ships may sail 60 m offshore." };
+    expect(noticeLines(act)).toEqual({ lead: "Act 3 is law", rest: "ships may sail 60 m offshore." });
+    expect(noticeLines({ ...act, text: "Act 3 is law." })).toEqual({ lead: "Act 3 is law.", rest: null });
+    expect(noticeLines({ id: 4, kind: "landed", objectId: "o", text: landedText(["ana"]) })).toEqual({ lead: "ana has landed", rest: null });
+    expect(noticeLines({ id: 5, kind: "waiting", key: "w", text: WAITING_TEXT })).toEqual({ lead: WAITING_TEXT, rest: null });
   });
 });
