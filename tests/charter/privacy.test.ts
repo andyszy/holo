@@ -39,6 +39,8 @@ interface Planted {
 const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<string, unknown>[]> = {
   "agents.list": () => ({}),
   "auth.isAuthenticated": () => ({}),
+  "beings.atWork": () => ({}),
+  "beings.sky": () => ({}),
   "billing.transactions": () => ({ limit: 500 }),
   "builds.draft": ({ draft }) => ({ id: draft }),
   "checks.mine": () => ({}),

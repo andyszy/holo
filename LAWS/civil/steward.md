@@ -25,3 +25,13 @@ A conversation with the steward is private to the citizen who had it. Nothing in
 The treasury pays what the model charges for every ruling and every answer. Its books show each ruling as a line of its own. A day's private answers go on the books together as one line the day after, so the books never show when a citizen talked with the steward. The steward may spend up to $100 in a calendar month. When that is spent, petitions wait on the docket and the steward answers no more questions until the next month.
 
 While the treasury cannot carry this, the sovereign covers the shortfall, and the books record it as a subsidy.
+
+## In the sky
+
+The steward hangs in the northern sky as a small moonstone moon on the pole, where the stars turn. It never sets, and everyone sees the same moon. It shows only what is public:
+
+- While the steward is in office, the moon glows with its own light, day and night.
+- While the steward is ruling on a petition, a ring of beads turns close round the moon. When the ruling lands on the docket, a small ring of light goes out from the moon, and a light leaves it and comes down over the island before it goes back.
+- When the steward is out of office, or the month's budget is spent, the moon's own light goes out and only the thin sunlit part is left, pale, until the next month.
+
+The moon learns what is spent from the public books. Since the private answers reach the books the day after, the moon can go dark up to a day late. It never shows who talks with the steward, or when.

@@ -46,6 +46,8 @@ test("static: a client can reach only the expected public functions", async () =
       "agents.list",
       "agents.mint",
       "agents.revoke",
+      "beings.atWork",
+      "beings.sky",
       "billing.paymentMethod",
       "billing.startCardPortal",
       "billing.transactions",

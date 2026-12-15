@@ -279,6 +279,8 @@ describe("internal functions", () => {
       "steward's daily line": { fn: "stewardBooks:postDays", schedule: { type: "daily", hourUTC: 0, minuteUTC: 23 } },
       // Drops waiting plans and stored answers that ran out, with their files (checks.sweepExpired).
       "waiting plans' daily sweep": { fn: "checks:sweepExpired", schedule: { type: "daily", hourUTC: 1, minuteUTC: 41 } },
+      // Forgets agents' twinkles no page shows any more (LAWS/civil/agents.md, "Seen at work").
+      "agents seen at work, swept": { fn: "beings:sweep", schedule: { type: "interval", minutes: 5 } },
     });
   });
 
@@ -336,6 +338,9 @@ describe("the public functions", () => {
       "auth.isAuthenticated": WHO.auth,
       "auth.refreshSession": WHO.auth,
       "auth.signOut": WHO.auth,
+      // Agents seen at work and the steward's moon, from public facts only (convex/beings.ts).
+      "beings.atWork": anyone,
+      "beings.sky": anyone,
       // A citizen's own transactions, the card that pays their dues, and Stripe's page to change it (convex/billing.ts).
       "billing.paymentMethod": citizen,
       "billing.startCardPortal": citizen,
@@ -445,6 +450,7 @@ describe("nothing in the record is deleted", () => {
     expect([...deleted].sort()).toEqual(
       [
         // Ephemeral by law or by design: none is part of the permanent record.
+        "agentActs", // an agent's last act, for its twinkle; the world keeps no record of twinkles (LAWS/civil/agents.md)
         "drafts", // a checked plan, kept for a law-set time
         "inviteHolds", // a half-hour hold while a citizen is on Stripe's page for an invitation's gifts
         "keyUse", // rate-limit counters

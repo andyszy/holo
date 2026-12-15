@@ -587,6 +587,8 @@ function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: stri
   return {
     "agents.list": {},
     "auth.isAuthenticated": {},
+    "beings.atWork": {},
+    "beings.sky": {},
     "billing.transactions": { limit: 500 },
     "builds.draft": { id: ids.conversation },
     "checks.mine": {},

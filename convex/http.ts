@@ -60,6 +60,23 @@ type Agent =
 /** What the builder is, as the internal functions want it. */
 const whoOf = (a: Agent) => (a.visitor ? { visitorKey: a.visitorKey } : { citizen: a.citizen, key: a.keyId });
 
+/** Note what the key did, for its twinkle (convex/beings.ts). Never fails the request. */
+async function seen(ctx: ActionCtx, agent: Agent, act: "person" | "site" | "check" | "commit", place?: { x: number; y: number; z: number }): Promise<void> {
+  try {
+    await ctx.runMutation(internal.beings.note, { holder: holderOf(agent), ...whoOf(agent), act, ...(place ? { place } : {}) });
+  } catch (e) {
+    console.warn("beings.note", e);
+  }
+}
+
+/** The middle of the first thing a commit placed. */
+function placeOf(result: unknown): { x: number; y: number; z: number } | undefined {
+  const b = (result as { objects?: { bounds?: { min?: number[]; max?: number[] } }[] }).objects?.[0]?.bounds;
+  if (!b?.min || !b.max || b.min.length < 3 || b.max.length < 3) return undefined;
+  const [x, y, z] = [0, 1, 2].map((i) => (b.min![i]! + b.max![i]!) / 2) as [number, number, number];
+  return [x, y, z].every(Number.isFinite) ? { x, y, z } : undefined;
+}
+
 async function agentOf(ctx: ActionCtx, req: Request): Promise<Agent | Response> {
   const header = req.headers.get("authorization") ?? "";
   const m = /^Bearer\s+(\S+)$/i.exec(header);
@@ -161,6 +178,7 @@ route("/api/v1/sites", "POST", async (ctx, req) => {
       title: String(b.title ?? ""),
       etaMinutes: Number(b.etaMinutes),
     });
+    await seen(ctx, agent, "site");
     return json({ site: { id: site.id, expiresAt: site.expiresAt } }, 201);
   } catch (e) {
     return refused(e, agent);
@@ -194,6 +212,9 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
     internal.buildNode.run,
     agent.visitor ? { visitorKey: agent.visitorKey, plan: b, mode } : { citizen: agent.citizen, key: agent.keyId, keyName: agent.keyName, plan: b, mode },
   );
+  // A check is shown whether or not the plan passed; a commit only once it lands.
+  if (mode === "check" && !(!result.ok && result.held)) await seen(ctx, agent, "check");
+  if (mode === "commit" && result.ok) await seen(ctx, agent, "commit", placeOf(result));
   if (!result.ok && result.held) {
     // The balance is short, or the plan is already being checked (LAWS/civil/agents.md, "When the balance is short").
     return fail(result.held.status, result.held.code, result.held.message, "LAWS/civil/agents.md", result.held.details);
@@ -272,8 +293,9 @@ http.route({
 /**
  * Where the key's own citizen stands now, for "build it here" (LAWS/civil/agents.md,
  * "Where your person stands"). It reads no parameter: the citizen is the key's,
- * and the answer names no one else. Counted against the key's checks a minute;
- * it writes nothing else and logs no place.
+ * and the answer names no one else. Counted against the key's checks a minute.
+ * For a citizen's key it notes that the agent asked, so its twinkle shows beside
+ * them ("Seen at work"); it writes no place, and nothing at all for a visitor.
  */
 route("/api/v1/person", "GET", async (ctx, req) => {
   const agent = await agentOf(ctx, req);
@@ -286,6 +308,7 @@ route("/api/v1/person", "GET", async (ctx, req) => {
     return json(personAnswer(reading, Date.now(), { away: VISITOR_AWAY_MESSAGE }));
   }
   const reading = await ctx.runQuery(internal.person.readingFor, { citizen: agent.citizen });
+  await seen(ctx, agent, "person");
   return json(personAnswer(reading, Date.now()));
 });
 

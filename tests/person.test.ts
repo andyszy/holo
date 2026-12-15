@@ -3,8 +3,8 @@
  * GET /api/v1/person: where the key's own citizen stands, for "build it here"
  * (LAWS/civil/agents.md, "Where your person stands"). It answers about that
  * citizen alone, from their presence row while it is fresh by the law's
- * timeout (LAWS/natural/presence.md), and writes nothing but the key's
- * rate-limit count.
+ * timeout (LAWS/natural/presence.md). It writes the key's rate-limit count
+ * and the agent's twinkle row ("Seen at work"), which holds no place.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -138,7 +138,7 @@ describe("the route", () => {
     expect(Object.keys(body).sort()).toEqual(["ageMs", "ahead", "facing", "heading", "here", "position", "swimming", "wading"].sort());
   });
 
-  test("writes nothing but the key's rate-limit count", async () => {
+  test("writes only the key's rate-limit count and its twinkle row, which holds no place", async () => {
     const t = world();
     const andy = await citizen(t, "andy");
     await stand(t, andy.id, GRASS[0], GRASS[1], 0.5);
@@ -147,6 +147,7 @@ describe("the route", () => {
         events: (await ctx.db.query("events").collect()).length,
         presence: await ctx.db.query("presence").collect(),
         keyUse: (await ctx.db.query("keyUse").collect()).map((r) => ({ holder: r.holder, kind: r.kind })),
+        acts: await ctx.db.query("agentActs").collect(),
       }));
     const before = await snapshot();
     await ask(t, andy.key.key);
@@ -154,6 +155,11 @@ describe("the route", () => {
     expect(after.events).toBe(before.events);
     expect(after.presence).toEqual(before.presence);
     expect(after.keyUse).toEqual([...before.keyUse, { holder: andy.key.id, kind: "check" }]);
+    expect(before.acts).toEqual([]);
+    expect(after.acts).toHaveLength(1);
+    expect(after.acts[0]).toMatchObject({ act: "person", name: "andy" });
+    expect(after.acts[0]!.site).toBeUndefined();
+    expect(after.acts[0]!.place).toBeUndefined();
   });
 });
 

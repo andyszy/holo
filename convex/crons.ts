@@ -16,4 +16,7 @@ crons.daily("steward's daily line", { hourUTC: 0, minuteUTC: 23 }, internal.stew
 // Drop waiting plans and stored answers that ran out, with their files, whether or not their citizen comes back (convex/checks.ts).
 crons.daily("waiting plans' daily sweep", { hourUTC: 1, minuteUTC: 41 }, internal.checks.sweepExpired);
 
+// Forget agents' twinkles no page shows any more (convex/beings.ts).
+crons.interval("agents seen at work, swept", { minutes: 5 }, internal.beings.sweep);
+
 export default crons;

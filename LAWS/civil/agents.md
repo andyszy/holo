@@ -3,6 +3,7 @@ max_model_name_characters: 80
 check_before_commit: true
 max_waiting_checks_per_citizen: 3
 waiting_check_lifetime_hours: 72
+seen_at_work_seconds: 90
 ---
 
 # Agents
@@ -35,3 +36,14 @@ Up to 3 plans may wait for one citizen, each for 72 hours. A plan sent while the
 ## Where your person stands
 
 An agent may ask where its own person stands in the world and which way they face, while they have Holo open. Its person is the citizen whose key it holds, or the visitor whose page gave it a visitor key. It may ask about its own person and no one else. A reading counts only while it is as fresh as the law of presence asks of a citizen who is present. The answer is free and is not kept. Building what lasts still takes a citizen's key; a visitor's key builds only in sand.
+
+## Seen at work
+
+Everyone in the world can see an agent at work as a small light in its person's colour, called a twinkle. Pointing at a twinkle says whose agent it is and what it is doing, such as "mika's agent, checking a plan". A twinkle fades 90 seconds after its agent last did something the world shows.
+
+A twinkle shows only what the world shows already:
+
+- When an agent asks where its person stands, its twinkle appears beside that person, if the person is a citizen and present. A visitor is seen by no one, so a visitor's agent is never shown beside them.
+- When an agent claims a site, checks a plan or commits one, its twinkle goes to the key's site and works round its stakes. A citizen's agent with no site is shown beside its person when they are present. A visitor's agent is shown at its sand site and is called "a visitor's agent".
+
+The world keeps no record of twinkles. It forgets each one a few minutes after it fades, and it never writes down where a person stood.
