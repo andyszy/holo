@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { PUBLIC_ORIGIN, siteOrigin } from "./site";
 
 /**
  * The link-preview fetchers of the apps people share links in, by the token
@@ -17,15 +18,27 @@ import type { MetadataRoute } from "next";
  */
 export const PREVIEW_AGENTS = ["facebookexternalhit", "Twitterbot", "LinkedInBot", "Discordbot", "WhatsApp", "Slackbot-LinkExpanding"];
 
-// Holo has no public name yet. Until the sovereign gives it one, search
-// engines are asked to stay out of every address it is deployed at. Link
-// previews may read the front page, invitations and the preview pictures,
-// and nothing else.
+// The sovereign opened the doors on 2026-12-15: search engines, AI assistants
+// fetching for their person and other crawlers may read the world's public
+// pages, the build guide among them. Pages made for one person stay out:
+// invitations, claiming, the account page, an agent's watch link and previews.
+// Link previews may still read an invitation, so its card shows where it is shared.
+// Every other address Holo is deployed at (previews, rehearsals) stays closed to crawlers.
+const PERSONAL = ["/invite/", "/claim", "/account", "/token/", "/preview"];
+
 export default function robots(): MetadataRoute.Robots {
+  if (siteOrigin() !== PUBLIC_ORIGIN) {
+    return {
+      rules: [
+        { userAgent: "*", disallow: "/" },
+        { userAgent: PREVIEW_AGENTS, allow: ["/$", "/opengraph-image", "/twitter-image", "/invite/"], disallow: "/" },
+      ],
+    };
+  }
   return {
     rules: [
-      { userAgent: "*", disallow: "/" },
-      { userAgent: PREVIEW_AGENTS, allow: ["/$", "/opengraph-image", "/twitter-image", "/invite/"], disallow: "/" },
+      { userAgent: "*", allow: "/", disallow: PERSONAL },
+      { userAgent: PREVIEW_AGENTS, allow: ["/", "/invite/"], disallow: PERSONAL.filter((path) => path !== "/invite/") },
     ],
   };
 }

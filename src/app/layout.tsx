@@ -11,14 +11,13 @@ const hanken = Hanken_Grotesk({ subsets: ["latin"], variable: "--font-hanken", d
 const DESCRIPTION = `${TAGLINE}, right in your browser.`;
 
 // The preview picture comes from opengraph-image.tsx and twitter-image.tsx beside this file.
-// Search engines stay out until the sovereign opens the doors (robots.ts), and a page one reads anyway is not indexed.
+// Search engines may index the public pages (robots.ts). Pages made for one person say otherwise themselves.
 export const metadata: Metadata = {
   metadataBase: new URL(siteOrigin()),
   title: "Holo",
   description: DESCRIPTION,
   openGraph: { type: "website", siteName: "Holo", title: "Holo", description: DESCRIPTION, url: "/" },
   twitter: { card: "summary_large_image", title: "Holo", description: DESCRIPTION },
-  robots: { index: false, follow: false },
 };
 
 // The world fills the whole screen, under a phone's notch and home bar, and the
