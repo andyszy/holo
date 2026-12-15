@@ -115,6 +115,15 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
   // Kinds not made here: the takedowns themselves (tests/charter/takedown.test.ts), and two that need a Stripe checkout or a recorded payment (refused by the same list of content kinds).
   // Money and invitation kinds made elsewhere (tests/charter/money-rules.test.ts) are not content either.
   expect(Object.keys(KINDS).filter((k) => !CONTENT.includes(k) && !notContent.some((e) => e.kind === k)).sort()).toEqual([
+    // Bills and acts (tests/charter/acts.test.ts): a takedown refuses them by the same list of content kinds.
+    "act.enacted",
+    "act.stalled",
+    "bill.closed",
+    "bill.drafting",
+    "bill.merged",
+    "bill.opened",
+    "bill.ready",
+    "bill.reviewed",
     "check.charged",
     "invite.expired",
     "invite.funded",

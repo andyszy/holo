@@ -100,6 +100,9 @@ test("static: a client can reach only the expected public functions", async () =
       "presence.move",
       "world.objects",
       "world.record",
+      // Bills on the docket, and what the review program asks first: both read-only (LAWS/civil/bills.md).
+      "acts.reviewGate",
+      "bills.forPetition",
     ].sort(),
   );
 });

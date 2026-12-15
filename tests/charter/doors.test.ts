@@ -93,6 +93,17 @@ describe("the event kinds", () => {
       "petition.withdrawn": { citizens: true, system: [], visibility: "public", law: civil("petitions") },
       // The steward's ruling on a petition: only the steward writes it, public and permanent (rulings.finish).
       "petition.ruled": { citizens: false, system: ["steward"], visibility: "public", law: civil("steward") },
+      // A bill's pull request, as GitHub's signed webhook reports it (bills.pullRequest, from convex/github.ts).
+      "bill.opened": { citizens: false, system: ["github"], visibility: "public", law: civil("bills") },
+      "bill.ready": { citizens: false, system: ["github"], visibility: "public", law: civil("bills") },
+      "bill.drafting": { citizens: false, system: ["github"], visibility: "public", law: civil("bills") },
+      "bill.closed": { citizens: false, system: ["github"], visibility: "public", law: civil("bills") },
+      "bill.merged": { citizens: false, system: ["github"], visibility: "public", law: civil("bills") },
+      // The steward's review, from its own App's check run only (bills.review).
+      "bill.reviewed": { citizens: false, system: ["steward"], visibility: "public", law: civil("bills") },
+      // The sovereign's enact job, from the command line with the deploy key (acts.proclaim, acts.stall).
+      "act.enacted": { citizens: false, system: ["sovereign"], visibility: "public", law: civil("bills") },
+      "act.stalled": { citizens: false, system: ["sovereign"], visibility: "public", law: civil("bills") },
     });
   });
 
@@ -160,6 +171,10 @@ describe("who appends what", () => {
       "petitions.ts": ["petition.filed", "petition.withdrawn"],
       // The steward's ruling, authored as the steward (rulings.finish).
       "rulings.ts": ["petition.ruled"],
+      // A bill's steps from GitHub and the steward's review: PULL_REQUEST_KINDS holds the five github kinds (tests/charter/acts.test.ts).
+      "bills.ts": ["(PULL_REQUEST_KINDS)", "bill.reviewed"],
+      // An act proclaimed, or where putting one into effect stalled: the enact job, from the command line only.
+      "acts.ts": ["act.enacted", "act.stalled"],
       // The steward's cost on the books: treasury.spent of kind "tokens", authored as the steward, and, when the
       // treasury cannot carry it, a payment.received of source "subsidy" authored as the sovereign (next test).
       "stewardBooks.ts": ["payment.received", "treasury.spent"],
@@ -218,6 +233,10 @@ describe("internal functions", () => {
     const cliOnly = internalNames.filter((n) => !referenced.has(n)).sort();
     expect(cliOnly).toEqual(
       [
+        // The sovereign's enact job, with the deploy key: proclaim an act, record a deploy, or say where one stalled.
+        "acts.deployed",
+        "acts.proclaim",
+        "acts.stall",
         "agents.mintFor",
         "agents.revokeFor",
         "claim.mint",
@@ -330,6 +349,8 @@ describe("the public functions", () => {
     const anyone = WHO.query!;
     const citizen = WHO.citizenMutation!;
     expect(table).toEqual({
+      // What the steward's review program asks first: in office, room in the budget (yes or no only), and the commit in force.
+      "acts.reviewGate": anyone,
       "agents.list": anyone,
       "agents.mint": citizen,
       "agents.revoke": citizen,
@@ -340,6 +361,8 @@ describe("the public functions", () => {
       "billing.paymentMethod": citizen,
       "billing.startCardPortal": citizen,
       "billing.transactions": anyone,
+      // A petition's bills on the docket: public, like the petition (LAWS/civil/bills.md).
+      "bills.forPetition": anyone,
       "builds.draft": anyone,
       // A citizen's own plans waiting for balance (LAWS/civil/agents.md).
       "checks.mine": anyone,
@@ -425,6 +448,8 @@ describe("the HTTP routes", () => {
         "PUT /api/v1/visitor/where",
         "DELETE /api/v1/visitor/where",
         "POST /stripe/webhook",
+        // GitHub's signed webhook for bills (convex/github.ts): the docket's only source for them.
+        "POST /github",
       ].sort(),
     );
   });

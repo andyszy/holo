@@ -585,7 +585,9 @@ test("the draft-to-petition path: the steward's draft comes back to its citizen 
 function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: string }): Record<string, Record<string, unknown>> {
   const page = { paginationOpts: { numItems: 100, cursor: null } };
   return {
+    "acts.reviewGate": {},
     "agents.list": {},
+    "bills.forPetition": { number: 1 },
     "auth.isAuthenticated": {},
     "billing.transactions": { limit: 500 },
     "builds.draft": { id: ids.conversation },
