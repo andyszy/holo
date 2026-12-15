@@ -8,9 +8,12 @@
  * @module
  */
 
+import type * as acts from "../acts.js";
 import type * as agents from "../agents.js";
 import type * as auth from "../auth.js";
+import type * as billKinds from "../billKinds.js";
 import type * as billing from "../billing.js";
+import type * as bills from "../bills.js";
 import type * as buildNode from "../buildNode.js";
 import type * as builds from "../builds.js";
 import type * as chat from "../chat.js";
@@ -23,6 +26,7 @@ import type * as conversations from "../conversations.js";
 import type * as crons from "../crons.js";
 import type * as errors from "../errors.js";
 import type * as functions from "../functions.js";
+import type * as github from "../github.js";
 import type * as guide from "../guide.js";
 import type * as http from "../http.js";
 import type * as invites from "../invites.js";
@@ -64,9 +68,12 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  acts: typeof acts;
   agents: typeof agents;
   auth: typeof auth;
+  billKinds: typeof billKinds;
   billing: typeof billing;
+  bills: typeof bills;
   buildNode: typeof buildNode;
   builds: typeof builds;
   chat: typeof chat;
@@ -79,6 +86,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   errors: typeof errors;
   functions: typeof functions;
+  github: typeof github;
   guide: typeof guide;
   http: typeof http;
   invites: typeof invites;
