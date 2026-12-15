@@ -7,6 +7,7 @@ import Link from "next/link";
 import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 
 import { type DrawerTheme, FONT, MONO } from "../kit";
+import { MARK_LIGHT } from "../StatusMark";
 
 /** The theme's colours, as the custom properties the drawer's CSS reads. */
 export function themeVars(theme: DrawerTheme): CSSProperties {
@@ -20,6 +21,8 @@ export function themeVars(theme: DrawerTheme): CSSProperties {
     "--d-accent": theme.accent,
     "--d-on-accent": theme.onAccent,
     "--d-warn": theme.warn,
+    // The status marks (src/app/ui/StatusMark.tsx): darker on the light drawer so each reaches 3:1; today's on the dark one.
+    ...(theme.name === "light" ? { "--holo-mark-green": MARK_LIGHT.green, "--holo-mark-grey": MARK_LIGHT.grey, "--holo-mark-amber": MARK_LIGHT.amber } : {}),
   } as CSSProperties;
 }
 
@@ -41,6 +44,9 @@ export const C = {
   onAccent: "var(--d-on-accent)",
   warn: "var(--d-warn)",
 };
+
+/** The status facts' colours on the drawer (src/app/ui/StatusFacts.tsx), in either theme. */
+export const LIGHT_TONE = { muted: C.muted, link: C.accent, track: C.rule, fill: C.ink };
 
 export const NAV_WIDTH = 232;
 export const PAGE_WIDTH = 428;
