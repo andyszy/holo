@@ -84,6 +84,11 @@ export async function noteAct(ctx: MutationCtx, a: Acted): Promise<void> {
   };
   if (row) await ctx.db.replace("agentActs", row._id, fields);
   else await ctx.db.insert("agentActs", fields);
+  // A visitor key keeps its agent's name while it lasts, for its watch link (convex/watch.ts).
+  if (a.visitorKey && a.called) {
+    const key = await ctx.db.get("visitorKeys", a.visitorKey);
+    if (key && key.called !== a.called) await ctx.db.patch("visitorKeys", a.visitorKey, { called: a.called });
+  }
 }
 
 export const note = internalMutation({

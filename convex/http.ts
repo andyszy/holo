@@ -17,6 +17,7 @@ import { githubWebhook } from "./github";
 import { agentGuide } from "./guide";
 import { stripeWebhook } from "./payments";
 import { personAnswer, VISITOR_AWAY_MESSAGE } from "./person";
+import { watchLink } from "./watch";
 import { AGENT_NAME_HEADER, agentName } from "../src/hooks/agent";
 import { groundHeight } from "../src/hooks/terrain";
 
@@ -258,6 +259,7 @@ route("/api/v1/visitor", "POST", async (ctx) => {
       {
         key: issued.key,
         expiresAt: issued.expiresAt,
+        watch: watchLink(issued.code),
         note: `A visitor key builds sand on the beach and nothing else (LAWS/civil/sand.md). It is shown once.`,
         beyondSand: `${LAW.civil.sand.needsCitizenship}.`,
       },
@@ -265,6 +267,28 @@ route("/api/v1/visitor", "POST", async (ctx) => {
     );
   } catch (e) {
     return refused(e);
+  }
+});
+
+/**
+ * What a watch link shows (convex/watch.ts), for the page at /token/<code>.
+ * Body: {"code": "..."}. The code travels in the body, never in this address.
+ * It needs no key and returns only what anyone in the world can see.
+ */
+route("/api/v1/watch", "POST", async (ctx, req) => {
+  const b = await body(req);
+  if (b instanceof Response) return b;
+  if (typeof b.code !== "string") return fail(400, "BAD_CODE", 'Send {"code": "<the code in the link>"}.');
+  try {
+    return json(await ctx.runMutation(internal.watch.find, { code: b.code }));
+  } catch (e) {
+    if (!(e instanceof ConvexError)) throw e;
+    const d = e.data as { code?: string; message?: string };
+    // A limit of the page, not of law: the answer names no law.
+    const retryAfterSeconds = 60 - Math.floor((Date.now() / 1000) % 60);
+    const res = fail(429, d.code ?? "SLOW_DOWN", d.message ?? "Try again in a minute.", undefined, { retryAfterSeconds });
+    res.headers.set("retry-after", String(retryAfterSeconds));
+    return res;
   }
 });
 
