@@ -60,6 +60,7 @@ import type * as takedowns from "../takedowns.js";
 import type * as texts from "../texts.js";
 import type * as tokens from "../tokens.js";
 import type * as waitlist from "../waitlist.js";
+import type * as watch from "../watch.js";
 import type * as world from "../world.js";
 
 import type {
@@ -121,6 +122,7 @@ declare const fullApi: ApiFromModules<{
   texts: typeof texts;
   tokens: typeof tokens;
   waitlist: typeof waitlist;
+  watch: typeof watch;
   world: typeof world;
 }>;
 
