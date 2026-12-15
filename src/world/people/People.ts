@@ -67,6 +67,8 @@ export interface PersonRow {
 export interface PeopleOptions {
   /** Ground height under (x, z), metres above the sea. */
   groundHeight: (x: number, z: number) => number;
+  /** The sea's surface at (x, z) now, metres (Water.surfaceHeight), so swimmers ride the swell. Calm sea at 0 if not set. */
+  waterHeight?: (x: number, z: number) => number;
   /** The server's clock now, ms (synced; see src/net/clock.ts). */
   serverNowMs: () => number;
   /** Which figure to draw (DEFAULT_LOOK if not set). */
@@ -85,7 +87,16 @@ export interface People {
   readonly drawn: number;
   /** The look's typical stature (metres, feet to crown) and how far a swimmer's body is lifted: what the view from behind frames. */
   readonly figure: { stature: number; swimLift: number };
+  /** Bench only: everyone drawn with a painted look, with their probe points (puppet.ts probePoints). */
+  probes(): PersonProbe[];
   dispose(): void;
+}
+
+export interface PersonProbe {
+  name: string;
+  x: number;
+  z: number;
+  probe: PuppetState["probe"];
 }
 
 /** A missing row is held this long before fading, in case it comes straight back (a fresh start after a jump). */
@@ -94,6 +105,8 @@ const GONE_GRACE_SECONDS = 0.35;
 const SWIM_FEET_Y = -1.35;
 /** The figure everyone is drawn as, unless the bench asks for another with ?look=. */
 export const DEFAULT_LOOK: LookName = "local";
+/** How quickly a swimmer follows the sea's surface, seconds: they bob with the swell without jitter. */
+const SEA_FOLLOW_SECONDS = 0.08;
 /** How far a swimmer is lifted, so head and shoulders ride above the surface. */
 const SWIM_LIFT = 0.3;
 /** Metres covered in one full stride cycle (two steps), walking. */
@@ -118,6 +131,8 @@ interface Person {
   phase: number;
   gait: number;
   swim: number;
+  /** The sea's surface under a swimmer, smoothed (NaN until first sampled). */
+  sea: number;
   /** A painted look's own moving state (puppet.ts). */
   puppet: PuppetState | null;
 }
@@ -192,6 +207,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
   const puppets = look ? null : new PuppetDrawer(scene, lookName === "sprout" ? sproutLook() : lookName === "islet" ? isletLook() : lookName === "local" ? localLook() : ramblerLook());
   const stride = puppets ? puppets.stride : STRIDE;
   const swimLift = puppets ? puppets.swimLift : SWIM_LIFT;
+  const swimReach = puppets ? puppets.swimReach : 0;
   const nameHeight = puppets ? puppets.nameHeight : look!.nameHeight;
   // A painted look's names float just over each person's own hair or hat (tops.ts).
   const topOf = puppets ? headTops(puppets.look) : null;
@@ -288,6 +304,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
           phase: 0,
           gait: 0,
           swim: 0,
+          sea: Number.NaN,
           puppet: puppets ? puppets.state(r.name) : null,
         };
         people.set(r.citizen, p);
@@ -339,7 +356,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     const ground = options.groundHeight;
     const ownIndex = ownP ? list.indexOf(ownP) : -1;
     if (own && own.visible > 0.001) {
-      if (!ownP) ownP = { id: "", name: "", color: new Color(), track: new Track(), pose: { x: own.x, y: own.y, z: own.z, heading: own.heading, blink: 1 }, fade: 0, here: false, goneFor: 0, lastX: own.x, lastZ: own.z, started: false, speed: 0, phase: 0, gait: 0, swim: 0, puppet: null };
+      if (!ownP) ownP = { id: "", name: "", color: new Color(), track: new Track(), pose: { x: own.x, y: own.y, z: own.z, heading: own.heading, blink: 1 }, fade: 0, here: false, goneFor: 0, lastX: own.x, lastZ: own.z, started: false, speed: 0, phase: 0, gait: 0, swim: 0, sea: Number.NaN, puppet: null };
       if (ownP.name !== own.name || (puppets && !ownP.puppet)) {
         ownP.name = own.name;
         ownP.color.set(colorFor(own.name));
@@ -393,6 +410,15 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       const g = ground(pose.x, pose.z);
       let y = pose.y;
       if (!swimming && Math.abs(y - g) < 0.35) y = g;
+      // A swimmer floats on the swell: the walker holds them under a calm sea, so add the surface's height here.
+      if (options.waterHeight && p.swim > 0) {
+        // Read the sea under the shoulders, which ride ahead of the feet as the swimmer leans into the stroke.
+        const sea = options.waterHeight(pose.x - Math.sin(pose.heading) * swimReach, pose.z - Math.cos(pose.heading) * swimReach);
+        p.sea = Number.isNaN(p.sea) ? sea : p.sea + (sea - p.sea) * Math.min(1, dt / SEA_FOLLOW_SECONDS);
+        y += p.sea * p.swim;
+      } else p.sea = Number.NaN;
+      // The sea under them, for fading what is below it: a swimmer's smoothed one, or the surface where a wader stands.
+      const seaHere = !Number.isNaN(p.sea) ? p.sea : options.waterHeight && g < 0.3 ? options.waterHeight(pose.x, pose.z) : 0;
       const air = Math.max(0, y - g);
       const s = Math.sin(p.phase);
       const visible = p.fade * pose.blink;
@@ -412,7 +438,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
         if (legs) poseLimbs(look, legs, n, p, look.hip, false, look.legSwing, s, running, now);
         if (arms) poseLimbs(look, arms, n, p, look.shoulder, true, look.armSwing, s, running, now);
       } else if (puppets && p.puppet) {
-        puppets.draw(p.puppet, { x: pose.x, y, z: pose.z, heading: pose.heading, air, phase: p.phase, gait: p.gait, running, swim: p.swim, visible, far, dt, now });
+        puppets.draw(p.puppet, { x: pose.x, y, z: pose.z, heading: pose.heading, air, phase: p.phase, gait: p.gait, running, swim: p.swim, visible, far, dt, now, sea: seaHere });
       }
 
       // Contact shadow on dry ground, fainter and wider as they leave it.
@@ -473,6 +499,11 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       return drawn - (ownP && list.includes(ownP) ? 1 : 0);
     },
     figure,
+    probes() {
+      const out: PersonProbe[] = [];
+      for (const p of list) if (p.puppet) out.push({ name: p.name, x: p.pose.x, z: p.pose.z, probe: p.puppet.probe });
+      return out;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

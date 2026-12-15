@@ -1009,6 +1009,16 @@ export function localLook(): PuppetLook {
     // feet at -1.51, collarbone SHOULDER_LINE * cos(lean) above them.
     swimLean: SWIM_LEAN,
     swimLift: 1.51 + 0.02 - SHOULDER_LINE * Math.cos(SWIM_LEAN),
+    swimCollar: SHOULDER_LINE * Math.cos(SWIM_LEAN),
+    probe: {
+      // Along the bottom of the sandal's sole, heel to toe.
+      sole: Array.from({ length: 9 }, (_, i): [number, number, number] => {
+        const t = Math.PI * (1 + i / 8);
+        return [0, 0.016 + 0.018 * Math.sin(t) - KNEE_Y, -0.04 - 0.122 * Math.cos(t)];
+      }),
+      chin: [0, CHIN - NECK[1], -0.05],
+      shoulder: [BUILDS[0]!.shoulderX, SHOULDER_LINE, 0],
+    },
     waterFade: true,
     eyes: { x: EYE_X, y: EYE_Y - NECK[1], r: EYE_R },
     skinGlow: 0.1,
