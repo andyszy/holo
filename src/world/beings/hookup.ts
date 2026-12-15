@@ -1,17 +1,36 @@
 /**
  * Beings other than people: agents at work, drawn as twinkles (twinkles.ts,
- * motion.ts), and the steward on the pole (stewardSky.ts). This file holds
- * the twinkles' state and draws them once a frame from the world's
- * beforeRender hook.
+ * motion.ts), and the steward's moon (stewardSky.ts). This file follows the
+ * server's public facts (convex/beings.ts) and draws the twinkles once a frame
+ * from the world's beforeRender hook. Nothing here goes through React.
  *
- * Bench and development only (?bench=1, or `next dev`): window.__holoBeings
- * sets twinkles and the steward's look directly, for pictures and timing.
+ * What a page shows is the same for everyone (LAWS/civil/agents.md "Seen at
+ * work", LAWS/civil/steward.md "In the sky"):
+ *   - an agent that asked where its person stands: a twinkle beside that
+ *     person's figure, when this page draws them (citizens who are present);
+ *   - an agent that claimed a site, or checked or committed a plan: a twinkle
+ *     at its site's stakes, or beside its person when it holds no site; a glad
+ *     loop where its build landed;
+ *   - the steward: the moon's state, and when a ruling lands, the moon's own
+ *     twinkle comes down over the island and goes back up.
+ * Pointing at a twinkle or the moon shows a short label saying what it is.
+ *
+ * Development only (`next dev`):
+ *   ?demo=beings  a loop with two agents at two sites, the steward ruling and
+ *                 its twinkle coming down; made up on this page, nothing sent.
+ * Bench and development: window.__holoBeings sets twinkles and the steward's
+ * look directly, for pictures and timing (it stops following the server).
  */
 import { Color, Vector3, type PerspectiveCamera } from "three";
 
+import { worldTime } from "@/net/clock";
+import { watchAgentsAtWork, watchStewardSky, type AgentAtWork, type StewardSkyState } from "@/net/beings";
+import type { Site } from "@/world/objects/types";
 import type { World } from "@/world/World";
+import { LAW } from "../../../convex/law";
 import { twinkleColor, stewardTwinkleColor } from "./colors";
 import { flare, place, type Anchor, type Flight, type P3 } from "./motion";
+import { MOTE_SECONDS, stewardDirection } from "./stewardSky";
 import { TRAIL, TRAIL_STEP, TwinkleDrawer } from "./twinkles";
 
 /** The layer the sea's reflection leaves out (World.ts DETAIL_LAYER): twinkles are too small to mirror. */
@@ -19,8 +38,21 @@ const DETAIL_LAYER = 1;
 /** Seconds to appear, and to fade once it is let go. */
 const APPEAR_SECONDS = 0.8;
 const FADE_SECONDS = 3;
+/** A twinkle stays this long after its agent's last act (LAWS/civil/agents.md#seen_at_work_seconds). */
+const QUIET_SECONDS = LAW.civil.agents.seenAtWorkSeconds;
+/** Height a person's twinkle measures from: their figure's height, about. */
+const PERSON_HEIGHT = 1.6;
+/** The steward's visit after a ruling: it leaves the moon as the mote nears the island, stays a while, then goes back. */
+const VISIT_DESCEND_AT = MOTE_SECONDS * 0.6;
+const VISIT_FLY_SECONDS = 6;
+const VISIT_STAY_SECONDS = 14;
+/** A pointer within this many pixels of a twinkle points at it. */
+const POINT_PIXELS = 18;
 
-/** What the bench and the live feed say about one twinkle. */
+/** Where ?demo=beings stands the eye, unless ?start= says otherwise: south of its two sites, facing north to the moon. */
+export const DEMO_STAND = [-5, -31, -5, -60] as const;
+
+/** What the bench and the demo say about one twinkle. */
 export interface BeingSpec {
   id: string;
   /** Whose: a citizen's name, or "" for a visitor's agent or the steward's. */
@@ -33,6 +65,9 @@ export interface BeingSpec {
   landedAt?: number;
   /** 0 to let it fade. */
   shown?: number;
+  /** What pointing at it says after the name. */
+  doing?: string;
+  flySeconds?: number;
 }
 
 interface Being {
@@ -42,11 +77,19 @@ interface Being {
   bright: number;
   want: number;
   steward: boolean;
+  /** "mika's agent · checking a plan". */
+  label: string;
+  /** Where its head was drawn last frame. */
+  at: Vector3;
+  /** The live row's act and time, so a new act restarts its flight. */
+  key: string;
 }
 
 export interface BeingsHookup {
   dispose(): void;
 }
+
+type StewardLookArg = { inOffice?: number; working?: number; sinceRuling?: number };
 
 declare global {
   interface Window {
@@ -54,7 +97,7 @@ declare global {
       set(list: BeingSpec[]): void;
       /** Hold the twinkles' clock at `seconds` (null lets it run). */
       clock(seconds: number | null): void;
-      steward(look: { inOffice?: number; working?: number; sinceRuling?: number }): void;
+      steward(look: StewardLookArg): void;
       drawn(): number;
     };
   }
@@ -69,10 +112,28 @@ function seedOf(id: string): number {
   return h % 100000;
 }
 
-export function attachBeings(opts: { world: World; params: URLSearchParams; viewHeight: () => number; exposure: () => number }): BeingsHookup {
+const DOING: Record<AgentAtWork["act"], string> = {
+  person: "with its person",
+  site: "starting a site",
+  check: "checking a plan",
+  commit: "just built something",
+};
+
+export function attachBeings(opts: {
+  world: World;
+  params: URLSearchParams;
+  canvas: HTMLElement;
+  viewHeight: () => number;
+  exposure: () => number;
+  /** Where a citizen's figure is drawn now, and how visible (People.poseOf); absent with no people. */
+  poseOf?: (citizen: string, out: { x: number; y: number; z: number; heading: number }) => number;
+  /** Draw these construction sites instead of the server's (the demo). */
+  setSites?: (sites: Site[]) => void;
+}): BeingsHookup {
   const { world, params } = opts;
   const bench = params.get("bench") === "1";
   const dev = process.env.NODE_ENV === "development";
+  const demo = dev && !bench && params.get("demo") === "beings";
   const drawer = new TwinkleDrawer(world.scene, DETAIL_LAYER);
   const steward = world.director.steward;
   const beings = new Map<string, Being>();
@@ -80,45 +141,298 @@ export function attachBeings(opts: { world: World; params: URLSearchParams; view
   const started = performance.now();
   const clock = () => (pinned !== null ? pinned : (performance.now() - started) / 1000);
   let lastClock = clock();
+  /** The server's clock, seconds: the same on every page. */
+  const serverSeconds = () => worldTime();
+  // Live: follow the server until a script takes over.
+  let live = !bench && !demo;
+  let rows: AgentAtWork[] = [];
+  let sky: StewardSkyState | null = null;
+  let lastRuling: number | null = null;
+  /** The hookup clock's time when the steward's latest visit began; null when none. */
+  let visitAt: number | null = null;
 
   const pos = new Vector3();
   const back = new Vector3();
   const vel = new Vector3();
   const p3: P3 = { x: 0, y: 0, z: 0 };
   const q3: P3 = { x: 0, y: 0, z: 0 };
+  const figure = { x: 0, y: 0, z: 0, heading: 0 };
+  const skyPoint = stewardDirection(new Vector3()).multiplyScalar(140);
 
+  const make = (id: string, name: string, isSteward: boolean, anchor: Anchor, from: P3, since: number): Being => {
+    const b: Being = {
+      id,
+      color: isSteward ? stewardTwinkleColor() : twinkleColor(name || "visitor"),
+      flight: { seed: seedOf(id), anchor, from: { x: from.x, y: from.y, z: from.z }, since, landedAt: -Infinity },
+      bright: pinned !== null ? 1 : 0,
+      want: 1,
+      steward: isSteward,
+      label: "",
+      at: new Vector3(from.x, from.y, from.z),
+      key: "",
+    };
+    beings.set(id, b);
+    return b;
+  };
+
+  /** Point a being at a new anchor, flying from wherever it is now. */
+  const retarget = (b: Being, anchor: Anchor, now: number, flySeconds?: number) => {
+    b.flight.from.x = b.at.x;
+    b.flight.from.y = b.at.y;
+    b.flight.from.z = b.at.z;
+    b.flight.anchor = anchor;
+    b.flight.since = now;
+    b.flight.flySeconds = flySeconds;
+  };
+
+  // Bench and demo: a list of specs.
   const set = (list: BeingSpec[]) => {
     const now = clock();
     const seen = new Set<string>();
     for (const s of list) {
       seen.add(s.id);
-      let b = beings.get(s.id);
-      if (!b) {
-        const color = s.steward ? stewardTwinkleColor() : twinkleColor(s.name || "visitor");
-        b = {
-          id: s.id,
-          color,
-          flight: { seed: seedOf(s.id), anchor: s.anchor, from: s.from ?? { x: 0, y: 0, z: 0 }, since: s.since ?? now, landedAt: s.landedAt ?? -Infinity },
-          bright: pinned !== null ? 1 : 0,
-          want: 1,
-          steward: !!s.steward,
-        };
-        beings.set(s.id, b);
-      }
+      const b = beings.get(s.id) ?? make(s.id, s.name, !!s.steward, s.anchor, s.from ?? { x: 0, y: 0, z: 0 }, s.since ?? now);
       b.flight.anchor = s.anchor;
       if (s.from) b.flight.from = s.from;
       if (s.since !== undefined) b.flight.since = s.since;
       b.flight.landedAt = s.landedAt ?? -Infinity;
+      b.flight.flySeconds = s.flySeconds;
       b.want = s.shown ?? 1;
+      b.label = s.steward ? "The steward · a ruling just landed" : `${s.name ? `${s.name}'s agent` : "A visitor's agent"}${s.doing ? ` · ${s.doing}` : ""}`;
       if (pinned !== null) b.bright = b.want;
     }
     for (const [id, b] of beings) if (!seen.has(id)) b.want = 0;
+  };
+
+  const setStewardLook = (look: StewardLookArg, snap: boolean) => {
+    const w = steward.wanted;
+    if (look.inOffice !== undefined) w.inOffice = look.inOffice;
+    if (look.working !== undefined) w.working = look.working;
+    if (snap) {
+      Object.assign(steward.look, w);
+      steward.update(steward.sunWorld.value, steward.night.value, steward.gain.value, steward.time.value, 0);
+    }
+    if (look.sinceRuling !== undefined) steward.setSinceRuling(look.sinceRuling);
+  };
+
+  // Live: one twinkle per row the server sends, placed from public facts only.
+  const follow = (now: number) => {
+    const server = serverSeconds();
+    for (const b of beings.values()) if (!b.steward) b.want = 0;
+    for (const r of rows) {
+      const age = server - r.at / 1000;
+      if (age > QUIET_SECONDS + FADE_SECONDS || age < -30) continue;
+      // Where it works now: at its build, at its site, or beside its person when this page draws them.
+      let anchor: Anchor | null = null;
+      let visible = 1;
+      if (r.act === "commit" && r.place) {
+        anchor = { kind: "build", x: r.place.x, y: r.place.y, z: r.place.z, ground: world.groundHeight(r.place.x, r.place.z) };
+      } else if (r.act !== "person" && r.site) {
+        anchor = { kind: "site", x: r.site.x, z: r.site.z, radius: r.site.radius, ground: world.groundHeight(r.site.x, r.site.z) };
+      } else if (r.citizen && opts.poseOf) {
+        visible = opts.poseOf(r.citizen, figure);
+        if (visible > 0) anchor = { kind: "person", x: figure.x, y: figure.y, z: figure.z, heading: figure.heading, height: PERSON_HEIGHT };
+      }
+      let b = beings.get(r.id);
+      if (!anchor) {
+        if (b) b.want = 0;
+        continue;
+      }
+      const key = `${r.act}:${r.at}`;
+      if (!b) {
+        // It first shows where it is working, coming down from a little above.
+        const start = anchor.kind === "site" ? { x: anchor.x, y: anchor.ground + 4, z: anchor.z } : { x: anchor.x, y: anchor.y + 3, z: anchor.z };
+        b = make(r.id, r.name ?? "", false, anchor, start, now);
+      }
+      if (b.key !== key) {
+        const a = b.flight.anchor;
+        if (!(a.kind === anchor.kind && a.x === anchor.x && a.z === anchor.z)) retarget(b, anchor, now);
+        b.flight.landedAt = r.act === "commit" ? now - Math.max(0, Math.min(age, 1)) : -Infinity;
+        b.key = key;
+      } else if (anchor.kind === "person" && b.flight.anchor.kind === "person") {
+        // A person walks: the anchor follows their figure without restarting the flight.
+        const a = b.flight.anchor;
+        a.x = anchor.x;
+        a.y = anchor.y;
+        a.z = anchor.z;
+        a.heading = anchor.heading;
+      }
+      b.label = `${r.name ? `${r.name}'s agent` : "A visitor's agent"} · ${r.act === "person" && r.name ? `with ${r.name}` : DOING[r.act]}`;
+      b.want = age < QUIET_SECONDS ? Math.min(1, visible * 1.5) : 0;
+    }
+    // The steward's moon.
+    if (sky) {
+      steward.wanted.inOffice = sky.inOffice ? 1 : 0;
+      steward.wanted.working = sky.ruling ? 1 : 0;
+      steward.setSinceRuling(sky.lastRuling === null ? 1000 : Math.max(0, server - sky.lastRuling / 1000));
+    }
+  };
+
+  /** The steward's twinkle after a ruling: it comes down over the island, stays a little, and goes back. */
+  const visit = (now: number) => {
+    if (visitAt === null) return;
+    const t = now - visitAt;
+    if (t < VISIT_DESCEND_AT) return;
+    let b = beings.get("steward");
+    const ground = world.groundHeight(0, 0);
+    if (!b) {
+      b = make("steward", "", true, { kind: "build", x: 0, y: ground + 4, z: 0, ground }, skyPoint, visitAt + VISIT_DESCEND_AT);
+      b.flight.flySeconds = VISIT_FLY_SECONDS;
+      b.label = "The steward · a ruling just landed";
+    }
+    if (t > VISIT_DESCEND_AT + VISIT_FLY_SECONDS + VISIT_STAY_SECONDS && b.flight.anchor.kind === "build" && b.flight.anchor.x === 0) {
+      retarget(b, { kind: "build", x: skyPoint.x, y: skyPoint.y, z: skyPoint.z, ground: skyPoint.y }, now, VISIT_FLY_SECONDS);
+      b.want = 0;
+    }
+    if (t > VISIT_DESCEND_AT + 2 * VISIT_FLY_SECONDS + VISIT_STAY_SECONDS + FADE_SECONDS) visitAt = null;
+  };
+
+  // The demo: a loop with two agents at two sites, the steward ruling, and its twinkle coming down.
+  const DEMO_LOOP = 44;
+  const demoSites: Site[] = [
+    { id: "demo-a", position: [-2.5, 0, -50.5], radius: 2, title: "a driftwood bench", builderName: "mika", etaMinutes: 20, startedAt: 0 },
+    { id: "demo-b", position: [-9, 0, -46], radius: 2.5, title: "a little shade hut", builderName: "kai", etaMinutes: 30, startedAt: 0 },
+  ];
+  let demoSitesAt = -Infinity;
+  const runDemo = (now: number) => {
+    const loop = Math.floor(now / DEMO_LOOP);
+    const t = now - loop * DEMO_LOOP;
+    const t0 = loop * DEMO_LOOP;
+    // The server's own list of sites (empty on a fresh backend) can arrive after ours, so ours is set again now and then.
+    if (now - demoSitesAt > 2) {
+      demoSitesAt = now;
+      opts.setSites?.(demoSites);
+    }
+    const g = (x: number, z: number) => world.groundHeight(x, z);
+    const specs: BeingSpec[] = [];
+    const agent = (id: string, name: string, s: Site, start: number, landAt: number) => {
+      if (t < start) return;
+      const [x, , z] = s.position;
+      const site: Anchor = { kind: "site", x, z, radius: s.radius, ground: g(x, z) };
+      const landed = t >= landAt;
+      specs.push({
+        id,
+        name,
+        anchor: landed ? { kind: "build", x, y: g(x, z) + 0.6, z, ground: g(x, z) } : site,
+        from: landed ? undefined : { x: x + 2, y: g(x, z) + 6, z: z - 3 },
+        since: landed ? t0 + landAt : t0 + start,
+        landedAt: landed ? t0 + landAt : undefined,
+        shown: t < DEMO_LOOP - 6 ? 1 : 0,
+        doing: landed ? "just built something" : t < start + 4 ? "starting a site" : "checking a plan",
+      });
+    };
+    agent("demo-mika", "mika", demoSites[0]!, 0, 17);
+    agent("demo-kai", "kai", demoSites[1]!, 3, 24);
+    // The steward rules from 5 s to 15 s; its ruling lands at 15 s.
+    const rulingAt = 15;
+    setStewardLook({ inOffice: 1, working: t >= 5 && t < rulingAt ? 1 : 0, sinceRuling: t >= rulingAt ? t - rulingAt : 1000 }, false);
+    const vt = t - rulingAt;
+    if (vt >= VISIT_DESCEND_AT && vt < VISIT_DESCEND_AT + 2 * VISIT_FLY_SECONDS + VISIT_STAY_SECONDS) {
+      const ground = g(-5, -42);
+      const down = vt < VISIT_DESCEND_AT + VISIT_FLY_SECONDS + VISIT_STAY_SECONDS;
+      specs.push({
+        id: "demo-steward",
+        name: "",
+        steward: true,
+        anchor: down ? { kind: "build", x: -5, y: ground + 3, z: -42, ground } : { kind: "build", x: skyPoint.x, y: skyPoint.y, z: skyPoint.z, ground: skyPoint.y },
+        from: down ? { x: skyPoint.x, y: skyPoint.y, z: skyPoint.z } : { x: -5, y: ground + 3, z: -42 },
+        since: t0 + rulingAt + VISIT_DESCEND_AT + (down ? 0 : VISIT_FLY_SECONDS + VISIT_STAY_SECONDS),
+        flySeconds: VISIT_FLY_SECONDS,
+        shown: down ? 1 : 0,
+      });
+    }
+    set(specs);
+  };
+
+  // Pointing: a small label for the twinkle or the moon under the pointer. A tap holds it a few seconds.
+  const label = document.createElement("div");
+  label.setAttribute("aria-hidden", "true");
+  label.className = "glass";
+  label.dataset.glass = "";
+  Object.assign(label.style, {
+    position: "fixed",
+    left: "0",
+    top: "0",
+    zIndex: "19",
+    pointerEvents: "none",
+    visibility: "hidden",
+    padding: "8px 13px",
+    borderRadius: "15px",
+    font: "600 13.5px/1 var(--holo-font)",
+    whiteSpace: "nowrap",
+    willChange: "transform",
+  });
+  document.body.appendChild(label);
+  let pointer: { x: number; y: number; until: number } | null = null;
+  const onMove = (e: PointerEvent) => {
+    if (e.pointerType === "mouse") pointer = { x: e.clientX, y: e.clientY, until: Infinity };
+  };
+  const onLeave = () => {
+    pointer = null;
+  };
+  const onDown = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse") pointer = { x: e.clientX, y: e.clientY, until: performance.now() + 3000 };
+  };
+  opts.canvas.addEventListener("pointermove", onMove);
+  opts.canvas.addEventListener("pointerleave", onLeave);
+  opts.canvas.addEventListener("pointerdown", onDown);
+  const ndc = new Vector3();
+  const ray = new Vector3();
+  let shown = "";
+  const pointAt = (camera: PerspectiveCamera) => {
+    let words = "";
+    let lx = 0;
+    let ly = 0;
+    if (pointer && performance.now() < pointer.until) {
+      const rect = opts.canvas.getBoundingClientRect();
+      let best = POINT_PIXELS * POINT_PIXELS;
+      for (const b of beings.values()) {
+        if (b.bright < 0.3 || !b.label) continue;
+        ndc.copy(b.at).project(camera);
+        if (ndc.z > 1) continue;
+        const sx = rect.left + ((ndc.x + 1) / 2) * rect.width;
+        const sy = rect.top + ((1 - ndc.y) / 2) * rect.height;
+        const d2 = (sx - pointer.x) ** 2 + (sy - pointer.y) ** 2;
+        if (d2 < best) {
+          best = d2;
+          words = b.label;
+          lx = sx;
+          ly = sy - 16;
+        }
+      }
+      if (!words) {
+        ray.set(((pointer.x - rect.left) / rect.width) * 2 - 1, -((pointer.y - rect.top) / rect.height) * 2 + 1, 0.5).unproject(camera).sub(camera.position).normalize();
+        if (steward.hit(ray)) {
+          const w = steward.wanted;
+          words =
+            w.inOffice < 0.5
+              ? sky?.budgetSpent
+                ? "The steward · out of office until next month"
+                : "The steward · out of office"
+              : w.working > 0.5
+                ? "The steward · ruling on a petition"
+                : "The steward · in office";
+          lx = pointer.x;
+          ly = pointer.y - 22;
+        }
+      }
+    }
+    if (words !== shown) {
+      shown = words;
+      label.textContent = words;
+      label.style.visibility = words ? "visible" : "hidden";
+    }
+    if (words) label.style.transform = `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px) translate(-50%, -100%)`;
   };
 
   const hook = (camera: PerspectiveCamera) => {
     const now = clock();
     const dt = Math.min(0.25, Math.max(0, now - lastClock));
     lastClock = now;
+    if (live) {
+      follow(now);
+      visit(now);
+    } else if (demo) runDemo(now);
     const daylight = world.director.seaLight.daylight;
     drawer.begin(camera, opts.viewHeight(), now, daylight, opts.exposure());
     for (const [id, b] of beings) {
@@ -131,6 +445,7 @@ export function attachBeings(opts: { world: World; params: URLSearchParams; view
       place(f, now, p3);
       place(f, now - 1 / 30, q3);
       pos.set(p3.x, p3.y, p3.z);
+      b.at.copy(pos);
       vel.set((p3.x - q3.x) * 30, (p3.y - q3.y) * 30, (p3.z - q3.z) * 30);
       const fl = flare(f, now);
       drawer.add(pos, vel, b.color, b.bright, true, f.seed % 97, fl, 0, b.steward);
@@ -144,23 +459,42 @@ export function attachBeings(opts: { world: World; params: URLSearchParams; view
       }
     }
     drawer.end();
+    pointAt(camera);
   };
   world.beforeRender.push(hook);
 
   const stops: (() => void)[] = [];
+  if (!bench && !demo) {
+    stops.push(
+      watchAgentsAtWork((list) => {
+        rows = list;
+      }),
+    );
+    stops.push(
+      watchStewardSky((s) => {
+        // A ruling that landed while this page watched sends the steward's twinkle down; older ones do not.
+        if (lastRuling !== null && s.lastRuling !== null && s.lastRuling > lastRuling && serverSeconds() - s.lastRuling / 1000 < 30) {
+          visitAt = clock() - Math.max(0, serverSeconds() - s.lastRuling / 1000);
+        }
+        // The first answer shows the state at once, without easing in.
+        if (sky === null) setStewardLook({ inOffice: s.inOffice ? 1 : 0, working: s.ruling ? 1 : 0 }, true);
+        lastRuling = s.lastRuling ?? 0;
+        sky = s;
+      }),
+    );
+  }
   if (bench || dev) {
     window.__holoBeings = {
-      set,
+      set: (list) => {
+        live = false;
+        set(list);
+      },
       clock: (seconds) => {
         pinned = seconds;
       },
       steward: (look) => {
-        const w = steward.wanted;
-        if (look.inOffice !== undefined) w.inOffice = look.inOffice;
-        if (look.working !== undefined) w.working = look.working;
-        Object.assign(steward.look, w);
-        steward.update(steward.sunWorld.value, steward.night.value, steward.gain.value, steward.time.value, 0);
-        if (look.sinceRuling !== undefined) steward.setSinceRuling(look.sinceRuling);
+        live = false;
+        setStewardLook(look, true);
       },
       drawn: () => drawer.drawn,
     };
@@ -172,6 +506,10 @@ export function attachBeings(opts: { world: World; params: URLSearchParams; view
       const i = world.beforeRender.indexOf(hook);
       if (i >= 0) world.beforeRender.splice(i, 1);
       for (const stop of stops) stop();
+      opts.canvas.removeEventListener("pointermove", onMove);
+      opts.canvas.removeEventListener("pointerleave", onLeave);
+      opts.canvas.removeEventListener("pointerdown", onDown);
+      label.remove();
       drawer.dispose();
     },
   };

@@ -31,6 +31,8 @@ export interface Flight {
   since: number;
   /** When its build landed, for the flourish; -Infinity when it has not. */
   landedAt: number;
+  /** How long its flight to the anchor takes, seconds, when not the usual (the steward's slow descent). */
+  flySeconds?: number;
 }
 
 /** Seconds per hop: a dart, then a pause. */
@@ -151,6 +153,7 @@ function hopping(f: Flight, t: number, out: P3): P3 {
 
 /** Seconds a flight from `from` to its new anchor takes. */
 export function flightSeconds(f: Flight): number {
+  if (f.flySeconds !== undefined) return f.flySeconds;
   const a = f.anchor;
   const ay = a.kind === "site" ? a.ground + 1.2 : a.y + (a.kind === "person" ? a.height * 0.9 : 0.8);
   const d = Math.hypot(a.x - f.from.x, ay - f.from.y, a.z - f.from.z);
@@ -169,7 +172,7 @@ export function place(f: Flight, now: number, out: P3): P3 {
     hopping(f, 0, q2);
     const k = smoothstep(Math.max(0, t / fly));
     const d = Math.hypot(q2.x - f.from.x, q2.z - f.from.z);
-    const lift = Math.min(6, 0.8 + d * 0.18) * Math.sin(k * Math.PI);
+    const lift = f.flySeconds !== undefined ? 0 : Math.min(6, 0.8 + d * 0.18) * Math.sin(k * Math.PI);
     out.x = f.from.x + (q2.x - f.from.x) * k;
     out.y = f.from.y + (q2.y - f.from.y) * k + lift;
     out.z = f.from.z + (q2.z - f.from.z) * k;

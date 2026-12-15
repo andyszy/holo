@@ -16,6 +16,8 @@ const KEYS: [string, string][] = [
   ["M", "Sound on or off"],
   ["Esc", "Close a menu"],
   ["?", "Show or hide this list"],
+  ["Small lights", "Agents at work, in their person's colour. Point at one to see whose it is"],
+  ["Moon in the north", "The steward. It glows while in office and wears a ring of beads while it rules"],
 ];
 
 /** The same list for a touch screen, where there are no keys. */
@@ -26,6 +28,8 @@ const TOUCH: [string, string][] = [
   ["Deep water", "You swim; the pad still steers"],
   ["Speaker", "Sound on or off"],
   ["Button beside the arrow", "Your own eyes or a view from behind"],
+  ["Small lights", "Agents at work, in their person's colour. Tap one to see whose it is"],
+  ["Moon in the north", "The steward. It glows while in office and wears a ring of beads while it rules"],
 ];
 
 const label = { font: "700 11.5px/1 var(--holo-font)", letterSpacing: "0.06em", textTransform: "uppercase", color: "rgba(255,255,255,0.78)" } as const;
