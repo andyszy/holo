@@ -212,7 +212,7 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
         <h1 style={styles.h1}>Welcome, {me.name}.</h1>
         <p>This browser is signed in. Your name is yours for good.</p>
         <p style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <Link href="/" className="card-btn">
+          <Link href="/" className="card-btn" style={{ textDecoration: "none" }}>
             Go to the island
           </Link>
           <button type="button" className="card-btn" onClick={() => void signOut()}>

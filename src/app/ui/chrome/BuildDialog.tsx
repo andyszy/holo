@@ -331,7 +331,7 @@ export default function BuildDialog({
             ) : (
               <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                 <span style={{ flex: 1, whiteSpace: "nowrap", marginRight: 6 }}>{INVITE_ONLY}</span>
-                <Link href="/claim" className="card-btn">
+                <Link href="/claim" className="card-btn" style={{ textDecoration: "none" }}>
                   Enter invite code
                 </Link>
                 <button
