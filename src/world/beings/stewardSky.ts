@@ -22,11 +22,128 @@
  * sheen that drifts across its face.
  */
 import { Vector3 } from "three";
-import { Fn, atan, clamp, cos, dot, exp, float, max, mix, mx_noise_float, pow, sin, smoothstep, sqrt, uniform, vec3, vec4 } from "three/tsl";
+import { Fn, If, atan, clamp, cos, dot, exp, float, max, mix, mx_noise_float, pow, sin, smoothstep, sqrt, uniform, vec2, vec3, vec4 } from "three/tsl";
 import type { Node } from "three/webgpu";
 
 type V3 = Node<"vec3">;
 type F = Node<"float">;
+
+// Design previews only. The face is chosen when the sky shader is built.
+let stewardFace = 0;
+let previewOffice: number | null = null;
+let previewWork: number | null = null;
+
+export function setStewardFacePreview(n: number): void {
+  stewardFace = Number.isInteger(n) && n >= 1 && n <= 4 ? n : 0;
+}
+
+export function setStewardStatePreview(inOffice: number | null, working: number | null): void {
+  previewOffice = inOffice;
+  previewWork = working;
+}
+
+interface FaceContext {
+  x: F;
+  y: F;
+  edge: F;
+  own: F;
+  work: F;
+  t: F;
+  surface: V3;
+  bands: F;
+  fine: F;
+  pearl: V3;
+  aqua: V3;
+  lilac: V3;
+}
+
+interface Face {
+  surface: V3;
+  ink: F;
+  pigment?: V3;
+  glint?: F;
+}
+
+function stroke(distance: F, radius: number, edge: F): F {
+  return smoothstep(edge.negate(), edge, distance.sub(radius)).oneMinus();
+}
+
+/** Distance to a shallow, round-ended curve, measured up from its middle. */
+function arc(x: F, y: F, halfWidth: number, bend: F): F {
+  return vec2(max(x.abs().sub(halfWidth), 0), y.sub(x.mul(x).mul(bend))).length();
+}
+
+/** One 160 ms blink per seven seconds, displaced by up to a second either way. */
+function betweenBlinks(t: F): F {
+  const cycle = t.div(7);
+  const i = cycle.floor();
+  const offset = sin(i.mul(2.4)).mul(0.7).add(sin(i.mul(1.7)).mul(0.3));
+  return smoothstep(0.018, 0.08, cycle.fract().sub(0.5).mul(7).sub(offset).abs());
+}
+
+/** Morph distances, not opacity: the dot folds into a solid lid even halfway through a blink. */
+function eye(dx: F, dy: F, radius: number, aspect: number, open: F, work: F): F {
+  const dotEye = vec2(dx, dy.mul(aspect)).length().sub(radius);
+  const lid = arc(dx, dy.add(0.055), 0.14, mix(2.9, 0.85, work)).sub(0.038);
+  return mix(lid, dotEye, open);
+}
+
+function blush({ x, y, surface, own }: FaceContext, strength: number): V3 {
+  const d = vec2(x.abs().sub(0.64), y.add(0.32).mul(1.55)).length();
+  const warmth = smoothstep(0.05, 0.235, d).oneMinus().mul(strength).mul(own);
+  return mix(surface, vec3(1, 0.19, 0.26), warmth);
+}
+
+function islander(ctx: FaceContext): Face {
+  const { x, y, edge, own, work, t } = ctx;
+  const open = own.sub(work).mul(betweenBlinks(t));
+  const dy = y.add(0.07).add(work.mul(0.055));
+  const eyes = eye(x.abs().sub(0.36), dy, 0.115, 0.68, open, work);
+  const smile = arc(x, y.add(0.38), 0.135, mix(2.55, 0.65, work)).sub(0.035);
+  const catchlight = vec2(x.add(0.036).abs().sub(0.36), dy.sub(0.057)).length();
+  return {
+    surface: blush(ctx, 0.72),
+    ink: stroke(eyes.min(smile), 0, edge),
+    glint: stroke(catchlight, 0.039, edge).mul(open),
+  };
+}
+
+function dreamer(ctx: FaceContext): Face {
+  const { x, y, edge, own, work } = ctx;
+  const dy = y.add(0.045).add(work.mul(0.115)).add(own.oneMinus().mul(0.08));
+  const lids = arc(x.abs().sub(0.41), dy, 0.18, mix(2.65, 0.65, work));
+  const smile = arc(x, y.add(0.39), 0.21, mix(1.95, 0.45, work));
+  return { surface: blush(ctx, 0.33), ink: stroke(lids.min(smile), 0.038, edge) };
+}
+
+function moonstone(ctx: FaceContext): Face {
+  const { x, y, edge, own, work, surface, bands, fine, pearl, aqua, lilac } = ctx;
+  const dx = x.abs().sub(0.405);
+  const dy = y.add(work.mul(0.105)).add(bands.sub(0.5).mul(0.035));
+  const hollow = eye(dx, dy, 0.145, 1.08, own.sub(work), work);
+  const eyes = stroke(hollow, 0, edge.add(0.025));
+  const cheek = vec2(x.abs().sub(0.62), y.add(0.27).mul(1.75)).length();
+  const fleck = smoothstep(0.035, 0.24, cheek).oneMinus().mul(fine.mul(0.5).add(0.28)).mul(own);
+  const stone = mix(surface, lilac, fleck);
+  // A pale seam inside a deeper cut keeps the smile legible even across a pearl band.
+  const cut = arc(x, y.add(0.375), 0.235, mix(1.9, 0.62, work));
+  const seam = stroke(cut, 0.038, edge);
+  const rim = stroke(cut, 0.083, edge).mul(seam.oneMinus());
+  return {
+    surface: mix(stone, mix(aqua, pearl, fine).mul(1.45), seam),
+    ink: eyes.max(rim),
+    pigment: lilac.mul(bands.mul(0.15).add(0.13)),
+  };
+}
+
+function watcher({ x, y, edge, own, work, t, surface }: FaceContext): Face {
+  const open = own.sub(work.mul(0.6)).mul(betweenBlinks(t));
+  const dx = x.abs().sub(0.325);
+  const dy = y.add(0.205).add(work.mul(0.085));
+  const eyes = eye(dx, dy, 0.153, 0.88, open, work);
+  const glint = vec2(dx.add(0.035), dy.add(0.06)).length();
+  return { surface, ink: stroke(eyes, 0, edge), glint: stroke(glint, 0.053, edge).mul(open) };
+}
 
 /** Height of the world's pole above the northern horizon: the island's latitude (src/world/clock.ts LATITUDE_DEG). */
 export const STEWARD_ALTITUDE_DEG = 18;
@@ -109,8 +226,9 @@ export class StewardSky {
     const k = Math.min(1, Math.max(0, dt) * 0.6);
     const l = this.look;
     const w = this.wanted;
-    l.inOffice += (w.inOffice - l.inOffice) * k;
-    l.working += (w.working - l.working) * k;
+    // A still (or a snapped live update) has no motion step to ease through.
+    l.inOffice += ((previewOffice ?? w.inOffice) - l.inOffice) * (previewOffice !== null && dt === 0 ? 1 : k);
+    l.working += ((previewWork ?? w.working) - l.working) * (previewWork !== null && dt === 0 ? 1 : k);
     this.ownLight.value = l.inOffice;
     this.work.value = l.working * l.inOffice;
     this.block.value = (1 - night) * 0.6 * l.inOffice;
@@ -150,6 +268,15 @@ export class StewardSky {
   private shadeFn(cheap: boolean): (d: V3) => unknown {
     const have = this.fns.get(cheap);
     if (have) return have;
+    let drawFace: ((ctx: FaceContext) => Face) | undefined;
+    if (!cheap) {
+      switch (stewardFace) {
+        case 1: drawFace = islander; break;
+        case 2: drawFace = dreamer; break;
+        case 3: drawFace = moonstone; break;
+        case 4: drawFace = watcher; break;
+      }
+    }
     const fn = Fn(([dIn]: [V3]) => {
       const c = max(dot(dIn, this.dir), 0.0001);
       // Coordinates across the body, in body radii (a flat projection; the body is small).
@@ -177,6 +304,8 @@ export class StewardSky {
       // Surface: soft bands of moonstone, warped by one slow noise, and a sheen that drifts.
       let surface: V3;
       let sheen: F = float(0);
+      let pale: V3 = vec3(0.86, 0.88, 0.9);
+      let catchlight: F | undefined;
       if (cheap) {
         surface = vec3(0.7, 0.86, 0.95);
       } else {
@@ -190,20 +319,43 @@ export class StewardSky {
         const pearl = vec3(0.66, 0.86, 0.98);
         const aqua = vec3(0.12, 0.8, 0.8);
         surface = mix(mix(pearl, lilac.mul(0.85), bands.mul(0.75)), aqua, fine.mul(bands).mul(0.55)) as V3;
+        if (drawFace) {
+          // Take the pixel footprint before branching; only shade features inside the disc.
+          const feather = clamp(x.fwidth().mul(0.7), 0.005, 0.04).toVar();
+          const painted = surface.toVar();
+          const ink = float(0).toVar();
+          const glint = float(0).toVar();
+          If(r2.lessThan(1), () => {
+            const wrap = limb.mul(0.4).add(1);
+            const face = drawFace({
+              x: n.x.mul(wrap), y: n.y.mul(wrap), edge: feather, own, work, t,
+              surface: painted, bands, fine, pearl, aqua, lilac,
+            });
+            painted.assign(mix(face.surface, face.pigment ?? vec3(0.043, 0.021, 0.091), face.ink));
+            ink.assign(face.ink);
+            if (face.glint) glint.assign(face.glint.mul(face.ink));
+          });
+          surface = painted;
+          sheen = sheen.mul(ink.oneMinus());
+          pale = pale.mul(ink.mul(0.83).oneMinus());
+          catchlight = glint;
+        }
       }
       // Out of office the colour drains toward a pale grey, as a moon by day.
-      const pale = vec3(0.86, 0.88, 0.9);
       const skin = mix(surface, pale, away.mul(0.7));
 
       // Sunlight: wrapped a little in office; out of office only a thin, sharp part is lit.
       const mu = dot(n, this.sunView);
-      const sunlit = mix(smoothstep(0.35, 0.8, mu), smoothstep(-0.12, 0.55, mu), own);
+      let sunlit = mix(smoothstep(0.35, 0.8, mu), smoothstep(-0.12, 0.55, mu), own);
+      // The pole is side-lit. A little reflected skylight reveals sleeping lids in the unlit middle.
+      if (drawFace) sunlit = max(sunlit, away.mul(mix(0.24, 0.08, night)));
       const lit = skin.mul(sunlit).mul(float(1).sub(night.mul(0.35))).mul(float(0.65).add(own.mul(0.35)));
       // Its own light fills the whole disc to about half, brighter toward the limb, more so while it works.
       const fill = mix(surface, glowCol, limb.mul(0.45)).mul(float(0.48).add(limb.mul(limb).mul(0.5))).mul(own).mul(float(1).add(pulse.mul(0.6)));
       const sheenLight = vec3(0.35, 0.8, 1.0).mul(sheen.mul(0.5).mul(own));
       // Its colours pushed a little apart, so the aqua and lilac survive a bright day sky.
-      const raw = lit.add(fill).add(sheenLight);
+      let raw = lit.add(fill).add(sheenLight);
+      if (catchlight) raw = raw.add(vec3(0.92, 1, 1).mul(catchlight).mul(own).mul(sunlit.mul(0.45).add(0.8)));
       const luma = dot(raw, vec3(0.2126, 0.7152, 0.0722));
       const body = mix(vec3(luma), raw, own.mul(0.45).add(1)).max(0).mul(disc);
 

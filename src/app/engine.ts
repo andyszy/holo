@@ -45,6 +45,7 @@ import { attachInspect, type InspectView } from "@/world/inspect";
 import { hereNow } from "@/world/people/hereNow";
 import { attachPeople } from "@/world/people/hookup"; // people
 import { attachBeings, type BeingPick, DEMO_STAND } from "@/world/beings/hookup";
+import { setStewardFacePreview, setStewardStatePreview } from "@/world/beings/stewardSky";
 import { CaptionLayout } from "@/world/captionLayout"; // agents' twinkles and the steward
 import { ViewRig } from "@/world/view/thirdPerson";
 import { loadView, saveView, visitorLook, type ViewMode } from "@/world/view/viewChoice";
@@ -207,6 +208,12 @@ export async function startHolo(
     pixelRatioFor(TIERS[controller.tier], window.devicePixelRatio, container.clientWidth, container.clientHeight, handheld) *
     controller.scale;
   const cloudParam = params.get("clouds");
+  // Preview switches for choosing the steward's face design, before the sky is built.
+  setStewardFacePreview(Number(params.get("stewardFace")));
+  const stewardState = params.get("stewardState");
+  if (stewardState === "working") setStewardStatePreview(1, 1);
+  else if (stewardState === "out") setStewardStatePreview(0, 0);
+  else setStewardStatePreview(null, null);
   const world = new World({
     renderer,
     law,
