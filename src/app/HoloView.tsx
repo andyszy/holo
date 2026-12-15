@@ -45,8 +45,13 @@ const NOTICE_FLOOR = EDGE + 40 + RISE + 40 + GAP;
 const PHONE_NOTICE_FLOOR = PHONE_COMPOSER_BOTTOM + 48 + GAP;
 /** The phone's drawer sheet covers this share of the screen's height (globals.css). */
 const PHONE_SHEET = 0.62;
-/** Allow room for a notice with wrapped text and the gap below it. */
-const NOTICE_HEIGHT = 114 + NOTICE_GAP;
+/**
+ * One notice card's height, as measured at 1440x900 and 390x844: 48 px with no
+ * detail, 70 with one line of it, 89 with two and 109 with three. The tallest
+ * common card and the gap under it are the estimate, so the stack never runs
+ * into the chrome below.
+ */
+const NOTICE_HEIGHT = 89 + NOTICE_GAP;
 /** The visitor's welcome card on a computer; on a phone it takes the screen's width less its margins. */
 const WELCOME_WIDTH = 430;
 
@@ -229,8 +234,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   useEffect(() => () => window.clearTimeout(veilTimer.current), []);
   const actOnNotice = useCallback(
     (n: Notice, second = false) => {
-      const site = n.kind === "site" ? liveSites.find((s) => s.id === n.siteId) : null;
-      if (n.kind === "site" && (!site || site.expiresAt <= Date.now())) return;
+      const site = n.kind === "site" ? liveSites.find((s) => s.id === n.siteId && s.expiresAt > Date.now()) : null;
       dismiss(n.id);
       // "Step in again": reload, so the code of the act just proclaimed arrives.
       if (second && n.kind === "act") return window.location.reload();
@@ -239,6 +243,7 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
       if (!view) return;
       const object = n.kind === "landed" ? objectNow(n.objectId) : null;
       const spot = site ? siteStandPoint(site, view.groundHeight) : object ? standPoint(object, view.groundHeight) : null;
+      // The site has ended, or the thing was taken down since it landed: nothing to go to.
       if (!spot) return;
       window.clearTimeout(veilTimer.current);
       setVeil(true);
