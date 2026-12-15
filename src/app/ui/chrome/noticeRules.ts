@@ -27,7 +27,12 @@ export type Notice =
   /** A plan from the citizen's agent waits for balance (LAWS/civil/agents.md). `key` is the waiting plan's id. */
   | { id: number; kind: "waiting"; text: string; key: string }
   /** The gift the citizen arrived with. `key` is the gift's event id. */
-  | { id: number; kind: "gift"; text: string; key: string };
+  | { id: number; kind: "gift"; text: string; key: string }
+  /**
+   * An act proclaimed while the page is open (LAWS/civil/bills.md). `key` is its `act.enacted` event,
+   * `petition` the petition it carries out, and `stepIn` true when this page's code is older than the act's.
+   */
+  | { id: number; kind: "act"; text: string; key: string; petition: number; stepIn: boolean };
 
 /** The one notice for a plan waiting for balance. */
 export const WAITING_TEXT = "A plan from your agent is waiting. Your balance is short.";
@@ -76,7 +81,70 @@ export function actionLabel(n: Notice): string {
     case "waiting":
     case "gift":
       return "Open Billing";
+    case "act":
+      return "Read it";
   }
+}
+
+/** A notice's second button, when it has one: an act whose code this page does not run yet offers a reload. */
+export function secondLabel(n: Notice): string | null {
+  return n.kind === "act" && n.stepIn ? "Step in again" : null;
+}
+
+/** The drawer page a notice's button opens, or null when the button does something else ("Go there"). */
+export function noticePage(n: Notice): { kind: "build"; siteId: string } | { kind: "channel"; channel: Channel } | { kind: "billing" } | { kind: "petition"; number: number } | null {
+  switch (n.kind) {
+    case "site":
+      return { kind: "build", siteId: n.siteId };
+    case "chat":
+      return { kind: "channel", channel: n.channel };
+    case "waiting":
+    case "gift":
+      return { kind: "billing" };
+    case "act":
+      return { kind: "petition", number: n.petition };
+    case "landed":
+      return null;
+  }
+}
+
+/** An act's notice quotes this many characters of its description at most: a law's first sentence runs longer than a chat line. */
+export const ACT_CHARACTERS = 110;
+
+/** An act's notice: "Act 3 is law: ships up to 120 m may sail 60 m offshore." The description's first line, cut to fit. */
+export function actText(act: number, description: string): string {
+  // The description's first sentence when it fits, so the notice ends where a thought does.
+  const first = firstLine(description, ACT_CHARACTERS);
+  const sentence = /^.+?[.!?](?=\s|$)/.exec(first.replace(/…$/, ""))?.[0];
+  const line = sentence ?? first;
+  if (!line) return `Act ${act} is law.`;
+  return line.endsWith("…") ? `Act ${act} is law: ${line}` : `Act ${act} is law: ${line.replace(/[.!?;:,]+$/, "")}.`;
+}
+
+/**
+ * Whether the page should offer "Step in again" for an act: only when it knows
+ * the commit it was built from (`NEXT_PUBLIC_COMMIT`, unset in development)
+ * and that commit is not the act's. A short commit id matches its full form.
+ */
+export function needsNewCode(buildCommit: string | undefined, actSha: string): boolean {
+  const mine = (buildCommit ?? "").trim().toLowerCase();
+  if (!/^[0-9a-f]{7,64}$/.test(mine)) return false;
+  const act = actSha.trim().toLowerCase();
+  return !(act.startsWith(mine) || mine.startsWith(act));
+}
+
+/**
+ * The notices for acts just proclaimed: one per act not shown before in this
+ * page (`shown` holds their event ids, and this adds to it).
+ */
+export function actNotices(acts: readonly { id: string; act: number; petition: number; sha: string; description: string }[], shown: Set<string>, buildCommit: string | undefined, nextId: () => number): Notice[] {
+  const out: Notice[] = [];
+  for (const a of acts) {
+    if (shown.has(a.id)) continue;
+    shown.add(a.id);
+    out.push({ id: nextId(), kind: "act", key: a.id, petition: a.petition, text: actText(a.act, a.description), stepIn: needsNewCode(buildCommit, a.sha) });
+  }
+  return out;
 }
 
 /** Add a notice as the newest; past `max`, the oldest leave. The list runs oldest first. */

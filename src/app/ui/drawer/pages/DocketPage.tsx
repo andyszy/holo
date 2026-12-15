@@ -10,54 +10,43 @@
 import { type FormEvent, useEffect, useId, useState } from "react";
 
 import { dollars } from "../../../../../convex/steward/prices";
-import { type DocketPetition, filePetition, type Me, type Petition, type PetitionStatus, watchDocket, watchOffice, watchPetition, withdrawPetition } from "@/net";
+import { type DocketPetition, filePetition, type Me, type Petition, type PetitionBills, type PetitionStatus, watchBills, watchDocket, watchOffice, watchPetition, withdrawPetition } from "@/net";
 import { FONT, clockTime, plainError, shortDate } from "../../kit";
+import { historyWords, statusWords } from "../billWords";
 import Citations from "../Citations";
 import type { DrawerPage } from "../Drawer";
 import { maxPetitionCharacters } from "../laws";
 import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, JoinButtons, small } from "../parts";
 import { NoticeLine, TakedownControl } from "../Takedown";
 import { useNow } from "../useNow";
+import Bills from "./Bills";
 
 /** How many petitions the docket shows at first, and how many more each press of "Show older petitions" adds. */
 const PAGE = 50;
-
-/** A status in plain words. */
-export function statusWords(status: PetitionStatus): string {
-  switch (status) {
-    case "filed":
-      return "Waiting for the steward";
-    case "accepted":
-      return "Accepted, waiting for its bill";
-    case "declined":
-      return "Declined";
-    case "withdrawn":
-      return "Withdrawn";
-  }
-}
-
-/** What each step in a petition's history says. */
-function stepWords(status: PetitionStatus): string {
-  switch (status) {
-    case "filed":
-      return "Filed";
-    case "accepted":
-      return "Accepted by the steward";
-    case "declined":
-      return "Declined by the steward";
-    case "withdrawn":
-      return "Withdrawn by its author";
-  }
-}
 
 function firstLine(text: string): string {
   return text.split("\n").find((l) => l.trim().length > 0) ?? "";
 }
 
-function StatusTag({ status }: { status: PetitionStatus }) {
+function StatusTag({ status, act = null, stalled = false }: { status: PetitionStatus; act?: number | null; stalled?: boolean }) {
   return (
-    <span style={{ flex: "none", font: `600 12.5px/1.4 ${FONT}`, color: status === "filed" ? C.accent : C.muted }}>{statusWords(status)}</span>
+    <span style={{ flex: "none", font: `600 12.5px/1.4 ${FONT}`, color: status === "filed" ? C.accent : C.muted }}>{statusWords(status, act, stalled)}</span>
   );
+}
+
+/** What a petition's bills add to its status: the act's number once enacted, and whether a merged bill stalled. */
+function billFacts(bills: PetitionBills | null): { act: number | null; stalled: boolean } {
+  const list = bills?.bills ?? [];
+  return { act: list.find((b) => b.act)?.act?.number ?? null, stalled: list.some((b) => b.state === "merged" && b.stalled !== null) };
+}
+
+/** A docket row's status. Only a merged or enacted petition reads its bills, to name its act or say it stalled. */
+function RowStatus({ p }: { p: DocketPetition }) {
+  const needs = p.status === "merged" || p.status === "enacted";
+  const [bills, setBills] = useState<PetitionBills | null>(null);
+  useEffect(() => (needs ? watchBills(p.number, setBills) : undefined), [p.number, needs]);
+  const facts = billFacts(needs ? bills : null);
+  return <StatusTag status={p.status} act={facts.act} stalled={facts.stalled} />;
 }
 
 function FileForm({ me, draft, onFiled }: { me: NonNullable<Me>; draft?: string; onFiled(number: number): void }) {
@@ -143,7 +132,7 @@ function Row({ p, onOpen }: { p: DocketPetition; onOpen(): void }) {
       >
         <span style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
           <span style={{ flex: 1, font: `700 14px/1.4 ${FONT}`, color: C.ink }}>Petition {p.number}</span>
-          <StatusTag status={p.status} />
+          <RowStatus p={p} />
         </span>
         <span
           style={{
@@ -272,7 +261,9 @@ export function PetitionPage({ number, me, onNavigate }: { number: number; me: M
   const now = useNow(60_000);
   const [petition, setPetition] = useState<Petition | null | undefined>(undefined);
   const [inOffice, setInOffice] = useState(false);
+  const [bills, setBills] = useState<PetitionBills | null>(null);
   useEffect(() => watchPetition(number, setPetition), [number]);
+  useEffect(() => watchBills(number, setBills), [number]);
   useEffect(() => watchOffice(setInOffice), []);
 
   if (petition === undefined) return <PageHead kicker="Petition · public · permanent" title={`Petition ${number}`} />;
@@ -285,11 +276,12 @@ export function PetitionPage({ number, me, onNavigate }: { number: number; me: M
     );
   }
   const mine = me !== null && me.name === petition.by;
+  const { act, stalled } = billFacts(bills);
   return (
     <>
       <PageHead kicker="Petition · public · permanent" title={`Petition ${petition.number}`} />
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 8px", margin: "-6px 0 14px" }}>
-        <StatusTag status={petition.status} />
+        <StatusTag status={petition.status} act={act} stalled={stalled} />
         <span style={{ font: `500 13.5px/1.4 ${FONT}`, color: C.muted }}>
           · Filed by {petition.by} on {shortDate(petition.filedAt)}
         </span>
@@ -311,11 +303,13 @@ export function PetitionPage({ number, me, onNavigate }: { number: number; me: M
         </Panel>
       ) : null}
 
+      {bills ? <Bills bills={bills.bills} onNavigate={onNavigate} /> : null}
+
       <Section>History</Section>
       <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
-        {petition.history.map((h) => (
+        {historyWords(petition.history, act).map((h) => (
           <li key={`${h.status}:${h.at}`} style={{ display: "flex", gap: 10, alignItems: "baseline", padding: "7px 0", borderTop: `1px solid ${C.rule}` }}>
-            <span style={{ flex: 1, font: `500 14px/1.45 ${FONT}`, color: C.ink }}>{stepWords(h.status)}</span>
+            <span style={{ flex: 1, font: `500 14px/1.45 ${FONT}`, color: C.ink }}>{h.words}</span>
             <span style={{ font: `500 12.5px/1.45 ${FONT}`, color: C.muted, fontVariantNumeric: "tabular-nums" }}>
               {shortDate(h.at)}, {clockTime(h.at)}
             </span>

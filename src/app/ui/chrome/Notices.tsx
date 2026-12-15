@@ -3,10 +3,11 @@
 import { type CSSProperties, useEffect, useState } from "react";
 
 import { FONT, Icon } from "../kit";
-import { actionLabel, NOTICE_FADE_MS, NOTICE_MS, type Notice } from "./noticeRules";
+import { actionLabel, NOTICE_FADE_MS, NOTICE_MS, type Notice, secondLabel } from "./noticeRules";
 
 /** One notice: its words, its button, and Dismiss. It leaves by itself after NOTICE_MS. */
-function NoticeCard({ notice, onAct, onDone }: { notice: Notice; onAct(n: Notice): void; onDone(id: number): void }) {
+function NoticeCard({ notice, onAct, onDone }: { notice: Notice; onAct(n: Notice, second?: boolean): void; onDone(id: number): void }) {
+  const second = secondLabel(notice);
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     const fade = window.setTimeout(() => setLeaving(true), NOTICE_MS - NOTICE_FADE_MS);
@@ -41,6 +42,11 @@ function NoticeCard({ notice, onAct, onDone }: { notice: Notice; onAct(n: Notice
         <button type="button" className="chrome-chip" onClick={() => onAct(notice)}>
           {actionLabel(notice)}
         </button>
+        {second ? (
+          <button type="button" className="chrome-chip" onClick={() => onAct(notice, true)}>
+            {second}
+          </button>
+        ) : null}
         <button type="button" className="chrome-chip" aria-label="Dismiss" title="Dismiss" style={{ width: 30, padding: 0, display: "grid", placeItems: "center" }} onClick={() => onDone(notice.id)}>
           <Icon size={14}>
             <path d="M6 6l12 12M18 6L6 18" />
@@ -66,7 +72,7 @@ export default function Notices({
   notices: readonly Notice[];
   limit: number;
   style: CSSProperties;
-  onAct(n: Notice): void;
+  onAct(n: Notice, second?: boolean): void;
   onDone(id: number): void;
 }) {
   const shown = notices.slice(-limit).reverse();

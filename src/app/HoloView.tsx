@@ -12,7 +12,7 @@ import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
 import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
-import { type Notice, noticesThatFit, standPoint } from "./ui/chrome/noticeRules";
+import { type Notice, noticePage, noticesThatFit, standPoint } from "./ui/chrome/noticeRules";
 import Notices, { Veil, VEIL_MS } from "./ui/chrome/Notices";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
 import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportHeight, useViewportWidth, useWidth } from "./ui/chrome/placement";
@@ -225,12 +225,13 @@ export default function HoloView({ law }: { law: NaturalLaw }) {
   const veilTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(veilTimer.current), []);
   const actOnNotice = useCallback(
-    (n: Notice) => {
+    (n: Notice, second = false) => {
       dismiss(n.id);
-      if (n.kind === "site") openDrawer({ kind: "build", siteId: n.siteId });
-      else if (n.kind === "chat") openDrawer({ kind: "channel", channel: n.channel });
-      else if (n.kind === "waiting" || n.kind === "gift") openDrawer({ kind: "billing" });
-      else {
+      // "Step in again": reload, so the code of the act just proclaimed arrives.
+      if (second && n.kind === "act") return window.location.reload();
+      const page = noticePage(n);
+      if (page) openDrawer(page);
+      else if (n.kind === "landed") {
         // Taken down or gone since it landed: nothing to go to.
         const o = objectNow(n.objectId);
         const spot = o && view ? standPoint(o, view.groundHeight) : null;
