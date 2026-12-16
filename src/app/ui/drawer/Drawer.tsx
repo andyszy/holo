@@ -17,7 +17,7 @@ import { type LawEntry, laws } from "./laws";
 import { StatusMark } from "../StatusMark";
 import { StewardFacts } from "../StatusFacts";
 import { stewardStatus } from "../status";
-import { PersonIcon, TwinkleIcon } from "../chrome/icons";
+import { BuildLabel, PersonIcon, TwinkleIcon } from "../chrome/icons";
 import { agentsInWords, citizensInWords } from "../counts";
 import { useCounts, useStatusWorld } from "../useStatusWorld";
 import BillingPage from "./pages/BillingPage";
@@ -30,7 +30,7 @@ import { LawPage, LawsPage } from "./pages/LawPages";
 import ProfilePage from "./pages/ProfilePage";
 import RecordPage from "./pages/RecordPage";
 import StewardPage from "./pages/StewardPage";
-import { C, InlineLink, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, TextButton, WaitlistContext, rim, themeVars } from "./parts";
+import { Button, C, InlineLink, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, TextButton, WaitlistContext, rim, themeVars } from "./parts";
 
 export type DrawerPage =
   | { kind: "build"; siteId: string }
@@ -149,8 +149,13 @@ function NavGroup({ children }: { children: ReactNode }) {
 
 const rowText = { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
 
-function NavSection({ children }: { children: ReactNode }) {
-  return <h2 style={{ margin: 0, padding: "16px 10px 4px", font: `700 11px/1.4 ${FONT}`, letterSpacing: "0.07em", textTransform: "uppercase", color: C.muted }}>{children}</h2>;
+function NavSection({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "16px 10px 4px" }}>
+      <h2 style={{ margin: 0, font: `700 11px/1.4 ${FONT}`, letterSpacing: "0.07em", textTransform: "uppercase", color: C.muted }}>{children}</h2>
+      {action}
+    </div>
+  );
 }
 
 /**
@@ -246,11 +251,18 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
           </button>
         </div>
 
-        <NavSection>Builds</NavSection>
+        <NavSection
+          action={
+            <Button onClick={() => onOpenBuild()} style={{ minHeight: 24, padding: "0 9px", gap: 4, fontSize: 12.5 }}>
+              <BuildLabel size={13} />
+            </Button>
+          }
+        >
+          Builds
+        </NavSection>
         {sites.length === 0 ? (
           <p style={{ margin: 0, padding: "4px 10px", font: `400 13px/1.45 ${FONT}`, color: C.muted }}>
-            Nothing is being built right now.{" "}
-            <TextButton onClick={() => onOpenBuild()}>Build something</TextButton>
+            Nothing is being built right now.
           </p>
         ) : (
           sites.map((s) => (
@@ -262,39 +274,34 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
         )}
 
         <NavRow icon={pageIcon} current={samePage(page, { kind: "record" })} onClick={() => onNavigate({ kind: "record" })}>
-          <span style={rowText}>Builds in the record</span>
+          <span style={rowText}>Recent builds</span>
         </NavRow>
 
-        <NavSection>Steward</NavSection>
+        <NavSection>Community</NavSection>
         <StewardLine onNavigate={onNavigate} />
         <NavRow icon={chatIcon} current={samePage(page, { kind: "steward" })} onClick={() => onNavigate({ kind: "steward" })}>
           <span style={rowText}>Talk with the steward</span>
         </NavRow>
-
-        <NavSection>Channels</NavSection>
         <NavRow icon={chatIcon} current={samePage(page, { kind: "channel", channel: "general" })} onClick={() => onNavigate({ kind: "channel", channel: "general" })}>
           <span style={rowText}>#general</span>
         </NavRow>
+        <NavRow icon={tableIcon} current={samePage(page, { kind: "clerks" })} onClick={() => onNavigate({ kind: "clerks" })}>
+          <span style={rowText}>The steward&apos;s clerks</span>
+        </NavRow>
+        <CitizensRow current={samePage(page, { kind: "citizens" })} onClick={() => onNavigate({ kind: "citizens" })} />
 
         <NavSection>Petitions</NavSection>
         <NavRow icon={pageIcon} current={samePage(page, { kind: "docket" })} onClick={() => onNavigate({ kind: "docket" })}>
           <span style={rowText}>Docket</span>
         </NavRow>
 
-        <NavSection>Holo code of laws</NavSection>
+        <NavSection>Code of Laws</NavSection>
         {lawRows("charter")}
         <p style={{ margin: 0, padding: "0 10px 2px 35px", font: `400 11.5px/1.35 ${FONT}`, color: C.muted }}>Only the sovereign changes it.</p>
         <NavGroup>Natural law</NavGroup>
         {lawRows("natural")}
         <NavGroup>Civil law</NavGroup>
         {lawRows("civil")}
-
-        <NavSection>Holo</NavSection>
-        <NavRow icon={tableIcon} current={samePage(page, { kind: "clerks" })} onClick={() => onNavigate({ kind: "clerks" })}>
-          <span style={rowText}>The steward&apos;s clerks</span>
-        </NavRow>
-        <CitizensRow current={samePage(page, { kind: "citizens" })} onClick={() => onNavigate({ kind: "citizens" })} />
-
       </div>
       <AccountRow page={page} onNavigate={onNavigate} onOpenBuild={onOpenBuild} me={me} />
     </nav>

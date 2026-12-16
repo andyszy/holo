@@ -11,7 +11,7 @@ export function LawsPage({ onNavigate }: { onNavigate(page: DrawerPage): void })
   const list = laws();
   return (
     <>
-      <PageHead kicker="Holo" title="Holo code of laws" />
+      <PageHead kicker="Holo" title="Code of Laws" />
       <p style={body}>
         The charter sits above the laws. Natural law is the world&apos;s physics, and civil law is what citizens have agreed. Every word is public, and each change links to
         its commit on GitHub.
@@ -59,7 +59,7 @@ export function LawPage({ file }: { file: string }) {
   if (!law) {
     return (
       <>
-        <PageHead kicker="Holo code of laws" title="Not found" />
+        <PageHead kicker="Code of Laws" title="Not found" />
         <Empty>There is no law at {file}.</Empty>
       </>
     );
@@ -67,7 +67,7 @@ export function LawPage({ file }: { file: string }) {
   const path = repoPath(law.file);
   const rows = law.file === CHARTER ? [] : frontMatterRows(frontMatterOf(law.file));
   const history = historyOf(law.file);
-  const kicker = law.kind === "charter" ? "The charter" : `Holo code of laws · ${law.kind}`;
+  const kicker = law.kind === "charter" ? "The charter" : `Code of Laws · ${law.kind}`;
 
   return (
     <>

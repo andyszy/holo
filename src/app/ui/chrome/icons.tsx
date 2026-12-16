@@ -34,8 +34,13 @@ export function ViewIcon({ behind }: { behind: boolean }) {
   return behind ? <Eye size={SIZE} aria-hidden /> : <UserFocus size={SIZE} aria-hidden />;
 }
 
-export function BuildIcon() {
-  return <Hammer size={SIZE} aria-hidden />;
+export function BuildLabel({ size = SIZE, showText = true }: { size?: number; showText?: boolean }) {
+  return (
+    <>
+      <Hammer size={size} aria-hidden />
+      {showText && "Build"}
+    </>
+  );
 }
 
 export function LegislateIcon() {
