@@ -21,13 +21,17 @@ import {
 const visitor = { ready: true, me: null, stored: null, busy: false };
 
 describe("the build box and the card above it", () => {
-  it("centres in the visible world and narrows between the two rows", () => {
-    const wide = placeBuildBox(1440, 232, 220, 240);
-    expect(wide.left + wide.width / 2).toBe((1440 + 232) / 2);
-    expect(wide.width).toBe(560);
+  it("stands in the bottom row just after the balance, as wide as the row leaves", () => {
+    const wide = placeBuildBox(1440, 0, 186, 250);
+    expect(wide.raised).toBe(false);
+    expect(wide.left).toBe(EDGE + 186 + GAP);
+    expect(wide.width).toBeLessThanOrEqual(720);
+    expect(wide.left + wide.width).toBeLessThanOrEqual(1440 - EDGE - 250 - GAP);
+    const drawer = placeBuildBox(1440, 232, 220, 240);
+    expect(drawer.left).toBe(232 + EDGE);
     const tight = placeBuildBox(920, 0, 220, 240);
     expect(tight.raised).toBe(false);
-    expect(tight.left).toBeGreaterThanOrEqual(EDGE + 220 + GAP);
+    expect(tight.left).toBe(EDGE + 220 + GAP);
     expect(tight.left + tight.width).toBeLessThanOrEqual(920 - EDGE - 240 - GAP);
   });
 

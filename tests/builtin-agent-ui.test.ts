@@ -31,41 +31,40 @@ test("a message that has not plainly arrived says so", () => {
 
 const account = { balanceMicros: 4_750_000, floorMicros: 250_000, session: null };
 
-test("visitors and citizens without Astra get the own-agent handoff, without a second way to open it", () => {
-  expect(buildBoxRules(false, true, null)).toMatchObject({
-    action: "own", disabled: false, showOwn: false, placeholder: "What should we build?",
-    note: "Your agent builds it in sand on the beach.", link: "Become a citizen",
-  });
+test("a citizen without Astra gets the own-agent box and no switch", () => {
   expect(buildBoxRules(true, false, account)).toMatchObject({
-    action: "own", disabled: false, showOwn: false, note: "Your own agent builds it, such as Claude Code or Codex.", link: null,
+    action: "own", toggle: false, mode: "own", waiting: false, placeholder: "What should your agent build?",
   });
 });
 
-test("the box waits for the balance and shows the charge before starting Astra", () => {
-  expect(buildBoxRules(true, true, null)).toMatchObject({ disabled: true, showOwn: true });
+test("Astra is the first choice, waits for the balance, and gives way to the person's own pick", () => {
+  expect(buildBoxRules(true, true, null)).toMatchObject({ toggle: true, mode: "astra", action: "start", waiting: true });
   expect(buildBoxRules(true, true, account)).toMatchObject({
-    action: "start", disabled: false, showOwn: true, placeholder: "What should Astra build?",
-    note: "Astra builds it with your balance ($4.75) and charges as it goes.", link: "How it's charged",
+    toggle: true, mode: "astra", action: "start", waiting: false, placeholder: "What should Astra build?",
   });
+  expect(buildBoxRules(true, true, account, "own")).toMatchObject({ toggle: true, mode: "own", action: "own", astraBlocked: null });
   expect(buildBoxRules(true, true, { ...account, balanceMicros: account.floorMicros, session: { status: "closed", busy: false } })).toMatchObject({
-    action: "start", disabled: false,
+    mode: "astra", action: "start",
   });
-  expect(buildBoxRules(true, true, { ...account, balanceMicros: account.floorMicros - 1 })).toMatchObject({
-    action: "own", disabled: false, showOwn: true, placeholder: "What should we build?",
-    note: "Astra needs at least $0.25 in your balance.", link: "Add balance",
+});
+
+test("under the floor the switch sits on the own agent and says what Astra needs", () => {
+  expect(buildBoxRules(true, true, { ...account, balanceMicros: account.floorMicros - 1 }, "astra")).toMatchObject({
+    toggle: true, mode: "own", action: "own",
+    astraBlocked: "Astra needs at least $0.25 in your balance. Add balance to use it.",
   });
 });
 
 test("an open session takes changes one at a time, and cannot start again during a transition", () => {
   const session = { status: "open", busy: false } as const;
-  expect(buildBoxRules(true, true, { ...account, session })).toMatchObject({
-    action: "send", disabled: false, showOwn: true, button: "Build", placeholder: "Tell Astra what to change…",
+  expect(buildBoxRules(true, true, { ...account, balanceMicros: 0, session })).toMatchObject({
+    action: "send", mode: "astra", waiting: false, placeholder: "Tell Astra what to change…",
   });
   expect(buildBoxRules(true, true, { ...account, session: { ...session, busy: true } })).toMatchObject({
-    action: "send", disabled: true, button: "Working…", note: "You can send when Astra answers.",
+    action: "send", waiting: true, placeholder: "Astra is working…",
   });
   for (const status of ["starting", "closing"] as const) {
-    expect(buildBoxRules(true, true, { ...account, session: { status, busy: false } })).toMatchObject({ action: "send", disabled: true });
+    expect(buildBoxRules(true, true, { ...account, session: { status, busy: false } })).toMatchObject({ action: "send", waiting: true });
   }
 });
 

@@ -499,6 +499,107 @@ a.glass {
   }
 }
 
+/*
+ * The build box: a glass bar in the bottom row, as tall as the pills beside it,
+ * growing upward to four lines. The field inside has no box of its own; the
+ * send arrow is a small solid disc at its right end. The switch beside it is a
+ * glass pill of two choices, the chosen one lit.
+ */
+.build-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: auto;
+  justify-content: flex-start;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 4px 4px 4px 16px;
+  cursor: text;
+}
+.build-bar:focus-within {
+  box-shadow: var(--glass-rim), 0 0 0 2px rgba(255, 255, 255, 0.55);
+}
+.build-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  max-height: 88px;
+  margin: 0;
+  padding: 6px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #fff;
+  text-shadow: inherit;
+  font: 500 15px/20px var(--holo-font);
+  resize: none;
+}
+.build-field::placeholder {
+  color: rgba(255, 255, 255, 0.78);
+}
+.build-send {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  color: #0a0e14;
+  cursor: pointer;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.build-send:active {
+  transform: scale(0.94);
+}
+.build-send[data-empty] {
+  opacity: 0.55;
+}
+.build-send[data-busy] {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  cursor: default;
+}
+.build-send:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.build-switch {
+  flex: none;
+  gap: 2px;
+  padding: 4px;
+}
+.build-switch button {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: inherit;
+  font: 600 13.5px/1 var(--holo-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.build-switch button[aria-checked="true"] {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0a0e14;
+  text-shadow: none;
+}
+.build-switch button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .build-field {
+    font-size: 16px;
+  }
+}
+
 /* One to four lines, including padding and the field's border. */
 textarea.chrome-field {
   line-height: 20px;

@@ -83,12 +83,14 @@ export function useSize(axis: "width" | "height") {
   return [ref, size] as const;
 }
 
-/** Stay as near the centre of the visible world as the two rows allow. Rise before the field gets cramped. */
+/**
+ * In the bottom row, just after the account and balance pills (or the drawer's edge), so the box reads as spending
+ * that balance; as wide as the row leaves, up to 720. Rise above the row only when that would leave it cramped.
+ */
 export function placeBuildBox(viewport: number, drawer: number, account: number, row: number) {
   const left = drawer ? drawer + EDGE : EDGE + account + GAP;
-  const right = viewport - EDGE - row - GAP;
-  const raised = !row || (!drawer && !account) || right - left < 360;
-  const width = Math.min(560, raised ? viewport - drawer - 2 * EDGE : right - left);
-  const ideal = (viewport + drawer - width) / 2;
-  return { width, left: raised ? ideal : Math.max(left, Math.min(ideal, right - width)), raised };
+  const right = viewport - EDGE - row - 2 * GAP;
+  const raised = !row || (!drawer && !account) || right - left < 380;
+  const width = Math.min(720, raised ? viewport - drawer - 2 * EDGE : right - left);
+  return { width, left: raised ? (viewport + drawer - width) / 2 : left, raised };
 }

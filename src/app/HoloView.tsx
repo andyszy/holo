@@ -395,12 +395,14 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
 
   const openBuild = useCallback(() => {
     setPanel(null);
+    // A visitor has no box: building means bringing their own coding agent, so the line to copy opens at once.
+    if (!me) return openOwn("");
     if (phone) {
       if (drawer.open) closeDrawer();
       setPhoneBuild(true);
     }
     field.current?.focus({ preventScroll: true });
-  }, [phone, drawer.open, closeDrawer]);
+  }, [me, openOwn, phone, drawer.open, closeDrawer]);
 
   // Closing the last open thing gives the keyboard back to the walker.
   const anyOpen = build || panel !== null || phoneBoxOpen || drawer.open;
@@ -711,7 +713,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
               <Welcome
                 phone={phone}
                 {...(showWatch && watchWords ? { lead: watchWords.lead, body: watchWords.body, actions: watchActions(watchAnswer, citizen, phone) } : {})}
-                style={{ alignSelf: "center", width: "100%", maxWidth: phone ? undefined : WELCOME_WIDTH, overflowY: "auto" }}
+                style={{ alignSelf: phone ? "stretch" : "flex-start", width: "100%", maxWidth: phone ? undefined : WELCOME_WIDTH, overflowY: "auto" }}
                 onBuild={() => {
                   if (showWatch) setWatchOpen(false);
                   openBuild();
@@ -719,10 +721,28 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
                 onClose={showWatch ? () => setWatchOpen(false) : markWelcomed}
               />
             )}
-            <BuildBox
-              key={me?.id ?? "visitor"}
-              citizen={citizen}
-              builtinAgent={me?.builtinAgent === true}
+            {!citizen && !phone && (
+              // A visitor builds with their own coding agent: one button, which opens the line to copy.
+              <button
+                ref={buildToggle}
+                type="button"
+                className="glass glass-pill"
+                data-glass=""
+                aria-haspopup="dialog"
+                aria-expanded={build}
+                style={{ alignSelf: "flex-start" }}
+                onClick={(e) => {
+                  unfocus(e);
+                  openOwn("");
+                }}
+              >
+                <BuildLabel showText={false} />
+                Bring your own coding agent to build
+              </button>
+            )}
+            {citizen && <BuildBox
+              key={me.id}
+              builtinAgent={me.builtinAgent === true}
               phone={phone}
               visible={!phone || phoneBoxOpen}
               width={boxWidth}
@@ -733,7 +753,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
               }}
               onDrawer={openDrawer}
               onOwn={openOwn}
-            />
+            />}
           </div>
 
           {noticeRoom >= 48 && <Notices notices={notices} limit={noticeLimit} style={noticeStyle} onAct={actOnNotice} onDone={dismiss} />}
@@ -746,8 +766,8 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
                 type="button"
                 className="glass glass-round"
                 data-glass=""
-                aria-label="Build"
-                aria-expanded={phoneBoxOpen}
+                aria-label={citizen ? "Build" : "Bring your own coding agent to build"}
+                aria-expanded={citizen ? phoneBoxOpen : build}
                 onClick={(e) => {
                   unfocus(e);
                   if (phoneBoxOpen) setPhoneBuild(false);
