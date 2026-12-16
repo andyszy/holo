@@ -1,6 +1,8 @@
 /**
  * Visitors can read and write nothing; ghosts leave no trace. Every public
- * mutation outside sign-in goes through `citizenMutation`, which refuses visitors.
+ * mutation outside sign-in and the visitor count goes through `citizenMutation`,
+ * which refuses visitors. The visitor count keeps one row per page in view,
+ * holding only a time (LAWS/natural/presence.md).
  */
 import { expect, test } from "vitest";
 
@@ -11,11 +13,18 @@ import { serverSources } from "./source";
 /** Public mutations that sign in or out, and so must accept visitors. */
 const SIGN_IN_FILES = new Set(["auth.ts", "claim.ts"]);
 
+/**
+ * The visitor count's one row per page in view, holding only a time
+ * (LAWS/natural/presence.md). Visitors must reach it; it changes nothing in the world.
+ */
+const VISITOR_COUNT_FILE = "visitors.ts";
+
 test("static: no public mutation or action bypasses the visitor check", () => {
   for (const { file, code } of serverSources()) {
     if (file.startsWith("authClaim/")) continue; // a component: not reachable from clients
     if (file === "functions.ts") continue; // defines citizenMutation
     if (SIGN_IN_FILES.has(file)) continue;
+    if (file === VISITOR_COUNT_FILE) continue;
     expect(code, `${file} defines a raw public mutation`).not.toMatch(/\bmutation\s*\(/);
     expect(code, `${file} imports the raw mutation builder`).not.toMatch(/import\s*{[^}]*\bmutation\b[^}]*}\s*from\s*["']\.\/_generated\/server["']/);
   }
@@ -101,6 +110,9 @@ test("static: a client can reach only the expected public functions", async () =
       "presence.here",
       "presence.leave",
       "presence.move",
+      "visitors.count",
+      "visitors.leave",
+      "visitors.report",
       "world.objects",
       "world.record",
       // Bills on the docket, and what the review program asks first: both read-only (LAWS/civil/bills.md).

@@ -14,7 +14,7 @@ import BeingCard, { type CardSubject } from "./ui/chrome/BeingCard";
 import BuildDialog from "./ui/chrome/BuildDialog";
 import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
-import { BuildIcon, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
+import { BuildLabel, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
 import { buildStandPoint, type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, siteStandPoint } from "./ui/chrome/noticeRules";
 import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
@@ -740,8 +740,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
                 else openBuild(false);
               }}
             >
-              <BuildIcon />
-              {!phone && "Build"}
+              <BuildLabel showText={!phone} />
             </button>
             <button
               type="button"

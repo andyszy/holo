@@ -300,6 +300,8 @@ describe("internal functions", () => {
       "waiting plans' daily sweep": { fn: "checks:sweepExpired", schedule: { type: "daily", hourUTC: 1, minuteUTC: 41 } },
       // Forgets agents' twinkles no page shows any more (LAWS/civil/agents.md, "Seen at work").
       "agents seen at work, swept": { fn: "beings:sweep", schedule: { type: "interval", minutes: 5 } },
+      // Deletes rows of visitors' pages that went quiet; each holds only a time (LAWS/natural/presence.md).
+      "visitors' rows, swept": { fn: "visitors:sweep", schedule: { type: "interval", minutes: 5 } },
     });
   });
 
@@ -422,6 +424,11 @@ describe("the public functions", () => {
       // A citizen's session, and then only the sovereign's (sovereignOnly in convex/takedowns.ts; tests/charter/takedown.test.ts).
       "takedowns.putBack": citizen,
       "takedowns.takeDown": citizen,
+      // The visitor count (LAWS/natural/presence.md): a page reports or drops its own row, which holds only a time,
+      // and a signed-in citizen's report is refused by deleting the row; everyone reads only the number.
+      "visitors.count": anyone,
+      "visitors.leave": WHO.mutation,
+      "visitors.report": WHO.mutation,
       "world.objects": anyone,
       // One thing's record for the inspector's card: only what the world view already lets the caller see.
       "world.record": anyone,
@@ -496,6 +503,7 @@ describe("nothing in the record is deleted", () => {
         "takedowns", // which takedowns stand now; both events stay in the log
         "visitorKeyMinutes", // visitor-key counters
         "visitorKeys", // a visitor key expires
+        "visitorsHere", // a visitor's page in view, holding only the time it last spoke (LAWS/natural/presence.md)
         "waitingChecks", // a plan waiting for balance, for at most the law's hours; its charge stays in the log
         "waitlist", // deleted when its owner asks (LAWS/civil/citizenship.md)
         "watchMinutes", // watch-link lookup counters

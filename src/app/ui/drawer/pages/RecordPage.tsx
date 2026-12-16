@@ -69,7 +69,7 @@ export default function RecordPage({ me, event, view, onNavigate, onClose }: { m
 
   return (
     <>
-      <PageHead kicker="Record · public · permanent" title="Builds in the record" />
+      <PageHead kicker="Record · public · permanent" title="Recent builds" />
       {builds === undefined ? null : builds.length === 0 ? (
         <Empty>Nothing has been built yet.</Empty>
       ) : (
@@ -107,7 +107,7 @@ function OneBuild({ event, builds, sovereign, now, onNavigate, go }: { event: st
     record?.kind === "built" ? record : (listed ?? null);
   const all = (
     <p style={{ margin: "22px 0 0", font: `500 14px/1.5 ${FONT}` }}>
-      <TextButton onClick={() => onNavigate({ kind: "record" })}>All builds in the record</TextButton>
+      <TextButton onClick={() => onNavigate({ kind: "record" })}>Recent builds</TextButton>
     </p>
   );
 
