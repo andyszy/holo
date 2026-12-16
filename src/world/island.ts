@@ -32,7 +32,7 @@ import { MeshStandardNodeMaterial, type Node, PhysicalLightingModel } from "thre
 
 import { swashNode, wetting } from "./ocean/swashNode";
 import { Noise2D } from "./prng";
-import { key } from "@/hooks/caves";
+import { key } from "../hooks/caves";
 
 /** Half the width of the terrain patch, in meters. */
 export const TERRAIN_HALF_SIZE = 140;

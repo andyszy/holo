@@ -14,7 +14,7 @@ import { float, mix, mx_noise_float, positionGeometry, positionWorld, smoothstep
 import { MeshStandardNodeMaterial } from "three/webgpu";
 
 import type { TierName } from "@/law/types";
-import { atCell } from "@/hooks/caves";
+import { atCell } from "../hooks/caves";
 import { type IslandShape, MONKEYPOD_SITE, TERRAIN_HALF_SIZE } from "./island";
 import { mulberry32, Noise2D } from "./prng";
 import { TIERS } from "./quality";

@@ -15,7 +15,7 @@
 import { Euler, Vector3, type PerspectiveCamera } from "three";
 
 import type { MovementLaw } from "@/law/types";
-import { type Tile, atCell, CELL, tileHeight } from "@/hooks/caves";
+import { type Tile, atCell, CELL, CLEAR, clearsBend, tileHeight } from "../hooks/caves";
 import { MONKEYPOD_SITE } from "./island";
 import { mulberry32 } from "./prng";
 
@@ -224,20 +224,35 @@ export class Walker {
     if (old) {
       const lip = old.cave.mouth[1] * CELL;
       if (z >= lip) {
-        if (x < old.i * CELL + 0.12 || x > (old.i + 1) * CELL - 0.12) return;
+        if (x < old.i * CELL + CLEAR || x > (old.i + 1) * CELL - CLEAR) return;
         this.passage = undefined;
       } else {
-        if (!t || t.cave !== old.cave) return;
+        if (!t || t.cave !== old.cave || !clearsBend(t, x, z, map)) return;
         // Leave space between the eye's near plane and walls, including inside corners.
-        for (const dx of [-0.12, 0.12]) for (const dz of [-0.12, 0.12]) {
+        for (const dx of [-CLEAR, CLEAR]) for (const dz of [-CLEAR, CLEAR]) {
           if (z + dz < lip && map.get(atCell(x + dx, z + dz))?.cave !== old.cave) return;
         }
-        if (!t.open && this.feet.y + this.law.bodyHeightMeters > t.roof) return;
         this.passage = t;
       }
-    } else if (t?.open) {
-      if (this.feet.z < t.cave.mouth[1] * CELL || x < t.i * CELL + 0.12 || x > (t.i + 1) * CELL - 0.12) return;
-      this.passage = t;
+    } else if (z <= this.feet.z) {
+      // Keep the near plane off the cliff, without restricting unrelated hills.
+      const lip = Math.floor(this.feet.z / CELL) * CELL;
+      if (z < lip + CLEAR) {
+        for (let offset = -2; offset <= 2; offset++) {
+          const door = map.get(atCell(x + offset * CELL, lip - CELL / 2));
+          if (!door?.mouth) continue;
+          if (offset !== 0) {
+            if (this.groundHeight(x, lip - 0.001) > this.feet.y + 0.35) return;
+          } else {
+            if (x < door.i * CELL + CLEAR || x > (door.i + 1) * CELL - CLEAR) return;
+            if (z < lip) {
+              if (this.feet.y > tileHeight(door, x, z) + 0.15) return;
+              this.passage = door;
+            }
+          }
+          break;
+        }
+      }
     }
     this.feet.x = x;
     this.feet.z = z;
@@ -254,12 +269,6 @@ export class Walker {
         this.feet.y = this.groundHeight(x, z);
         this.vy = 0;
         this.onGround = true;
-      }
-      if (!this.passage && here?.open) {
-        this.passage = here;
-        this.feet.x = Math.min((here.i + 1) * CELL - 0.12, Math.max(here.i * CELL + 0.12, x));
-        this.feet.y = tileHeight(here, this.feet.x, z);
-        this.vy = 0;
       }
     }
     const h = this.held;
@@ -328,8 +337,8 @@ export class Walker {
     }
     this.vy -= law.gravityMetersPerSecondSquared * dt;
     this.feet.y += this.vy * dt;
-    if (this.passage && !this.passage.open) {
-      const limit = Math.min(this.passage.roof - law.bodyHeightMeters, ground + 0.15);
+    if (this.passage) {
+      const limit = ground + 0.15;
       if (this.feet.y > limit) {
         this.feet.y = limit;
         this.vy = 0;

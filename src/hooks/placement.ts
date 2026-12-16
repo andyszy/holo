@@ -6,7 +6,7 @@
  * answer an agent gets from `check` is the answer `commit` gives.
  */
 import type { BuildingLaw, ProtectedThing } from "../law/types";
-import { type Cave, type CaveContext, CELL, caveBounds, caveTriangles, checkCave, decoration, footprint, overlaps } from "./caves";
+import { type Cave, type CaveContext, CELL, caveBounds, caveTriangleCount, checkCave, decoration, footprint, overlaps } from "./caves";
 import type { MaterialGraph } from "./materials";
 import { validateGraph } from "./materials";
 import { type HookCall, type Instance, type Plaque, type Refusal, type Transform, type Vec3, lawKey, plaqueCorners, worldBounds, worldPoints } from "./plan";
@@ -148,7 +148,7 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
       if (typeof cave === "string") return r("BAD_CAVE", cave, "LAWS/natural/building.md");
       if (!cave) return removals.push(call.object!);
       const bounds = caveBounds(cave);
-      const triangles = caveTriangles(cave).length / 9;
+      const triangles = caveTriangleCount(cave);
       rendered += triangles;
       objects.push({
         call: i, kind: call.object ? "revise" : "place", ...(call.object ? { object: call.object } : {}),

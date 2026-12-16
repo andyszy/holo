@@ -23,6 +23,6 @@ A person can ask to be set down beside something: a build that has just landed, 
 
 A visitor who has not signed in moves the same way, but no one sees them and they can touch nothing.
 
-You enter and leave a cave on foot across its open lip. You walk on the cut ramp and floor, not the hill above. The hill remains walkable over covered passages. Walls stop you, and under cover a jump rises at most 15 cm to leave room for decorations. You see through your own eyes until you leave. If the cave changes or vanishes while you are inside, your screen returns you to the ground at the same spot, or to the new open ramp there. This works for visitors too, without reporting their whereabouts.
+You enter and leave a cave on foot through its hillside mouth. Walk level into the rock before descending. The hill remains walkable above the whole route. Walls stop you, and under cover a jump rises at most 15 cm to leave room for decorations. You see through your own eyes until you leave. If the cave changes or vanishes while you are inside, your screen returns you to the ground above the same spot. This works for visitors too, without reporting their whereabouts.
 
 No one dives deeper than 20 meters below the sea, and no one stands higher than 150 meters above it, which is above the top of anything that can be built.

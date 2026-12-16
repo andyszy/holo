@@ -1,5 +1,5 @@
 import { crc32, deflateSync } from "node:zlib";
-import { type Cave, CELL, caveBounds, surfaceAt, tileHeight, tiles } from "../hooks/caves";
+import { type Cave, CELL, capHeight, capTiles, caveBounds, surfaceAt, tileHeight, tiles } from "../hooks/caves";
 
 /** Section through the middle of the ramp (north to the right), then the whole plan, north up. */
 export function caveSection(c: Cave) {
@@ -19,22 +19,25 @@ export function caveSection(c: Cave) {
   rect(0, 360, w, 360, 0x263239);
   const x = (c.mouth[0] + 0.5) * CELL;
   const list = tiles(c);
+  const caps = capTiles(c).filter(t => t.i === c.mouth[0]);
   const section = new Map<number, number[]>();
-  for (let j = c.mouth[1] - 1; j >= min[2] / CELL; j--) section.set(j, surfaceAt(c.mouth[0], j));
+  for (let j = c.mouth[1] + 1; j >= min[2] / CELL; j--) section.set(j, surfaceAt(c.mouth[0], j));
   for (const t of list) {
-    const color = t.open ? 0xffbb60 : 0xfff3c9;
+    const color = t.slope ? 0xffbb60 : 0xfff3c9;
     rect(40 + (t.i * CELL - min[0]) * plan, 380 + (t.j * CELL - min[2]) * plan, CELL * plan - 1, CELL * plan - 1, color);
   }
-  for (let col = 0; col + 0.5 < (span - CELL) * scale; col++) {
-    const z = c.mouth[1] * CELL - (col + 0.5) / scale;
+  for (let col = 0; col + 0.5 < span * scale; col++) {
+    const z = max[2] - (col + 0.5) / scale;
     const j = Math.floor(z / CELL);
     const t = list.find(t => t.i === c.mouth[0] && t.j === j);
     const screen = (y: number) => 320 - (y - c.floor) * scale;
-    const ground = tileHeight({ i: c.mouth[0], j, floor: section.get(j)! }, x, z);
+    const cap = caps.find(t => t.j === j);
+    const ground = cap ? capHeight(cap, x, z) : tileHeight({ i: c.mouth[0], j, floor: section.get(j)! }, x, z);
     rect(30 + col, screen(ground), 1, 360 - screen(ground), 0x59473d);
     if (t) {
-      const top = t.open ? screen(ground) : screen(t.roof);
-      rect(30 + col, top, 1, screen(tileHeight(t, x, z)) - top, t.open ? 0xffbb60 : 0xfff3c9);
+      const floor = tileHeight(t, x, z);
+      const top = screen(floor + c.height);
+      rect(30 + col, top, 1, screen(floor) - top, t.slope ? 0xffbb60 : 0xfff3c9);
     }
   }
   const chunk = (name: string, data: Buffer) => {
