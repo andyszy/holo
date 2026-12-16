@@ -4,6 +4,8 @@
  * Only convex/log.ts calls these, inside `appendEvent`, so a view can never
  * disagree with the log. A kind not listed here cannot be written.
  */
+import { compareValues, type Value } from "convex/values";
+
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_CAPS, reviewOutcome, reviewProblem, SHA, STEP } from "./billKinds";
@@ -21,6 +23,27 @@ import { checkCostMicros, checkPriceMicros, MICROS_PER_CENT, priceMicros, tryTok
 /** The gift each place on an invitation made now carries, in micro-dollars (LAWS/civil/citizenship.md). */
 export function inviteGiftMicros(): number {
   return LAW.civil.citizenship.inviteGiftUsd * 1_000_000;
+}
+
+/** Joining without an invite waits for the books, even when the welcome gifts have run out. */
+export function openJoinMode(): MoneyMode | null {
+  return LAW.civil.citizenship.openSignUp ? currentMode() : null;
+}
+
+/** Count gifts in these books only. Reading the last one and appending the next share a transaction. */
+export async function nextWelcomeGift(ctx: QueryCtx) {
+  const mode = openJoinMode();
+  const law = LAW.civil.citizenship;
+  if (mode === null) refuse("CLOSED", "Joining without an invite is paused.");
+  const last = await ctx.db
+    .query("events")
+    .withIndex("by_kind", (q) => q.eq("reality", "main").eq("kind", "welcome.gift"))
+    .order("desc")
+    .filter((q) => q.eq(q.field("payload.mode"), mode))
+    .first();
+  const given = last ? (last.payload as { number: number }).number : 0;
+  if (given >= law.welcomeGifts) return null;
+  return { number: given + 1, mode, micros: law.welcomeGiftUsd * 1_000_000 };
 }
 
 /**
@@ -96,6 +119,8 @@ export interface BuiltObject {
 }
 
 export interface BuildPayload {
+  /** A visitor's sand build kept on joining. The visitor key never enters the log. */
+  keptSand?: Id<"sandBuilds">;
   /** How the plan arrived: an agent key (by its name), or the server itself. */
   via: { kind: "agent"; key: string } | { kind: "server" };
   site: { x: number; z: number; radius: number; title: string } | null;
@@ -104,6 +129,33 @@ export interface BuildPayload {
   renderedTriangles: number;
   /** The agent's word (LAWS/civil/agents.md): the model it named, normalised, and its harness. Absent on older events. */
   agent?: { model: string; harness?: string };
+}
+
+/** Keep the checked files and placement exactly as they stood. The agent has no citizen key yet. */
+export function keptSandPayload(sand: Doc<"sandBuilds">) {
+  const { x, y, z } = sand.position;
+  return {
+    keptSand: sand._id,
+    via: { kind: "server" },
+    site: null,
+    objects: [
+      {
+        kind: "place",
+        name: sand.name,
+        handle: null,
+        mesh: sand.mesh,
+        materials: sand.materials,
+        position: [x, y, z],
+        rotation: sand.rotation,
+        scale: sand.scale,
+        instances: null,
+        plaque: null,
+      },
+    ],
+    removals: [],
+    renderedTriangles: sand.mesh.triangles,
+    ...(sand.model ? { agent: { model: sand.model } } : {}),
+  } satisfies BuildPayload;
 }
 
 interface KindRule {
@@ -473,6 +525,32 @@ export const KINDS: Record<string, KindRule> = {
     },
   },
 
+  /** The sovereign's welcome gift follows the founding it belongs to, once. */
+  "welcome.gift": {
+    law: "LAWS/civil/citizenship.md",
+    authors: { citizens: false, system: ["registrar"] },
+    visibility: "private",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      const gift = await nextWelcomeGift(ctx);
+      if (!gift) refuse("NO_GIFT", "There is no welcome gift to give.");
+      if (draft.reality !== "main" || p.funding !== "sovereign" || p.number !== gift.number || p.mode !== gift.mode || p.micros !== gift.micros) {
+        refuse("BAD_PAYLOAD", "The welcome gift must be the next one due under the law of citizenship.");
+      }
+      const id = typeof p.citizen === "string" ? ctx.db.normalizeId("citizens", p.citizen) : null;
+      const citizen = id ? await ctx.db.get("citizens", id) : null;
+      const last = await ctx.db.query("events").withIndex("by_reality_seq", (q) => q.eq("reality", "main")).order("desc").first();
+      if (!citizen || citizen.role !== "citizen" || citizen.invitedBy || last?.kind !== "citizen.founded" || citizen.foundedBy !== last._id) {
+        refuse("BAD_PAYLOAD", "A welcome gift goes only to the person who just joined without an invite.");
+      }
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { citizen: Id<"citizens">; micros: number; mode: MoneyMode };
+      await creditTokens(ctx, { citizen: p.citizen, mode: p.mode, micros: p.micros, event: event._id, kind: "giftIn" });
+      return null;
+    },
+  },
+
   /**
    * A person joined on a gift-carrying invitation and receives their gift
    * (LAWS/civil/citizenship.md). Appended by the registrar right after their
@@ -774,6 +852,19 @@ export const KINDS: Record<string, KindRule> = {
     async check(ctx, draft) {
       const p = obj(draft.payload) as unknown as BuildPayload;
       if (!Array.isArray(p.objects) || !Array.isArray(p.removals)) refuse("BAD_PAYLOAD", "A build lists objects and removals.");
+      if (p.keptSand !== undefined) {
+        const id = typeof p.keptSand === "string" ? ctx.db.normalizeId("sandBuilds", p.keptSand) : null;
+        const sand = id ? await ctx.db.get("sandBuilds", id) : null;
+        const author = draft.author;
+        if (author.kind !== "citizen" || !sand || sand.reality !== draft.reality || sand.expiresAt <= Date.now()) {
+          refuse("NO_SUCH_OBJECT", "Only a sand build still standing can be kept.");
+        }
+        const key = await ctx.db.query("visitorKeys").withIndex("by_joined_by", (q) => q.eq("joinedBy", author.id)).unique();
+        if (!key || key.expiresAt <= Date.now() || (key.built !== sand._id && !key.earlier?.includes(sand._id))) {
+          refuse("NOT_YOURS", "Only the person who joined through this build's link can keep it.");
+        }
+        if (compareValues(draft.payload as Value, keptSandPayload(sand)) !== 0) refuse("BAD_PAYLOAD", "A sand build stays exactly as it stood.");
+      }
       if (p.objects.length + p.removals.length === 0) refuse("BAD_PAYLOAD", "A build changes something.");
       if (p.agent !== undefined && (typeof p.agent !== "object" || p.agent === null || typeof p.agent.model !== "string" || p.agent.model.length > LAW.civil.agents.maxModelNameCharacters)) {
         refuse("BAD_PAYLOAD", "A build's agent names its model as text.");
@@ -839,6 +930,8 @@ export const KINDS: Record<string, KindRule> = {
         const id = ctx.db.normalizeId("objects", raw) as Id<"objects">;
         await ctx.db.patch("objects", id, { removedBy: event._id, updatedBy: event._id });
       }
+      // The permanent object now owns the files. The tide will find no row to wash away.
+      if (p.keptSand) await ctx.db.delete("sandBuilds", p.keptSand);
       return first;
     },
   },

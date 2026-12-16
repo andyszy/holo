@@ -1,8 +1,8 @@
 /** What the scene and the pages use from the server. */
 export { readPaymentMethod, startCardPortal, startDuesCheckout, startTokenCheckout, watchAccount, watchTransactions, watchWaitingChecks } from "./account";
 export type { Account, PaymentMethod, TransactionRow, Transactions, WaitingChecks } from "./account";
-export { joinWaitlist, mintKey, postChat, releaseSite, revokeKey, watchBooks, watchChat, watchKeys, watchPopulation } from "./civic";
-export type { AgentKey, Books, Channel, ChatPost, WaitlistResult } from "./civic";
+export { mintKey, postChat, releaseSite, revokeKey, watchBooks, watchChat, watchKeys, watchPopulation } from "./civic";
+export type { AgentKey, Books, Channel, ChatPost } from "./civic";
 export { clockStatus, startClockSync, watchWorldClock, worldTime } from "./clock";
 export type { WorldClock } from "./clock";
 export { connect } from "./connection";
@@ -12,7 +12,7 @@ export { proclamationsIn, watchBills, watchProclamations } from "./bills";
 export type { Bill, BillReview, PetitionBills, Proclamation } from "./bills";
 export { filePetition, watchDocket, watchPetition, withdrawPetition } from "./petitions";
 export type { DocketPetition, Petition, PetitionStatus } from "./petitions";
-export { checkCode, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTextsOn } from "./phone";
+export { checkCode, checkJoinLink, joinWithPhone, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTextsOn } from "./phone";
 export type { MyPhone, PhoneError, PhonePurpose } from "./phone";
 export { putBack, takeDown, watchRecord } from "./takedowns";
 export type { Notice, RecordBuild } from "./takedowns";

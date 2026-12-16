@@ -18,7 +18,7 @@ import { publicTextProblem } from "../src/hooks/plan";
 
 const PURPOSE = "agent-key";
 
-async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string): Promise<{ id: Id<"agentKeys">; key: string }> {
+export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string): Promise<{ id: Id<"agentKeys">; key: string }> {
   const clean = name.trim();
   if (clean.length < 1 || clean.length > 60) refuse("BAD_NAME", "Name the key in 1 to 60 characters, e.g. \"Claude Code on my laptop\".");
   // A key's name is shown in the record of what it built, so it follows the plaque rules.

@@ -11,10 +11,11 @@
  * Invite codes (convex/invites.ts) are typed into the same box. `identify`
  * tells the page which kind a code is; `redeemInvite` founds a new citizen
  * with the name they choose, through a second sign-in method bound to the
- * same Convex Auth core.
+ * same Convex Auth core. `join` founds a citizen with a proven phone number
+ * and no invite.
  *
  * A citizen signs in again with their phone number (convex/phone.ts) through a
- * third method, `signInWithPhone`. One who has lost their number asks the
+ * separate method, `signInWithPhone`. One who has lost their number asks the
  * sovereign, who mints a recovery code with `claim:mintFor`: a claim code bound
  * to that citizen, typed into the same box, that signs in as them once.
  */
@@ -32,10 +33,11 @@ import type { AuthCore as AuthCoreWithMethods } from "../node_modules/@convex-de
 import { auth } from "./auth";
 import { refuse } from "./errors";
 import { appendEvent } from "./log";
-import { inviteState, inviteUses, nameProblem } from "./kinds";
+import { inviteState, inviteUses, nameProblem, openJoinMode } from "./kinds";
 import { LAW } from "./law";
 import { record, usedSince } from "./limits";
 import { phoneHolder, proofRow, recordPhone } from "./phone";
+import { joinFromBeach, visitorForJoin } from "./sand";
 import { keyedHash } from "./secrets";
 import { textsOn } from "./texts";
 
@@ -188,6 +190,18 @@ const NAME_TRIES_PER_USE_PER_HOUR = 30;
 type CodeError = "INVALID_CODE" | "CODE_USED" | "CODE_EXPIRED" | "CODE_CANCELLED" | "SLOW_DOWN";
 type NameError = "BAD_NAME" | "NAME_RESERVED" | "NAME_TAKEN";
 
+/** Count refused names against the invite or the proven number, never against other people joining. */
+async function tryName(ctx: MutationCtx, holder: string, name: string, uses = 1): Promise<NameError | "SLOW_DOWN" | null> {
+  const hour = 3_600_000;
+  const tries = NAME_TRIES_PER_USE_PER_HOUR * uses;
+  if ((await usedSince(ctx, holder, "code", Date.now() - hour, tries)).length >= tries) return "SLOW_DOWN";
+  let error: NameError | null = name.length > 64 ? "BAD_NAME" : nameProblem(name)?.code ?? null;
+  if (!error && name === LAW.civil.citizenship.foundingCitizenName) error = "NAME_RESERVED";
+  if (!error && (await ctx.db.query("citizens").withIndex("by_name", (q) => q.eq("name", name)).first())) error = "NAME_TAKEN";
+  if (error) await record(ctx, holder, "code", 1, hour);
+  return error;
+}
+
 const vCodeError = v.union(
   v.literal("INVALID_CODE"),
   v.literal("CODE_USED"),
@@ -226,19 +240,14 @@ export const identify = mutation({
   },
 });
 
+const vJoinError = v.union(v.literal("BAD_NAME"), v.literal("NAME_RESERVED"), v.literal("NAME_TAKEN"), v.literal("PHONE_UNPROVEN"), v.literal("NUMBER_TAKEN"));
+
 const vInviteResult = v.union(
   v.object({ status: v.literal("complete"), tokens: vTokens }),
   v.object({
     status: v.literal("error"),
     userError: v.object({
-      error: v.union(
-        vCodeError,
-        v.literal("BAD_NAME"),
-        v.literal("NAME_RESERVED"),
-        v.literal("NAME_TAKEN"),
-        v.literal("PHONE_UNPROVEN"),
-        v.literal("NUMBER_TAKEN"),
-      ),
+      error: v.union(vCodeError, vJoinError),
     }),
   }),
 );
@@ -269,21 +278,9 @@ export const redeemInvite = inviteMutation({
     const found = await findInvite(db, code);
     if ("error" in found) return fail(found.error);
     const invite = found.invite;
-    const hour = 3_600_000;
-    const tries = NAME_TRIES_PER_USE_PER_HOUR * inviteUses(invite);
-    if ((await usedSince(db, invite._id, "code", Date.now() - hour, tries)).length >= tries) {
-      return fail("SLOW_DOWN");
-    }
     const name = typed.trim();
-    const problem = name.length > 64 ? ({ code: "BAD_NAME" } as const) : nameProblem(name);
-    const taken =
-      problem === null &&
-      (name === LAW.civil.citizenship.foundingCitizenName ||
-        (await db.db.query("citizens").withIndex("by_name", (q) => q.eq("name", name)).first()) !== null);
-    if (problem !== null || taken) {
-      await record(db, invite._id, "code", 1, hour);
-      return fail(problem ? problem.code : name === LAW.civil.citizenship.foundingCitizenName ? "NAME_RESERVED" : "NAME_TAKEN");
-    }
+    const problem = await tryName(db, invite._id, name, inviteUses(invite));
+    if (problem) return fail(problem);
     const proven = proof === undefined ? null : await proofRow(db, proof);
     if (proven === null && (proof !== undefined || textsOn())) return fail("PHONE_UNPROVEN");
     if (proven && (await phoneHolder(db, proven.phone))) return fail("NUMBER_TAKEN");
@@ -291,6 +288,52 @@ export const redeemInvite = inviteMutation({
     // The number is recorded right after the founding, in the same transaction.
     if (proven) await recordPhone(db, tokens.userId as Id<"citizens">, proven);
     return { status: "complete" as const, tokens };
+  },
+});
+
+const { authMutation: joinMutation } = (auth as unknown as AuthCoreWithMethods<"citizens">).bindMethod({
+  name: "openJoin",
+  createUser: makeFunctionReference("citizens:createFromPhone") as unknown as FunctionReference<
+    "mutation",
+    "internal",
+    { method: { name: "openJoin"; profile: { name: string } } },
+    Id<"citizens">
+  >,
+});
+
+/** Check a link before asking for a number. The join itself checks it again before spending it. */
+export const joinLink = mutation({
+  args: { joinCode: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, { joinCode }) => (await visitorForJoin(ctx, joinCode)) !== null,
+});
+
+/** Join without an invite. A refused name leaves the proof good for another try. */
+export const join = joinMutation({
+  args: { name: v.string(), proof: v.string(), joinCode: v.optional(v.string()) },
+  returns: v.union(
+    v.object({ status: v.literal("complete"), tokens: vTokens, linked: v.boolean() }),
+    v.object({
+      status: v.literal("error"),
+      userError: v.object({ error: v.union(vJoinError, v.literal("SLOW_DOWN"), v.literal("CLOSED"), v.literal("NO_TEXTS")) }),
+    }),
+  ),
+  handler: async (ctx, { name: typed, proof, joinCode }) => {
+    const fail = (error: NameError | "SLOW_DOWN" | "CLOSED" | "NO_TEXTS" | "PHONE_UNPROVEN" | "NUMBER_TAKEN") => ({ status: "error" as const, userError: { error } });
+    if (openJoinMode() === null) return fail("CLOSED");
+    if (!textsOn()) return fail("NO_TEXTS");
+    const db = ctx as unknown as MutationCtx;
+    const proven = await proofRow(db, proof);
+    if (!proven) return fail("PHONE_UNPROVEN");
+    if (await phoneHolder(db, proven.phone)) return fail("NUMBER_TAKEN");
+    const name = typed.trim();
+    const problem = await tryName(db, proven.phone, name);
+    if (problem) return fail(problem);
+    const tokens = await ctx.convexAuth.completeSignUp({ profile: { name }, authenticatedBy: components.authClaim });
+    const citizen = tokens.userId as Id<"citizens">;
+    await recordPhone(db, citizen, proven);
+    const linked = joinCode !== undefined && (await joinFromBeach(db, citizen, joinCode));
+    return { status: "complete" as const, tokens, linked };
   },
 });
 

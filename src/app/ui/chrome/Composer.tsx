@@ -1,12 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { postChat } from "@/net";
 import { plainError, unfocus } from "../kit";
 import { caption, panel } from "./style";
 
-const VISITOR_NOTE = "Citizens post; visitors read. Holo is by invite only.";
+const VISITOR_NOTE = (
+  <>
+    Citizens post; visitors read.{" "}
+    <Link href="/claim" style={{ color: "inherit" }}>Become a citizen</Link>
+  </>
+);
 
 /**
  * The composer bar: where a message goes (the chips) and what it says. Only

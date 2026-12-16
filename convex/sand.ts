@@ -1,7 +1,7 @@
 /**
  * Sand on the beach (LAWS/civil/sand.md): visitor keys, and the sand builds
- * anyone may make. Nothing here appends to the log, and nothing records who a
- * visitor is. Sand washes away by law.
+ * anyone may make. Sand washes away unless the visitor joins through the
+ * agent's link. Only then do the builds enter the log (convex/builds.ts).
  *
  * Visitor keys are rate-limited without storing who asked: the world counts
  * how many keys it handed out in each wall-clock minute (visitorKeyMinutes)
@@ -10,15 +10,19 @@
  */
 import { v } from "convex/values";
 
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { draftHolds, spendDraft, vReuse } from "./builds";
+import { mintKey } from "./agents";
+import { draftHolds, keepSand, spendDraft, vReuse } from "./builds";
 import { refuse } from "./errors";
+import { openJoinMode } from "./kinds";
 import { LAW } from "./law";
 import { vObjectMesh } from "./model";
 import { keyedHash, randomSecret } from "./secrets";
-import { newWatchCode, watchHash } from "./watch";
+import { textsOn } from "./texts";
+import { available } from "./tokens";
+import { newWatchCode, siteOrigin, watchHash } from "./watch";
 import { boxMeetsCircle } from "../src/hooks/sand";
 
 const PURPOSE = "visitor-key";
@@ -55,25 +59,91 @@ export const issueVisitorKey = internalMutation({
   },
 });
 
+async function forget(ctx: MutationCtx, id: Id<"visitorKeys">) {
+  if (await ctx.db.get("visitorKeys", id)) await ctx.db.delete("visitorKeys", id);
+  for (const s of await ctx.db.query("sites").withIndex("by_visitor_key", (q) => q.eq("visitorKey", id)).collect()) await ctx.db.delete("sites", s._id);
+}
+
 export const forgetVisitorKey = internalMutation({
   args: { id: v.id("visitorKeys") },
   handler: async (ctx, { id }) => {
-    if (await ctx.db.get("visitorKeys", id)) await ctx.db.delete("visitorKeys", id);
-    for (const s of await ctx.db.query("sites").withIndex("by_visitor_key", (q) => q.eq("visitorKey", id)).collect()) await ctx.db.delete("sites", s._id);
+    await forget(ctx, id);
     return null;
   },
 });
 
-/** A live visitor key's id, or null. */
+/** Once its person joins, only the agent's last check for a key can use this visitor key. */
 export const resolveVisitor = internalQuery({
-  args: { key: v.string() },
-  handler: async (ctx, { key }) => {
+  args: { key: v.string(), pickup: v.optional(v.boolean()) },
+  handler: async (ctx, { key, pickup }) => {
     if (!key.startsWith("holo_vk_") || key.length > 200) return null;
     const hash = await keyedHash(PURPOSE, key);
     if (hash === null) return null;
     const row = await ctx.db.query("visitorKeys").withIndex("by_hash", (q) => q.eq("hash", hash)).unique();
-    if (!row || row.expiresAt <= Date.now()) return null;
+    if (!row || row.expiresAt <= Date.now() || (row.joinedBy && !pickup)) return null;
     return { visitorKey: row._id };
+  },
+});
+
+/** Recheck inside the mutation: the key may have expired or been spent since the HTTP action read it. */
+async function liveVisitor(ctx: QueryCtx, id: Id<"visitorKeys">) {
+  const row = await ctx.db.get("visitorKeys", id);
+  if (!row || row.expiresAt <= Date.now()) refuse("BAD_KEY", "That visitor key is gone or has run out.");
+  return row;
+}
+
+const JOIN_PURPOSE = "visitor-join";
+
+/** A fresh link replaces the last one and runs out with the visitor key. */
+export const makeJoinLink = internalMutation({
+  args: { visitorKey: v.id("visitorKeys"), called: v.union(v.string(), v.null()) },
+  handler: async (ctx, { visitorKey, called }) => {
+    const row = await liveVisitor(ctx, visitorKey);
+    if (row.joinedBy) refuse("BAD_KEY", "That visitor key has already brought someone in.");
+    if (openJoinMode() === null) refuse("CLOSED", "Joining without an invite is paused.");
+    if (!textsOn()) refuse("NO_TEXTS", "This copy of Holo can't send texts yet.");
+    const code = randomSecret("holo_join_");
+    const joinHash = await keyedHash(JOIN_PURPOSE, code);
+    if (!joinHash) refuse("NOT_READY", "The world cannot make join links yet.");
+    await ctx.db.patch("visitorKeys", visitorKey, { joinHash, ...(called ? { called } : {}) });
+    return { join: `${siteOrigin()}/claim#join=${code}`, expiresAt: row.expiresAt };
+  },
+});
+
+export async function visitorForJoin(ctx: QueryCtx, code: string): Promise<Doc<"visitorKeys"> | null> {
+  if (!code.startsWith("holo_join_") || code.length > 100) return null;
+  const hash = await keyedHash(JOIN_PURPOSE, code);
+  if (!hash) return null;
+  const row = await ctx.db.query("visitorKeys").withIndex("by_join_hash", (q) => q.eq("joinHash", hash)).unique();
+  return row && !row.joinedBy && row.expiresAt > Date.now() ? row : null;
+}
+
+/** Spend the link in the transaction that founds the citizen. A late link leaves an ordinary join. */
+export async function joinFromBeach(ctx: MutationCtx, citizen: Id<"citizens">, code: string): Promise<boolean> {
+  const row = await visitorForJoin(ctx, code);
+  if (!row) return false;
+  await ctx.db.patch("visitorKeys", row._id, { joinedBy: citizen, joinHash: undefined, reading: undefined });
+  await keepSand(ctx, citizen, row);
+  return true;
+}
+
+/** Polling is separate from checks. Once the citizen joins, minting and forgetting must land together. */
+export const pickUpKey = internalMutation({
+  args: { visitorKey: v.id("visitorKeys") },
+  handler: async (ctx, { visitorKey }) => {
+    const row = await liveVisitor(ctx, visitorKey);
+    if (!row.joinedBy) {
+      const now = Date.now();
+      if (row.joinPollAt !== undefined && now - row.joinPollAt < 4_000) refuse("SLOW_DOWN", "Check again in five seconds.");
+      await ctx.db.patch("visitorKeys", visitorKey, { joinPollAt: now });
+      return { status: "waiting" as const };
+    }
+    const citizen = await ctx.db.get("citizens", row.joinedBy);
+    if (!citizen) refuse("NO_SUCH_CITIZEN", "That citizen could not be found.");
+    const { key } = await mintKey(ctx, citizen, row.called ?? "Agent from the beach");
+    const balance = (await available(ctx, citizen._id)) / 1_000_000;
+    await forget(ctx, visitorKey);
+    return { status: "joined" as const, name: citizen.name, key, balance };
   },
 });
 
@@ -118,13 +188,17 @@ export const land = internalMutation({
   handler: async (ctx, args) => {
     const law = LAW.civil.sand;
     const { bounds, model, reuse, ...who } = args;
+    const visitor = who.visitorKey ? await ctx.db.get("visitorKeys", who.visitorKey) : null;
+    if (who.visitorKey && (!visitor || visitor.joinedBy || visitor.expiresAt <= Date.now())) {
+      return { ok: false as const, code: "BAD_KEY" as const, message: "That visitor key is gone or has run out." };
+    }
     // The draft may have expired, been committed by another request, or lost its files since the action read it.
     if (reuse && !(await draftHolds(ctx, reuse))) return { ok: false as const, stale: true as const, message: "The check's draft is gone." };
     const { others, own } = await sitesOf(ctx, who);
     const [x, y, z] = args.position as [number, number, number];
     const box = bounds ?? { min: [x, y, z], max: [x, y, z] };
     for (const s of others) {
-      if (boxMeetsCircle(box.min, box.max, s)) return { ok: false as const, message: `It reaches into "${s.title}", someone else's construction site.` };
+      if (boxMeetsCircle(box.min, box.max, s)) return { ok: false as const, code: "IN_SITE" as const, message: `It reaches into "${s.title}", someone else's construction site.` };
     }
     const now = Date.now();
     const standing = await ctx.db.query("sandBuilds").withIndex("by_reality", (q) => q.eq("reality", "main")).order("asc").collect();
@@ -145,7 +219,12 @@ export const land = internalMutation({
     await ctx.scheduler.runAt(expiresAt, internal.sand.expire, { id });
     for (const s of own) await ctx.db.delete("sites", s._id);
     // While the key lasts, its watch link stands beside what it built (convex/watch.ts).
-    if (who.visitorKey && (await ctx.db.get("visitorKeys", who.visitorKey))) await ctx.db.patch("visitorKeys", who.visitorKey, { built: id });
+    if (visitor) {
+      await ctx.db.patch("visitorKeys", visitor._id, {
+        built: id,
+        ...(visitor.built ? { earlier: [...(visitor.earlier ?? []), visitor.built] } : {}),
+      });
+    }
     if (reuse) await spendDraft(ctx, reuse);
     return { ok: true as const, id, expiresAt };
   },

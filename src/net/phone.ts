@@ -1,7 +1,7 @@
 /**
  * Signing in with a phone number (LAWS/civil/citizenship.md, "Signing in"):
  * text a code, type it back for a one-time proof, then spend the proof to sign
- * in, to join with an invite, or to set your own number. Numbers, codes and
+ * in, to join, or to set your own number. Numbers, codes and
  * proofs travel in request bodies only, never in a URL, and are kept nowhere
  * in the browser beyond the form that holds them.
  */
@@ -64,17 +64,34 @@ export async function checkCode(number: string, code: string): Promise<{ proof: 
   return result.status === "proven" ? { proof: result.proof } : { error: result.error };
 }
 
-/** Spend a proof to sign this browser in as the citizen whose number it is. */
-export async function signInWithPhone(proof: string): Promise<"ok" | PhoneError> {
+/** Check the fragment in a request body. Only the completed join can spend it. */
+export async function checkJoinLink(joinCode: string): Promise<boolean> {
+  const conn = connect();
+  if (!conn) throw new Error("This copy of Holo isn't connected to a server.");
+  await conn.ready;
+  return await conn.client.mutation(api.claim.joinLink, { joinCode });
+}
+
+/** Spend a proof to join under a new name or to sign in again. */
+async function spendProof(proof: string, joining?: { name: string; joinCode?: string }) {
   const conn = connect();
   if (!conn) return "NO_SERVER";
   await conn.ready;
-  const result = await conn.client.mutation(api.claim.signInWithPhone, { proof });
+  const result = joining ? await conn.client.mutation(api.claim.join, { ...joining, proof }) : await conn.client.mutation(api.claim.signInWithPhone, { proof });
   if (result.status === "error") return result.userError.error;
   await conn.auth.setSession(result.tokens);
   // Hand the new session to the live connection, so "who am I" updates without a reload.
   conn.client.setAuth(conn.auth.fetchAccessToken);
+  if (joining?.joinCode !== undefined && "linked" in result) return result.linked ? "linked" : "expired";
   return "ok";
+}
+
+export function joinWithPhone(name: string, proof: string, joinCode?: string) {
+  return spendProof(proof, { name, joinCode });
+}
+
+export function signInWithPhone(proof: string) {
+  return spendProof(proof);
 }
 
 /** Spend a proof to set or replace your own number. */

@@ -87,7 +87,7 @@ function placeOf(result: unknown): { x: number; y: number; z: number } | undefin
   return [x, y, z].every(Number.isFinite) ? { x, y, z } : undefined;
 }
 
-async function agentOf(ctx: ActionCtx, req: Request): Promise<Agent | Response> {
+async function agentOf(ctx: ActionCtx, req: Request, pickup = false): Promise<Agent | Response> {
   const header = req.headers.get("authorization") ?? "";
   const m = /^Bearer\s+(\S+)$/i.exec(header);
   if (!m) return fail(401, "NO_KEY", "Send your agent key as `Authorization: Bearer <key>`. A citizen makes one for their agent.", "LAWS/natural/building.md");
@@ -97,7 +97,7 @@ async function agentOf(ctx: ActionCtx, req: Request): Promise<Agent | Response> 
   const name = agentName(req.headers.get(AGENT_NAME_HEADER), { agents: LAW.civil.agents, building: LAW.natural.building });
   if (name.problem) return fail(422, "BAD_AGENT_NAME", name.problem, "LAWS/civil/agents.md#max_agent_name_characters", { header: AGENT_NAME_HEADER }, visitor);
   if (visitor) {
-    const v = await ctx.runQuery(internal.sand.resolveVisitor, { key });
+    const v = await ctx.runQuery(internal.sand.resolveVisitor, { key, pickup });
     if (!v) return fail(401, "BAD_KEY", "That visitor key is unknown or has expired. Ask for a new one: POST /api/v1/visitor.", "LAWS/civil/sand.md");
     return { visitor: true, visitorKey: v.visitorKey, called: name.called };
   }
@@ -128,7 +128,7 @@ function refused(e: unknown, agent?: Agent): Response {
   throw e;
 }
 
-const route = (path: string, method: "GET" | "POST" | "PUT" | "DELETE", handler: (ctx: ActionCtx, req: Request) => Promise<Response>) =>
+const route = (path: string, method: "GET" | "POST" | "PUT" | "DELETE" | "OPTIONS", handler: (ctx: ActionCtx, req: Request) => Promise<Response>) =>
   http.route({ path, method, handler: httpAction(handler) });
 
 route("/api/v1/guide", "GET", async (_ctx, req) => {
@@ -320,6 +320,44 @@ route("/api/v1/visitor", "POST", async (ctx) => {
   }
 });
 
+route("/api/v1/visitor/join", "OPTIONS", async () =>
+  new Response(null, {
+    status: 204,
+    headers: {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": `Authorization, Content-Type, ${AGENT_NAME_HEADER}`,
+    },
+  }),
+);
+
+/** The visitor key asks for the link, then picks up the citizen's key once. Never cache either answer. */
+async function visitorJoin(ctx: ActionCtx, req: Request): Promise<Response> {
+  if (req.method !== "GET" && req.method !== "POST") return fail(405, "BAD_METHOD", "Use POST for a link or GET to check it.");
+  const pickup = req.method === "GET";
+  const agent = await agentOf(ctx, req, pickup);
+  if (agent instanceof Response) return agent;
+  if (!agent.visitor) return fail(403, "VISITORS_ONLY", "Use the visitor key that built on the beach.", "LAWS/civil/sand.md");
+  const { visitorKey, called } = agent;
+  try {
+    const response = pickup
+      ? json(await ctx.runMutation(internal.sand.pickUpKey, { visitorKey }))
+      : json(await ctx.runMutation(internal.sand.makeJoinLink, { visitorKey, called }), 201);
+    response.headers.set("cache-control", "no-store");
+    return response;
+  } catch (e) {
+    if (!(e instanceof ConvexError)) throw e;
+    const { code, message } = e.data as { code: string; message: string };
+    if (code === "BAD_KEY") return fail(401, code, message, "LAWS/civil/sand.md");
+    if (code === "SLOW_DOWN") return tooMany(code, message, "LAWS/civil/sand.md", 5);
+    if (code === "CLOSED" || code === "NO_TEXTS") return fail(403, code, message, "LAWS/civil/citizenship.md");
+    return refused(e, agent);
+  }
+}
+
+route("/api/v1/visitor/join", "POST", visitorJoin);
+route("/api/v1/visitor/join", "GET", visitorJoin);
+
 /**
  * What a watch link shows (convex/watch.ts), for the page at /token/<code>.
  * Body: {"code": "..."}. The code travels in the body, never in this address.
@@ -342,25 +380,9 @@ route("/api/v1/watch", "POST", async (ctx, req) => {
   }
 });
 
-/**
- * Leave an email address on the waitlist (LAWS/civil/citizenship.md). Open to
- * anyone, since a visitor can call no mutation; the answer never echoes the address.
- */
-route("/api/v1/waitlist", "POST", async (ctx, req) => {
-  const CITIZENSHIP = "LAWS/civil/citizenship.md";
-  const b = await body(req);
-  if (b instanceof Response) return b;
-  if (typeof b.email !== "string") return fail(422, "BAD_EMAIL", 'Send {"email": "you@example.com"}.', CITIZENSHIP);
-  try {
-    await ctx.runMutation(internal.waitlist.join, { email: b.email });
-    return json({ status: "ok" }, 201);
-  } catch (e) {
-    if (!(e instanceof ConvexError)) throw e;
-    const d = e.data as { code?: string; message?: string };
-    if (d.code === "SLOW_DOWN") return tooMany(d.code, d.message ?? "Try again in a minute.", CITIZENSHIP, 60);
-    return fail(422, d.code ?? "REFUSED", d.message ?? "Refused.", CITIZENSHIP);
-  }
-});
+route("/api/v1/waitlist", "POST", async () =>
+  fail(410, "CLOSED", "The waitlist is closed. Become a citizen at /claim.", "LAWS/civil/citizenship.md"),
+);
 
 route("/api/v1/builds/check", "POST", async (ctx, req) => await build(ctx, req, "check"));
 route("/api/v1/builds", "POST", async (ctx, req) => await build(ctx, req, "commit"));

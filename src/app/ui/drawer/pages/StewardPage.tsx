@@ -237,7 +237,7 @@ export default function StewardPage({ me, onNavigate }: { me: Me; onNavigate(pag
       )}
       {!me ? (
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 16 }}>
-          <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>The steward talks with citizens. As a visitor you can read the docket and the laws. Holo is by invite only.</p>
+          <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>The steward talks with citizens. As a visitor you can read the docket and the laws.</p>
           <JoinButtons />
         </div>
       ) : inOffice ? (
