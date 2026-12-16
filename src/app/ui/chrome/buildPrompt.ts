@@ -15,9 +15,10 @@ export function maskKey(key: string): string {
  * their page got for them when there is one, so their agent can ask where
  * they stand.
  */
-export function buildPrompt(host: string, key: string | null, kind: "citizen" | "visitor" = "citizen"): string {
-  if (key === null) return `Read ${host}/build. Let's build something in sand based on what you know about me.`;
-  return kind === "visitor"
-    ? `Read ${host}/build. My visitor key is ${key}. Let's build something in sand based on what you know about me.`
-    : `Read ${host}/build. My Holo key is ${key}. Let's build something based on what you know about me.`;
+export function buildPrompt(host: string, key: string | null, kind: "citizen" | "visitor" = "citizen", idea?: string): string {
+  const sand = kind === "visitor" || key === null ? " in sand" : "";
+  const identity = key === null ? "" : ` My ${kind === "visitor" ? "visitor" : "Holo"} key is ${key}.`;
+  const line = idea?.split(/[\r\n\u2028\u2029]/).map((part) => part.trim()).filter(Boolean).join(" ");
+  const request = line ? `this${sand}: ${line}` : `something${sand} based on what you know about me.`;
+  return `Read ${host}/build.${identity} Let's build ${request}`;
 }

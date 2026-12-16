@@ -1,9 +1,7 @@
 /**
- * Where the chrome's centred pieces go. "Build something", the composer and
- * the toasts are centred in the part of the world still visible beside the
- * drawer, and kept clear of the row of buttons at the bottom right.
+ * Where the chrome's centred pieces go, clear of the drawer and both button rows.
  */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { EDGE, GAP } from "./style";
 
@@ -13,6 +11,8 @@ export const PHONE_QUERY = "(max-width: 700px)";
 /** The drawer's width on a computer: its navigation alone, and with a page open beside it. */
 export const DRAWER_NAV_WIDTH = 232;
 export const DRAWER_PAGE_WIDTH = 660;
+/** On narrow computers the page replaces the nav, as on a phone (globals.css). */
+export const COMPACT_DRAWER_QUERY = "(max-width: 980px)";
 
 export function useMedia(query: string): boolean {
   return useSyncExternalStore(
@@ -48,31 +48,47 @@ export function useViewportHeight(): number {
   );
 }
 
-/** An element's width, kept current. Pass the setter as the element's `ref`. */
-export function useWidth(): [(el: HTMLElement | null) => void, number] {
-  const [el, setEl] = useState<HTMLElement | null>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [el]);
-  return [setEl, el ? width : 0];
+/** A phone keyboard can cover the bottom of the layout viewport without resizing it. */
+export function useKeyboardInset(active: boolean): number {
+  return useSyncExternalStore(
+    (onChange) => {
+      const screen = active && window.visualViewport;
+      if (!screen) return () => {};
+      screen.addEventListener("resize", onChange);
+      screen.addEventListener("scroll", onChange);
+      return () => {
+        screen.removeEventListener("resize", onChange);
+        screen.removeEventListener("scroll", onChange);
+      };
+    },
+    () => {
+      const screen = active && window.visualViewport;
+      return screen ? Math.max(0, window.innerHeight - screen.height - screen.offsetTop) : 0;
+    },
+    () => 0,
+  );
 }
 
-/**
- * The horizontal centre, in CSS pixels from the left, for a piece `width`
- * wide on the bottom edge, and whether it must rise above the button row
- * because there is no room beside it.
- */
-export function placeLow(viewport: number, drawer: number, row: number, width: number): { center: number; raised: boolean } {
-  const left = drawer;
-  const center = (left + viewport) / 2;
-  const limit = viewport - EDGE - row - GAP;
-  if (row === 0 || center + width / 2 <= limit) return { center, raised: false };
-  if (width <= limit - left - 2 * GAP) return { center: (left + limit) / 2, raised: false };
-  return { center, raised: true };
+/** An element's border box, kept current. Pass the setter as the element's `ref`. */
+export function useSize(axis: "width" | "height") {
+  const [size, setSize] = useState(0);
+  const ref = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const measure = () => setSize(el.getBoundingClientRect()[axis]);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [axis]);
+  return [ref, size] as const;
+}
+
+/** Stay as near the centre of the visible world as the two rows allow. Rise before the field gets cramped. */
+export function placeBuildBox(viewport: number, drawer: number, account: number, row: number) {
+  const left = drawer ? drawer + EDGE : EDGE + account + GAP;
+  const right = viewport - EDGE - row - GAP;
+  const raised = !row || (!drawer && !account) || right - left < 360;
+  const width = Math.min(560, raised ? viewport - drawer - 2 * EDGE : right - left);
+  const ideal = (viewport + drawer - width) / 2;
+  return { width, left: raised ? ideal : Math.max(left, Math.min(ideal, right - width)), raised };
 }

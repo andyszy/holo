@@ -454,9 +454,10 @@ export const attach = internalMutation({
 });
 
 export const start = citizenAction({
-  args: {},
-  handler: async (ctx): Promise<null> => {
-    await launch(ctx, ctx.citizen._id);
+  args: { idea: v.optional(v.string()) },
+  handler: async (ctx, { idea }): Promise<null> => {
+    if (idea && [...idea.trim()].length > 4000) refuse("MESSAGE_TOO_LONG", "A message can be at most 4,000 characters.");
+    await launch(ctx, ctx.citizen._id, idea);
     return null;
   },
 });
@@ -517,9 +518,9 @@ async function refusal(ctx: QueryCtx, row: Session): Promise<Reason | null> {
  * under its own idempotency key. A create whose reply is lost is looked up by
  * the Holo id in its metadata, now and again at cleanup.
  */
-async function launch(ctx: ActionCtx, citizen: Id<"citizens">): Promise<Id<"builtinSessions">> {
+async function launch(ctx: ActionCtx, citizen: Id<"citizens">, idea?: string): Promise<Id<"builtinSessions">> {
   const { api, model, siteHost, cloudHost } = settings();
-  const input = buildPrompt(siteHost, "$HOLO_KEY");
+  const input = buildPrompt(siteHost, "$HOLO_KEY", "citizen", idea);
   const { session, key, balanceMicros } = await ctx.runMutation(internal.builtinAgent.begin, { citizen });
   const remote: { vault?: string; openaiSession?: string; remoteCreatedAt?: number } = {};
   let lostCreate: boolean | undefined;

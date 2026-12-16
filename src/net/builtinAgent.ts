@@ -23,9 +23,9 @@ async function readyClient() {
   return conn.client;
 }
 
-export async function startBuiltinAgent(): Promise<void> {
+export async function startBuiltinAgent(idea?: string): Promise<void> {
   const client = await readyClient();
-  await client.action(api.builtinAgent.start, {});
+  await client.action(api.builtinAgent.start, idea === undefined ? {} : { idea });
 }
 
 /** Names the session the page shows, so a stale tab cannot reach a newer one. */

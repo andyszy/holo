@@ -11,18 +11,18 @@ import type { HoloSound, HoloView as WorldView } from "./engine";
 import type { BeingPick } from "@/world/beings/hookup";
 import AccountPanel from "./ui/chrome/AccountPanel";
 import BeingCard, { type CardSubject } from "./ui/chrome/BeingCard";
+import BuildBox from "./ui/chrome/BuildBox";
 import BuildDialog from "./ui/chrome/BuildDialog";
-import Composer from "./ui/chrome/Composer";
 import DrawerPill from "./ui/chrome/DrawerPill";
 import { BuildLabel, LegislateIcon, PersonIcon, SoundIcon, ViewIcon } from "./ui/chrome/icons";
 import KeysPanel from "./ui/chrome/KeysPanel";
 import { buildStandPoint, type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, siteStandPoint } from "./ui/chrome/noticeRules";
-import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
+import Notices, { NOTICE_GAP, NOTICE_WIDTH, SHADOW_ROOM, Veil, VEIL_MS } from "./ui/chrome/Notices";
 import Welcome, { markWelcomed, useWelcomeStored } from "./ui/chrome/Welcome";
 import { welcomeShows } from "./ui/chrome/welcomeRules";
 import { watchActions, watchCard, watchGoesOn } from "./ui/chrome/watchRules";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
-import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportHeight, useViewportWidth, useWidth } from "./ui/chrome/placement";
+import { COMPACT_DRAWER_QUERY, DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeBuildBox, useKeyboardInset, useMedia, useSize, useViewportHeight, useViewportWidth } from "./ui/chrome/placement";
 import SiteLabels from "./ui/chrome/SiteLabels";
 import { asFractions, FULL, type Levels, loadLevels, MUTE_KEY, saveLevels } from "./ui/chrome/sound";
 import { EDGE, GAP, safe, typing, Z_CHROME } from "./ui/chrome/style";
@@ -37,17 +37,15 @@ const Drawer = dynamic(() => import("./ui/drawer/Drawer"), { ssr: false });
 /** The jump button's size and height above the bottom (src/world/touch.ts); the view button sits beside it on a touch screen. */
 const TOUCH_BUTTON = 48;
 const TOUCH_BUTTON_BOTTOM = 76;
-/** The composer bar's place on a phone: above the walking pad and the jump button. */
+/** The build box's place on a phone: above the walking pad and the jump button. */
 const PHONE_COMPOSER_BOTTOM = 150;
+/** The walking pad and its touch margin extend this far from the left (src/world/touch.ts). */
+const PAD_RIGHT = 174;
 /** The top row on a phone, where the drawer's pill sits; the notices start below it. */
 const PHONE_CTA_TOP = 14;
 const CTA_HEIGHT = 44;
 /** How far a low piece rises when it has to stand above the button row. */
 const RISE = 40 + 12;
-/** Room kept free under the notices for the chrome at the bottom: the button row, a raised pill and its gap. */
-const NOTICE_FLOOR = EDGE + 40 + RISE + 40 + GAP;
-/** On a phone the composer stands this high, with the walking pad beside it. */
-const PHONE_NOTICE_FLOOR = PHONE_COMPOSER_BOTTOM + 48 + GAP;
 /** The phone's drawer sheet covers this share of the screen's height (globals.css). */
 const PHONE_SHEET = 0.62;
 /**
@@ -100,20 +98,25 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
 
   /** Which glass panel is open above the buttons; one at a time. */
   const [panel, setPanel] = useState<"help" | "account" | null>(null);
-  const [build, setBuild] = useState(false);
-  const [composer, setComposer] = useState(false);
+  /** Null closes the own-agent dialog. An empty string gives it the original line. */
+  const [buildIdea, setBuildIdea] = useState<string | null>(null);
+  const build = buildIdea !== null;
+  const [phoneBuild, setPhoneBuild] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const buildToggle = useRef<HTMLButtonElement>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
   const welcomeStored = useWelcomeStored();
   const [drawer, setDrawer] = useState<DrawerState>({ open: false, page: null, theme: LIGHT, loaded: false });
 
   const phone = useMedia(PHONE_QUERY);
+  const compactDrawer = useMedia(COMPACT_DRAWER_QUERY);
+  const phoneBoxOpen = phone && phoneBuild && !drawer.open;
+  const keyboardInset = useKeyboardInset(phoneBoxOpen);
   const viewport = useViewportWidth();
   const viewportHeight = useViewportHeight();
-  const [measureRow, rowWidth] = useWidth();
-  const [measureLeft, leftWidth] = useWidth();
-  const [measureComposer, composerWidth] = useWidth();
-  const cta = useRef<HTMLButtonElement | null>(null);
-  /** The Build dialog was opened from the keyboard, so the keyboard goes back to its button. */
-  const ctaByKeyboard = useRef(false);
+  const [measureRow, rowWidth] = useSize("width");
+  const [measureLeft, leftWidth] = useSize("width");
+  const [measureStack, stackHeight] = useSize("height");
 
   // The world itself.
   useEffect(() => {
@@ -261,6 +264,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   const openDrawer = useCallback(
     (page: DrawerPage | null) => {
       setPanel(null);
+      setPhoneBuild(false);
       if (drawer.open) {
         setDrawer({ ...drawer, page });
         return;
@@ -371,27 +375,35 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
     [view, closeCard, openDrawer],
   );
 
-  const openBuild = useCallback(() => {
+  const openOwn = useCallback((idea = "") => {
     setPanel(null);
+    setPhoneBuild(false);
     sound.current?.play("tick");
-    setBuild(true);
+    const active = document.activeElement;
+    returnTo.current = active instanceof HTMLElement && active.closest(".drawer-root") ? active
+      : buildToggle.current ?? field.current;
+    if (active instanceof HTMLElement) active.blur();
+    setBuildIdea(idea);
   }, []);
 
   const closeBuild = useCallback(() => {
-    setBuild(false);
-    if (ctaByKeyboard.current) {
-      ctaByKeyboard.current = false;
-      // After the "give the keys back to the walker" below has run.
-      window.requestAnimationFrame(() => cta.current?.focus());
-    }
+    setBuildIdea(null);
+    const target = returnTo.current;
+    returnTo.current = null;
+    window.requestAnimationFrame(() => target?.focus({ preventScroll: true }));
   }, []);
 
-  const openComposer = useCallback(() => {
-    setComposer(true);
-  }, []);
+  const openBuild = useCallback(() => {
+    setPanel(null);
+    if (phone) {
+      if (drawer.open) closeDrawer();
+      setPhoneBuild(true);
+    }
+    field.current?.focus({ preventScroll: true });
+  }, [phone, drawer.open, closeDrawer]);
 
   // Closing the last open thing gives the keyboard back to the walker.
-  const anyOpen = build || panel !== null || composer || drawer.open;
+  const anyOpen = build || panel !== null || phoneBoxOpen || drawer.open;
   // The welcome card stands aside while anything else is open, and comes back when it closes, until it is put away.
   // On a watch link the watch card takes the welcome card's place for this visit.
   const showWelcome = !watch && welcomeShows({ ready, me, stored: welcomeStored, busy: anyOpen });
@@ -399,13 +411,23 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   const showWatch = ready && watchOpen && watchWords !== null && me !== undefined && !anyOpen;
   const wasOpen = useRef(false);
   useEffect(() => {
-    if (wasOpen.current && !anyOpen) view?.focus();
+    if (wasOpen.current && !anyOpen && document.activeElement !== field.current) view?.focus();
     wasOpen.current = anyOpen;
   }, [anyOpen, view]);
 
   // A press on the world beside the open drawer closes it, and that press does nothing else:
   // the world click it makes (onWorldClick below) shows no tip.
   const closingPress = useRef(false);
+  useEffect(() => {
+    if (!phoneBoxOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || e.target.closest("[data-build-box]") || buildToggle.current?.contains(e.target)) return;
+      if (ref.current?.contains(e.target)) closingPress.current = true;
+      setPhoneBuild(false);
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [phoneBoxOpen]);
   useEffect(() => {
     const world = ref.current;
     if (!drawer.open || !world) return;
@@ -438,7 +460,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
     if (closingPress.current || menusOpen.current) {
       closingPress.current = false;
       setPanel(null);
-      setBuild(false);
+      setBuildIdea(null);
       return;
     }
     const inspect = inspectorNow.current;
@@ -467,7 +489,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           setCard(null);
           setTip(null);
           setPanel(null);
-          setBuild(false);
+          setBuildIdea(null);
         }
       }),
     [view, onWorldClick],
@@ -480,7 +502,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
         if (closingPress.current || menusOpen.current) {
           closingPress.current = false;
           setPanel(null);
-          setBuild(false);
+          setBuildIdea(null);
           return;
         }
         inspectorNow.current.dismiss();
@@ -503,7 +525,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
       if (e.key === "Escape") {
         if (build) closeBuild();
         else if (panel) setPanel(null);
-        else if (composer) setComposer(false);
+        else if (phoneBoxOpen) setPhoneBuild(false);
         else if (drawer.page) navigate(null);
         else if (drawer.open) closeDrawer();
         return;
@@ -522,26 +544,35 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
       } else if (e.key === "Enter" && !e.repeat) {
         if (build || panel || !free()) return;
         e.preventDefault();
-        if (composer) document.querySelector<HTMLInputElement>(".chrome-field")?.focus();
-        else openComposer();
+        openBuild();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ready, build, panel, composer, drawer, closeBuild, closeDrawer, navigate, openDrawer, openComposer, togglePanel, toggleSound, toggleView]);
+  }, [ready, build, panel, phoneBoxOpen, drawer, closeBuild, closeDrawer, navigate, openDrawer, openBuild, togglePanel, toggleSound, toggleView]);
 
   // Where the centred pieces stand: in the world still visible beside the drawer, clear of the button rows.
-  const drawerWidth = !phone && drawer.open ? (drawer.page ? DRAWER_PAGE_WIDTH : DRAWER_NAV_WIDTH) : 0;
+  const pageWidth = compactDrawer ? DRAWER_PAGE_WIDTH - DRAWER_NAV_WIDTH : DRAWER_PAGE_WIDTH;
+  const drawerWidth = !phone && drawer.open ? (drawer.page ? pageWidth : DRAWER_NAV_WIDTH) : 0;
   /** A finger is the pointer or the screen is narrow: the walking pad has the bottom left, so the account joins the top row. */
   const accountOnTop = phone || touch;
-  const leftTaken = drawerWidth || (!accountOnTop && leftWidth ? EDGE + leftWidth + GAP : 0);
-  const low = (width: number, phoneBottom: number): CSSProperties => {
-    if (phone) return { position: "fixed", left: 0, bottom: safe.bottom(phoneBottom), transform: `translateX(${viewport / 2}px) translateX(-50%)`, zIndex: Z_CHROME };
-    const { center, raised } = placeLow(viewport, leftTaken, rowWidth, width);
-    return { position: "fixed", left: 0, bottom: safe.bottom(EDGE), transform: `translate(${center}px, ${raised ? -RISE : 0}px) translateX(-50%)`, zIndex: Z_CHROME };
+  const box = placeBuildBox(viewport, drawerWidth, touch ? PAD_RIGHT - EDGE : leftWidth, rowWidth);
+  const boxWidth = phone ? viewport - 2 * EDGE : box.width;
+  const boxBottom = phone ? Math.max(PHONE_COMPOSER_BOTTOM, keyboardInset + GAP)
+    : box.raised && touch ? PHONE_COMPOSER_BOTTOM : EDGE + (box.raised ? RISE : 0);
+  const stackStyle: CSSProperties = {
+    position: "fixed",
+    ...(phone ? { left: safe.left(EDGE), right: safe.right(EDGE) } : {
+      left: safe.left(box.left),
+      width: `calc(${boxWidth}px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))`,
+    }),
+    bottom: safe.bottom(boxBottom),
+    maxHeight: `calc(100dvh - ${boxBottom + EDGE}px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px))`,
+    display: "flex", flexDirection: "column", justifyContent: "flex-end", gap: GAP, zIndex: Z_CHROME,
   };
   const noticeTop = phone ? PHONE_CTA_TOP + CTA_HEIGHT + GAP : EDGE;
-  const noticeRoom = viewportHeight - noticeTop - (phone ? (drawer.open ? viewportHeight * PHONE_SHEET + GAP : PHONE_NOTICE_FLOOR) : NOTICE_FLOOR);
+  const noticeFloor = phone && drawer.open ? viewportHeight * PHONE_SHEET + GAP : boxBottom + stackHeight + GAP;
+  const noticeRoom = viewportHeight - noticeTop - noticeFloor - SHADOW_ROOM;
   const noticeLimit = noticesThatFit(noticeRoom, NOTICE_HEIGHT, phone ? PHONE_MAX_NOTICES : undefined);
   // The notices stack in the top right corner, one width for all: on a phone, the screen less its margins, under the top row;
   // on a computer NOTICE_WIDTH, narrower only when an open drawer leaves less room than that.
@@ -551,7 +582,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
     right: safe.right(EDGE),
     top: safe.top(noticeTop),
     width: Math.max(0, noticeWidth),
-    maxHeight: Math.max(0, noticeRoom),
+    maxHeight: `max(0px, ${noticeRoom}px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))`,
     zIndex: Z_CHROME,
   };
 
@@ -587,7 +618,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           sites={liveSites}
           view={view}
           theme={drawer.theme}
-          onOpenBuild={openBuild}
+          onOpenBuild={openOwn}
         />
       )}
       {ready && (
@@ -675,61 +706,57 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
             </div>
           )}
 
-          {composer && (
-            <Composer
+          <div ref={measureStack} data-build-box="" style={stackStyle}>
+            {(showWelcome || showWatch) && (
+              <Welcome
+                phone={phone}
+                {...(showWatch && watchWords ? { lead: watchWords.lead, body: watchWords.body, actions: watchActions(watchAnswer, citizen, phone) } : {})}
+                style={{ alignSelf: "center", width: "100%", maxWidth: phone ? undefined : WELCOME_WIDTH, overflowY: "auto" }}
+                onBuild={() => {
+                  if (showWatch) setWatchOpen(false);
+                  openBuild();
+                }}
+                onClose={showWatch ? () => setWatchOpen(false) : markWelcomed}
+              />
+            )}
+            <BuildBox
+              key={me?.id ?? "visitor"}
               citizen={citizen}
               builtinAgent={me?.builtinAgent === true}
-              style={low(composerWidth, PHONE_COMPOSER_BOTTOM)}
-              measure={measureComposer}
-              onPosted={() => openDrawer({ kind: "channel", channel: "general" })}
-              onSteward={() => openDrawer({ kind: "steward" })}
-              onBuiltinAgent={() => openDrawer({ kind: "agent" })}
-              onClose={() => setComposer(false)}
-            />
-          )}
-
-          {(showWelcome || showWatch) && (
-            <Welcome
               phone={phone}
-              {...(showWatch && watchWords ? { lead: watchWords.lead, body: watchWords.body, actions: watchActions(watchAnswer, citizen, phone) } : {})}
-              style={
-                phone
-                  ? { position: "fixed", left: safe.left(EDGE), right: safe.right(EDGE), bottom: safe.bottom(PHONE_COMPOSER_BOTTOM), zIndex: Z_CHROME }
-                  : {
-                      position: "fixed",
-                      left: 0,
-                      bottom: safe.bottom(EDGE + RISE),
-                      width: Math.min(WELCOME_WIDTH, viewport - drawerWidth - 2 * EDGE),
-                      transform: `translateX(${(drawerWidth + viewport) / 2}px) translateX(-50%)`,
-                      zIndex: Z_CHROME,
-                    }
-              }
-              onBuild={openBuild}
-              onClose={showWatch ? () => setWatchOpen(false) : markWelcomed}
+              visible={!phone || phoneBoxOpen}
+              width={boxWidth}
+              fieldRef={field}
+              onEscape={() => {
+                setPhoneBuild(false);
+                view?.focus();
+              }}
+              onDrawer={openDrawer}
+              onOwn={openOwn}
             />
-          )}
+          </div>
 
-          <Notices notices={notices} limit={noticeLimit} style={noticeStyle} onAct={actOnNotice} onDone={dismiss} />
+          {noticeRoom >= 48 && <Notices notices={notices} limit={noticeLimit} style={noticeStyle} onAct={actOnNotice} onDone={dismiss} />}
 
           <div ref={measureRow} style={{ position: "fixed", right: safe.right(EDGE), bottom: safe.bottom(EDGE), display: "flex", gap: GAP, alignItems: "center", zIndex: Z_CHROME }}>
             {/* On a phone the walking pad is beside this row, so Build and Legislate show their icons alone. */}
-            <button
-              ref={cta}
-              type="button"
-              className={phone ? "glass glass-round" : "glass glass-pill"}
-              data-glass=""
-              aria-label={phone ? "Build" : undefined}
-              aria-haspopup="dialog"
-              aria-expanded={build}
-              onClick={(e) => {
-                ctaByKeyboard.current = e.detail === 0;
-                if (e.detail !== 0) unfocus(e);
-                if (build) closeBuild();
-                else openBuild();
-              }}
-            >
-              <BuildLabel showText={!phone} />
-            </button>
+            {phone && (
+              <button
+                ref={buildToggle}
+                type="button"
+                className="glass glass-round"
+                data-glass=""
+                aria-label="Build"
+                aria-expanded={phoneBoxOpen}
+                onClick={(e) => {
+                  unfocus(e);
+                  if (phoneBoxOpen) setPhoneBuild(false);
+                  else openBuild();
+                }}
+              >
+                <BuildLabel showText={false} />
+              </button>
+            )}
             <button
               type="button"
               className={phone ? "glass glass-round" : "glass glass-pill"}
@@ -820,9 +847,10 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           {build && (
             <BuildDialog
               citizenId={me ? me.id : null}
+              idea={buildIdea}
               onOpenKeys={() => {
-                setBuild(false);
-                ctaByKeyboard.current = false;
+                setBuildIdea(null);
+                returnTo.current = null;
                 openDrawer({ kind: "profile" });
               }}
               onClose={closeBuild}

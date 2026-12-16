@@ -19,7 +19,7 @@ export const NOTICE_GAP = 10;
 /** How long the others take to slide when a card arrives or leaves. */
 const SLIDE_MS = 180;
 /** Room around the column for the cards' soft shadows. */
-const SHADOW_ROOM = 24;
+export const SHADOW_ROOM = 24;
 /** Leave time to come back after a hover or a key press. */
 const RESUME_MS = 3_000;
 

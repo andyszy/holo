@@ -1,7 +1,7 @@
 /**
  * The line "Build something" gives a person to paste to their agent: the
  * citizen's carries the whole key, the screen shows it masked, and a visitor's
- * builds in sand with no key.
+ * builds in sand with or without a visitor key.
  */
 import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -23,6 +23,25 @@ const KEY = "holo_ak_0123456789abcdefWXYZ";
 describe("the build prompt", () => {
   it("puts the whole key in the citizen's line", () => {
     expect(buildPrompt("holo.build", KEY)).toBe(`Read holo.build/build. My Holo key is ${KEY}. Let's build something based on what you know about me.`);
+  });
+
+  it("puts a citizen's idea on one line, keeping the same idea in the masked preview", () => {
+    const idea = "  A lighthouse\r\n  with a blue roof\n\nand a bell.  ";
+    const line = buildPrompt("holo.build", KEY, "citizen", idea);
+    expect(line).toBe(`Read holo.build/build. My Holo key is ${KEY}. Let's build this: A lighthouse with a blue roof and a bell.`);
+    expect(buildPrompt("holo.build", maskKey(KEY), "citizen", idea)).toBe(line.replace(KEY, maskKey(KEY)));
+    expect(buildPrompt("holo.build", KEY, "citizen", " \n ")).toBe(buildPrompt("holo.build", KEY));
+  });
+
+  it("keeps a visitor's idea in sand even when there is no visitor key", () => {
+    const idea = "\n A fort\rwith a moat ";
+    expect(buildPrompt("holo.build", "holo_vk_test", "visitor", idea)).toBe(
+      "Read holo.build/build. My visitor key is holo_vk_test. Let's build this in sand: A fort with a moat",
+    );
+    expect(buildPrompt("holo.build", null, "visitor", idea)).toBe("Read holo.build/build. Let's build this in sand: A fort with a moat");
+    expect(buildPrompt("holo.build", "holo_vk_test", "visitor", "  ")).toBe(
+      "Read holo.build/build. My visitor key is holo_vk_test. Let's build something in sand based on what you know about me.",
+    );
   });
 
   it("gives a visitor a line with no key, for sand", () => {
