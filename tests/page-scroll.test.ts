@@ -1,7 +1,7 @@
 /**
  * html and body are locked for the world (globals.css), so a page that reads
- * like a document has to scroll inside itself. /account broke this way once:
- * Stripe sent people back to a Billing page they could not scroll.
+ * like a document has to scroll inside itself. /account and /claim broke this
+ * way once: Stripe sent people back to a Billing page they could not scroll.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,9 +28,24 @@ describe("pages that read like a document", () => {
     expect(page).toMatch(/overflow-y: auto;/);
   });
 
+  const read = (file: string) => readFileSync(join(__dirname, "../src/app", file), "utf8");
+
   it("/account uses it on its outermost element", () => {
-    const view = readFileSync(join(__dirname, "../src/app/account/AccountView.tsx"), "utf8");
-    const markup = view.slice(view.indexOf("return ("));
-    expect(markup).toMatch(/^return \(\s*<div className="holo-page"/);
+    const view = read("account/AccountView.tsx");
+    expect(view.slice(view.indexOf("return ("))).toMatch(/^return \(\s*<div className="holo-page"/);
+  });
+
+  it("/claim wraps the claim form in it", () => {
+    expect(read("claim/page.tsx")).toMatch(/return \(\s*<div className="holo-page">\s*<ClaimForm \/>\s*<\/div>/);
+  });
+
+  it("an invitation from a name that isn't a citizen's wraps the claim form in it", () => {
+    expect(read("invite/[name]/InviteView.tsx")).toContain('if (!inviter) return <div className="holo-page">{form}</div>;');
+  });
+
+  it("an invitation from a citizen scrolls in its own page", () => {
+    const view = read("invite/[name]/InviteView.tsx");
+    expect(view).toMatch(/return \(\s*<div className="invite-page">/);
+    expect(view).toMatch(/\.invite-page \{ position: fixed; inset: 0; overflow-y: auto;/);
   });
 });

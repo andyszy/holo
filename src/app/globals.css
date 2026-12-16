@@ -22,7 +22,7 @@ body {
 }
 
 /*
- * A page that reads like a document (/account). html and body stay locked
+ * A page that reads like a document (/account, /claim). html and body stay locked
  * above for the world, so such a page fills the screen and scrolls itself.
  */
 .holo-page {

@@ -29,7 +29,7 @@ export default function InviteView({ inviter, gift }: { inviter: string | null; 
   if (code === undefined) return null;
 
   const form = <ClaimForm key={code ?? ""} initialCode={code ?? ""} intro={inviter ? <Greeting inviter={inviter} gift={gift} filled={code !== null} /> : undefined} />;
-  if (!inviter) return form;
+  if (!inviter) return <div className="holo-page">{form}</div>;
 
   return (
     <div className="invite-page">
