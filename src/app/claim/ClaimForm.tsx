@@ -224,7 +224,7 @@ function JoinWelcome({ result }: { result: Joined }) {
         {account ? `You have ${usdFromMicros(account.balanceMicros)} of building balance.` : "Checking your building balance…"} You can build anywhere on the island.
       </p>
       {result === "linked" ? (
-        <p>What your agent still has standing on the beach is yours to keep. Tell your agent you've joined so it can pick up its key. You can turn the key off in Profile.</p>
+        <p>What your agent still has standing on the beach is yours to keep. Tell your agent you&rsquo;ve joined so it can pick up its key. You can turn the key off in Profile.</p>
       ) : (
         <>
           {result === "expired" && <p>The link ran out before you joined. Your agent will need a new key.</p>}
