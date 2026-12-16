@@ -1160,9 +1160,11 @@ export const KINDS: Record<string, KindRule> = {
    * (LAWS/civil/money.md, "The built-in agent"), at cost plus the surcharge,
    * drawn from the balance as a check is: what is there, with any rest
    * recorded as shortfall. Each charge carries on from the one before (the
-   * session row's billed cost), for the cost its row's kept readings give now,
-   * so a reading counts once however often it arrives, and a charge written
-   * through the log can bill nothing the readings do not show. Private.
+   * session row's billed cost), for the highest count OpenAI has confirmed
+   * (billableCostMicros: a reading without a count adds nothing, and Holo's
+   * estimate is never charged), so a reading counts once however often it
+   * arrives, and a charge written through the log can bill nothing OpenAI's
+   * count does not show. Private.
    */
   "agent.billed": {
     law: "LAWS/civil/money.md",
@@ -1181,7 +1183,7 @@ export const KINDS: Record<string, KindRule> = {
       if (p.model !== session.model) refuse("BAD_PAYLOAD", "A charge names its session's model.");
       if (p.costBeforeMicros !== session.billedCostMicros) refuse("ALREADY_BILLED", "A charge carries on from the session's last one.");
       const cost = billableCostMicros(session);
-      if (p.costMicros !== cost || cost <= session.billedCostMicros) refuse("BAD_PAYLOAD", "A charge is for what the session's readings show it used since its last charge.");
+      if (p.costMicros !== cost || cost <= session.billedCostMicros) refuse("BAD_PAYLOAD", "A charge is for what OpenAI's count shows the session used since its last charge.");
       if (p.consumedCents !== (session.consumedCents ?? null) || JSON.stringify(p.usage) !== JSON.stringify(session.usage ?? null)) {
         refuse("BAD_PAYLOAD", "A charge carries the readings it was priced from.");
       }
@@ -1199,6 +1201,7 @@ export const KINDS: Record<string, KindRule> = {
       const row = (await ctx.db.get("builtinSessions", p.session))!;
       await ctx.db.patch("builtinSessions", p.session, {
         billedCostMicros: p.costMicros, billedMicros: row.billedMicros + p.drawnMicros, shortfallMicros: row.shortfallMicros + p.shortfallMicros,
+        lastBilledEvent: event._id,
       });
       return null;
     },

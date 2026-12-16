@@ -11,6 +11,7 @@
 import type * as acts from "../acts.js";
 import type * as agents from "../agents.js";
 import type * as auth from "../auth.js";
+import type * as beach from "../beach.js";
 import type * as beings from "../beings.js";
 import type * as billKinds from "../billKinds.js";
 import type * as billing from "../billing.js";
@@ -22,6 +23,7 @@ import type * as builtin_index from "../builtin/index.js";
 import type * as builtin_meter from "../builtin/meter.js";
 import type * as builtin_relay from "../builtin/relay.js";
 import type * as builtinAgent from "../builtinAgent.js";
+import type * as builtinStop from "../builtinStop.js";
 import type * as chat from "../chat.js";
 import type * as checkWords from "../checkWords.js";
 import type * as checks from "../checks.js";
@@ -79,6 +81,7 @@ declare const fullApi: ApiFromModules<{
   acts: typeof acts;
   agents: typeof agents;
   auth: typeof auth;
+  beach: typeof beach;
   beings: typeof beings;
   billKinds: typeof billKinds;
   billing: typeof billing;
@@ -90,6 +93,7 @@ declare const fullApi: ApiFromModules<{
   "builtin/meter": typeof builtin_meter;
   "builtin/relay": typeof builtin_relay;
   builtinAgent: typeof builtinAgent;
+  builtinStop: typeof builtinStop;
   chat: typeof chat;
   checkWords: typeof checkWords;
   checks: typeof checks;

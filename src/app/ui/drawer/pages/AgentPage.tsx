@@ -6,7 +6,7 @@ import { type BuiltinAgentState, closeBuiltinAgent, sendToBuiltinAgent, startBui
 import { FONT, plainError } from "../../kit";
 import { StatusMark } from "../../StatusMark";
 import { Button, C, ErrorLine, PageHead, TextButton, body, mono, small, tabular } from "../parts";
-import { type CitizenState, type Line, type Session, activity, amount, meter } from "./agentWords";
+import { type CitizenState, type Line, type Session, activity, amount, deliveryNote, meter } from "./agentWords";
 
 const MAX_CHARACTERS = 4000;
 
@@ -30,6 +30,7 @@ function ChatLine({ line }: { line: Line }) {
           >
             {line.text}
           </p>
+          {deliveryNote(line.delivery) ? <p style={{ ...small, marginTop: 3 }}>{deliveryNote(line.delivery)}</p> : null}
         </div>
       );
     case "agent":
@@ -60,14 +61,14 @@ function ChatLine({ line }: { line: Line }) {
   }
 }
 
-function Composer({ session, last }: { session: Session; last?: Line }) {
+function Composer({ session }: { session: Session }) {
   const id = useId();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [ending, setEnding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const status = ending ? "closing" : session.status;
-  const progress = activity(status, last);
+  const progress = activity(status, session.working);
   const disabled = status !== "open";
   const message = text.trim();
   const length = [...message].length;
@@ -193,7 +194,7 @@ function Talk({ state }: { state: CitizenState }) {
         </ol>
       ) : null}
       {session && session.status !== "closed" ? (
-        <Composer key={session.id} session={session} last={last} />
+        <Composer key={session.id} session={session} />
       ) : (
         <>
           <p style={body}>
@@ -213,7 +214,19 @@ function Talk({ state }: { state: CitizenState }) {
 
 export default function AgentPage() {
   const [state, setState] = useState<BuiltinAgentState | null>(null);
-  useEffect(() => watchBuiltinAgent(setState), []);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => watchBuiltinAgent((next) => {
+    setFailed(false);
+    setState(next);
+  }, () => setFailed(true)), []);
+  if (failed) {
+    return (
+      <>
+        <PageHead kicker="Build" title="Built-in agent" />
+        <ErrorLine>This page could not load. Try again in a moment.</ErrorLine>
+      </>
+    );
+  }
   if (!state?.enabled) return null;
   return (
     <>

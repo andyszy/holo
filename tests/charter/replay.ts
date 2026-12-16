@@ -196,7 +196,7 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
     }
     if (e.kind in CREDIT_KINDS) continue;
     const draw = DRAW_KINDS[e.kind];
-    if (draw && e.author.kind === "citizen" && draw.entry === "draw") {
+    if (draw && e.author.kind === "citizen" && (draw.entry === "draw" || draw.entry === "agent")) {
       // A build drawn before a dollar was a dollar of balance recorded only its cost, and drew that.
       const micros = p[draw.field] ?? (e.kind === "tokens.drawn" ? p.modelCostMicros : undefined);
       if (typeof micros === "number") {

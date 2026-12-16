@@ -15,11 +15,25 @@ export function meter({ usedMicros }: Pick<Session, "usedMicros">): string {
   return `Used ${amount(usedMicros)} so far`;
 }
 
-export function activity(status: Session["status"], last?: Pick<Line, "role" | "final">): string | null {
+/** From the session's own state (a message on its way, or OpenAI saying a turn runs), never from the last line shown. */
+export function activity(status: Session["status"], working: boolean): string | null {
   if (status === "starting") return "Starting…";
   if (status === "closing") return "Ending…";
-  if (status === "closed" || (last?.role === "agent" && last.final)) return null;
-  return "Working…";
+  return status === "open" && working ? "Working…" : null;
+}
+
+/** Under a message of the citizen's that has not plainly arrived. */
+export function deliveryNote(delivery: Line["delivery"]): string | null {
+  switch (delivery) {
+    case "sending":
+      return "Sending…";
+    case "unknown":
+      return "Not confirmed";
+    case "failed":
+      return "Not sent";
+    default:
+      return null;
+  }
 }
 
 /** The note the composer's "Built-in agent" chip has always shown. */

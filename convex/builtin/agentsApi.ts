@@ -15,7 +15,8 @@ export type ApiResult<T> =
 export interface SessionRequest {
   model: string;
   instructions: string;
-  input: string;
+  /** Left out, the session starts idle and does no work until a message arrives (non-streaming hosted sessions only). */
+  input?: string;
   vaultIds: string[];
   allowedDomains: string[];
   spendLimitCents: number;
@@ -213,7 +214,7 @@ export async function createSession(o: AgentsApiOptions, req: SessionRequest): P
         network: { access: "restricted", allowed_domains: allowedDomains },
       },
       vault_ids: req.vaultIds,
-      input: req.input,
+      ...(req.input !== undefined ? { input: req.input } : {}),
       spend_control: { limit: spendLimitCents },
       expires_after: { anchor: "last_active_at", minutes: idleExpiryMinutes },
       metadata: req.metadata,
@@ -227,6 +228,26 @@ function sessionPath(id: string) {
 
 export function getSession(o: AgentsApiOptions, id: string) {
   return request(o, "GET", sessionPath(id), readSession);
+}
+
+/**
+ * Sessions whose metadata matches exactly, newest first: how a session whose
+ * create reply was lost is found. OpenAI's list can lag a new session, so an
+ * empty answer does not prove none was made.
+ */
+export function findSessions(o: AgentsApiOptions, metadata: Record<string, string>) {
+  const query = new URLSearchParams({ limit: "20", order: "desc" });
+  for (const [k, value] of Object.entries(metadata)) query.set(`metadata[${k}]`, value);
+  return request(o, "GET", `${SESSIONS}?${query}`, (raw, clean) => {
+    if (!record(raw) || !Array.isArray(raw.data)) return null;
+    const found: SessionView[] = [];
+    for (const item of raw.data) {
+      const view = readSession(item, clean);
+      if (!view) return null;
+      found.push(view);
+    }
+    return found;
+  });
 }
 
 export function listItems(o: AgentsApiOptions, id: string, { after, limit = 100 }: { after?: string; limit?: number } = {}) {
@@ -247,8 +268,10 @@ export function sendMessage(o: AgentsApiOptions, id: string, text: string, idemp
   });
 }
 
-export function cancelTurn(o: AgentsApiOptions, id: string) {
+/** OpenAI's 202 says the cancel was accepted, not that the turn has stopped: read the session's status for that. */
+export function cancelTurn(o: AgentsApiOptions, id: string, idempotencyKey: string) {
   return request(o, "POST", `${sessionPath(id)}/events`, () => ({}), {
+    idempotencyKey,
     body: { events: [{ type: "agent.session.input.cancel" }] },
   });
 }

@@ -6,6 +6,7 @@ import {
   cancelTurn,
   costBudgetMicros,
   createSession,
+  findSessions,
   createVault,
   deleteSession,
   deleteVault,
@@ -85,6 +86,20 @@ describe("the hosted Agents API", () => {
       expires_after: { anchor: "last_active_at", minutes: 30 },
       metadata: request.metadata,
     });
+  });
+
+  it("can make a session with no input, which waits idle for its first message", async () => {
+    const o = api(session);
+    const inert = { ...request, input: undefined };
+    expect(await createSession(o, inert)).toMatchObject({ ok: true, value: { id: session.id } });
+    expect(JSON.parse(String(o.fetch.mock.calls[0]![1]?.body))).not.toHaveProperty("input");
+  });
+
+  it("finds sessions by their metadata, for a create whose reply was lost", async () => {
+    const o = api({ object: "list", data: [session], has_more: false });
+    expect(await findSessions(o, { holo_session: "abc" })).toMatchObject({ ok: true, value: [{ id: session.id, consumedCents: 20 }] });
+    expect(o.fetch.mock.calls[0]![0]).toBe("https://api.openai.com/v1/agents/sessions?limit=20&order=desc&metadata%5Bholo_session%5D=abc");
+    expect(await findSessions(api({ object: "list", data: [{ id: 1 }] }), { holo_session: "abc" })).toMatchObject({ ok: false, code: "BAD_RESPONSE" });
   });
 
   it("refuses invalid network, spending or expiry bounds before sending anything", async () => {
@@ -206,10 +221,11 @@ describe("the hosted Agents API", () => {
     );
   });
 
-  it("posts an idempotent message and a separate cancellation event", async () => {
+  it("posts an idempotent message and a separate, also keyed, cancellation event", async () => {
     const o = api({ accepted: true });
     expect(await sendMessage(o, session.id, "Build.", "turn_test")).toEqual({ ok: true, value: {} });
-    expect(await cancelTurn(o, session.id)).toEqual({ ok: true, value: {} });
+    expect(await cancelTurn(o, session.id, "cancel_test")).toEqual({ ok: true, value: {} });
+    expect(new Headers(o.fetch.mock.calls[1]![1]?.headers).get("Idempotency-Key")).toBe("cancel_test");
     for (const [url, init] of o.fetch.mock.calls) {
       expect(url).toBe("https://api.openai.com/v1/agents/sessions/sess_test/events");
       expect(init?.method).toBe("POST");
@@ -239,14 +255,12 @@ describe("the session meter", () => {
     expect(estimateCostMicros(model, { inputTokens: 0, cachedTokens: 1, outputTokens: 0 }, 5)).toBe(7501);
   });
 
-  it("charges up to OpenAI's count while readings give one, and otherwise the list price of the tokens and sandbox time", () => {
-    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: 20 })).toBe(200_000);
-    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: 25 })).toBe(250_000);
-    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: null })).toBe(211_310);
-    expect(billableCostMicros({ estimateMicros: 211_310 })).toBe(211_310);
-    // A count kept from earlier, and a latest reading with none: list price if higher.
-    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: 0, uncounted: true })).toBe(211_310);
-    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: 25, uncounted: true })).toBe(250_000);
+  it("charges up to OpenAI's confirmed count and nothing for a reading without one", () => {
+    expect(billableCostMicros({ consumedCents: 20 })).toBe(200_000);
+    expect(billableCostMicros({ consumedCents: 25 })).toBe(250_000);
+    // The estimate is never charged, however high.
+    expect(billableCostMicros({ consumedCents: null })).toBe(0);
+    expect(billableCostMicros({})).toBe(0);
   });
 
   it("rounds the floor once and refuses an invalid one", () => {

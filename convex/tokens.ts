@@ -17,6 +17,7 @@ import { refuse } from "./errors";
 import { LAW } from "./law";
 import { booksMode } from "./ledger";
 import type { MoneyMode, TokenEntryKind } from "./ledgerKinds";
+import { stopBelowFloor } from "./builtinStop";
 import { appendEvent } from "./log";
 import { currentMode } from "./stripe";
 import { MICROS_PER_CENT, priceMicros } from "../src/law/money";
@@ -29,10 +30,10 @@ import { MICROS_PER_CENT, priceMicros } from "../src/law/money";
  * - `agent.billed`: what the built-in agent's own work used since its last charge.
  * - `invite.made`: an invitation's gifts set aside from its maker's balance.
  */
-export const DRAW_KINDS: Readonly<Record<string, { field: string; entry: "draw" | "setAside" }>> = {
+export const DRAW_KINDS: Readonly<Record<string, { field: string; entry: "draw" | "agent" | "setAside" }>> = {
   "tokens.drawn": { field: "chargedMicros", entry: "draw" },
   "check.charged": { field: "drawnMicros", entry: "draw" },
-  "agent.billed": { field: "drawnMicros", entry: "draw" },
+  "agent.billed": { field: "drawnMicros", entry: "agent" },
   "invite.made": { field: "setAsideMicros", entry: "setAside" },
 };
 
@@ -80,6 +81,8 @@ async function write(ctx: MutationCtx, citizen: Id<"citizens">, mode: MoneyMode,
   if (row) await ctx.db.patch("tokenBalances", row._id, { micros: after, updatedBy: event });
   else await ctx.db.insert("tokenBalances", { citizen, mode, micros: after, updatedBy: event });
   await ctx.db.insert("tokenEntries", { citizen, mode, kind, micros: delta, balanceAfterMicros: after, at: logged.at, event });
+  // A built-in agent session stops in the same transaction as the debit that takes the balance below its floor.
+  if (delta < 0) await stopBelowFloor(ctx, citizen, mode, after);
   return after;
 }
 

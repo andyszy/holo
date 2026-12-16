@@ -1,24 +1,30 @@
 import { expect, test } from "vitest";
 
-import { activity, chipAction, LATER_NOTE, meter } from "../src/app/ui/drawer/pages/agentWords";
+import { activity, chipAction, deliveryNote, LATER_NOTE, meter } from "../src/app/ui/drawer/pages/agentWords";
 
 test("the meter shows even a tiny charge", () => {
   expect(meter({ usedMicros: 0 })).toBe("Used $0.00 so far");
   expect(meter({ usedMicros: 520 })).toBe("Used $0.00052 so far");
 });
 
-test("only a final reply leaves an open session quiet", () => {
-  expect(activity("open")).toBe("Working…");
-  expect(activity("open", { role: "agent", final: false })).toBe("Working…");
-  expect(activity("open", { role: "work", final: true })).toBe("Working…");
-  expect(activity("open", { role: "agent", final: true })).toBeNull();
-  expect(activity("open", { role: "person", final: false })).toBe("Working…");
+test("an open session says it is working only while a message is on its way or OpenAI says a turn runs", () => {
+  expect(activity("open", true)).toBe("Working…");
+  // A failure notice or a quiet agent leaves it quiet, whatever the last line is.
+  expect(activity("open", false)).toBeNull();
 });
 
-test("session changes take precedence over the last line", () => {
-  expect(activity("starting")).toBe("Starting…");
-  expect(activity("closing", { role: "agent", final: true })).toBe("Ending…");
-  expect(activity("closed", { role: "notice", final: false })).toBeNull();
+test("the session's own changes come first", () => {
+  expect(activity("starting", false)).toBe("Starting…");
+  expect(activity("closing", true)).toBe("Ending…");
+  expect(activity("closed", true)).toBeNull();
+});
+
+test("a message that has not plainly arrived says so", () => {
+  expect(deliveryNote("sending")).toBe("Sending…");
+  expect(deliveryNote("unknown")).toBe("Not confirmed");
+  expect(deliveryNote("failed")).toBe("Not sent");
+  expect(deliveryNote("delivered")).toBeNull();
+  expect(deliveryNote(null)).toBeNull();
 });
 
 test("with the agent off, or before the server answers, the chip shows the note it always has and opens nothing", () => {

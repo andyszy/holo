@@ -117,7 +117,11 @@ function drawNote(payload: unknown): string | undefined {
   return str(p.buildTitle) ?? str(p.title) ?? str(p.build) ?? str(p.memo);
 }
 
-/** A balance entry as a row. Reversal entries are left out: the reversal's own event is the row. */
+/**
+ * A balance entry as a row. Reversal entries are left out: the reversal's own
+ * event is the row. So are the built-in agent's charges: each session is one
+ * row (sessionRow).
+ */
 async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"events">, hidden: ReadonlySet<string>): Promise<TransactionRow | null> {
   const base = { id: event._id, at: entry.at, seq: event.seq, micros: entry.micros };
   const p = (event.payload ?? {}) as Record<string, unknown>;
@@ -145,8 +149,32 @@ async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"e
     case "giftBack":
       return { ...base, kind: "giftBack" };
     case "reversal":
+    case "agent":
       return null;
   }
+}
+
+/** The kinds of balance entry that are rows of their own. */
+const ENTRY_ROWS = ["purchase", "grant", "draw", "setAside", "giftIn", "giftBack"] as const;
+
+/**
+ * A built-in agent session as one row: everything its charges drew from the
+ * balance (the session's own total, never a sum of the charges read so far),
+ * dated when it started. What the balance could not pay drew nothing.
+ */
+async function sessionRows(ctx: QueryCtx, citizen: Doc<"citizens">["_id"], mode: StripeMode, take: number): Promise<TransactionRow[]> {
+  const sessions = await ctx.db
+    .query("builtinSessions")
+    .withIndex("by_citizen_started", (q) => q.eq("citizen", citizen))
+    .order("desc")
+    .filter((q) => q.and(q.eq(q.field("mode"), mode), q.gt(q.field("billedMicros"), 0)))
+    .take(take);
+  const rows: TransactionRow[] = [];
+  for (const s of sessions) {
+    const event = s.lastBilledEvent ? await ctx.db.get("events", s.lastBilledEvent) : null;
+    if (event) rows.push({ id: event._id, at: s.startedAt, seq: event.seq, kind: "draw", drawKind: "agent.billed", micros: -s.billedMicros });
+  }
+  return rows;
 }
 
 /** Gifts the citizen's invitations gave, each as it was received, newest first. Bounded by the invitations read. */
@@ -226,36 +254,30 @@ export const transactions = query({
     const limit = Math.min(MOST_ROWS, Math.max(1, Math.floor(args.limit ?? FIRST_ROWS)));
     const take = limit + 1;
 
-    const entries = await ctx.db
-      .query("tokenEntries")
-      .withIndex("by_citizen_mode", (q) => q.eq("citizen", me._id).eq("mode", mode))
-      .order("desc")
-      .filter((q) => q.neq(q.field("kind"), "reversal"))
-      .take(take);
-    const balanceRows: TransactionRow[] = [];
     const hidden = await takenDownBuildNames(ctx, me._id);
-    // A built-in agent session is charged at each reading; it shows as one row, at its newest charge, for all of them read here.
-    const sessions = new Map<string, TransactionRow>();
-    for (const entry of entries) {
-      const event = await ctx.db.get("events", entry.event);
-      const row = event ? await entryRow(ctx, entry, event, hidden) : null;
-      if (!row) continue;
-      const session = event?.kind === "agent.billed" ? String((event.payload as { session?: unknown }).session) : null;
-      const same = session ? sessions.get(session) : undefined;
-      if (same) {
-        same.micros += row.micros;
-        continue;
+    // Each kind of entry read through its own index, so many agent charges never crowd out the rest.
+    const balanceRows: TransactionRow[][] = [];
+    for (const kind of ENTRY_ROWS) {
+      const entries = await ctx.db
+        .query("tokenEntries")
+        .withIndex("by_citizen_mode_kind", (q) => q.eq("citizen", me._id).eq("mode", mode).eq("kind", kind))
+        .order("desc")
+        .take(take);
+      const rows: TransactionRow[] = [];
+      for (const entry of entries) {
+        const event = await ctx.db.get("events", entry.event);
+        const row = event ? await entryRow(ctx, entry, event, hidden) : null;
+        if (row) rows.push(row);
       }
-      if (session) sessions.set(session, row);
-      balanceRows.push(row);
+      balanceRows.push(rows);
     }
+    const sessions = await sessionRows(ctx, me._id, mode, take);
     const dues = (await citizenEvents(ctx, "dues.paid", me._id, mode, take)).map(duesRow);
     const reversals = (await citizenEvents(ctx, "payment.reversed", me._id, mode, take)).map(reversalRow);
     const giftsPaid = (await citizenEvents(ctx, "invite.funded", me._id, mode, take)).map(giftsPaidRow);
     const given = await giftsGiven(ctx, me, mode, take);
-    const merged = mergeRows([balanceRows, dues, reversals, giftsPaid, given], limit);
-    // Rows joined by session can leave fewer than were read; more balance entries may still be there.
-    return { mode, rows: merged.rows, more: merged.more || entries.length === take };
+    const merged = mergeRows([...balanceRows, sessions, dues, reversals, giftsPaid, given], limit);
+    return { mode, rows: merged.rows, more: merged.more };
   },
 });
 

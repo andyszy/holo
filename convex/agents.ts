@@ -12,6 +12,7 @@ import { internalMutation, internalQuery, type MutationCtx, query, type QueryCtx
 import { dropWaitingFor } from "./checks";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
+import { endForKey } from "./builtinStop";
 import { citizenMutation } from "./functions";
 import { LAW } from "./law";
 import { keyedHash, randomSecret } from "./secrets";
@@ -56,11 +57,20 @@ export const mint = citizenMutation({
 });
 
 /**
- * The caller has checked whose key it is. Release its site and drop the plans
- * it left waiting (LAWS/civil/agents.md), even on a repeat revocation.
- * Returns how many plans were dropped.
+ * Revoke a key the caller has checked is the citizen's. A built-in agent
+ * session the key belongs to stops in the same transaction (convex/builtinStop.ts).
+ * Returns how many waiting plans were dropped.
  */
 export async function revokeKeyRow(ctx: MutationCtx, row: Doc<"agentKeys">): Promise<number> {
+  return (await endForKey(ctx, row)) ?? (await retireKey(ctx, row));
+}
+
+/**
+ * The key alone: release its site and drop the plans it left waiting
+ * (LAWS/civil/agents.md), even on a repeat revocation. Returns how many plans
+ * were dropped. Stopping a built-in agent session calls this, not revokeKeyRow.
+ */
+export async function retireKey(ctx: MutationCtx, row: Doc<"agentKeys">): Promise<number> {
   if (!row.revokedAt) await ctx.db.patch("agentKeys", row._id, { revokedAt: Date.now() });
   const site = await ctx.db.query("sites").withIndex("by_key", (q) => q.eq("key", row._id)).first();
   if (site) await ctx.db.delete("sites", site._id);
@@ -81,16 +91,23 @@ export const revoke = citizenMutation({
 /** How many revoked keys the list shows, newest first: each built-in agent session leaves one. */
 const REVOKED_SHOWN = 50;
 
-/** Your live keys and your most recently revoked ones, without their secrets, oldest first. */
+/**
+ * Your keys without their secrets, oldest first. With the built-in agent on,
+ * each of its sessions leaves a revoked key, so only the most recently revoked
+ * ones are shown; with it off, every key, as before it existed.
+ */
 export const list = query({
   args: {},
   handler: async (ctx) => {
     const me = await currentCitizen(ctx);
     if (!me) return [];
+    const shown = (k: Doc<"agentKeys">) => ({ id: k._id, name: k.name, createdAt: k.createdAt, revokedAt: k.revokedAt ?? null, lastUsedAt: k.lastUsedAt ?? null });
+    if (process.env.HOLO_BUILTIN_AGENT !== "1") {
+      return (await ctx.db.query("agentKeys").withIndex("by_citizen", (q) => q.eq("citizen", me._id)).collect()).map(shown);
+    }
     const live = await ctx.db.query("agentKeys").withIndex("by_citizen_revoked", (q) => q.eq("citizen", me._id).eq("revokedAt", undefined)).take(LAW.natural.building.maxAgentKeysPerCitizen);
     const revoked = await ctx.db.query("agentKeys").withIndex("by_citizen_revoked", (q) => q.eq("citizen", me._id).gt("revokedAt", 0)).order("desc").take(REVOKED_SHOWN);
-    const rows = [...live, ...revoked].sort((a, b) => a._creationTime - b._creationTime);
-    return rows.map((k) => ({ id: k._id, name: k.name, createdAt: k.createdAt, revokedAt: k.revokedAt ?? null, lastUsedAt: k.lastUsedAt ?? null }));
+    return [...live, ...revoked].sort((a, b) => a._creationTime - b._creationTime).map(shown);
   },
 });
 

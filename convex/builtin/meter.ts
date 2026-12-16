@@ -49,16 +49,13 @@ export function estimateCostMicros(model: string, usage: Usage, sandboxMinutes: 
 }
 
 /**
- * What a session is charged up to, from what its row has kept: OpenAI's own
- * count while its readings give one. Before any count, or when the latest
- * reading gave none, what the tokens and sandbox time cost at list price, if
- * that is higher. Charges only ever rise (convex/kinds.ts, agent.billed), so a
- * lower figure later charges nothing.
+ * What a session is charged up to: the highest count OpenAI has confirmed, and
+ * nothing for a reading without one. Holo's own estimate is never charged.
+ * Charges only ever rise (convex/kinds.ts, agent.billed), so a lower count
+ * later charges nothing.
  */
-export function billableCostMicros(a: { consumedCents?: number | null; estimateMicros: number; uncounted?: boolean }): number {
-  if (typeof a.consumedCents !== "number") return a.estimateMicros;
-  const counted = a.consumedCents * MICROS_PER_CENT;
-  return a.uncounted ? Math.max(counted, a.estimateMicros) : counted;
+export function billableCostMicros(a: { consumedCents?: number | null }): number {
+  return typeof a.consumedCents === "number" ? a.consumedCents * MICROS_PER_CENT : 0;
 }
 
 /** The balance a session needs to start and to keep going (LAWS/civil/money.md, builtin_agent_floor_usd). */

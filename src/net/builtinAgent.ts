@@ -6,13 +6,14 @@ import { connect } from "./connection";
 
 export type BuiltinAgentState = FunctionReturnType<typeof api.builtinAgent.state>;
 
-export function watchBuiltinAgent(callback: (state: BuiltinAgentState) => void): () => void {
+/** `onError` hears a failed subscription, so the page can say so rather than draw nothing. */
+export function watchBuiltinAgent(callback: (state: BuiltinAgentState) => void, onError?: (e: Error) => void): () => void {
   const conn = connect();
   if (!conn) {
     callback({ enabled: false });
     return () => {};
   }
-  return conn.client.onUpdate(api.builtinAgent.state, {}, callback);
+  return conn.client.onUpdate(api.builtinAgent.state, {}, callback, onError);
 }
 
 async function readyClient() {

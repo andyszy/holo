@@ -243,7 +243,7 @@ describe("internal functions", () => {
         "acts.stall",
         "agents.mintFor",
         "agents.revokeFor",
-        // Ends one built-in agent session now and settles it on the usual terms, for an operator or a trial (convex/builtinAgent.ts).
+        // Ends one built-in agent session now and charges its count as usual, for an operator or a trial (convex/builtinAgent.ts).
         "builtinAgent.finish",
         // A built-in agent trial on a world nobody can sign in to: found a citizen by the sovereign's invite, then start, send, read and close as that citizen. All refuse unless HOLO_BUILTIN_AGENT=1 (convex/builtinAgent.ts).
         "builtinAgent.trialCitizen",
@@ -251,6 +251,8 @@ describe("internal functions", () => {
         "builtinAgent.trialRead",
         "builtinAgent.trialSend",
         "builtinAgent.trialStart",
+        // For the operator: built-in agent sessions whose count Holo could not settle, which Holo pays for (convex/builtinAgent.ts).
+        "builtinAgent.unreconciled",
         "claim.mint",
         "claim.mintFor",
         "invites.makeForSovereign",
@@ -391,7 +393,7 @@ describe("the public functions", () => {
       "builtinAgent.start": citizen,
       // Speak only to the caller's open session.
       "builtinAgent.send": citizen,
-      // End that session and release its unused hold.
+      // End that session; its last count is charged when read.
       "builtinAgent.close": citizen,
       // A citizen's own plans waiting for balance (LAWS/civil/agents.md).
       "checks.mine": anyone,

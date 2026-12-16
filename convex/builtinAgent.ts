@@ -7,22 +7,27 @@
  * Someone else's text on the island could mislead the agent into building
  * something or spending time. It cannot grant the sandbox another host,
  * reveal the vault secret or call these private functions. Holo relays only
- * finished, redacted lines to the citizen. Each reading of OpenAI's count is
- * charged from the balance as it arrives (agent.billed), before and after the
- * session closes. Closing stops the relay and revokes the key; the remote
- * session and vault are deleted after a last reading.
+ * finished, redacted lines to the citizen.
+ *
+ * Money (LAWS/civil/money.md, "The built-in agent"): every count OpenAI
+ * confirms is charged the moment it is read, in its own mutation, whatever the
+ * session's state (agent.billed). Holo's own estimate is never charged. The
+ * remote session is deleted only after a final count: the session stopped,
+ * no message in flight, the count present. What Holo cannot read or confirm
+ * is marked `unreconciled` for the operator and paid by Holo.
  */
 import { v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalAction, internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
-import { mintKey, revokeKeyRow } from "./agents";
+import { keyWorks, mintKey, retireKey } from "./agents";
 import {
-  addEnvCredential, type AgentsApiOptions, billableCostMicros, cancelTurn, type ChatLine, createSession, createVault,
-  deleteSession, deleteVault, estimateCostMicros, floorMicros, getSession, lineOf, listItems, PRICES,
+  addEnvCredential, type AgentsApiOptions, type ApiResult, billableCostMicros, cancelTurn, type ChatLine, createSession, createVault,
+  deleteSession, deleteVault, estimateCostMicros, findSessions, getSession, lineOf, listItems, PRICES,
   redact, sendMessage, type SessionView, spendLimitCents,
 } from "./builtin";
+import { floor, REASONS, type Reason, SESSION_AT_MOST, startClosing } from "./builtinStop";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenAction } from "./functions";
@@ -37,6 +42,8 @@ import { priceMicros } from "../src/law/money";
 import { available, wakeWaiting } from "./tokens";
 import { buildPrompt } from "../src/app/ui/chrome/buildPrompt";
 
+export { REASONS, SESSION_AT_MOST };
+
 type Session = Doc<"builtinSessions">;
 const surcharge = LAW.civil.money.tokenSurcharge;
 const MINUTE = 60_000;
@@ -47,7 +54,7 @@ export const STARTS_PER_DAY = 10;
 /**
  * Every session has a watch, scheduled when it starts, that runs until the
  * session is closed, with or without the switch. Each stage has a
- * longest time: a launch makes three calls of at most 30 seconds, a poll at
+ * longest time: a launch makes a few calls of at most 30 seconds, a poll at
  * most six, and Convex stops any action after ten minutes. Past it, the watch
  * takes over: it ends a launch that never finished, restarts a polling loop
  * that went quiet, and finishes a close that never finished. Closing happens
@@ -57,27 +64,29 @@ export const WATCH_EVERY = 2 * MINUTE;
 export const STARTING_AT_MOST = 5 * MINUTE;
 export const POLL_QUIET_AT_MOST = 5 * MINUTE;
 export const CLOSING_AT_MOST = 11 * MINUTE;
-/** The longest a session runs, and its key works. */
-export const SESSION_AT_MOST = 3 * 60 * MINUTE;
 /** Polling loops the watch restarts in a row, none of them writing, before it ends the session. */
 export const RESTARTS_AT_MOST = 3;
-/** Waits between deletion attempts after the first, in minutes. Each attempt reads and charges OpenAI's count first. */
+/** Waits between cleanup attempts after the first, in minutes. Each attempt cancels, reads and charges OpenAI's count first. */
 export const TIDY_AFTER_MINUTES = [1, 5, 15, 60, 240];
+/** How long closing waits for messages still on their way to OpenAI before it reads the final count. */
+export const SENDS_AT_MOST = 2 * MINUTE;
+/** Tries for one message, under one idempotency key, while the session is open. */
+export const SEND_TRIES = 3;
+/** How often a count kept in other books is tried again, and for how long. */
+export const REBILL_EVERY = 60 * MINUTE;
+export const REBILL_TRIES = 7 * 24;
 
-/** Why a session ended, as the citizen reads it. Fixed words: nothing OpenAI writes reaches the page. */
-export const REASONS = {
-  closed: "you closed it",
-  couldNotStart: "it could not start",
-  gone: "the session ended at OpenAI",
-  cap: "it reached the spending limit set from your balance when it started",
-  balance: `your balance fell below ${dollars(floorMicros(LAW.civil.money.builtinAgentFloorUsd))}`,
-  failed: "the session failed at OpenAI",
-  silent: "OpenAI stopped answering",
-  idle: "it sat idle for 20 minutes",
-  off: "the built-in agent was switched off",
-  longest: `it reached the longest a session may run, ${SESSION_AT_MOST / (60 * MINUTE)} hours`,
+/** Why Holo could not settle a session's count, for the operator. Fixed words; Holo pays whatever it was. */
+export const UNRECONCILED = {
+  gone: "the remote session was gone before OpenAI gave a final count",
+  noFinal: "OpenAI gave no final count before cleanup gave up; the remote session was left for the operator",
+  lostCreate: "OpenAI's reply to making the session was lost and no session was found for it",
+  lateSend: "a message's delivery was not confirmed when the final count was read",
+  noKey: "the deployment had no OpenAI key to read the count with",
+  otherBooks: "a count kept in other books could not be charged before Holo stopped trying",
 } as const;
-type Reason = keyof typeof REASONS;
+type Unreconciled = keyof typeof UNRECONCILED;
+
 /** Rows from before the reasons were fixed may hold OpenAI's own words; those read as this instead. */
 export const EARLIER_REASON = "the session stopped";
 const KNOWN = new Set<string>(Object.values(REASONS));
@@ -110,6 +119,7 @@ function masked(row: Pick<Session, "openaiSession" | "vault">, text: string): st
 const vReason = v.union(
   v.literal("closed"), v.literal("couldNotStart"), v.literal("gone"), v.literal("cap"), v.literal("failed"),
   v.literal("silent"), v.literal("idle"), v.literal("off"), v.literal("longest"), v.literal("balance"),
+  v.literal("revoked"), v.literal("books"),
 );
 
 function settings() {
@@ -131,11 +141,6 @@ function settings() {
   return { api: openai()!, model, floor: floor(), siteHost: host("HOLO_SITE_URL"), cloudHost: host("CONVEX_CLOUD_URL") };
 }
 
-/** The balance a session needs to start and to go on (LAWS/civil/money.md, "The built-in agent"). */
-function floor(): number {
-  return floorMicros(LAW.civil.money.builtinAgentFloorUsd);
-}
-
 /** Cleanup needs no flag: switching the agent off must still end open sessions and charge their last counts. */
 function openai(): AgentsApiOptions | null {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
@@ -151,18 +156,25 @@ async function newest(ctx: QueryCtx, citizen: Id<"citizens">) {
 }
 
 /** Keys are masked by pattern; this session's own remote ids, which have no fixed pattern, by value. */
-async function writeLine(ctx: MutationCtx, row: Session, role: Doc<"builtinLines">["role"], text: string, final = false, itemId?: string, launch?: true) {
-  return await ctx.db.insert("builtinLines", { session: row._id, citizen: row.citizen, at: Date.now(), role, text: masked(row, text), final, itemId, launch });
+async function writeLine(
+  ctx: MutationCtx, row: Session, role: Doc<"builtinLines">["role"], text: string, final = false, itemId?: string,
+  more: Pick<Doc<"builtinLines">, "launch" | "delivery"> = {},
+) {
+  return await ctx.db.insert("builtinLines", { session: row._id, citizen: row.citizen, at: Date.now(), role, text: masked(row, text), final, itemId, ...more });
 }
 
-/** No caller supplies a citizen or session id. Never send the remote ids to the panel. */
+/**
+ * No caller supplies a citizen or session id. Never send the remote ids to the
+ * panel. Nothing here needs the launch settings, so a deployment missing one
+ * still shows its sessions, and End stays within reach.
+ */
 export const state = query({
   args: {},
   handler: async (ctx) => {
     if (process.env.HOLO_BUILTIN_AGENT !== "1") return { enabled: false } as const;
     const me = await currentCitizen(ctx);
     if (!me) return { enabled: true, citizen: false } as const;
-    const base = { enabled: true, citizen: true, floorMicros: settings().floor, balanceMicros: await available(ctx, me._id) } as const;
+    const base = { enabled: true, citizen: true, floorMicros: floor(), balanceMicros: await available(ctx, me._id) } as const;
     const row = await newest(ctx, me._id);
     if (!row || (row.status === "closed" && (row.closedAt ?? 0) < Date.now() - 1440 * MINUTE)) {
       return { ...base, session: null, lines: [] };
@@ -176,12 +188,15 @@ export const state = query({
         // What has been charged so far, drawn or not; a count that arrives later adds to it.
         usedMicros: row.billedMicros + row.shortfallMicros,
         shortfallMicros: row.shortfallMicros,
+        // A message on its way, or OpenAI's last reading says a turn is running.
+        working: row.status === "open" && ((row.inFlight ?? 0) > 0 || row.remoteStatus === "in_progress"),
       },
-      lines: lines.reverse().map(({ at, role, text, final, launch }) => ({
+      lines: lines.reverse().map(({ at, role, text, final, launch, delivery }) => ({
         at, role, final,
         text: role === "notice" && text.startsWith("Ended:") ? endNotice(row) : masked(row, text),
         // The Build line Holo sent to start the session, marked when it was written.
         sentForYou: launch === true,
+        delivery: delivery ?? null,
       })),
     };
   },
@@ -221,7 +236,7 @@ const vSession = v.id("builtinSessions");
 /**
  * The two times every session ends by, whatever else runs: its deadline, when
  * an open session starts closing, and CLOSING_AT_MOST after, when whatever is
- * not closed yet closes; its deletions read and charge OpenAI's count after.
+ * not closed yet closes; its cleanup reads and charges OpenAI's count after.
  */
 async function scheduleExpiry(ctx: MutationCtx, session: Id<"builtinSessions">, deadlineAt: number) {
   await ctx.scheduler.runAt(deadlineAt, internal.builtinAgent.expire, { session });
@@ -238,11 +253,11 @@ const vReading = v.object({
 });
 type Reading = Pick<SessionView, "status" | "usage" | "consumedCents">;
 
-function reading({ usage, consumedCents, status }: SessionView): Reading {
+function readingOf({ usage, consumedCents, status }: SessionView): Reading {
   return { usage, consumedCents, status: redact(status) };
 }
 
-/** The sandbox's time so far. It stops when closing begins, so slow cleanup costs the citizen nothing. */
+/** The sandbox's time so far, for the operator's estimate. It stops when closing begins. */
 function sandboxMinutes(row: Pick<Session, "remoteCreatedAt" | "startedAt" | "closingAt">) {
   return (Math.min(Date.now(), row.closingAt ?? Infinity) - (row.remoteCreatedAt ?? row.startedAt)) / MINUTE;
 }
@@ -250,7 +265,9 @@ function sandboxMinutes(row: Pick<Session, "remoteCreatedAt" | "startedAt" | "cl
 /**
  * Cumulative readings can be absent, late or out of order, especially around
  * cancellation. Keep the highest count and the costliest usage seen, so a
- * reading counts once however often or late it comes.
+ * reading counts once however often or late it comes. A reading with no count
+ * is marked (`uncounted`) and charges nothing; Holo's estimate is kept for the
+ * operator only.
  */
 function metered(row: Session, view?: Reading) {
   const tokenCost = (u: NonNullable<Session["usage"]>) => estimateCostMicros(row.model, u, 0, "list");
@@ -266,20 +283,35 @@ function metered(row: Session, view?: Reading) {
   };
 }
 
+async function markUnreconciled(ctx: MutationCtx, row: Session, why: Unreconciled): Promise<void> {
+  // The first reason stands.
+  if ((await ctx.db.get("builtinSessions", row._id))?.unreconciled) return;
+  await ctx.db.patch("builtinSessions", row._id, { unreconciled: UNRECONCILED[why] });
+  console.warn(`Built-in agent session ${row._id}: unreconciled (${why}).`);
+}
+
 /**
- * Charges what the row's readings show the session used since its last
+ * Charges the rise in OpenAI's confirmed count since the session's last
  * charge, at cost plus the surcharge, from the balance as far as it goes
- * (agent.billed). At any status, closed included: a count that arrives late is
- * charged when it arrives. Books other than the session's own charge nothing.
+ * (agent.billed). At any status, closed included. A count kept while this
+ * deployment is in other books is never charged there: the session stops, the
+ * count stays on the row, and it is charged when the session's own books are
+ * back (rebill).
  */
 async function charge(ctx: MutationCtx, id: Id<"builtinSessions">): Promise<void> {
   const row = (await ctx.db.get("builtinSessions", id))!;
   const costMicros = billableCostMicros(row);
   if (costMicros <= row.billedCostMicros) return;
   if (currentMode() !== row.mode) {
-    console.warn(`Built-in agent session ${id}: a count in other books than this deployment's was not charged.`);
+    if (!row.otherBooks) {
+      await ctx.db.patch("builtinSessions", id, { otherBooks: true });
+      await ctx.scheduler.runAfter(REBILL_EVERY, internal.builtinAgent.rebill, { session: id, tries: 1 });
+      console.warn(`Built-in agent session ${id}: a count was kept to charge when its own books are back.`);
+    }
+    if (row.status === "starting" || row.status === "open") await startClosing(ctx, row, "books");
     return;
   }
+  if (row.otherBooks) await ctx.db.patch("builtinSessions", id, { otherBooks: undefined });
   const price = priceMicros(costMicros, surcharge) - priceMicros(row.billedCostMicros, surcharge);
   const drawn = Math.min(price, await available(ctx, row.citizen, row.mode));
   await appendEvent(ctx, {
@@ -294,38 +326,105 @@ async function charge(ctx: MutationCtx, id: Id<"builtinSessions">): Promise<void
   });
 }
 
-/** Keeps a reading and charges what it adds. */
-async function noteReading(ctx: MutationCtx, row: Session, view: Reading, extra: Partial<Session> = {}): Promise<void> {
-  await ctx.db.patch("builtinSessions", row._id, { ...metered(row, view), ...extra });
-  await charge(ctx, row._id);
-}
-
-async function lowBalance(ctx: QueryCtx, row: Session): Promise<boolean> {
-  return (await available(ctx, row.citizen, row.mode)) < floor();
-}
-
-export const attach = internalMutation({
-  args: { session: vSession, vault: v.string(), openaiSession: v.string(), remoteCreatedAt: v.number(), input: v.string(), view: vReading },
-  handler: async (ctx, { session, input, view, ...remote }): Promise<null> => {
-    requireBuiltinAgent();
+/** Tries a count kept in other books again, until those books are back or REBILL_TRIES runs out. */
+export const rebill = internalMutation({
+  args: { session: vSession, tries: v.number() },
+  handler: async (ctx, { session, tries }): Promise<null> => {
     const row = await ctx.db.get("builtinSessions", session);
-    if (row?.status !== "starting") refuse("NOT_STARTING", "The session has already ended.");
-    await noteReading(ctx, { ...row, ...remote }, view, { ...remote, status: "open", lastActivityAt: Date.now(), lastPumpAt: Date.now() });
-    await writeLine(ctx, row, "person", input, false, undefined, true);
-    await writeLine(ctx, row, "notice", `Started. What it uses is charged from your balance as it goes, and it stops if your balance falls below ${dollars(floor())}.`);
-    await ctx.scheduler.runAfter(0, internal.builtinAgent.pump, { session, gen: row.pumpGen });
+    if (!row?.otherBooks) return null;
+    if (currentMode() === row.mode) await charge(ctx, session);
+    else if (tries < REBILL_TRIES) await ctx.scheduler.runAfter(REBILL_EVERY, internal.builtinAgent.rebill, { session, tries: tries + 1 });
+    else await markUnreconciled(ctx, row, "otherBooks");
     return null;
   },
 });
 
-/** Keeps each remote id as soon as it exists, so the watch can delete it. False once the launch no longer owns the session. */
-export const acquired = internalMutation({
-  args: { session: vSession, vault: v.optional(v.string()), openaiSession: v.optional(v.string()), remoteCreatedAt: v.optional(v.number()) },
-  handler: async (ctx, { session, ...remote }): Promise<boolean> => {
+/** OpenAI's statuses for a session with no turn running. Any other, a new one included, means it may still be working. */
+const STOPPED = new Set(["idle", "failed", "budget_reached"]);
+
+/**
+ * Keeps a reading and charges what it adds, in its own transaction. A session
+ * below the floor stops here. With `afterCancel`, it is also final if the
+ * session has stopped, no message is in flight and the count is present (or
+ * no message ever went): only then may the remote session be deleted.
+ */
+async function noteReading(ctx: MutationCtx, row: Session, view: Reading, extra: Partial<Session> = {}, afterCancel = false): Promise<boolean> {
+  await ctx.db.patch("builtinSessions", row._id, { ...metered(row, view), ...extra });
+  await charge(ctx, row._id);
+  const now = (await ctx.db.get("builtinSessions", row._id))!;
+  if (now.status === "starting" || now.status === "open") {
+    const stop: Reason | null = (await available(ctx, now.citizen, now.mode)) < floor() ? "balance"
+      : now.status === "open" && view.status === "budget_reached" ? "cap"
+      : now.status === "open" && view.status === "failed" ? "failed"
+      : null;
+    if (stop) await startClosing(ctx, now, stop);
+  }
+  const final = afterCancel && STOPPED.has(view.status) && (now.inFlight ?? 0) === 0 && (typeof view.consumedCents === "number" || !now.inputSent);
+  if (final) await ctx.db.patch("builtinSessions", row._id, { finalAt: Date.now() });
+  return final;
+}
+
+/**
+ * Every reading of OpenAI's count lands here as soon as it is read, from the
+ * polling loop, closing out, cleanup and a launch, whatever the session's
+ * state or the polling loop's generation. True if the reading is final.
+ */
+export const reading = internalMutation({
+  args: { session: vSession, view: vReading, afterCancel: v.optional(v.boolean()) },
+  handler: async (ctx, { session, view, afterCancel }): Promise<boolean> => {
     const row = await ctx.db.get("builtinSessions", session);
-    if (row?.status !== "starting") return false;
-    await ctx.db.patch("builtinSessions", session, remote);
+    return row ? await noteReading(ctx, row, view, {}, afterCancel === true) : false;
+  },
+});
+
+/**
+ * Keeps each remote id as soon as it exists, so the watch can delete it, and
+ * a create reply's count whatever happened meanwhile. `creating` marks the
+ * create as asked for: if its reply is lost, cleanup looks the session up.
+ * False once the launch no longer owns the session.
+ */
+export const acquired = internalMutation({
+  args: {
+    session: vSession, vault: v.optional(v.string()), openaiSession: v.optional(v.string()), remoteCreatedAt: v.optional(v.number()),
+    creating: v.optional(v.boolean()), view: v.optional(vReading),
+  },
+  handler: async (ctx, { session, creating, view, ...remote }): Promise<boolean> => {
+    const before = await ctx.db.get("builtinSessions", session);
+    if (!before) return false;
+    if (view) await noteReading(ctx, { ...before, ...remote }, view);
+    // The reading may have stopped it (its balance below the floor).
+    const row = (await ctx.db.get("builtinSessions", session))!;
+    if (row.status !== "starting") return false;
+    await ctx.db.patch("builtinSessions", session, { ...remote, ...(creating ? { lostCreate: true } : {}), ...(remote.openaiSession ? { lostCreate: undefined } : {}) });
     return true;
+  },
+});
+
+/**
+ * Opens a session that is still starting, once its remote session exists,
+ * and writes the Build line as a message on its way. Never opens one that has
+ * stopped, whose key no longer works, or whose balance is below the floor:
+ * those stop here instead. Null if it did not open.
+ */
+export const attach = internalMutation({
+  args: { session: vSession, input: v.string() },
+  handler: async (ctx, { session, input }): Promise<Id<"builtinLines"> | null> => {
+    const row = await ctx.db.get("builtinSessions", session);
+    if (row?.status !== "starting" || !row.openaiSession) return null;
+    const stop: Reason | null = !keyWorks(await ctx.db.get("agentKeys", row.key), row.citizen) ? "revoked"
+      : (await available(ctx, row.citizen, row.mode)) < floor() ? "balance"
+      : process.env.HOLO_BUILTIN_AGENT !== "1" ? "off"
+      : null;
+    if (stop) {
+      await startClosing(ctx, row, stop);
+      return null;
+    }
+    const now = Date.now();
+    await ctx.db.patch("builtinSessions", session, { status: "open", lastActivityAt: now, lastPumpAt: now, inputSent: true, inFlight: (row.inFlight ?? 0) + 1 });
+    const line = await writeLine(ctx, row, "person", input, false, undefined, { launch: true, delivery: "sending" });
+    await writeLine(ctx, row, "notice", `Started. What it uses is charged from your balance as it goes, and it stops if your balance falls below ${dollars(floor())}.`);
+    await ctx.scheduler.runAfter(0, internal.builtinAgent.pump, { session, gen: row.pumpGen });
+    return line;
   },
 });
 
@@ -337,11 +436,24 @@ export const start = citizenAction({
   },
 });
 
+/** No answer, or one that does not say what happened: the request may have gone through. */
+function uncertain(result: ApiResult<unknown>): boolean {
+  return !result.ok && (result.status === null || result.status === 409 || result.status === 429 || result.status >= 500);
+}
+
+/**
+ * The remote session is made idle, with no input, and its id is kept before
+ * any work is asked of it; the Build line then goes as an ordinary message
+ * under its own idempotency key. A create whose reply is lost is looked up by
+ * the Holo id in its metadata, now and again at cleanup.
+ */
 async function launch(ctx: ActionCtx, citizen: Id<"citizens">): Promise<Id<"builtinSessions">> {
   const { api, model, siteHost, cloudHost } = settings();
   const input = buildPrompt(siteHost, "$HOLO_KEY");
   const { session, key, balanceMicros } = await ctx.runMutation(internal.builtinAgent.begin, { citizen });
   const remote: { vault?: string; openaiSession?: string; remoteCreatedAt?: number } = {};
+  let lostCreate: boolean | undefined;
+  let line: Id<"builtinLines"> | null = null;
   try {
     const vault = await createVault(api, { name: "Holo", externalUserId: session });
     if (!vault.ok || redact(vault.value.id) !== vault.value.id) throw new Error("Vault unavailable");
@@ -351,24 +463,33 @@ async function launch(ctx: ActionCtx, citizen: Id<"citizens">): Promise<Id<"buil
       name: "Holo", secretName: "HOLO_KEY", secretValue: key, allowedHosts: [siteHost],
     });
     if (!credential.ok) throw new Error("Credential unavailable");
-    const created = await createSession(api, {
-      model, instructions: instructions(model), input, vaultIds: [remote.vault],
+    if (!(await ctx.runMutation(internal.builtinAgent.acquired, { session, creating: true }))) throw new Error("Ended");
+    let created = await createSession(api, {
+      model, instructions: instructions(model), vaultIds: [remote.vault],
       allowedDomains: [...new Set([siteHost, cloudHost])], spendLimitCents: spendLimitCents(balanceMicros, surcharge),
       idleExpiryMinutes: 60, metadata: { holo_session: session }, containerSize: "small",
     });
-    if (!created.ok || redact(created.value.id) !== created.value.id) throw new Error("Session unavailable");
+    if (uncertain(created)) {
+      const found = await findSessions(api, { holo_session: session });
+      if (found.ok && found.value.length) created = { ok: true, value: found.value[0]! };
+    }
+    if (!created.ok) {
+      lostCreate = uncertain(created);
+      throw new Error("Session unavailable");
+    }
+    if (redact(created.value.id) !== created.value.id) throw new Error("Session unavailable");
     remote.openaiSession = created.value.id;
     remote.remoteCreatedAt = created.value.createdAt * 1000;
-    if (!(await ctx.runMutation(internal.builtinAgent.acquired, { session, ...remote }))) throw new Error("Ended");
-    await ctx.runMutation(internal.builtinAgent.attach, {
-      session, vault: remote.vault, openaiSession: remote.openaiSession, remoteCreatedAt: remote.remoteCreatedAt,
-      input, view: reading(created.value),
-    });
+    if (!(await ctx.runMutation(internal.builtinAgent.acquired, { session, ...remote, view: readingOf(created.value) }))) throw new Error("Ended");
+    line = await ctx.runMutation(internal.builtinAgent.attach, { session, input });
+    if (!line) throw new Error("Ended");
   } catch {
     // Even a failed attach can leave a live session. Never forward a launcher exception.
-    await ctx.runMutation(internal.builtinAgent.launchFailed, { session, ...remote });
+    await ctx.runMutation(internal.builtinAgent.launchFailed, { session, ...remote, ...(lostCreate !== undefined ? { lostCreate } : {}) });
     refuse("START_FAILED", "The built-in agent could not start. Try again in a moment.");
   }
+  // The session is open; a Build line that does not arrive is reported in the conversation.
+  await deliver(ctx, api, session, remote.openaiSession!, line!, input);
   return session;
 }
 
@@ -379,33 +500,77 @@ export const outgoing = internalMutation({
     const row = await newest(ctx, citizen);
     if (row?.status !== "open" || !row.openaiSession) refuse("NOT_OPEN", "Start a session with the built-in agent first.");
     if (row._id !== shown) refuse("NOT_OPEN", "This session has ended. Your newest one is shown now.");
-    // Nothing new is taken past the deadline or below the floor; the session closes here instead.
-    const ended: Reason | null = pastDeadline(row) ? "longest" : (await lowBalance(ctx, row)) ? "balance" : null;
+    // Nothing new is taken past the deadline, below the floor or with a retired key; the session stops here instead.
+    const ended: Reason | null = pastDeadline(row) ? "longest"
+      : !keyWorks(await ctx.db.get("agentKeys", row.key), row.citizen) ? "revoked"
+      : (await available(ctx, row.citizen, row.mode)) < floor() ? "balance"
+      : null;
     if (ended) {
       await startClosing(ctx, row, ended);
       return { ended: REASONS[ended] };
     }
-    const line = await writeLine(ctx, row, "person", text);
-    await ctx.db.patch("builtinSessions", row._id, { lastActivityAt: Date.now() });
+    // Kept before it is sent: closing waits for it, and its id is the request's idempotency key.
+    const line = await writeLine(ctx, row, "person", text, false, undefined, { delivery: "sending" });
+    await ctx.db.patch("builtinSessions", row._id, { lastActivityAt: Date.now(), inputSent: true, inFlight: (row.inFlight ?? 0) + 1 });
     return { line, session: row._id, remote: row.openaiSession };
   },
 });
 
+export const stillOpen = internalQuery({
+  args: { session: vSession },
+  handler: async (ctx, { session }): Promise<boolean> => (await ctx.db.get("builtinSessions", session))?.status === "open",
+});
+
+const vOutcome = v.union(v.literal("delivered"), v.literal("refused"), v.literal("gone"), v.literal("unknown"));
+type Outcome = "delivered" | "refused" | "gone" | "unknown";
+const FAILED = {
+  refused: "Your message did not reach the agent because OpenAI declined it.",
+  gone: "Your message did not reach the agent because the session ended.",
+  unknown: "Holo could not confirm your message reached the agent. It may still arrive, so wait for the agent's reply before sending it again.",
+} as const;
+
+/** What became of one message. Any status: closing waits on this. */
 export const sent = internalMutation({
-  args: { session: vSession, failure: v.optional(v.string()) },
-  handler: async (ctx, { session, failure }): Promise<null> => {
-    requireBuiltinAgent();
+  args: { session: vSession, line: v.id("builtinLines"), outcome: vOutcome },
+  handler: async (ctx, { session, line, outcome }): Promise<null> => {
     const row = await ctx.db.get("builtinSessions", session);
     if (!row) return null;
-    if (failure) await writeLine(ctx, row, "notice", failure);
-    else if (row.status === "open") {
+    const kept = await ctx.db.get("builtinLines", line);
+    if (kept?.delivery !== "sending") return null;
+    await ctx.db.patch("builtinLines", line, { delivery: outcome === "delivered" ? "delivered" : outcome === "unknown" ? "unknown" : "failed" });
+    const inFlight = Math.max(0, (row.inFlight ?? 0) - 1);
+    if (outcome === "delivered") {
+      // OpenAI starts a turn for a delivered message; the next reading says how it goes.
+      const open = row.status === "open";
       const gen = row.pumpGen + 1;
-      await ctx.db.patch("builtinSessions", session, { pumpGen: gen });
-      await ctx.scheduler.runAfter(0, internal.builtinAgent.pump, { session, gen });
+      await ctx.db.patch("builtinSessions", session, { inFlight, ...(open ? { pumpGen: gen, remoteStatus: "in_progress" } : {}) });
+      if (open) await ctx.scheduler.runAfter(0, internal.builtinAgent.pump, { session, gen });
+      return null;
     }
+    await ctx.db.patch("builtinSessions", session, { inFlight, ...(outcome === "unknown" ? { unknownSendAt: Date.now() } : {}) });
+    await writeLine(ctx, row, "notice", FAILED[outcome]);
     return null;
   },
 });
+
+/**
+ * Sends one message under its line's id as the idempotency key. An answer
+ * that does not say what happened is retried under the same key while the
+ * session is open, so OpenAI replays the first outcome rather than starting a
+ * second turn; past that its delivery is unknown.
+ */
+async function deliver(ctx: ActionCtx, api: AgentsApiOptions, session: Id<"builtinSessions">, remote: string, line: Id<"builtinLines">, text: string): Promise<Outcome> {
+  for (let attempt = 1; ; attempt++) {
+    const result = await sendMessage(api, remote, text, line);
+    const outcome: Outcome = result.ok ? "delivered" : uncertain(result) ? "unknown" : result.status === 404 ? "gone" : "refused";
+    const again = outcome === "unknown" && attempt < SEND_TRIES && (await ctx.runQuery(internal.builtinAgent.stillOpen, { session }));
+    if (!again) {
+      await ctx.runMutation(internal.builtinAgent.sent, { session, line, outcome });
+      return outcome;
+    }
+    await wait();
+  }
+}
 
 export const send = citizenAction({
   args: { session: vSession, text: v.string() },
@@ -424,15 +589,8 @@ async function message(ctx: ActionCtx, citizen: Id<"citizens">, shown: Id<"built
   const redacted = redact(clean);
   const taken = await ctx.runMutation(internal.builtinAgent.outgoing, { citizen, session: shown, text: redacted });
   if ("ended" in taken) refuse("SESSION_ENDED", `The session ended because ${taken.ended}. Start a new one to go on.`);
-  const { session, remote, line } = taken;
-  const result = await sendMessage(api, remote, redacted, line);
-  if (!result.ok) {
-    const why = result.status === 404 ? "the session ended" : result.retryable ? "OpenAI is not answering right now" : "OpenAI declined it";
-    const failure = `Your message did not reach the agent because ${why}.`;
-    await ctx.runMutation(internal.builtinAgent.sent, { session, failure });
-    refuse("SEND_FAILED", failure);
-  }
-  await ctx.runMutation(internal.builtinAgent.sent, { session });
+  const outcome = await deliver(ctx, api, taken.session, taken.remote, taken.line, redacted);
+  if (outcome !== "delivered") refuse(outcome === "unknown" ? "SEND_UNCONFIRMED" : "SEND_FAILED", FAILED[outcome]);
 }
 
 export const requestClose = internalMutation({
@@ -465,20 +623,24 @@ export const polling = internalQuery({
   },
 });
 
-/** Recheck the generation after the network calls, before writing or continuing the loop. */
+/**
+ * The chat side of one poll: lines, the cursor and the next poll, for the
+ * current loop of an open session only. The count was charged already, by
+ * `reading`, before the items were fetched.
+ */
 export const record = internalMutation({
   args: {
-    ...pumpArgs, cursor: v.optional(v.string()), view: v.optional(vReading),
+    ...pumpArgs, cursor: v.optional(v.string()), status: v.optional(v.string()),
     failure: v.optional(v.union(v.literal("gone"), v.literal("retry"))),
     lines: v.array(v.object({
       itemId: v.string(), role: v.union(v.literal("person"), v.literal("agent"), v.literal("work")), text: v.string(), final: v.boolean(),
     })),
   },
-  handler: async (ctx, { session, gen, cursor, view, failure, lines }): Promise<null> => {
+  handler: async (ctx, { session, gen, cursor, status, failure, lines }): Promise<null> => {
     const row = await ctx.db.get("builtinSessions", session);
     if (row?.status !== "open" || row.pumpGen !== gen) return null;
     const now = Date.now();
-    const busy = view?.status === "in_progress";
+    const busy = status === "in_progress";
     let active = busy || (cursor !== undefined && cursor !== row.cursor);
     for (const line of lines) {
       if (line.role === "person") continue;
@@ -491,16 +653,11 @@ export const record = internalMutation({
     const lastActivityAt = active ? now : row.lastActivityAt;
     const pumpFailures = failure ? row.pumpFailures + 1 : 0;
     // A loop that writes is alive, so the watch's count of restarts starts again.
-    const kept = { cursor: cursor ?? row.cursor, lastActivityAt, pumpFailures, lastPumpAt: now, restarts: 0 };
-    if (view) await noteReading(ctx, row, view, kept);
-    else await ctx.db.patch("builtinSessions", session, kept);
+    await ctx.db.patch("builtinSessions", session, { cursor: cursor ?? row.cursor, lastActivityAt, pumpFailures, lastPumpAt: now, restarts: 0 });
     const reason: Reason | null =
       failure === "gone" ? "gone"
-      : view?.status === "budget_reached" ? "cap"
-      : (await lowBalance(ctx, row)) ? "balance"
-      : view?.status === "failed" ? "failed"
       : pumpFailures >= 5 ? "silent"
-      : view?.status === "idle" && now - lastActivityAt >= 20 * MINUTE ? "idle"
+      : status === "idle" && (row.inFlight ?? 0) === 0 && now - lastActivityAt >= 20 * MINUTE ? "idle"
       : pastDeadline(row, now) ? "longest"
       : null;
     if (reason) await startClosing(ctx, row, reason);
@@ -529,6 +686,8 @@ export const pump = internalAction({
       return null;
     }
     const result = await getSession(api, job.remote);
+    // Charged now, before anything else can go wrong or the loop is replaced.
+    if (result.ok) await ctx.runMutation(internal.builtinAgent.reading, { session: args.session, view: readingOf(result.value) });
     let failure: "gone" | "retry" | undefined;
     let cursor = job.cursor;
     const lines: ChatLine[] = [];
@@ -562,26 +721,10 @@ export const pump = internalAction({
         if (!batch.value.hasMore || after === before) break;
       }
     }
-    await ctx.runMutation(internal.builtinAgent.record, { ...args, cursor, failure, lines, view: result.ok ? reading(result.value) : undefined });
+    await ctx.runMutation(internal.builtinAgent.record, { ...args, cursor, failure, lines, ...(result.ok ? { status: redact(result.value.status) } : {}) });
     return null;
   },
 });
-
-/**
- * Every close starts here, inside the mutation that decides it, so the
- * decision is kept even if no action ever runs again. closeOut finishes it;
- * failing that, the watch closes it (see CLOSING_AT_MOST), and the deletions
- * after read and charge what OpenAI counted last.
- */
-async function startClosing(ctx: MutationCtx, row: Session, reason: Reason, closeOutNow = true): Promise<void> {
-  // The agent stops here: its key no longer works and the plans it left waiting are dropped, whatever runs after.
-  const key = await ctx.db.get("agentKeys", row.key);
-  const dropped = key ? await revokeKeyRow(ctx, key) : 0;
-  await ctx.db.patch("builtinSessions", row._id, {
-    status: "closing", closingReason: REASONS[reason], closingAt: Date.now(), droppedPlans: (row.droppedPlans ?? 0) + dropped,
-  });
-  if (closeOutNow) await ctx.scheduler.runAfter(0, internal.builtinAgent.closeOut, { session: row._id });
-}
 
 /** Ends a session that is starting or open, for the trial functions and tests. True if it was. */
 export const stop = internalMutation({
@@ -597,32 +740,39 @@ export const stop = internalMutation({
 
 /**
  * A launch that failed. If the session is still starting it ends here. Any
- * remote id the row does not know yet is kept for deletion, even when the
- * watch already ended or closed the session; each deletion reads and charges
- * the count first. A launch whose attach went through leaves its open session alone.
+ * remote id the row does not know yet is kept for cleanup, even when the
+ * watch already ended or closed the session; cleanup reads and charges the
+ * count before it deletes. `lostCreate: false` says no session was made.
+ * A launch whose attach went through leaves its open session alone.
  */
 export const launchFailed = internalMutation({
-  args: { session: vSession, vault: v.optional(v.string()), openaiSession: v.optional(v.string()), remoteCreatedAt: v.optional(v.number()) },
-  handler: async (ctx, { session, vault, openaiSession, remoteCreatedAt }): Promise<null> => {
+  args: {
+    session: vSession, vault: v.optional(v.string()), openaiSession: v.optional(v.string()), remoteCreatedAt: v.optional(v.number()),
+    lostCreate: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { session, vault, openaiSession, remoteCreatedAt, lostCreate }): Promise<null> => {
     const row = await ctx.db.get("builtinSessions", session);
     if (!row || (row.status === "open" && row.openaiSession === openaiSession)) return null;
     const late = {
       ...(vault && !row.vault ? { vault } : {}),
       ...(openaiSession && !row.openaiSession ? { openaiSession, remoteCreatedAt } : {}),
     };
-    if (Object.keys(late).length) await ctx.db.patch("builtinSessions", session, late);
+    const known = openaiSession ?? row.openaiSession;
+    const lost = known ? undefined : lostCreate === false ? undefined : row.lostCreate;
+    await ctx.db.patch("builtinSessions", session, { ...late, lostCreate: lost });
+    const fresh = { ...row, ...late, lostCreate: lost };
     if (row.status === "starting") {
-      await startClosing(ctx, { ...row, ...late }, "couldNotStart");
+      await startClosing(ctx, fresh, "couldNotStart");
     } else if (row.status === "closed") {
       // Closed already: add the late ids to the cleanup still to do and try now.
       const ids = [late.openaiSession, late.vault].filter((id): id is string => Boolean(id));
       if (ids.length) {
-        const left = [...(row.leftAtOpenAI ? row.leftAtOpenAI.split(", ") : []), ...ids];
-        await ctx.db.patch("builtinSessions", session, { leftAtOpenAI: left.join(", ") });
-        await tidyFromNow(ctx, { ...row, leftAtOpenAI: left.join(", ") }, 0);
+        const left = [...(row.leftAtOpenAI ? row.leftAtOpenAI.split(", ") : []), ...ids].join(", ");
+        await ctx.db.patch("builtinSessions", session, { leftAtOpenAI: left });
+        await tidyFromNow(ctx, { ...fresh, leftAtOpenAI: left }, 0);
       }
     }
-    // While closing, closing out reads the row afresh and deletes what it names.
+    // While closing, closing out reads the row afresh and handles what it names.
     return null;
   },
 });
@@ -635,44 +785,37 @@ export const closing = internalQuery({
   },
 });
 
-/** Keeps and charges a reading taken after the turn was cancelled: while closing, or after the session closed. */
-export const laterReading = internalMutation({
-  args: { session: vSession, view: vReading },
-  handler: async (ctx, { session, view }): Promise<null> => {
-    const row = await ctx.db.get("builtinSessions", session);
-    if (row) await noteReading(ctx, row, view);
-    return null;
-  },
-});
-
-/**
- * OpenAI may still be finishing the cancelled turn; its count is final only
- * once the session has stopped. A status not on this list, a new one
- * included, is not final.
- */
-const STOPPED = new Set(["idle", "completed", "failed", "cancelled", "budget_reached", "expired"]);
-/** Readings taken after cancelling, READ_EVERY apart, before settling on the last count kept. */
+/** Readings taken while closing out, READ_EVERY apart, before cleanup takes over the reading. */
 export const FINAL_READS = 6;
 export const READ_EVERY = 3000;
 const wait = () => new Promise<void>((resolve) => setTimeout(resolve, READ_EVERY));
 
 /**
- * One step of closing out: cancel the turn (first read only), read OpenAI's
- * count and charge it. While the session is still finishing, the next read is
- * scheduled and this returns. Then close, and delete what is at OpenAI, which
- * reads and charges the count once more first. True if this call closed it.
+ * One step of closing out. Messages still on their way are waited for (up to
+ * SENDS_AT_MOST), so the count read next includes whatever they started. Then
+ * cancel the turn, checking OpenAI accepted it, read the count and charge it.
+ * A final reading closes the session; otherwise the next step is scheduled,
+ * and after FINAL_READS the session closes and cleanup goes on reading before
+ * it deletes anything. True if this call closed it.
  */
 async function closeOutNow(ctx: ActionCtx, session: Id<"builtinSessions">, reads: number): Promise<boolean> {
   const row = await ctx.runQuery(internal.builtinAgent.closing, { session });
   if (!row) return false;
   const api = openai();
+  if ((row.inFlight ?? 0) > 0 && Date.now() - (row.closingAt ?? row.startedAt) < SENDS_AT_MOST) {
+    await ctx.scheduler.runAfter(READ_EVERY, internal.builtinAgent.closeOut, { session, reads });
+    return false;
+  }
   if (api && row.openaiSession) {
-    if (reads === 0) await cancelTurn(api, row.openaiSession);
+    const cancelled = await cancelTurn(api, row.openaiSession, `${session}:close:${reads}`);
     const last = await getSession(api, row.openaiSession);
-    const final = last.ok && STOPPED.has(last.value.status) && last.value.consumedCents !== null;
-    if (last.ok) await ctx.runMutation(internal.builtinAgent.laterReading, { session, view: reading(last.value) });
-    const gone = !last.ok && last.status === 404;
-    if (!final && !gone && reads + 1 < FINAL_READS) {
+    // A cancel OpenAI did not accept leaves the turn running, whatever the status says now.
+    const accepted = cancelled.ok || cancelled.status === 404;
+    if (last.ok && (await ctx.runMutation(internal.builtinAgent.reading, { session, view: readingOf(last.value), afterCancel: accepted }))) {
+      return await ctx.runMutation(internal.builtinAgent.closeSession, { session });
+    }
+    if (!last.ok && last.status === 404) return await ctx.runMutation(internal.builtinAgent.closeSession, { session, gone: true });
+    if (reads + 1 < FINAL_READS) {
       await ctx.scheduler.runAfter(READ_EVERY, internal.builtinAgent.closeOut, { session, reads: reads + 1 });
       return false;
     }
@@ -698,64 +841,43 @@ export const finish = internalAction({
 });
 
 export const closeSession = internalMutation({
-  args: { session: vSession },
-  handler: async (ctx, { session }): Promise<boolean> => {
+  args: { session: vSession, gone: v.optional(v.boolean()) },
+  handler: async (ctx, { session, gone }): Promise<boolean> => {
     const row = await ctx.db.get("builtinSessions", session);
-    return row ? await closeRow(ctx, row) : false;
+    return row ? await closeRow(ctx, row, gone === true) : false;
   },
 });
 
 /**
  * Closes a closing session, once: revokes the key, drops plans its agent left
- * waiting, writes the end notice and starts deleting what is at OpenAI, each
- * attempt reading and charging the count first. Nothing is settled here: each
- * reading was charged as it came.
+ * waiting, writes the end notice and starts cleanup, which reads and charges
+ * the count before deleting anything. `gone`: OpenAI no longer has the remote
+ * session. Nothing is settled here: each reading was charged as it came.
  */
-async function closeRow(ctx: MutationCtx, row: Session): Promise<boolean> {
+async function closeRow(ctx: MutationCtx, row: Session, gone = false): Promise<boolean> {
   if (row.status !== "closing") return false;
-  const left = [row.openaiSession, row.vault].filter((id): id is string => Boolean(id));
+  if (gone && !row.finalAt) await markUnreconciled(ctx, row, "gone");
+  // A message still in flight, or left unknown as closing began, may reach OpenAI after the last count.
+  const lateSend = (row.inFlight ?? 0) > 0 || (row.unknownSendAt ?? 0) >= (row.closingAt ?? row.startedAt) - SENDS_AT_MOST;
+  if (lateSend) await markUnreconciled(ctx, row, "lateSend");
+  if (!openai() && (row.openaiSession || row.lostCreate)) await markUnreconciled(ctx, row, "noKey");
+  const left = [gone ? undefined : row.openaiSession, row.vault].filter((id): id is string => Boolean(id));
   const leftAtOpenAI = left.length ? left.join(", ") : undefined;
   // Closing revoked the key already; this covers rows that started closing before it did.
   const key = await ctx.db.get("agentKeys", row.key);
-  const dropped = (row.droppedPlans ?? 0) + (key ? await revokeKeyRow(ctx, key) : 0);
-  const tidyGen = leftAtOpenAI ? await tidyFromNow(ctx, row, 0) : row.tidyGen;
-  await ctx.db.patch("builtinSessions", row._id, { status: "closed", closedAt: Date.now(), leftAtOpenAI, tidyTries: 0, tidyGen, droppedPlans: dropped });
-  await writeLine(ctx, row, "notice", endNotice({ ...row, droppedPlans: dropped }));
+  const dropped = (row.droppedPlans ?? 0) + (key ? await retireKey(ctx, key) : 0);
+  const fresh = (await ctx.db.get("builtinSessions", row._id))!;
+  const tidyGen = leftAtOpenAI || lookingFor(fresh) ? await tidyFromNow(ctx, fresh, 0) : fresh.tidyGen;
+  // A message never confirmed is marked above; cleanup no longer waits for it.
+  await ctx.db.patch("builtinSessions", row._id, { status: "closed", closedAt: Date.now(), leftAtOpenAI, tidyTries: 0, tidyGen, droppedPlans: dropped, inFlight: 0 });
+  await writeLine(ctx, row, "notice", endNotice({ ...fresh, droppedPlans: dropped }));
   await wakeWaiting(ctx, row.citizen);
   return true;
 }
 
-type Remote = { openaiSession?: string; vault?: string };
-
-/** Deletes the remote session and vault. Returns the ids still there. Logs only the local session and why, never a remote id. */
-async function removeRemote(api: AgentsApiOptions | null, session: Id<"builtinSessions">, remote: Remote): Promise<string[]> {
-  const left: string[] = [];
-  const failed = (id: string, what: string, why: string) => {
-    left.push(id);
-    console.warn(`Built-in agent session ${session}: ${what} was not deleted (${why}).`);
-  };
-  if (remote.openaiSession) {
-    if (!api) failed(remote.openaiSession, "the remote session", "no OpenAI key");
-    else {
-      for (let attempt = 0; ; attempt++) {
-        const removed = await deleteSession(api, remote.openaiSession);
-        if (removed.ok) break;
-        if (removed.status !== 409 || attempt >= 5) {
-          failed(remote.openaiSession, "the remote session", `HTTP ${removed.status}`);
-          break;
-        }
-        await wait();
-      }
-    }
-  }
-  if (remote.vault) {
-    if (!api) failed(remote.vault, "the vault", "no OpenAI key");
-    else {
-      const removed = await deleteVault(api, remote.vault);
-      if (!removed.ok) failed(remote.vault, "the vault", `HTTP ${removed.status}`);
-    }
-  }
-  return left;
+/** A create was asked for and its session is still unknown: cleanup looks it up by its Holo id. */
+function lookingFor(row: Session): boolean {
+  return row.lostCreate === true && !row.openaiSession;
 }
 
 /** The session's watch (see WATCH_EVERY). No flag check: it must finish sessions after the switch is off. */
@@ -767,10 +889,13 @@ export const watch = internalMutation({
     const now = Date.now();
     if (row.status === "closing") {
       if (now - (row.closingAt ?? row.startedAt) >= CLOSING_AT_MOST) {
-        // The last word, whatever the actions did or failed to do: close it; the deletions read and charge the count.
+        // The last word, whatever the actions did or failed to do: close it; cleanup reads and charges the count.
         await closeRow(ctx, row);
         return null;
       }
+    } else if (!keyWorks(await ctx.db.get("agentKeys", row.key), row.citizen) && now < (row.deadlineAt ?? row.startedAt + SESSION_AT_MOST)) {
+      // Its key was retired by a path that did not stop it (an earlier version, or by hand).
+      await startClosing(ctx, row, "revoked");
     } else if (row.status === "starting") {
       if (now - row.startedAt >= STARTING_AT_MOST) await startClosing(ctx, row, "couldNotStart");
     } else if (now >= (row.deadlineAt ?? row.startedAt + SESSION_AT_MOST)) {
@@ -835,10 +960,20 @@ export const watchUnfinished = internalMutation({
 });
 const UNWATCHED_PAGE = 100;
 
-const remoteIds = (job: Remote) => [job.openaiSession, job.vault].filter((id): id is string => Boolean(id));
+/** For the operator: up to 100 sessions whose count Holo could not settle, grouped by why. Run from the command line. */
+export const unreconciled = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("builtinSessions").withIndex("by_unreconciled", (q) => q.gt("unreconciled", "")).take(100);
+    return rows.map((r) => ({
+      session: r._id, citizen: r.citizen, mode: r.mode, startedAt: r.startedAt, why: r.unreconciled!,
+      consumedCents: r.consumedCents ?? null, billedCostMicros: r.billedCostMicros, estimateMicros: r.estimateMicros, leftAtOpenAI: r.leftAtOpenAI ?? null,
+    }));
+  },
+});
 
 /**
- * Starts a new chain of deletion attempts, replacing any older one: the first
+ * Starts a new chain of cleanup attempts, replacing any older one: the first
  * attempt after `minutes`, the rest TIDY_AFTER_MINUTES after the one before. Returns its number.
  */
 async function tidyFromNow(ctx: MutationCtx, row: Session, minutes: number): Promise<number> {
@@ -849,7 +984,7 @@ async function tidyFromNow(ctx: MutationCtx, row: Session, minutes: number): Pro
 }
 
 /**
- * One deletion attempt, dispatched from this mutation together with the one
+ * One cleanup attempt, dispatched from this mutation together with the one
  * after it, so an attempt that dies before or during its calls still has a
  * successor. No flag check, for the same reason as the watch.
  */
@@ -857,17 +992,19 @@ export const tidyNext = internalMutation({
   args: { session: vSession, gen: v.number() },
   handler: async (ctx, { session, gen }): Promise<null> => {
     const row = await ctx.db.get("builtinSessions", session);
-    if (!row?.leftAtOpenAI || (row.tidyGen ?? 0) !== gen) return null;
+    if (!row || (!row.leftAtOpenAI && !lookingFor(row)) || (row.tidyGen ?? 0) !== gen) return null;
     const tries = (row.tidyTries ?? 0) + 1;
     await ctx.db.patch("builtinSessions", session, { tidyTries: tries });
     // The first attempt runs at once; the rest wait TIDY_AFTER_MINUTES apart.
     const next = TIDY_AFTER_MINUTES[tries - 1];
     if (next !== undefined) await ctx.scheduler.runAfter(next * MINUTE, internal.builtinAgent.tidyNext, { session, gen });
-    const left = row.leftAtOpenAI.split(", ");
+    const left = (row.leftAtOpenAI ?? "").split(", ");
     await ctx.scheduler.runAfter(0, internal.builtinAgent.tidy, {
       session,
       openaiSession: row.openaiSession && left.includes(row.openaiSession) ? row.openaiSession : undefined,
       vault: row.vault && left.includes(row.vault) ? row.vault : undefined,
+      lookup: lookingFor(row),
+      attempt: tries,
       last: next === undefined,
     });
     return null;
@@ -887,7 +1024,29 @@ export const tidied = internalMutation({
   },
 });
 
-/** For a deletion job from before the chain: starts one if the row has deletions left and no chain of its own yet. */
+/** A session found by its Holo id after its create reply was lost: kept like any remote id, for reading and cleanup. */
+export const foundLate = internalMutation({
+  args: { session: vSession, openaiSession: v.string(), remoteCreatedAt: v.number() },
+  handler: async (ctx, { session, openaiSession, remoteCreatedAt }): Promise<null> => {
+    const row = await ctx.db.get("builtinSessions", session);
+    if (!row || row.openaiSession) return null;
+    const left = [...(row.leftAtOpenAI ? row.leftAtOpenAI.split(", ") : []), openaiSession].join(", ");
+    await ctx.db.patch("builtinSessions", session, { openaiSession, remoteCreatedAt, lostCreate: undefined, leftAtOpenAI: left });
+    return null;
+  },
+});
+
+export const unreconcile = internalMutation({
+  args: { session: vSession, why: v.union(v.literal("gone"), v.literal("noFinal"), v.literal("lostCreate"), v.literal("noKey")) },
+  handler: async (ctx, { session, why }): Promise<null> => {
+    const row = await ctx.db.get("builtinSessions", session);
+    // A 404 after a final count is the deletion of an earlier attempt whose reply was lost.
+    if (row && !(why === "gone" && row.finalAt)) await markUnreconciled(ctx, row, why);
+    return null;
+  },
+});
+
+/** For a cleanup job from before the chain: starts one if the row has cleanup left and no chain of its own yet. */
 export const tidyEarlier = internalMutation({
   args: { session: vSession },
   handler: async (ctx, { session }): Promise<null> => {
@@ -898,33 +1057,75 @@ export const tidyEarlier = internalMutation({
 });
 
 /**
- * One deletion attempt. It reads OpenAI's count first and charges it, so what
- * the agent did after the session closed (a late launch, a message in flight)
- * is paid for. The remote session is deleted only once that reading says it
- * has stopped, or it is already gone, or this is the last attempt; until then
- * it stays, with its count, for the next.
+ * One cleanup attempt. It cancels the turn, reads OpenAI's count and charges
+ * it, and deletes the remote session only if that same reading is final. A
+ * delete OpenAI refuses (busy) waits for the next attempt, which reads and
+ * charges again first. A session OpenAI no longer has is done, and marked
+ * unreconciled unless its final count was read. After the last attempt
+ * without a final count, nothing is deleted and the session is marked
+ * unreconciled for the operator. The vault goes once the session has.
  */
 export const tidy = internalAction({
-  args: { session: vSession, openaiSession: v.optional(v.string()), vault: v.optional(v.string()), last: v.optional(v.boolean()) },
-  handler: async (ctx, { session, last, ...job }): Promise<null> => {
-    // A job an earlier version scheduled names no ids: start a chain from what the row still has to delete.
-    if (!job.openaiSession && !job.vault) {
+  args: {
+    session: vSession, openaiSession: v.optional(v.string()), vault: v.optional(v.string()),
+    lookup: v.optional(v.boolean()), attempt: v.optional(v.number()), last: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { session, lookup, attempt, last, ...job }): Promise<null> => {
+    // A job an earlier version scheduled names nothing: start a chain from what the row still has to delete.
+    if (!job.openaiSession && !job.vault && !lookup) {
       await ctx.runMutation(internal.builtinAgent.tidyEarlier, { session });
       return null;
     }
     const api = openai();
-    if (api && job.openaiSession) {
-      await cancelTurn(api, job.openaiSession);
-      const read = await getSession(api, job.openaiSession);
-      if (read.ok) await ctx.runMutation(internal.builtinAgent.laterReading, { session, view: reading(read.value) });
-      const done = read.ok ? STOPPED.has(read.value.status) : read.status === 404;
-      if (!done && !last) return null;
+    if (!api) {
+      if (last) await ctx.runMutation(internal.builtinAgent.unreconcile, { session, why: "noKey" });
+      return null;
     }
-    await ctx.runMutation(internal.builtinAgent.tidied, { session, tried: remoteIds(job), left: await removeRemote(api, session, job) });
+    let remote = job.openaiSession;
+    if (lookup) {
+      const found = await findSessions(api, { holo_session: session });
+      if (found.ok && found.value[0]) {
+        remote = found.value[0].id;
+        await ctx.runMutation(internal.builtinAgent.foundLate, { session, openaiSession: remote, remoteCreatedAt: found.value[0].createdAt * 1000 });
+      } else if (last) {
+        await ctx.runMutation(internal.builtinAgent.unreconcile, { session, why: "lostCreate" });
+      } else {
+        // OpenAI's list can lag a new session: look again next time, and keep the vault until then.
+        return null;
+      }
+    }
+    let sessionDone = !remote;
+    if (remote) {
+      const cancelled = await cancelTurn(api, remote, `${session}:tidy:${attempt ?? 0}`);
+      const read = await getSession(api, remote);
+      if (read.ok) {
+        const accepted = cancelled.ok || cancelled.status === 404;
+        const final = await ctx.runMutation(internal.builtinAgent.reading, { session, view: readingOf(read.value), afterCancel: accepted });
+        if (final) {
+          const removed = await deleteSession(api, remote);
+          if (removed.ok) sessionDone = true;
+          else console.warn(`Built-in agent session ${session}: the remote session was not deleted (HTTP ${removed.status}).`);
+        }
+      } else if (read.status === 404) {
+        sessionDone = true;
+        await ctx.runMutation(internal.builtinAgent.unreconcile, { session, why: "gone" });
+      }
+      if (!sessionDone && last) await ctx.runMutation(internal.builtinAgent.unreconcile, { session, why: "noFinal" });
+    }
+    const tried = [remote, job.vault].filter((id): id is string => Boolean(id));
+    const left = remote && !sessionDone ? [remote] : [];
+    if (job.vault) {
+      // The vault goes only with its session: one left for the operator keeps its vault too.
+      const removed = sessionDone ? await deleteVault(api, job.vault) : null;
+      if (!removed?.ok) {
+        left.push(job.vault);
+        if (removed) console.warn(`Built-in agent session ${session}: the vault was not deleted (HTTP ${removed.status}).`);
+      }
+    }
+    await ctx.runMutation(internal.builtinAgent.tidied, { session, tried, left });
     return null;
   },
 });
-
 /*
  * A trial on a world nobody can sign in to by phone (a dev world with texts
  * off), run with deploy access from the command line:
@@ -999,12 +1200,15 @@ export const trialRead = internalQuery({
     const row = await newest(ctx, citizen._id);
     if (!row) return { balanceMicros: await available(ctx, citizen._id), session: null, lines: [] };
     const lines = await ctx.db.query("builtinLines").withIndex("by_session_at", (q) => q.eq("session", row._id)).order("asc").take(500);
-    const { _id, status, model, startedAt, closedAt, closingReason, remoteStatus, usage, consumedCents, estimateMicros, billedCostMicros, billedMicros, shortfallMicros, leftAtOpenAI, openaiSession, vault } = row;
+    const {
+      _id, status, model, startedAt, closedAt, closingReason, remoteStatus, usage, consumedCents, estimateMicros, billedCostMicros, billedMicros, shortfallMicros,
+      leftAtOpenAI, openaiSession, vault, finalAt, unreconciled, inFlight,
+    } = row;
     return {
       balanceMicros: await available(ctx, citizen._id),
       session: {
         id: _id, status, model, startedAt, closedAt, closingReason, remoteStatus, usage, consumedCents, estimateMicros,
-        billedCostMicros, billedMicros, shortfallMicros, leftAtOpenAI, openaiSession, vault,
+        billedCostMicros, billedMicros, shortfallMicros, leftAtOpenAI, openaiSession, vault, finalAt, unreconciled, inFlight,
         key: row.key, keyRevoked: Boolean((await ctx.db.get("agentKeys", row.key))?.revokedAt),
       },
       lines: lines.map(({ at, role, text }) => ({ at: new Date(at).toISOString(), role, text })),

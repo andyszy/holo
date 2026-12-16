@@ -203,8 +203,8 @@ function createSession(body) {
   if (!Array.isArray(vaultIds) || vaultIds.some((vaultId) => !vaults.has(vaultId))) {
     return error(400, "Invalid vault_ids");
   }
-  if (typeof agent?.model !== "string" || typeof input !== "string" || !Number.isFinite(spend_control?.limit)) {
-    return error(400, "Expected agent.model, input and spend_control.limit");
+  if (typeof agent?.model !== "string" || (input !== undefined && typeof input !== "string") || !Number.isFinite(spend_control?.limit)) {
+    return error(400, "Expected agent.model, spend_control.limit and input as text if given");
   }
   const created = now();
   const session = {
@@ -216,6 +216,7 @@ function createSession(body) {
     vaultIds,
     limit: spend_control.limit,
     metadata: metadata ?? {},
+    status: "idle",
     steps: 0,
     items: [],
     queue: [],
@@ -223,7 +224,8 @@ function createSession(body) {
     deleteConflictSent: false,
   };
   sessions.set(session.id, session);
-  enqueue(session, input, true);
+  // Without input the session waits, idle, for its first message.
+  if (typeof input === "string") enqueue(session, input, true);
   return [200, sessionView(session)];
 }
 
@@ -265,7 +267,7 @@ function applyEvents(session, events) {
     }
   }
   for (const text of actions) {
-    if (text !== null) enqueue(session, text);
+    if (text !== null) enqueue(session, text, session.items.length === 0);
     else if (session.running) stop(session, "idle");
   }
   return [200, {}];
@@ -306,6 +308,11 @@ function route(method, url, headers, body) {
   }
 
   if (method === "POST" && path === "/v1/agents/sessions") return createSession(body);
+  if (method === "GET" && path === "/v1/agents/sessions") {
+    const wanted = [...url.searchParams].filter(([k]) => /^metadata\[.+\]$/.test(k)).map(([k, value]) => [k.slice(9, -1), value]);
+    const data = [...sessions.values()].filter((s) => wanted.every(([k, value]) => s.metadata[k] === value)).reverse().map(sessionView);
+    return [200, { object: "list", data, has_more: false }];
+  }
   const sessionRoute = path.match(/^\/v1\/agents\/sessions\/([^/]+)(?:\/(items|events))?$/);
   if (sessionRoute) {
     const [, sessionId, resource] = sessionRoute;
