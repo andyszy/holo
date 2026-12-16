@@ -86,6 +86,8 @@ const vRow = v.object({
   /** A refund or dispute: what it took back of, and how much money Stripe took back, in cents. */
   for: v.optional(v.union(v.literal("tokens"), v.literal("dues"), v.literal("gifts"))),
   takenBackCents: v.optional(v.number()),
+  /** A refund or dispute of an invitation's gifts: what it also moved in the building balance, signed, beside the money returned. */
+  balanceMicros: v.optional(v.number()),
 });
 export type TransactionRow = Infer<typeof vRow>;
 
@@ -201,7 +203,8 @@ function reversalRow(event: Doc<"events">): TransactionRow {
     ? -(p.clawbackMicros ?? 0)
     : (p.fromHolds ?? []).reduce((sum, h) => sum + (h.backMicros ?? 0), 0) - p.fromBalanceMicros;
   const micros = p.for === "tokens" ? moved : p.reversedCents * MICROS_PER_CENT;
-  return { id: event._id, at: event.at, seq: event.seq, kind: p.reason, micros, for: p.for, takenBackCents: p.reversedCents };
+  const balance = p.for === "gifts" && p.fromBalanceMicros !== undefined && moved !== 0 ? { balanceMicros: moved } : {};
+  return { id: event._id, at: event.at, seq: event.seq, kind: p.reason, micros, for: p.for, takenBackCents: p.reversedCents, ...balance };
 }
 
 /** The newest events of one kind that name this citizen, in one mode's books. */

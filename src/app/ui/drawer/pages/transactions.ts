@@ -99,7 +99,9 @@ export function rowLabel(row: TransactionRow): string {
     case "dispute": {
       const amount = cents(row.takenBackCents ?? 0);
       const paidFor = row.for === "dues" ? "dues" : row.for === "gifts" ? "an invitation's gifts" : "building tokens";
-      return row.kind === "refund" ? `Refund of ${amount} paid for ${paidFor}` : `Disputed payment of ${amount} for ${paidFor}`;
+      const what = row.kind === "refund" ? `Refund of ${amount} paid for ${paidFor}` : `Disputed payment of ${amount} for ${paidFor}`;
+      // Money came back for gifts; what it took from the building balance is said beside it.
+      return row.balanceMicros ? `${what}; ${signedUsd(row.balanceMicros)} in your building balance` : what;
     }
   }
 }

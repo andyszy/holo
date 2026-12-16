@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
-import { estimateCostMicros, settle, spendLimitCents } from "../convex/builtin";
+import { estimateCostMicros, lineOf, settle, spendLimitCents } from "../convex/builtin";
 import {
-  CLOSING_AT_MOST, FINAL_READS, POLL_QUIET_AT_MOST, READ_EVERY, REASONS, RESTARTS_AT_MOST, SESSION_AT_MOST, STARTING_AT_MOST, STARTS_PER_DAY,
+  CLOSING_AT_MOST, EARLIER_REASON, FINAL_READS, POLL_QUIET_AT_MOST, READ_EVERY, REASONS, RESTARTS_AT_MOST, SESSION_AT_MOST, STARTING_AT_MOST, STARTS_PER_DAY,
   TIDY_AFTER_MINUTES, WATCH_EVERY,
 } from "../convex/builtinAgent";
 import { neededToStart } from "../convex/checks";
@@ -1061,6 +1061,8 @@ async function outcome(t: World, citizenId: Id<"citizens">, invite: Id<"invites"
   const balance = await balanceOf(t, citizenId);
   expect(replayed.balances.get(citizenId) ?? 0).toBe(balance);
   if (code.gift?.funding === "balance") expect(replayed.held.get(invite) ?? 0).toBe(code.gift.heldMicros);
+  // Review 3: the places the code is good for, rebuilt from the log too.
+  expect(replayed.uses.get(invite)).toBe(code.uses);
   const reversal = (await events(t)).find((e) => e.kind === "payment.reversed")!.payload as { shortfallMicros: number; clawbackMicros: number };
   return {
     balance, uses: code.uses, cancelled: code.cancelledAt !== undefined, heldMicros: code.gift?.heldMicros,
@@ -1187,4 +1189,86 @@ test("review 3, finding 3: a deletion that finishes after a late id was added fo
   await later(t, 0);
   expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([remote]);
   expect((await sessionRow(t))!.leftAtOpenAI).toBeUndefined();
+});
+
+test("review 3, finding 7: Billing shows what a paid gift's reversal took from the balance beside the money returned", async () => {
+  const { t, id, as } = await bea();
+  await drain(t, id);
+  await stripe(t, giftBuy(id, 1, "pi_gift"));
+  const payment = (await as.query(api.invites.mine, {}))!.paidWaiting[0]!.id;
+  const made = await as.mutation(api.invites.reveal, { payment });
+  await as.mutation(api.invites.cancel, { id: made.id });
+  await stripe(t, refund(500, "pi_gift"));
+  const rows = (await as.query(api.billing.transactions, {}))!.rows;
+  const reversal = rows.find((r) => r.kind === "refund")!;
+  expect(reversal).toMatchObject({ micros: 5_000_000, balanceMicros: -5_000_000, for: "gifts" });
+  expect(rowLabel(reversal)).toBe("Refund of $5.00 paid for an invitation's gifts; −$5.00 in your building balance");
+  // The balance's own movements, with that one beside the money, add up to the balance.
+  const cash = new Set(["giftsPaid", "dues", "refund", "dispute"]);
+  const balanceSide = rows.reduce((sum, r) => sum + (cash.has(r.kind) ? r.balanceMicros ?? (r.for === "tokens" ? r.micros : 0) : r.kind === "giftGiven" ? 0 : r.micros), 0);
+  expect(balanceSide).toBe(await balanceOf(t, id));
+});
+
+test("review 3, finding 8: reasons and end notices stored before the reasons were fixed are shown in fixed words", async () => {
+  const { t, session, finish, state } = await opened();
+  await finish();
+  await t.run(async (ctx) => {
+    await ctx.db.patch("builtinSessions", session, { closingReason: "upstream error 7f3a: container sess_x crashed" });
+    const notice = (await ctx.db.query("builtinLines").collect()).at(-1)!;
+    await ctx.db.patch("builtinLines", notice._id, { text: "Ended: upstream error 7f3a: container sess_x crashed. It used $0.26 of the $2.00 held; $1.74 is back in your balance." });
+  });
+  const shown = (await state()) as { session: { closingReason: string }; lines: { text: string }[] };
+  expect(shown.session.closingReason).toBe(EARLIER_REASON);
+  expect(shown.lines.at(-1)!.text).toBe(`Ended: ${EARLIER_REASON}. It used $0.26 of the $2.00 held; $1.74 is back in your balance.`);
+  expect(JSON.stringify(shown)).not.toContain("7f3a");
+});
+
+test("review 3, finding 8: a session's own ids are masked before a long line is cut, so no fragment survives", () => {
+  const id = "sess_0123456789abcdef";
+  // The 600-character tail starts inside the id.
+  const output = `${"x".repeat(700)}${id}${"y".repeat(590)}`;
+  const line = lineOf({ id: "item_1", type: "command_execution", status: "completed", command: "ls", output, exit_code: 0 }, [id])!;
+  expect(line.text).not.toMatch(/89abcdef|cdef/);
+  const message = lineOf({ id: "item_2", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: `${"z".repeat(7990)}${id}` }] }, [id])!;
+  expect(message.text).not.toContain("sess_01");
+});
+
+test("review 3, finding 9: a tab still showing an ended session cannot close or message the citizen's newer one", async () => {
+  const { t, me, session: first, finish, start } = await opened();
+  await finish();
+  await start();
+  const second = (await t.run((ctx) => ctx.db.query("builtinSessions").order("desc").first()))!;
+  expect(second._id).not.toBe(first);
+  await me.action(api.builtinAgent.close, { session: first });
+  expect(await t.run((ctx) => ctx.db.get("builtinSessions", second._id))).toMatchObject({ status: "open" });
+  await expect(me.action(api.builtinAgent.send, { session: first, text: "Hello" })).rejects.toThrow(/NOT_OPEN/);
+  expect((await t.run((ctx) => ctx.db.query("builtinLines").collect())).map((l) => l.text)).not.toContain("Hello");
+});
+
+test("review 3, test notes: replay counts an earlier claim on a session's hold as taken from the gift's room, as the live rule did", () => {
+  // A log as it was written before reversals settled the session first: two paid places, one given away and the
+  // other cancelled; $5 reversed as $3 free and $2 claimed from a session's hold; the session settles; unrelated
+  // balance arrives; the given $5 is then reversed with nothing left in the gift's room.
+  const author = { kind: "citizen", id: "bea" };
+  const log = [
+    { _id: "f1", kind: "invite.funded", author, payload: { citizen: "bea", priceCents: 1000, giftMicros: 5_000_000, uses: 2 } },
+    { _id: "m1", kind: "invite.made", author, payload: { uses: 2, gift: { funding: "payment", micros: 5_000_000, payment: "ip1" } } },
+    { _id: "g1", kind: "invite.gift", author, payload: { invite: "code1", citizen: "cee", micros: 5_000_000 } },
+    { _id: "c1", kind: "invite.cancelled", author, payload: { invite: "code1", citizen: "bea", giftBackMicros: 5_000_000 } },
+    { _id: "r1", kind: "agent.reserved", author, payload: { citizen: "bea", session: "s1", reservedMicros: hold } },
+    { _id: "v1", kind: "payment.reversed", author: { kind: "system", name: "stripe" }, payload: {
+      citizen: "bea", for: "gifts", payment: "sp1", clawbackMicros: 5_000_000, fromBalanceMicros: 5_000_000 - hold,
+      fromHolds: [{ session: "s1", takenMicros: hold, backMicros: 0, usesAfter: 0 }], shortfallMicros: 0,
+    } },
+    { _id: "s1e", kind: "agent.settled", author, payload: { citizen: "bea", session: "s1", returnedMicros: hold, claimMicros: hold, reclaimedMicros: hold } },
+    { _id: "p1", kind: "tokens.purchased", author: { kind: "system", name: "stripe" }, payload: { citizen: "bea", creditMicros: 5_000_000 } },
+    { _id: "v2", kind: "payment.reversed", author: { kind: "system", name: "stripe" }, payload: {
+      citizen: "bea", for: "gifts", payment: "sp1", clawbackMicros: 5_000_000, fromBalanceMicros: 0, fromHolds: [], shortfallMicros: 5_000_000,
+    } },
+  ].map((e, seq) => ({ ...e, seq })) as never;
+  const replayed = replayBooks(log, {
+    inviteOfMade: new Map([["m1", "code1"]]), paidOfFunded: new Map([["f1", "ip1"]]), eventOfPayment: new Map([["sp1", "f1"]]),
+  });
+  expect(replayed.problems).toEqual([]);
+  expect(replayed.balances.get("bea")).toBe(5_000_000);
 });

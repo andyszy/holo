@@ -77,6 +77,18 @@ export const REASONS = {
   reversal: "Stripe took back a payment that paid into your balance",
 } as const;
 type Reason = keyof typeof REASONS;
+/** Rows from before the reasons were fixed may hold OpenAI's own words; those read as this instead. */
+export const EARLIER_REASON = "the session stopped";
+const KNOWN = new Set<string>(Object.values(REASONS));
+function shownReason(reason: string | undefined): string | null {
+  return reason === undefined ? null : KNOWN.has(reason) ? reason : EARLIER_REASON;
+}
+/** An end notice written before the reasons were fixed, with its reason replaced the same way. */
+function shownNotice(text: string): string {
+  const ended = /^Ended: ([\s\S]*?)\. It used /.exec(text);
+  if (ended) return KNOWN.has(ended[1]!) ? text : `Ended: ${EARLIER_REASON}. It used ${text.slice(ended[0].length)}`;
+  return text.startsWith("Ended: ") ? `Ended: ${EARLIER_REASON}.` : text;
+}
 const vReason = v.union(
   v.literal("closed"), v.literal("couldNotStart"), v.literal("gone"), v.literal("cap"), v.literal("failed"),
   v.literal("silent"), v.literal("idle"), v.literal("off"), v.literal("longest"), v.literal("reversal"),
@@ -145,14 +157,14 @@ export const state = query({
       ...base,
       session: {
         id: row._id, status: row.status, startedAt: row.startedAt, closedAt: row.closedAt ?? null,
-        closingReason: row.closingReason ?? null, holdMicros: row.holdMicros,
+        closingReason: shownReason(row.closingReason), holdMicros: row.holdMicros,
         spentMicros: row.drawnMicros ?? Math.min(row.holdMicros, priceMicros(cost(row), surcharge)),
         // What came back to the balance, and what of the unused hold paid a Stripe reversal instead.
         drawnMicros: row.drawnMicros ?? null,
         returnedMicros: row.returnedMicros === undefined ? null : row.returnedMicros - (row.reclaimedMicros ?? 0),
         reclaimedMicros: row.reclaimedMicros ?? null,
       },
-      lines: lines.reverse().map(({ at, role, text, final }) => ({ at, role, text, final })),
+      lines: lines.reverse().map(({ at, role, text, final }) => ({ at, role, text: role === "notice" ? shownNotice(text) : text, final })),
     };
   },
 });
@@ -404,7 +416,7 @@ export const polling = internalQuery({
   handler: async (ctx, { session, gen }) => {
     const row = await ctx.db.get("builtinSessions", session);
     if (row?.status !== "open" || row.pumpGen !== gen || !row.openaiSession) return null;
-    return { remote: row.openaiSession, cursor: row.cursor };
+    return { remote: row.openaiSession, vault: row.vault, cursor: row.cursor };
   },
 });
 
@@ -496,7 +508,8 @@ export const pump = internalAction({
             continue;
           }
           if (!("id" in item) || typeof item.id !== "string" || !item.id || redact(item.id) !== item.id) continue;
-          const line = lineOf(item);
+          // The session's own ids are masked before a long line is cut, so no fragment of one survives the cut.
+          const line = lineOf(item, [job.remote, job.vault].filter((id): id is string => Boolean(id)));
           if (line && line.role !== "person") lines.push(line);
           after = item.id;
           if (!held) cursor = item.id;
@@ -718,7 +731,7 @@ async function settleRow(ctx: MutationCtx, row: Session, tidyAfterMinutes = TIDY
     : `${exact(returnedMicros)} is back in your balance.`;
   const plans = dropped === 0 ? ""
     : ` ${dropped === 1 ? "A plan it left" : `${dropped} plans it left`} waiting for balance ${dropped === 1 ? "was" : "were"} dropped, since no agent is left to ask for the result.`;
-  await writeLine(ctx, row, "notice", `Ended: ${row.closingReason}. It used ${exact(drawnMicros)} of the ${exact(row.holdMicros)} held; ${back}${plans}`);
+  await writeLine(ctx, row, "notice", `Ended: ${shownReason(row.closingReason) ?? EARLIER_REASON}. It used ${exact(drawnMicros)} of the ${exact(row.holdMicros)} held; ${back}${plans}`);
   return true;
 }
 

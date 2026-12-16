@@ -42,12 +42,16 @@ interface Hold {
   returned: number;
   /** A code made from a paid invitation: that invitation's row. */
   paid?: string;
+  /** The places the row is good for: on a code, everyone who joined plus the places still held. */
+  uses: number;
 }
 
 export interface Books {
   balances: Map<string, number>;
   /** Row id -> micro-dollars held for places no one took. */
   held: Map<string, number>;
+  /** Row id -> the places it is good for, as reversals left them. */
+  uses: Map<string, number>;
   cameIn: number;
   spent: number;
   takenBack: number;
@@ -62,8 +66,9 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
   let cameIn = 0;
   let spent = 0;
   let takenBack = 0;
-  // What earlier reversals of a payment took from its maker's balance (gifts), by stripePayments id.
-  const fromBalanceBefore = new Map<string, number>();
+  // What earlier reversals of a payment (gifts) took from its maker's balance, claims on a session's hold
+  // included, and sent back from places they emptied in part, by stripePayments id: as the live rule counts them.
+  const before = new Map<string, { taken: number; back: number }>();
   // What reversals claimed from a built-in agent session's hold, paid at its settlement, by session id.
   const claims = new Map<string, number>();
   const add = (citizen: unknown, micros: unknown) => {
@@ -100,7 +105,7 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
         const credit = (p.priceCents as number) * 10_000;
         cameIn += credit;
         const id = links.paidOfFunded.get(e._id);
-        if (id) holds.set(id, { maker: p.citizen as string, funding: "payment", held: credit, micros: p.giftMicros as number, open: true, madeSeq: e.seq, returned: 0 });
+        if (id) holds.set(id, { maker: p.citizen as string, funding: "payment", held: credit, micros: p.giftMicros as number, open: true, madeSeq: e.seq, returned: 0, uses: p.uses as number });
         continue;
       }
       case "invite.made": {
@@ -109,11 +114,11 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
         const maker = (e.author as { id: string }).id;
         if (typeof p.setAsideMicros === "number") {
           add(maker, -p.setAsideMicros);
-          if (id) holds.set(id, { maker, funding: "balance", held: p.setAsideMicros, micros: gift!.micros, open: true, madeSeq: e.seq, returned: 0 });
+          if (id) holds.set(id, { maker, funding: "balance", held: p.setAsideMicros, micros: gift!.micros, open: true, madeSeq: e.seq, returned: 0, uses: p.uses as number });
         } else if (gift?.funding === "payment" && gift.payment && id) {
           const paid = holds.get(gift.payment);
           holds.delete(gift.payment);
-          holds.set(id, { ...(paid ?? { maker, funding: "payment" as const, micros: gift.micros, returned: 0 }), held: paid?.held ?? 0, open: true, madeSeq: e.seq, paid: gift.payment });
+          holds.set(id, { ...(paid ?? { maker, funding: "payment" as const, micros: gift.micros, returned: 0 }), held: paid?.held ?? 0, open: true, madeSeq: e.seq, paid: gift.payment, uses: p.uses as number });
         }
         continue;
       }
@@ -138,6 +143,7 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
         continue;
       }
       case "payment.reversed": {
+        let pending: { payment: string; counts: { taken: number; back: number } } | null = null;
         const citizen = p.citizen as string;
         const clawback = p.clawbackMicros as number;
         const shortfall = p.shortfallMicros as number;
@@ -146,8 +152,13 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
           add(citizen, -p.fromBalanceMicros);
           let taken = p.fromBalanceMicros;
           let claimed = 0;
-          for (const h of p.fromHolds as { invite?: string; paid?: string; session?: string; takenMicros: number; backMicros: number }[]) {
+          const prev = before.get(p.payment as string);
+          const earlier = { taken: prev?.taken ?? 0, back: prev?.back ?? 0 };
+          earlier.taken += p.fromBalanceMicros;
+          for (const h of p.fromHolds as { invite?: string; paid?: string; session?: string; takenMicros: number; backMicros: number; usesAfter: number }[]) {
+            earlier.back += h.backMicros;
             if (h.session) {
+              earlier.taken += h.takenMicros;
               // Still held for the session: taken back only when it settles.
               claims.set(h.session, (claims.get(h.session) ?? 0) + h.takenMicros);
               taken += h.takenMicros;
@@ -161,12 +172,14 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
               continue;
             }
             hold.held -= h.takenMicros + h.backMicros;
+            hold.uses = h.usesAfter;
             add(hold.maker, h.backMicros);
             taken += h.takenMicros;
           }
           if (taken + shortfall !== clawback) problems.push(`reversal ${e.seq}: what it took and its shortfall are not its clawback`);
           takenBack += taken - claimed;
-          if (p.for === "gifts") fromBalanceBefore.set(p.payment as string, (fromBalanceBefore.get(p.payment as string) ?? 0) + p.fromBalanceMicros);
+          // Counted after this reversal's own shortfall check below, which reads what came before it.
+          pending = p.for === "gifts" ? { payment: p.payment as string, counts: earlier } : null;
         } else if (p.for === "tokens") {
           // Before holds were taken from: the balance only.
           const take = Math.min(clawback, bal(citizen));
@@ -193,10 +206,13 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
             const id = paid ? (codeOfPaid(paid) ?? paid) : undefined;
             const hold = id ? holds.get(id) : undefined;
             if (hold && hold.open && hold.held > 0) problems.push(`reversal ${e.seq}: a shortfall while the code still held gifts`);
-            const room = (hold?.returned ?? 0) - (fromBalanceBefore.get(p.payment as string) ?? 0);
+            const prior = before.get(p.payment as string) ?? { taken: 0, back: 0 };
+            const room = (hold?.returned ?? 0) + prior.back - prior.taken - (p.fromBalanceMicros as number);
             if (room > 0 && bal(citizen) > 0) problems.push(`reversal ${e.seq}: a shortfall while the balance held what the code had returned`);
           }
         }
+        if (pending) before.set(pending.payment, pending.counts);
+        pending = null;
         continue;
       }
     }
@@ -214,12 +230,13 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
   for (const [c, b] of balances) if (b < 0) problems.push(`balance of ${c} below zero`);
   for (const [id, h] of holds) if (h.held < 0) problems.push(`hold ${id} below zero`);
   const held = new Map([...holds].map(([id, h]) => [id, h.held]));
+  const uses = new Map([...holds].map(([id, h]) => [id, h.uses]));
   const onBalances = [...balances.values()].reduce((a, b) => a + b, 0);
   const onHolds = [...held.values()].reduce((a, b) => a + b, 0);
   if (onBalances + onHolds + spent + takenBack !== cameIn) {
     problems.push(`the books do not add up: balances ${onBalances} + held ${onHolds} + spent ${spent} + taken back ${takenBack} is not what came in, ${cameIn}`);
   }
-  return { balances, held, cameIn, spent, takenBack, problems };
+  return { balances, held, uses, cameIn, spent, takenBack, problems };
 }
 
 /** Balances only, for tests that keep no invitations. */

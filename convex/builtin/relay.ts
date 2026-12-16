@@ -27,8 +27,13 @@ function messageText(content: unknown): string {
     .join("");
 }
 
-/** Leave unfinished work for a later read. Redact before either cut so a key can't lose its identifying prefix. */
-export function lineOf(item: unknown): ChatLine | null {
+/**
+ * Leave unfinished work for a later read. Redact, and mask the session's own
+ * ids, before either cut, so a key can't lose its identifying prefix and no
+ * fragment of an id is left that masking would no longer find.
+ */
+export function lineOf(item: unknown, ids: string[] = []): ChatLine | null {
+  const clean = (text: string) => ids.reduce((masked, id) => masked.replaceAll(id, "••••"), redact(text));
   if (typeof item !== "object" || item === null) return null;
   const raw = item as Record<string, unknown>;
   if (typeof raw.id !== "string" || !raw.id) return null;
@@ -36,15 +41,15 @@ export function lineOf(item: unknown): ChatLine | null {
 
   if (raw.type === "message" && (raw.role === "user" || raw.role === "assistant")) {
     if (raw.status !== undefined && !finished) return null;
-    const text = redact(messageText(raw.content)).slice(0, 8000);
+    const text = clean(messageText(raw.content)).slice(0, 8000);
     if (!text) return null;
     const agent = raw.role === "assistant";
     return { itemId: raw.id, role: agent ? "agent" : "person", text, final: agent && raw.phase === "final_answer" };
   }
   if (raw.type !== "command_execution" || !finished || typeof raw.command !== "string") return null;
   const command = raw.command.replace(/^\/bin\/bash -lc '(.*)'$/s, "$1");
-  const output = typeof raw.output === "string" ? redact(raw.output) : "";
-  const lines = [redact(command)];
+  const output = typeof raw.output === "string" ? clean(raw.output) : "";
+  const lines = [clean(command)];
   if (output) lines.push(output.length > 600 ? `…${output.slice(-600)}` : output);
   if (typeof raw.exit_code === "number" && raw.exit_code !== 0) lines.push(`exit ${raw.exit_code}`);
   return { itemId: raw.id, role: "work", text: lines.join("\n").slice(0, 8000), final: false };
