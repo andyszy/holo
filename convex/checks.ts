@@ -26,7 +26,7 @@ import { appendEvent } from "./log";
 import { currentMode } from "./stripe";
 import { takenDownBuildNames } from "./takedowns";
 import { keyWorks } from "./agents";
-import { available, spendable, wakeWaiting } from "./tokens";
+import { available, wakeWaiting } from "./tokens";
 
 /** What the longest check may cost, cost plus the surcharge, micro-dollars: the balance a check needs to start. */
 export function neededToStart(): number {
@@ -85,6 +85,8 @@ export type Gate =
   | { go: "run" }
   | { go: "stored"; result: Id<"_storage"> }
   | { go: "running" }
+  /** The key stopped working since it was presented (revoked, or past its expiry). */
+  | { go: "revoked" }
   | { go: "short"; balanceMicros: number; neededMicros: number; waiting: boolean };
 
 /**
@@ -99,13 +101,15 @@ export type Gate =
 export const gate = internalMutation({
   args: { citizen: v.id("citizens"), key: v.id("agentKeys"), planHash: v.string() },
   handler: async (ctx, { citizen, key, planHash }): Promise<Gate> => {
+    // Checked again here, where work is admitted: a request resolved just before the key was retired starts nothing.
+    if (!keyWorks(await ctx.db.get("agentKeys", key), citizen)) return { go: "revoked" };
     const mode = currentMode();
     if (mode === null) return { go: "free" };
     const rows = await sweep(ctx, citizen);
     const same = rows.find((r) => r.key === key && r.planHash === planHash);
     if (same?.state === "done" && same.result) return { go: "stored", result: same.result };
     if (same?.state === "running") return { go: "running" };
-    const balanceMicros = await spendable(ctx, citizen, mode);
+    const balanceMicros = await available(ctx, citizen, mode);
     const neededMicros = neededToStart();
     if (balanceMicros >= neededMicros) {
       // Balance is here now: the plan runs at once rather than waiting its turn.
@@ -153,7 +157,7 @@ export const enqueue = internalMutation({
       state: "waiting",
     });
     // Balance may have arrived while the plan's file was stored, after anything that would have woken it.
-    if ((await spendable(ctx, a.citizen, currentMode())) >= neededToStart()) await wakeWaiting(ctx, a.citizen);
+    if ((await available(ctx, a.citizen, currentMode())) >= neededToStart()) await wakeWaiting(ctx, a.citizen);
     return { waiting: true, id };
   },
 });
@@ -217,7 +221,7 @@ export const claimNext = internalMutation({
         await dropRow(ctx, r);
         continue;
       }
-      if ((await spendable(ctx, citizen, mode)) < neededToStart()) return null;
+      if ((await available(ctx, citizen, mode)) < neededToStart()) return null;
       const attempts = (r.attempts ?? 0) + 1;
       await ctx.db.patch("waitingChecks", r._id, { state: "running", startedAt: Date.now(), attempts });
       return { id: r._id, key: r.key, keyName: r.keyName, plan: r.plan, planHash: r.planHash, name: r.name, attempts };

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   addEnvCredential,
-  atCap,
+  billableCostMicros,
   cancelTurn,
   costBudgetMicros,
   createSession,
@@ -10,14 +10,12 @@ import {
   deleteSession,
   deleteVault,
   estimateCostMicros,
+  floorMicros,
   getSession,
-  holdMicros,
   lineOf,
   listItems,
   redact,
   sendMessage,
-  settle,
-  settledCostMicros,
   spendLimitCents,
   type SessionRequest,
 } from "../convex/builtin";
@@ -241,41 +239,34 @@ describe("the session meter", () => {
     expect(estimateCostMicros(model, { inputTokens: 0, cachedTokens: 1, outputTokens: 0 }, 5)).toBe(7501);
   });
 
-  it("settles against the larger reading, including when spend is absent", () => {
-    expect(settledCostMicros({ estimateMicros: 211_310, consumedCents: 20 })).toBe(211_310);
-    expect(settledCostMicros({ estimateMicros: 211_310, consumedCents: 25 })).toBe(250_000);
-    expect(settledCostMicros({ estimateMicros: 211_310, consumedCents: null })).toBe(211_310);
+  it("charges up to OpenAI's count while readings give one, and otherwise the list price of the tokens and sandbox time", () => {
+    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: 20 })).toBe(200_000);
+    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: 25 })).toBe(250_000);
+    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: null })).toBe(211_310);
+    expect(billableCostMicros({ estimateMicros: 211_310 })).toBe(211_310);
+    // A count kept from earlier, and a latest reading with none: list price if higher.
+    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: 0, uncounted: true })).toBe(211_310);
+    expect(billableCostMicros({ estimateMicros: 211_310, consumedCents: 25, uncounted: true })).toBe(250_000);
   });
 
-  it("rounds the agreed cap once and refuses invalid caps", () => {
-    expect(holdMicros(1.0000006)).toBe(1_000_001);
-    expect(holdMicros(50)).toBe(50_000_000);
-    for (const cap of [NaN, Infinity, -1, 0, 50.01]) expect(() => holdMicros(cap)).toThrow();
-  });
-
-  it("returns the unspent hold and leaves any overrun with Holo", () => {
-    const terms = { holdMicros: 1300, surcharge: 0.30 };
-    expect(settle({ ...terms, costMicros: 500 })).toEqual({ priceMicros: 650, drawnMicros: 650, returnedMicros: 650, overrunMicros: 0 });
-    expect(settle({ ...terms, costMicros: 1000 })).toEqual({ priceMicros: 1300, drawnMicros: 1300, returnedMicros: 0, overrunMicros: 0 });
-    expect(settle({ ...terms, costMicros: 1100 })).toEqual({ priceMicros: 1430, drawnMicros: 1300, returnedMicros: 0, overrunMicros: 130 });
+  it("rounds the floor once and refuses an invalid one", () => {
+    expect(floorMicros(0.25)).toBe(250_000);
+    expect(floorMicros(5)).toBe(5_000_000);
+    for (const floor of [NaN, Infinity, -1, 0, 5.01]) expect(() => floorMicros(floor)).toThrow();
   });
 
   it("finds the last affordable micro-dollar and leaves a margin on the API limit", () => {
-    for (const hold of [1, 2, 13, 99, 10_000, 23_456, 130_000, 1_000_000, 3_900_000, 49_999_999, 50_000_000]) {
-      const budget = costBudgetMicros(hold, 0.30);
-      expect(priceMicros(budget, 0.30)).toBeLessThanOrEqual(hold);
-      expect(priceMicros(budget + 1, 0.30)).toBeGreaterThan(hold);
-      const limit = spendLimitCents(hold, 0.30);
+    for (const balance of [1, 2, 13, 99, 10_000, 23_456, 130_000, 1_000_000, 3_900_000, 49_999_999, 50_000_000]) {
+      const budget = costBudgetMicros(balance, 0.30);
+      expect(priceMicros(budget, 0.30)).toBeLessThanOrEqual(balance);
+      expect(priceMicros(budget + 1, 0.30)).toBeGreaterThan(balance);
+      const limit = spendLimitCents(balance, 0.30);
       expect(limit).toBeGreaterThanOrEqual(1);
       if (limit > 1) expect(limit * MICROS_PER_CENT).toBeLessThanOrEqual(budget * 0.95);
     }
     expect(spendLimitCents(3_900_000, 0.30)).toBe(285);
   });
 
-  it("stops at 95% of the hold including the surcharge", () => {
-    expect(atCap({ costMicros: 949, holdMicros: 1300, surcharge: 0.30 })).toBe(false);
-    expect(atCap({ costMicros: 950, holdMicros: 1300, surcharge: 0.30 })).toBe(true);
-  });
 });
 
 describe("the chat relay", () => {
@@ -325,11 +316,11 @@ describe("the chat relay", () => {
   });
 });
 
-describe("the hold in the law", () => {
+describe("the floor in the law", () => {
   const money = { dues_usd_per_month: 1, token_surcharge: 0.3, reserve_share: 0.1, token_packs_usd: [5], check_usd_per_second: 0.0001 };
-  it("is $2 in LAWS/civil/money.md, and the law refuses no hold, a hold of nothing or one above $50", () => {
-    expect(LAW.civil.money.builtinAgentHoldUsd).toBe(2);
-    expect(moneyLawFrom({ ...money, builtin_agent_hold_usd: 2 }).builtinAgentHoldUsd).toBe(2);
-    for (const bad of [undefined, 0, -1, 51, "2"]) expect(() => moneyLawFrom({ ...money, builtin_agent_hold_usd: bad })).toThrow(/builtin_agent_hold_usd/);
+  it("is 25 cents in LAWS/civil/money.md, and the law refuses no floor, a floor of nothing or one above $5", () => {
+    expect(LAW.civil.money.builtinAgentFloorUsd).toBe(0.25);
+    expect(moneyLawFrom({ ...money, builtin_agent_floor_usd: 0.25 }).builtinAgentFloorUsd).toBe(0.25);
+    for (const bad of [undefined, 0, -1, 5.5, "0.25"]) expect(() => moneyLawFrom({ ...money, builtin_agent_floor_usd: bad })).toThrow(/builtin_agent_floor_usd/);
   });
 });

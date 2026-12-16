@@ -7,9 +7,8 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_CAPS, reviewOutcome, reviewProblem, SHA, STEP } from "./billKinds";
-import { settle } from "./builtin/meter";
+import { billableCostMicros } from "./builtin/meter";
 import { refuse } from "./errors";
-import { settling, unfinishedSession } from "./held";
 import { LAW, LAW_TEXTS } from "./law";
 import { petitionsFiledInLastDay } from "./limits";
 import { booksMode, postReserve, postTreasury, splitPayment } from "./ledger";
@@ -17,7 +16,6 @@ import type { MoneyMode } from "./ledgerKinds";
 import { type Author, type ObjectMesh, type Point, type Reality, type SystemActor, type Visibility, widens } from "./model";
 import { currentMode } from "./stripe";
 import { CAPS as STEWARD_CAPS } from "./steward/schema";
-import { dollars } from "./steward/prices";
 import { available, creditTokens, drawDown, restatedBalance, settleReversal } from "./tokens";
 import { checkCostMicros, checkPriceMicros, MICROS_PER_CENT, priceMicros, tryTokenSplit } from "../src/law/money";
 
@@ -502,10 +500,6 @@ export const KINDS: Record<string, KindRule> = {
         refuse("BAD_PAYLOAD", "A gift is the invitation's own, from its maker, in these books.");
       }
       if (invite.gift.funding !== "sovereign" && invite.gift.heldMicros < invite.gift.micros) refuse("NOTHING_SET_ASIDE", "Nothing is set aside for that place.");
-      // A Stripe reversal waiting for the maker's built-in agent session may take this place: it is not given meanwhile.
-      if (invite.gift.funding !== "sovereign" && (await settling(ctx, invite.maker, invite.gift.mode))) {
-        refuse("TRY_AGAIN_SOON", "This invitation's gift cannot be given for a few minutes. Try again soon.");
-      }
     },
     async apply(ctx, event) {
       const p = event.payload as { invite: Id<"invites">; citizen: Id<"citizens">; micros: number; mode: MoneyMode };
@@ -1085,10 +1079,6 @@ export const KINDS: Record<string, KindRule> = {
       const payment = typeof p.payment === "string" ? ctx.db.normalizeId("stripePayments", p.payment) : null;
       const row = payment ? await ctx.db.get("stripePayments", payment) : null;
       if (!row) refuse("NO_SUCH_PAYMENT", "A reversal names a payment the books counted.");
-      // A session's hold is part of the balance until it settles; the reversal waits for that (LAWS/civil/money.md).
-      if (row.for !== "dues" && (await unfinishedSession(ctx, row.citizen, row.mode))) {
-        refuse("SESSION_UNSETTLED", "A reversal of balance waits until the citizen's built-in agent session in these books has settled.");
-      }
       const terms = await reversalTerms(ctx, row, p.reversedCents);
       if (
         p.citizen !== row.citizen ||
@@ -1165,85 +1155,51 @@ export const KINDS: Record<string, KindRule> = {
     },
   },
 
-  /** The full limit leaves the citizen's available balance before the agent can spend anything. */
-  "agent.reserved": {
+  /**
+   * What the built-in agent's own work used since the last charge
+   * (LAWS/civil/money.md, "The built-in agent"), at cost plus the surcharge,
+   * drawn from the balance as a check is: what is there, with any rest
+   * recorded as shortfall. Each charge carries on from the one before (the
+   * session row's billed cost), for the cost its row's kept readings give now,
+   * so a reading counts once however often it arrives, and a charge written
+   * through the log can bill nothing the readings do not show. Private.
+   */
+  "agent.billed": {
     law: "LAWS/civil/money.md",
     authors: { citizens: true, system: [] },
     visibility: "private",
     async check(ctx, draft) {
-      requireBuiltinAgent();
+      // No flag check: a reading that arrives after the agent is switched off is still charged.
       const p = obj(draft.payload);
-      exactKeys(p, ["citizen", "session", "reservedMicros", "mode", "model"], "A session hold");
-      if (draft.author.kind !== "citizen" || p.citizen !== draft.author.id) refuse("BAD_PAYLOAD", "A hold names its own citizen.");
-      if (typeof p.reservedMicros !== "number" || !Number.isSafeInteger(p.reservedMicros) || p.reservedMicros <= 0) {
-        refuse("BAD_PAYLOAD", "A hold is a positive whole number of micro-dollars.");
-      }
-      // One hold per session: the row exists, is the citizen's, is starting, and has none yet. Applying it marks the row.
+      exactKeys(p, ["citizen", "session", "mode", "model", "costBeforeMicros", "costMicros", "priceMicros", "drawnMicros", "shortfallMicros", "consumedCents", "usage"], "A charge for the built-in agent");
+      if (draft.author.kind !== "citizen" || p.citizen !== draft.author.id) refuse("BAD_PAYLOAD", "A charge names its own citizen.");
       const sessionId = typeof p.session === "string" ? ctx.db.normalizeId("builtinSessions", p.session) : null;
       const session = sessionId ? await ctx.db.get("builtinSessions", sessionId) : null;
-      if (!session || session.citizen !== draft.author.id || session.status !== "starting" || session.reserveEvent !== undefined || session.holdMicros !== p.reservedMicros) {
-        refuse("BAD_PAYLOAD", "A hold names its own new session, for that session's amount.");
-      }
-      text(p, "model", 80);
+      if (!session || session.citizen !== draft.author.id) refuse("BAD_PAYLOAD", "A charge names its citizen's own session.");
       const mode = booksMode();
-      if (p.mode !== mode) refuse("WRONG_MODE", "A session is paid for in this deployment's books.");
-      const have = await available(ctx, draft.author.id, mode);
-      if (have < p.reservedMicros) {
-        refuse("NEEDS_BALANCE", `The built-in agent holds ${dollars(p.reservedMicros)} of your balance while it works, and your balance holds ${dollars(have)}. Add to it on the Billing page.`);
+      if (p.mode !== mode || p.mode !== session.mode) refuse("WRONG_MODE", "A session is charged in the books it started in, while they are this deployment's.");
+      if (p.model !== session.model) refuse("BAD_PAYLOAD", "A charge names its session's model.");
+      if (p.costBeforeMicros !== session.billedCostMicros) refuse("ALREADY_BILLED", "A charge carries on from the session's last one.");
+      const cost = billableCostMicros(session);
+      if (p.costMicros !== cost || cost <= session.billedCostMicros) refuse("BAD_PAYLOAD", "A charge is for what the session's readings show it used since its last charge.");
+      if (p.consumedCents !== (session.consumedCents ?? null) || JSON.stringify(p.usage) !== JSON.stringify(session.usage ?? null)) {
+        refuse("BAD_PAYLOAD", "A charge carries the readings it was priced from.");
+      }
+      const surcharge = LAW.civil.money.tokenSurcharge;
+      const price = priceMicros(cost, surcharge) - priceMicros(session.billedCostMicros, surcharge);
+      const drawn = Math.min(price, await available(ctx, draft.author.id, mode));
+      if (p.priceMicros !== price || p.drawnMicros !== drawn || p.shortfallMicros !== price - drawn) {
+        refuse("BAD_PAYLOAD", "A charge draws exactly what the money law prices, as far as the balance goes.");
       }
     },
     async apply(ctx, event) {
-      const p = event.payload as { citizen: Id<"citizens">; session: Id<"builtinSessions">; reservedMicros: number };
-      await drawDown(ctx, { citizen: p.citizen, micros: p.reservedMicros, event: event._id });
-      await ctx.db.patch("builtinSessions", p.session, { reserveEvent: event._id });
-      return null;
-    },
-  },
-
-  /** Return the unused hold once, in its original books. Holo bears any overrun. */
-  "agent.settled": {
-    law: "LAWS/civil/money.md",
-    authors: { citizens: true, system: [] },
-    visibility: "private",
-    async check(ctx, draft) {
-      // No flag check: a session open when the agent is switched off must still settle.
-      const p = obj(draft.payload);
-      const id = typeof p.reserveEvent === "string" ? ctx.db.normalizeId("events", p.reserveEvent) : null;
-      const reserve = id ? await ctx.db.get("events", id) : null;
-      if (!reserve || reserve._id !== p.reserveEvent || reserve.kind !== "agent.reserved" || !sameAuthor(reserve.author, draft.author) ||
-          draft.author.kind !== "citizen" || p.citizen !== draft.author.id || reserve.reality !== draft.reality) {
-        refuse("BAD_PAYLOAD", "A settlement names its citizen's hold.");
-      }
-      const held = obj(reserve.payload);
-      if (typeof p.reservedMicros !== "number" || p.reservedMicros !== held.reservedMicros || p.session !== held.session || p.mode !== held.mode || p.model !== held.model) {
-        refuse("BAD_PAYLOAD", "The settlement must match the hold.");
-      }
-      // The session row records its settlement, so this reads one row however many sessions came before.
-      const sessionId = ctx.db.normalizeId("builtinSessions", String(held.session));
-      const session = sessionId ? await ctx.db.get("builtinSessions", sessionId) : null;
-      if (!session || session.citizen !== draft.author.id || session.reserveEvent !== reserve._id) refuse("BAD_PAYLOAD", "A settlement names its session.");
-      if (session.settleEvent) refuse("ALREADY_SETTLED", "That hold has already been settled.");
-      // Only a session that has stopped taking work is settled, so nothing it does after is left unpaid.
-      if (session.status !== "closing") refuse("NOT_CLOSING", "A session is settled once it is closing.");
-      if (typeof p.costMicros !== "number" || !Number.isSafeInteger(p.costMicros) || p.costMicros < 0) {
-        refuse("BAD_PAYLOAD", "A cost is a whole number of micro-dollars, zero or more.");
-      }
-      const amounts = settle({ holdMicros: p.reservedMicros, costMicros: p.costMicros, surcharge: LAW.civil.money.tokenSurcharge });
-      exactKeys(p, ["citizen", "session", "reserveEvent", "reservedMicros", "costMicros", ...Object.keys(amounts), "consumedCents", "usage", "model", "mode"], "A settlement");
-      if (Object.entries(amounts).some(([field, value]) => p[field] !== value)) refuse("BAD_PAYLOAD", "A settlement returns exactly the unused hold.");
-      const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-      if (p.consumedCents !== null && !count(p.consumedCents)) refuse("BAD_PAYLOAD", "Spending is reported in whole cents.");
-      if (p.usage !== null) {
-        const usage = obj(p.usage);
-        exactKeys(usage, ["inputTokens", "cachedTokens", "outputTokens"], "Token usage");
-        if (!Object.values(usage).every(count)) refuse("BAD_PAYLOAD", "Usage is reported in whole tokens.");
-      }
-    },
-    async apply(ctx, event) {
-      const p = event.payload as { citizen: Id<"citizens">; session: Id<"builtinSessions">; mode: MoneyMode; returnedMicros: number };
-      if (p.returnedMicros > 0) await creditTokens(ctx, { citizen: p.citizen, mode: p.mode, micros: p.returnedMicros, event: event._id, kind: "giftBack" });
-      // Marks the row, however the event was written, so no second settlement passes the check.
-      await ctx.db.patch("builtinSessions", p.session, { settleEvent: event._id });
+      const p = event.payload as { citizen: Id<"citizens">; session: Id<"builtinSessions">; costMicros: number; drawnMicros: number; shortfallMicros: number };
+      if (p.drawnMicros > 0) await drawDown(ctx, { citizen: p.citizen, micros: p.drawnMicros, event: event._id });
+      // Marks the row, however the event was written, so the next charge carries on from this one.
+      const row = (await ctx.db.get("builtinSessions", p.session))!;
+      await ctx.db.patch("builtinSessions", p.session, {
+        billedCostMicros: p.costMicros, billedMicros: row.billedMicros + p.drawnMicros, shortfallMicros: row.shortfallMicros + p.shortfallMicros,
+      });
       return null;
     },
   },
@@ -1835,13 +1791,7 @@ async function liveTakedown(ctx: QueryCtx, takedown: Doc<"events">): Promise<Doc
 type StripeIds = { eventId: string; subscriptionId?: string | null; paymentIntentId?: string | null; chargeId?: string | null };
 type DuesPayload = { citizen: string; mode: MoneyMode; stripeAt: number; stripe: StripeIds & { subscriptionId: string } };
 
-/**
- * Gifts a reversal takes from one hold: a code's, or a paid invitation's whose
- * code is not made yet. Reversals recorded before a reversal first settled an
- * open built-in agent session could instead claim that session's hold, paid at
- * its settlement (`session`, with backMicros and usesAfter 0); no new reversal
- * does, but the log keeps them and the replay reads them.
- */
+/** Gifts a reversal takes from one hold: a code's, or a paid invitation's whose code is not made yet. */
 export interface HoldTake {
   invite?: Id<"invites">;
   paid?: Id<"invitePayments">;
@@ -1970,9 +1920,6 @@ async function reversedBefore(ctx: QueryCtx, row: Doc<"stripePayments">): Promis
 
 /**
  * What reversing `reversedCents` more of a payment takes back, and from where.
- * A reversal waits while the citizen has a built-in agent session in these
- * books (convex/held.ts), so a session's hold is spent or back in the balance
- * by the time this is worked out.
  * Balance comes back in proportion to the cents reversed, counted on the
  * running total so a full reversal returns exactly what the payment is worth
  * now. Never more than was paid. Only what no rule can reach is shortfall.

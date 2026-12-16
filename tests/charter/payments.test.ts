@@ -264,9 +264,9 @@ test("every balance rebuilds from the log alone", async () => {
   const b = await books(t);
   const rebuilt = replayBalances(b.events);
   // A built-in session gives the unused part of its hold back to the citizen.
-  expect(Object.keys(CREDIT_KINDS).sort()).toEqual(["agent.settled", "invite.cancelled", "invite.expired", "invite.gift", "tokens.granted", "tokens.purchased", "tokens.restated"]);
+  expect(Object.keys(CREDIT_KINDS).sort()).toEqual(["invite.cancelled", "invite.expired", "invite.gift", "tokens.granted", "tokens.purchased", "tokens.restated"]);
   // Starting a built-in session draws the entire hold.
-  expect(Object.keys(DRAW_KINDS).sort()).toEqual(["agent.reserved", "check.charged", "invite.made", "tokens.drawn"]);
+  expect(Object.keys(DRAW_KINDS).sort()).toEqual(["agent.billed", "check.charged", "invite.made", "tokens.drawn"]);
   expect(Object.fromEntries(rebuilt)).toEqual(Object.fromEntries(b.balances.map((r) => [r.citizen, r.micros])));
   // $25 + $5 paid, $2.50 given, two builds at cost plus 30%, rounded up to the micro-dollar.
   expect(rebuilt.get(andy.id)).toBe(25_000_000 + 5_000_000 + 2_500_000 - 1_604_938 - 2);
@@ -337,7 +337,7 @@ test("the price of tokens never falls below cost for any law values the parser a
     const packs = [1 + Math.floor(rand() * 200), 201 + Math.floor(rand() * 9800)];
     let law;
     try {
-      law = moneyLawFrom({ dues_usd_per_month: 1, token_surcharge: surcharge, reserve_share: reserve, token_packs_usd: packs, check_usd_per_second: 0.0001, builtin_agent_hold_usd: 2 });
+      law = moneyLawFrom({ dues_usd_per_month: 1, token_surcharge: surcharge, reserve_share: reserve, token_packs_usd: packs, check_usd_per_second: 0.0001, builtin_agent_floor_usd: 0.25 });
     } catch (e) {
       expect(String(e)).toMatch(/surcharge would fall below zero|cannot be below zero|"reserve_share" must be above zero/);
       continue;
@@ -357,9 +357,9 @@ test("the price of tokens never falls below cost for any law values the parser a
   expect(accepted).toBeGreaterThan(100);
   // A negative surcharge, or a reserve share bigger than the surcharge's part, stops `pnpm law`.
   const texts = readLawTexts();
-  texts["civil/money.md"] = "---\ndues_usd_per_month: 1\ntoken_surcharge: 0.30\nreserve_share: 0.5\ntoken_packs_usd: [5]\ncheck_usd_per_second: 0.0001\nbuiltin_agent_hold_usd: 2\n---\n";
+  texts["civil/money.md"] = "---\ndues_usd_per_month: 1\ntoken_surcharge: 0.30\nreserve_share: 0.5\ntoken_packs_usd: [5]\ncheck_usd_per_second: 0.0001\nbuiltin_agent_floor_usd: 0.25\n---\n";
   expect(() => lawFrom(parseLawFiles(texts))).toThrow(/surcharge would fall below zero/);
-  texts["civil/money.md"] = "---\ndues_usd_per_month: 1\ntoken_surcharge: -0.1\nreserve_share: 0\ntoken_packs_usd: [5]\ncheck_usd_per_second: 0.0001\nbuiltin_agent_hold_usd: 2\n---\n";
+  texts["civil/money.md"] = "---\ndues_usd_per_month: 1\ntoken_surcharge: -0.1\nreserve_share: 0\ntoken_packs_usd: [5]\ncheck_usd_per_second: 0.0001\nbuiltin_agent_floor_usd: 0.25\n---\n";
   expect(() => lawFrom(parseLawFiles(texts))).toThrow(/cannot be below zero/);
 });
 

@@ -14,7 +14,6 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
-import { settling } from "./held";
 import { LAW } from "./law";
 import { booksMode } from "./ledger";
 import type { MoneyMode, TokenEntryKind } from "./ledgerKinds";
@@ -27,13 +26,13 @@ import { MICROS_PER_CENT, priceMicros } from "../src/law/money";
  * that records how much, so every balance can be rebuilt from the log alone.
  * - `tokens.drawn`: a build's cost recorded by hand (tests and the CLI), at cost plus the surcharge.
  * - `check.charged`: a check made with a citizen's agent key (LAWS/civil/money.md, "Checks").
- * - `agent.reserved`: the most the citizen can spend on one built-in session.
+ * - `agent.billed`: what the built-in agent's own work used since its last charge.
  * - `invite.made`: an invitation's gifts set aside from its maker's balance.
  */
 export const DRAW_KINDS: Readonly<Record<string, { field: string; entry: "draw" | "setAside" }>> = {
   "tokens.drawn": { field: "chargedMicros", entry: "draw" },
   "check.charged": { field: "drawnMicros", entry: "draw" },
-  "agent.reserved": { field: "reservedMicros", entry: "draw" },
+  "agent.billed": { field: "drawnMicros", entry: "draw" },
   "invite.made": { field: "setAsideMicros", entry: "setAside" },
 };
 
@@ -45,7 +44,6 @@ export const CREDIT_KINDS = {
   "invite.gift": "giftIn",
   "invite.cancelled": "giftBack",
   "invite.expired": "giftBack",
-  "agent.settled": "giftBack",
 } as const;
 
 function dollars(micros: number): string {
@@ -65,19 +63,6 @@ export async function available(ctx: QueryCtx, citizenId: Id<"citizens">, mode: 
   return row?.micros ?? 0;
 }
 
-/**
- * What a new spend may use now: the balance, or nothing while a Stripe
- * reversal waits for the citizen's built-in agent session in these books
- * (convex/held.ts). Plans wait meanwhile and run once it has settled.
- */
-export async function spendable(ctx: QueryCtx, citizenId: Id<"citizens">, mode: MoneyMode | null = currentMode()): Promise<number> {
-  if (mode === null || (await settling(ctx, citizenId, mode))) return 0;
-  return await available(ctx, citizenId, mode);
-}
-
-/** While a reversal waits, only the session's settlement, a check that already ran, and the reversal itself lower the balance. */
-const WHILE_SETTLING = new Set(["agent.settled", "check.charged", "payment.reversed"]);
-
 async function write(ctx: MutationCtx, citizen: Id<"citizens">, mode: MoneyMode, event: Id<"events">, kind: TokenEntryKind, delta: number): Promise<number> {
   const logged = await ctx.db.get("events", event);
   if (!logged) refuse("NO_SUCH_EVENT", "A balance changes only with an event in the log.");
@@ -92,9 +77,6 @@ async function write(ctx: MutationCtx, citizen: Id<"citizens">, mode: MoneyMode,
     .unique();
   const after = (row?.micros ?? 0) + delta;
   if (after < 0) refuse("INSUFFICIENT_BALANCE", "A building balance cannot go below zero.");
-  if (delta < 0 && !WHILE_SETTLING.has(logged.kind) && (await settling(ctx, citizen, mode))) {
-    refuse("TRY_AGAIN_SOON", "Your balance is being settled with a payment Stripe took back. Try again in a few minutes.");
-  }
   if (row) await ctx.db.patch("tokenBalances", row._id, { micros: after, updatedBy: event });
   else await ctx.db.insert("tokenBalances", { citizen, mode, micros: after, updatedBy: event });
   await ctx.db.insert("tokenEntries", { citizen, mode, kind, micros: delta, balanceAfterMicros: after, at: logged.at, event });

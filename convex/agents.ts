@@ -8,7 +8,7 @@
 import { v } from "convex/values";
 
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery, type MutationCtx, query } from "./_generated/server";
+import { internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { dropWaitingFor } from "./checks";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
@@ -22,6 +22,15 @@ const PURPOSE = "agent-key";
 /** A key works while it is the citizen's own, not revoked, and not past its expiry. Checked where a key is presented and again where its work is kept. */
 export function keyWorks(key: Doc<"agentKeys"> | null, citizen: Id<"citizens">, now = Date.now()): key is Doc<"agentKeys"> {
   return !!key && !key.revokedAt && key.citizen === citizen && (key.expiresAt === undefined || key.expiresAt > now);
+}
+
+/**
+ * Where an agent's work is admitted or kept: refuses if the key it came with
+ * stopped working since the request presented it. A request with no agent key
+ * (a visitor's, or the citizen's own page) passes.
+ */
+export async function requireLiveKey(ctx: QueryCtx, key: Id<"agentKeys"> | undefined, citizen: Id<"citizens"> | undefined): Promise<void> {
+  if (key && citizen && !keyWorks(await ctx.db.get("agentKeys", key), citizen)) refuse("BAD_KEY", "That key is unknown or has been revoked.");
 }
 
 export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string, expiresAt?: number): Promise<{ id: Id<"agentKeys">; key: string }> {

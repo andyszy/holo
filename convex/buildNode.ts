@@ -114,6 +114,7 @@ const held = (h: NonNullable<Extract<RunResult, { ok: false }>["held"]>): RunRes
 async function paidCheck(ctx: ActionCtx, actor: { citizen: Id<"citizens">; key: Id<"agentKeys">; keyName?: string }, plan: unknown): Promise<RunResult> {
   const hash = planHash(plan);
   const gate = await ctx.runMutation(internal.checks.gate, { citizen: actor.citizen, key: actor.key, planHash: hash });
+  if (gate.go === "revoked") return held({ status: 401, code: "BAD_KEY", message: "That key is unknown or has been revoked.", details: {} });
   if (gate.go === "free") return await runPlan(ctx, actor, plan, "check");
   if (gate.go === "stored") {
     const blob = await ctx.storage.get(gate.result);

@@ -85,10 +85,8 @@ describe("the event kinds", () => {
       "invite.funded": { citizens: false, system: ["stripe"], visibility: "private", law: civil("money") },
       // A check by the citizen's agent, drawn from their balance after it ran (checks.chargeCheck).
       "check.charged": { citizens: true, system: [], visibility: "private", law: civil("money") },
-      // A citizen holds the session limit from their own building balance (builtinAgent.begin).
-      "agent.reserved": { citizens: true, system: [], visibility: "private", law: civil("money") },
-      // Only the unused hold goes back to that citizen (builtinAgent.settleSession).
-      "agent.settled": { citizens: true, system: [], visibility: "private", law: civil("money") },
+      // What the citizen's built-in agent session used since its last charge, drawn from their own balance (builtinAgent.charge).
+      "agent.billed": { citizens: true, system: [], visibility: "private", law: civil("money") },
       // The one-time restatement, dollar for dollar, in the citizen's favour (tokens.restate, command line only).
       "tokens.restated": { citizens: false, system: ["steward"], visibility: "private", law: civil("money") },
       "chat.posted": { citizens: true, system: [], visibility: "public", law: civil("speech") },
@@ -185,7 +183,7 @@ describe("who appends what", () => {
       "tokens.ts": ["tokens.drawn", "tokens.granted", "tokens.restated"],
       "checks.ts": ["check.charged"],
       // Only the session's start and end touch the balance.
-      "builtinAgent.ts": ["agent.reserved", "agent.settled"],
+      "builtinAgent.ts": ["agent.billed"],
       // The Stripe webhook: `a.kind` is one of the kinds its validator admits (next test).
       "payments.ts": ["(a.kind)", "payment.reversed"],
     });
@@ -522,7 +520,6 @@ describe("nothing in the record is deleted", () => {
         "phoneProofs", // one-time proofs of a number
         "presence", // where a citizen stands now (LAWS/natural/presence.md)
         "rulingTries", // the steward's failed tries at one petition, cleared when it is ruled or tried again
-        "heldReversals", // a Stripe reversal waiting for a built-in agent session to settle; applied, it is a payment.reversed event
         "sandBuilds", // sand washes away (LAWS/civil/sand.md)
         "sites", // construction sites end
         "stewardClaim", // the steward's desk while it rules on one petition; a ruling itself is an event

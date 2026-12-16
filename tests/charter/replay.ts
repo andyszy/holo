@@ -79,12 +79,6 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
   for (const e of [...events].sort((x, y) => x.seq - y.seq)) {
     const p = (e.payload ?? {}) as Payload;
     switch (e.kind) {
-      case "agent.settled": {
-        // The whole hold counted as spent when it was drawn; what it did not use comes back.
-        add(p.citizen, p.returnedMicros);
-        spent -= p.returnedMicros as number;
-        continue;
-      }
       case "tokens.purchased":
         add(p.citizen, p.creditMicros);
         cameIn += p.creditMicros as number;

@@ -35,9 +35,8 @@ const SANDBOX_MINUTE_MICROS = usd(0.03) / 20;
 
 /**
  * The session doesn't say which requests were long or which tokens were
- * written to cache. Use short rates. To decide when to stop, count all
- * uncached input as cache writes ("cautious"); as a floor under what is
- * charged, count it as plain input ("list").
+ * written to cache. Use short rates, and count uncached input as plain input
+ * ("list"), or, for a figure that errs high, as cache writes ("cautious").
  */
 export function estimateCostMicros(model: string, usage: Usage, sandboxMinutes: number, uncachedAs: "cautious" | "list" = "cautious"): number {
   const price = Object.hasOwn(PRICES, model) ? PRICES[model] : undefined;
@@ -49,58 +48,37 @@ export function estimateCostMicros(model: string, usage: Usage, sandboxMinutes: 
   return Math.ceil(tokens / 1_000_000) + minutes * SANDBOX_MINUTE_MICROS;
 }
 
-/** What the session has used so far, for stopping it: the cautious estimate, or OpenAI's count if that is higher. */
-export function settledCostMicros(a: { estimateMicros: number; consumedCents: number | null }): number {
-  return Math.max(a.estimateMicros, (a.consumedCents ?? 0) * MICROS_PER_CENT);
-}
-
 /**
- * What a finished session is charged. OpenAI's own count once the session has
- * stopped (reconciled), even when it is below the list estimate. Without that,
- * the larger of the last count and what the tokens and sandbox time cost at
- * list price; with no usage reading at all, the cautious figure.
+ * What a session is charged up to, from what its row has kept: OpenAI's own
+ * count while its readings give one. Before any count, or when the latest
+ * reading gave none, what the tokens and sandbox time cost at list price, if
+ * that is higher. Charges only ever rise (convex/kinds.ts, agent.billed), so a
+ * lower figure later charges nothing.
  */
-export function finalCostMicros(a: {
-  model: string; usage: Usage | null; sandboxMinutes: number; consumedCents: number | null; estimateMicros: number; reconciled: boolean;
-}): number {
-  if (a.reconciled && a.consumedCents !== null) return a.consumedCents * MICROS_PER_CENT;
-  if (!a.usage) return settledCostMicros(a);
-  return Math.max((a.consumedCents ?? 0) * MICROS_PER_CENT, estimateCostMicros(a.model, a.usage, a.sandboxMinutes, "list"));
+export function billableCostMicros(a: { consumedCents?: number | null; estimateMicros: number; uncounted?: boolean }): number {
+  if (typeof a.consumedCents !== "number") return a.estimateMicros;
+  const counted = a.consumedCents * MICROS_PER_CENT;
+  return a.uncounted ? Math.max(counted, a.estimateMicros) : counted;
 }
 
-export function holdMicros(capUsd: number): number {
-  if (!Number.isFinite(capUsd) || capUsd <= 0 || capUsd > 50) throw new Error("A session cap must be above zero and at most $50.");
-  return usd(capUsd);
+/** The balance a session needs to start and to keep going (LAWS/civil/money.md, builtin_agent_floor_usd). */
+export function floorMicros(floorUsd: number): number {
+  if (!Number.isFinite(floorUsd) || floorUsd <= 0 || floorUsd > 5) throw new Error("The built-in agent's floor must be above zero and at most $5.");
+  return usd(floorUsd);
 }
 
 /** Check both sides of the division against the money law's own rounding rule. */
-export function costBudgetMicros(holdMicros: number, surcharge: number): number {
-  let cost = Math.floor(holdMicros / (1 + surcharge));
-  while (cost > 0 && priceMicros(cost, surcharge) > holdMicros) cost -= 1;
-  while (priceMicros(cost + 1, surcharge) <= holdMicros) cost += 1;
+export function costBudgetMicros(micros: number, surcharge: number): number {
+  let cost = Math.floor(micros / (1 + surcharge));
+  while (cost > 0 && priceMicros(cost, surcharge) > micros) cost -= 1;
+  while (priceMicros(cost + 1, surcharge) <= micros) cost += 1;
   return cost;
 }
 
-// OpenAI says the limit is best-effort: readings lag and spend can exceed it. Leave 5% on both stop signals.
+// OpenAI says the limit is best-effort: readings lag and spend can exceed it. Leave 5% under it.
 const STOP_FRACTION = 0.95;
 
-export function spendLimitCents(holdMicros: number, surcharge: number): number {
-  return Math.max(1, Math.floor((costBudgetMicros(holdMicros, surcharge) * STOP_FRACTION) / MICROS_PER_CENT));
-}
-
-interface Charge {
-  holdMicros: number;
-  costMicros: number;
-  surcharge: number;
-}
-
-/** The hold is all the citizen agreed to pay. Holo absorbs any overrun. */
-export function settle(a: Charge) {
-  const price = priceMicros(a.costMicros, a.surcharge);
-  const drawn = Math.min(price, a.holdMicros);
-  return { priceMicros: price, drawnMicros: drawn, returnedMicros: a.holdMicros - drawn, overrunMicros: price - drawn };
-}
-
-export function atCap(a: Charge): boolean {
-  return priceMicros(a.costMicros, a.surcharge) >= a.holdMicros * STOP_FRACTION;
+/** OpenAI's own spend limit for a session: what the balance held when it started, less the surcharge. */
+export function spendLimitCents(balanceMicros: number, surcharge: number): number {
+  return Math.max(1, Math.floor((costBudgetMicros(balanceMicros, surcharge) * STOP_FRACTION) / MICROS_PER_CENT));
 }

@@ -12,7 +12,7 @@ import type { TransactionRow } from "../../../../../convex/billing";
 export const DRAW_LABELS: Record<string, (note: string | null) => string> = {
   "tokens.drawn": (note) => (note ? `A build: ${note}` : "A build"),
   "check.charged": (note) => `A check: ${note ?? "a plan"}`,
-  "agent.reserved": () => "Held for a session with the built-in agent",
+  "agent.billed": () => "A session with the built-in agent",
   "invite.made": () => "Gifts set aside for an invitation",
 };
 
@@ -84,7 +84,6 @@ export function rowLabel(row: TransactionRow): string {
     case "giftGiven":
       return row.who ? `Your gift to ${row.who}, received` : "Your gift, received";
     case "giftBack":
-      if (row.drawKind === "agent.settled") return `The built-in agent's unused hold, back in your balance (it ${row.note})`;
       return "Gifts for places no one took, back in your balance";
     case "draw": {
       const label = row.drawKind ? DRAW_LABELS[row.drawKind] : undefined;

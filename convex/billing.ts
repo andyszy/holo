@@ -23,7 +23,6 @@ import { refuse } from "./errors";
 import { citizenAction } from "./functions";
 import { vMode } from "./ledgerKinds";
 import { LIVE_SUBSCRIPTION, returnOrigin } from "./payments";
-import { dollars } from "./steward/prices";
 import { NOT_OPEN, StripeError, type StripeMode, stripeKey, stripeRequest } from "./stripe";
 import { takenDownBuildNames } from "./takedowns";
 
@@ -59,7 +58,7 @@ const vRow = v.object({
     v.literal("giftIn"),
     /** One of your invitation's gifts, received by the person who joined. Nothing moves here: it was set aside or paid for already. */
     v.literal("giftGiven"),
-    /** Unused invitation gifts or a built-in session's unused hold, back in the balance. */
+    /** Unused invitation gifts, back in the balance. */
     v.literal("giftBack"),
   ),
   /**
@@ -144,9 +143,6 @@ async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"e
       return { ...base, kind: "giftIn", ...(name ? { who: name } : {}) };
     }
     case "giftBack":
-      if (event.kind === "agent.settled" && typeof p.drawnMicros === "number") {
-        return { ...base, kind: "giftBack", drawKind: event.kind, note: `used ${dollars(p.drawnMicros)}` };
-      }
       return { ...base, kind: "giftBack" };
     case "reversal":
       return null;
@@ -187,10 +183,8 @@ function duesRow(event: Doc<"events">): TransactionRow {
 /**
  * A reversal as it moved this page's money. For a token pack, what left the
  * balance then: taken from it, less what part-emptied places sent back. A
- * place a code held or a built-in agent session's hold already left the
- * balance on its own row, and a claim on a session's hold is paid at its
- * settlement, whose row shows only what came back. The label carries the
- * amount Stripe took back.
+ * place a code held already left the balance on its own row. The label
+ * carries the amount Stripe took back.
  */
 function reversalRow(event: Doc<"events">): TransactionRow {
   const p = event.payload as {
@@ -240,16 +234,28 @@ export const transactions = query({
       .take(take);
     const balanceRows: TransactionRow[] = [];
     const hidden = await takenDownBuildNames(ctx, me._id);
+    // A built-in agent session is charged at each reading; it shows as one row, at its newest charge, for all of them read here.
+    const sessions = new Map<string, TransactionRow>();
     for (const entry of entries) {
       const event = await ctx.db.get("events", entry.event);
       const row = event ? await entryRow(ctx, entry, event, hidden) : null;
-      if (row) balanceRows.push(row);
+      if (!row) continue;
+      const session = event?.kind === "agent.billed" ? String((event.payload as { session?: unknown }).session) : null;
+      const same = session ? sessions.get(session) : undefined;
+      if (same) {
+        same.micros += row.micros;
+        continue;
+      }
+      if (session) sessions.set(session, row);
+      balanceRows.push(row);
     }
     const dues = (await citizenEvents(ctx, "dues.paid", me._id, mode, take)).map(duesRow);
     const reversals = (await citizenEvents(ctx, "payment.reversed", me._id, mode, take)).map(reversalRow);
     const giftsPaid = (await citizenEvents(ctx, "invite.funded", me._id, mode, take)).map(giftsPaidRow);
     const given = await giftsGiven(ctx, me, mode, take);
-    return { mode, ...mergeRows([balanceRows, dues, reversals, giftsPaid, given], limit) };
+    const merged = mergeRows([balanceRows, dues, reversals, giftsPaid, given], limit);
+    // Rows joined by session can leave fewer than were read; more balance entries may still be there.
+    return { mode, rows: merged.rows, more: merged.more || entries.length === take };
   },
 });
 

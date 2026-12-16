@@ -20,13 +20,11 @@ import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, httpAction, internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
-import { endForReversal } from "./builtinAgent";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenAction } from "./functions";
 import { LAW } from "./law";
 import { balance } from "./ledger";
-import { heldFor, unfinishedSession } from "./held";
 import { appendEvent } from "./log";
 import {
   DUES_LOOKUP_KEY,
@@ -583,41 +581,12 @@ async function recordReversal(ctx: MutationCtx, a: Record_): Promise<string> {
           .first()
       : null);
   if (!row) return await markEvent(ctx, a, "set aside: Stripe took back a payment Holo did not record", { citizen: null });
-  // Reversals still waiting for a session (below) count as reversed already.
-  const waiting = await ctx.db.query("heldReversals").withIndex("by_payment", (q) => q.eq("payment", row._id)).take(100);
-  const before = row.reversedCents + waiting.reduce((sum, h) => sum + h.reversedCents, 0);
-  const total = Math.min(row.paidCents, r.cumulative ? Math.max(before, r.amountCents) : before + r.amountCents);
-  const reversedCents = total - before;
+  const total = Math.min(row.paidCents, r.cumulative ? Math.max(row.reversedCents, r.amountCents) : row.reversedCents + r.amountCents);
+  const reversedCents = total - row.reversedCents;
   if (reversedCents <= 0) return await markEvent(ctx, a, "nothing more to reverse");
-  const base = a.payload as ReversalBase;
-  if (a.objectKey !== null) {
-    await ctx.db.insert("stripeEvents", { eventId: a.objectKey, type: a.type, mode: a.mode, at: Date.now(), outcome: `object of ${a.eventId}` });
-  }
-  // A built-in agent session holding part of that balance ends first, and the reversal waits for its final reading.
-  const session = row.for === "dues" ? null : await unfinishedSession(ctx, row.citizen, row.mode);
-  if (session) {
-    await ctx.db.insert("heldReversals", {
-      citizen: row.citizen, mode: row.mode, session: session._id, payment: row._id, reversedCents, reason: base.reason, stripe: base.stripe,
-    });
-    await endForReversal(ctx, session);
-    return await markEvent(ctx, a, "held until the built-in agent session settles");
-  }
-  await applyReversal(ctx, row, reversedCents, base);
-  return await markEvent(ctx, a, "recorded payment.reversed");
-}
-
-/*
- * Writing a reversal into the log: at once, or in the mutation that settles
- * the built-in agent session it waited for (convex/held.ts).
- */
-export type ReversalBase = Pick<ReversalPayload, "reason" | "stripe">;
-
-/** Appends the reversal of `reversedCents` more of the payment, on the terms the payment and the books give now. */
-export async function applyReversal(ctx: MutationCtx, row: Doc<"stripePayments">, reversedCents: number, base: ReversalBase): Promise<void> {
   const terms = await reversalTerms(ctx, row, reversedCents);
   const payload: ReversalPayload = {
-    reason: base.reason,
-    stripe: base.stripe,
+    ...(a.payload as Pick<ReversalPayload, "reason" | "stripe">),
     citizen: row.citizen,
     mode: row.mode,
     payment: row._id,
@@ -628,24 +597,10 @@ export async function applyReversal(ctx: MutationCtx, row: Doc<"stripePayments">
     ...terms,
   };
   await appendEvent(ctx, { reality: "main", author: { kind: "system", name: "stripe" }, kind: "payment.reversed", payload, visibility: "private" });
-}
-
-/**
- * Applies the reversals that waited for the citizen's session in these books,
- * in the order they arrived. Called in the mutation that settles the session,
- * after the settlement. Returns how many were applied.
- */
-export async function applyHeld(ctx: MutationCtx, citizen: Id<"citizens">, mode: string): Promise<number> {
-  let applied = 0;
-  for (const held of await heldFor(ctx, citizen, mode)) {
-    await ctx.db.delete("heldReversals", held._id);
-    // Each reads the payment afresh: the one before it moved what was reversed.
-    const row = await ctx.db.get("stripePayments", held.payment);
-    if (!row) continue;
-    await applyReversal(ctx, row, held.reversedCents, { reason: held.reason, stripe: held.stripe });
-    applied++;
+  if (a.objectKey !== null) {
+    await ctx.db.insert("stripeEvents", { eventId: a.objectKey, type: a.type, mode: a.mode, at: Date.now(), outcome: `object of ${a.eventId}` });
   }
-  return applied;
+  return await markEvent(ctx, a, "recorded payment.reversed");
 }
 
 /** Records a Stripe event the law refused, as set aside with the reason, so the money stays in sight. Once only. */

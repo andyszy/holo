@@ -14,6 +14,7 @@ import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { draftHolds, spendDraft, vReuse } from "./builds";
+import { requireLiveKey } from "./agents";
 import { refuse } from "./errors";
 import { LAW } from "./law";
 import { vObjectMesh } from "./model";
@@ -118,6 +119,7 @@ export const land = internalMutation({
   handler: async (ctx, args) => {
     const law = LAW.civil.sand;
     const { bounds, model, reuse, ...who } = args;
+    await requireLiveKey(ctx, who.key, who.citizen);
     // The draft may have expired, been committed by another request, or lost its files since the action read it.
     if (reuse && !(await draftHolds(ctx, reuse))) return { ok: false as const, stale: true as const, message: "The check's draft is gone." };
     const { others, own } = await sitesOf(ctx, who);

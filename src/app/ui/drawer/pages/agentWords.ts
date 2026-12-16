@@ -10,8 +10,9 @@ export function amount(micros: number): string {
   return signedUsd(micros).replace(/^\+/, "");
 }
 
-export function meter({ spentMicros, holdMicros }: Pick<Session, "spentMicros" | "holdMicros">): string {
-  return `Used ${amount(spentMicros)} of ${amount(holdMicros)} held`;
+/** What the session has been charged so far. A count OpenAI gives after it ends adds to it. */
+export function meter({ usedMicros }: Pick<Session, "usedMicros">): string {
+  return `Used ${amount(usedMicros)} so far`;
 }
 
 export function activity(status: Session["status"], last?: Pick<Line, "role" | "final">): string | null {

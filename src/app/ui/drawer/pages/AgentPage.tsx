@@ -197,9 +197,9 @@ function Talk({ state }: { state: CitizenState }) {
       ) : (
         <>
           <p style={body}>
-            Holo&apos;s own agent builds with you, using your key and your building balance. It holds {amount(state.holdMicros)} of your balance for its own work
-            while it works; you pay only what it uses, and the rest comes back when it ends. Checks of its plans are charged from your balance, as for any agent. A session runs three hours at most, and a plan it
-            left waiting for balance is dropped when it ends. If Stripe takes back a payment into your balance, the session ends first.
+            Holo&apos;s own agent builds with you, using your key and your building balance. What its work uses is charged from your balance every few seconds as it
+            goes, and checks of its plans are charged as for any agent. It starts when your balance holds at least {amount(state.floorMicros)} and stops if it falls below that.
+            A session runs three hours at most, and a plan it left waiting for balance is dropped when it ends.
           </p>
           <p style={{ ...body, ...tabular }}>Balance now: {amount(state.balanceMicros)}</p>
           <Button primary disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : "Start"}</Button>

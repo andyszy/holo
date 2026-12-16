@@ -173,8 +173,8 @@ async function citizenPost(ctx: ActionCtx, req: Request, to: "petitions" | "stew
   if (b instanceof Response) return b;
   if (typeof b.text !== "string") return fail(400, "BAD_TEXT", 'Send {"text": "..."}.');
   try {
-    if (to === "steward") return json(await sendFor(ctx, agent.citizen, b.text));
-    const { number } = await ctx.runMutation(internal.petitions.fileFor, { citizen: agent.citizen, text: b.text, agent: agent.keyName });
+    if (to === "steward") return json(await sendFor(ctx, agent.citizen, b.text, agent.keyId));
+    const { number } = await ctx.runMutation(internal.petitions.fileFor, { citizen: agent.citizen, text: b.text, agent: agent.keyName, key: agent.keyId });
     return json({ number, link: `${siteOrigin()}/?petition=${number}` }, 201);
   } catch (e) {
     return refused(e, agent);

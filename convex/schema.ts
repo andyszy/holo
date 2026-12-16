@@ -255,16 +255,15 @@ export default defineSchema({
 
   /**
    * A citizen's private session with the built-in agent. Only the ordinary
-   * key's row id lives here. The hold and its settlement are private events;
+   * key's row id lives here. Its charges (agent.billed) are private events;
    * the chat and OpenAI's identifiers never enter the log.
    */
   builtinSessions: defineTable({
     citizen: v.id("citizens"),
     status: v.union(v.literal("starting"), v.literal("open"), v.literal("closing"), v.literal("closed")),
     key: v.id("agentKeys"),
-    /** Absent only inside begin, until the event naming this new row is appended in the same transaction. */
-    reserveEvent: v.optional(v.id("events")),
-    holdMicros: v.number(),
+    /** The books the session is charged in: this deployment's when it started. */
+    mode: vMode,
     model: v.string(),
     openaiSession: v.optional(v.string()),
     vault: v.optional(v.string()),
@@ -272,9 +271,16 @@ export default defineSchema({
     cursor: v.optional(v.string()),
     usage: v.optional(v.object({ inputTokens: v.number(), cachedTokens: v.number(), outputTokens: v.number() })),
     consumedCents: v.optional(v.number()),
+    /** The latest reading gave no count from OpenAI, so the list price of what it showed is charged if higher. */
+    uncounted: v.optional(v.boolean()),
     remoteStatus: v.optional(v.string()),
     remoteCreatedAt: v.optional(v.number()),
+    /** What the tokens and sandbox time kept cost at list price; charged while OpenAI has given no count. */
     estimateMicros: v.number(),
+    /** What it has been charged up to (agent.billed): cost, then what was drawn and what the balance could not pay. */
+    billedCostMicros: v.number(),
+    billedMicros: v.number(),
+    shortfallMicros: v.number(),
     /** Sending a message replaces the polling loop. Older generations stop without writing. */
     pumpGen: v.number(),
     pumpFailures: v.number(),
@@ -284,24 +290,18 @@ export default defineSchema({
     lastPumpAt: v.optional(v.number()),
     /** When closing began: sandbox time stops counting here, and the watch takes over a close that never finished. */
     closingAt: v.optional(v.number()),
-    /** Plans its agent left waiting, dropped when its key was revoked (closing, or settling). */
+    /** Plans its agent left waiting, dropped when its key was revoked (closing, or closed). */
     droppedPlans: v.optional(v.number()),
-    /** The watch moves an open session to closing here, and settles a close that has not finished soon after. Absent on rows from before it. */
+    /** The watch moves an open session to closing here, and closes one that has not finished closing soon after. Absent on rows from before it. */
     deadlineAt: v.optional(v.number()),
     /** Polling loops the watch restarted in a row with none of them writing. */
     restarts: v.optional(v.number()),
-    /** The last reading was taken after the turn was cancelled and the session had stopped, so its count is final. */
-    reconciled: v.optional(v.boolean()),
     closingReason: v.optional(v.string()),
     closedAt: v.optional(v.number()),
-    settleEvent: v.optional(v.id("events")),
-    drawnMicros: v.optional(v.number()),
-    returnedMicros: v.optional(v.number()),
-    overrunMicros: v.optional(v.number()),
-    /** Remote ids not deleted yet, comma-separated. Deletion runs after settling and is retried a few times; after that the sovereign deletes them. */
+    /** Remote ids not deleted yet, comma-separated. Deletion runs after closing and is retried a few times, each try reading and charging OpenAI's count first; after that the sovereign deletes them. */
     leftAtOpenAI: v.optional(v.string()),
     tidyTries: v.optional(v.number()),
-    /** Which chain of deletion retries is current; a new chain (settling, or ids learned late) replaces the old one. */
+    /** Which chain of deletion retries is current; a new chain (closing, or ids learned late) replaces the old one. */
     tidyGen: v.optional(v.number()),
     /** The deadline's two timers are scheduled. Absent on rows from before they were (see watchUnfinished). */
     timersSet: v.optional(v.boolean()),
@@ -554,30 +554,6 @@ export default defineSchema({
   })
     .index("by_citizen_mode", ["citizen", "mode"])
     .index("by_event", ["event"]),
-
-  /**
-   * Every Stripe payment the books counted, so a refund or dispute can find it
-   * and never reverse more than was paid. A view of `tokens.purchased` and
-   * `dues.paid`, written only by their apply and `payment.reversed`'s in kinds.ts.
-   */
-  /**
-   * A Stripe reversal of a balance payment that arrived while the citizen's
-   * built-in agent session in the same books was unfinished. It is applied, in
-   * the order it arrived, in the mutation that settles that session from its
-   * final reading (convex/reversals.ts). Until then the citizen's balance in
-   * those books is not spent and their places in them are not given.
-   */
-  heldReversals: defineTable({
-    citizen: v.id("citizens"),
-    mode: vMode,
-    session: v.id("builtinSessions"),
-    payment: v.id("stripePayments"),
-    reversedCents: v.number(),
-    reason: v.union(v.literal("refund"), v.literal("dispute")),
-    stripe: v.any(),
-  })
-    .index("by_citizen_mode", ["citizen", "mode"])
-    .index("by_payment", ["payment"]),
 
   stripePayments: defineTable({
     mode: vMode,
