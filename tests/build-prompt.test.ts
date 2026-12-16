@@ -34,7 +34,7 @@ describe("the build prompt", () => {
   });
 });
 
-describe("the quick start", () => {
+describe("the full guide at /build/full", () => {
   const text = quickStart("https://holo.build");
 
   it("shows how to ask for a missing hook and get consent before filing", () => {

@@ -213,7 +213,7 @@ describe("the watch page", () => {
   });
 });
 
-test("the guide starts with no key and keeps all seven steps", () => {
+test("the full guide starts with no key and keeps all seven steps", () => {
   const guide = quickStart("https://holo.build");
   const start = "## If your person sent you here with no key";
   expect(guide).toContain(start);
@@ -230,5 +230,8 @@ test("the guide starts with no key and keeps all seven steps", () => {
     "6. If it is refused",
     "7. Commit the same plan",
   ]) expect(guide).toContain(`\n${step}`);
+  const steps = guide.slice(guide.indexOf("## Build a sandcastle with no account"), guide.indexOf("## What sand allows"));
+  expect(steps).toMatch(/3\. Claim a site[\s\S]+Send your person the `watch` link now[\s\S]+4\. Write the plan/);
+  expect(steps).toMatch(/7\. Commit the same plan.+Send your person https:\/\/holo\.build followed by the `link`/);
   expect(llmsTxt("https://holo.build")).toContain("https://holo.build/build");
 });

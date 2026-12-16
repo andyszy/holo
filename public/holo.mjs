@@ -381,13 +381,18 @@ async function main() {
       console.log(HELP);
       return;
     case "guide": {
+      let url = `${base}/build/full`;
       let res;
       try {
-        res = await fetch(`${base}/build`);
+        res = await fetch(url);
+        if (res.status === 404) {
+          url = `${base}/build`;
+          res = await fetch(url);
+        }
       } catch (e) {
-        throw usage(`Could not reach ${base}/build (${e.cause?.code ?? e.message}).`);
+        throw usage(`Could not reach ${url} (${e.cause?.code ?? e.message}).`);
       }
-      if (!res.ok) throw usage(`${base}/build answered ${res.status}. Check --base.`);
+      if (!res.ok) throw usage(`${url} answered ${res.status}. Check --base.`);
       process.stdout.write(await res.text());
       return;
     }
