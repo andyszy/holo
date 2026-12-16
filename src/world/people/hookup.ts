@@ -162,6 +162,7 @@ export function attachPeople(opts: {
     const now = performance.now();
     const dt = pinnedMs !== null ? pinnedDt : last === null ? 1 / 60 : Math.min(0.25, (now - last) / 1000);
     last = now;
+    world.flashlight.update(walker, dt, world.qualityName);
     sender?.tick(now, walker.feet, heading());
     people.update(dt, camera, opts.viewHeight(), world.director.seaLight.daylight);
   };

@@ -257,7 +257,7 @@ export class World {
     this.shadowFresh = false;
   }
 
-  get qualityName(): string {
+  get qualityName(): QualitySettings["name"] {
     return this.quality.name;
   }
 
