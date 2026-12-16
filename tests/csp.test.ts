@@ -98,10 +98,17 @@ describe("headers", () => {
 
   it("are set on every route by next.config.ts", async () => {
     const rules = await nextConfig.headers!();
-    expect(rules).toHaveLength(1);
+    expect(rules).toHaveLength(2);
     expect(rules[0]!.source).toBe("/:path*");
     const keys = rules[0]!.headers.map((h) => h.key);
     expect(keys).toContain("X-Content-Type-Options");
     expect(keys.some((k) => k.startsWith("Content-Security-Policy"))).toBe(true);
+    expect(rules[1]).toEqual({
+      source: "/",
+      headers: [
+        { key: "Vary", value: "Accept" },
+        { key: "Link", value: '</build>; rel="help"' },
+      ],
+    });
   });
 });

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { NaturalLaw } from "@/law/types";
 import { type Account, type Me, type Site, type WorldObject, watchAccount, watchMe, watchSites } from "@/net";
 import { lookUpWatch, WATCH_POLL_FOR_MS, WATCH_POLL_MS, type WatchAnswer, watchCodeFrom } from "@/net/watch";
-import { ABOUT_HOLO, aboutForAgents } from "./about";
+import { AGENT_INTRO } from "./about";
 import type { HoloSound, HoloView as WorldView } from "./engine";
 import type { BeingPick } from "@/world/beings/hookup";
 import AccountPanel from "./ui/chrome/AccountPanel";
@@ -168,8 +168,9 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
     };
   }, [law, watch]);
 
-  // React has taken over the page: the line about Holo for readers without JavaScript goes.
+  // The screenshot bench leaves ready false even after the world starts.
   const hydrated = useSyncExternalStore(noSubscription, () => true, () => false);
+  const clipAbout = !error && (ready || (hydrated && new URLSearchParams(window.location.search).get("bench") === "1"));
 
   // A watch link (src/net/watch.ts): the code is read from the address once, then taken out of it,
   // and kept in this ref only. Strict mode runs the effect twice; the ref keeps the first reading.
@@ -581,11 +582,6 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   return (
     <>
       <div ref={ref} className="holo-root" />
-      {origin && !hydrated && (
-        <p className="holo-about">
-          {ABOUT_HOLO} It needs a recent browser with JavaScript to show the world. {aboutForAgents(origin)}
-        </p>
-      )}
       <Veil on={veil} />
       {tip && <WorldTip key={tip.id} at={tip} onDone={tipDone} />}
       {ready && view && <SiteLabels sites={liveSites} view={view} />}
@@ -851,7 +847,15 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           )}
         </>
       )}
-      {error && <div className="holo-error">The world could not start: {error}</div>}
+      <div className={error ? "holo-error" : undefined}>
+        {error && <div>The world could not start: {error}</div>}
+        {origin && (
+          <p className="holo-about" data-clipped={clipAbout}>
+            {AGENT_INTRO} Read <a href={`${origin}/build`} tabIndex={clipAbout ? -1 : undefined}>{origin}/build</a>.{" "}
+            (<a href="/build.txt" tabIndex={clipAbout ? -1 : undefined}>plain text</a>)
+          </p>
+        )}
+      </div>
     </>
   );
 }

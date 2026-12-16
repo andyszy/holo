@@ -82,7 +82,7 @@ export function checkSandObjects(
     const across = Math.max(max[0] - min[0], max[2] - min[2]);
     const tall = max[1] - min[1];
     if (!(across <= law.maxAcrossMeters)) r("TOO_BIG", `It is ${across.toFixed(2)} m across; sand is at most ${law.maxAcrossMeters} m.`, "max_across_meters", { across, limit: law.maxAcrossMeters });
-    if (!(tall <= law.maxHeightMeters)) r("TOO_TALL", `It is ${tall.toFixed(2)} m tall; sand is at most ${law.maxHeightMeters} m.`, "max_height_meters", { tall, limit: law.maxHeightMeters });
+    if (!(tall <= law.maxHeightMeters)) r("TOO_TALL", `This is ${tall.toFixed(2)} m tall and sand may be ${law.maxHeightMeters} m. Lower it to ${(law.maxHeightMeters - 0.1).toFixed(1)} m and check again.`, "max_height_meters", { tall, limit: law.maxHeightMeters });
     if (!(o.renderedTriangles <= law.maxTriangles)) r("TOO_MANY_TRIANGLES", `It has ${o.renderedTriangles} triangles; sand is at most ${law.maxTriangles}.`, "max_triangles", { triangles: o.renderedTriangles, limit: law.maxTriangles });
     // The whole footprint is on the beach, and the build rests on it.
     const low = lowestGround(groundAt, min, max);
@@ -100,7 +100,7 @@ export function checkSandObjects(
         r("NOT_RESTING", `Its base is at ${min[1].toFixed(2)} m but the ground under it is between ${low.toFixed(2)} and ${high.toFixed(2)} m; set y to the ground height so it rests on the sand (within ${tol} m).`, "rest_tolerance_meters", { base: min[1], ground: [low, high], tolerance: tol });
       }
       if (!(max[1] <= low + law.maxHeightMeters)) {
-        r("TOO_TALL", `Its top is ${(max[1] - low).toFixed(2)} m above the ground under it; sand is at most ${law.maxHeightMeters} m.`, "max_height_meters", { top: max[1], ground: low, limit: law.maxHeightMeters });
+        r("TOO_TALL", `The top is ${(max[1] - low).toFixed(2)} m above the lowest ground under it and sand may be ${law.maxHeightMeters} m. Set the base on the lowest ground and check again.`, "max_height_meters", { top: max[1], ground: low, limit: law.maxHeightMeters });
       }
     }
     for (const s of otherSites) {
