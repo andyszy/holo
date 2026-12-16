@@ -198,13 +198,17 @@ describe("the watch page", () => {
     expect(watchCard(ended)?.lead).toBe("This link has ended");
   });
 
-  test("only visitors see buttons", () => {
+  test("the live card points visitors to their agent's link, never an ordinary join", () => {
+    for (const state of [waiting, site, built]) {
+      expect(watchCard(state)?.body).toContain("Your agent will send you a link to keep what it built and build anywhere");
+      expect(watchCard(state, true)?.body).not.toContain("send you a link");
+    }
     for (const phone of [false, true]) {
       for (const state of [waiting, site, built, ended, "unreachable"] as const) expect(watchActions(state, true, phone)).toEqual([]);
-      for (const state of [waiting, site, built]) expect(watchActions(state, false, phone)).toEqual(["waitlist"]);
+      for (const state of [waiting, site, built, "unreachable"] as const) expect(watchActions(state, false, phone)).toEqual([]);
     }
-    expect(watchActions(ended, false, false)).toEqual(["build", "waitlist"]);
-    expect(watchActions(ended, false, true)).toEqual(["waitlist", "build"]);
+    expect(watchActions(ended, false, false)).toEqual(["build", "join"]);
+    expect(watchActions(ended, false, true)).toEqual(["join", "build"]);
   });
 
   test("the page keeps asking until the build lands or the link ends", () => {
@@ -213,7 +217,7 @@ describe("the watch page", () => {
   });
 });
 
-test("the full guide starts with no key and keeps all seven steps", () => {
+test("the full guide starts with no key and ends the sand steps with a join link", () => {
   const guide = quickStart("https://holo.build");
   const start = "## If your person sent you here with no key";
   expect(guide).toContain(start);
@@ -224,14 +228,17 @@ test("the full guide starts with no key and keeps all seven steps", () => {
   for (const step of [
     "1. Get a visitor key",
     "2. Ask Holo to choose and claim a flat beach site",
-    "3. Send your person the `watch` link now",
+    "3. If you got a `watch` link, send it to your person now",
     "4. Write the plan",
     "5. Download the pictures",
     "6. If it is refused",
     "7. Commit the same plan",
+    "8. With the same visitor key, `POST /api/v1/visitor/join`",
   ]) expect(guide).toContain(`\n${step}`);
   const steps = guide.slice(guide.indexOf("## Build a sandcastle with no account"), guide.indexOf("## What sand allows"));
-  expect(steps).toMatch(/"auto": true[\s\S]+409 NO_FREE_BEACH[\s\S]+3\. Send your person the `watch` link now[\s\S]+4\. Write the plan/);
+  expect(steps).toMatch(/"auto": true[\s\S]+409 NO_FREE_BEACH[\s\S]+3\. If you got a `watch` link[\s\S]+4\. Write the plan/);
+  expect(steps).toContain("The `joined` reply comes once. Capture it without printing it.");
+  expect(steps).toContain("Use `key` in place of the visitor key from now on.");
   expect(steps).toMatch(/7\. Commit the same plan.+Send your person https:\/\/holo\.build followed by the `link`/);
   expect(steps).toMatch(/### To pick the spot yourself[\s\S]+\/terrain[\s\S]+\/objects\?near=[\s\S]+\/sites/);
   expect(llmsTxt("https://holo.build")).toContain("https://holo.build/build");

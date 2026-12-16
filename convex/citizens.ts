@@ -3,6 +3,7 @@ import { v } from "convex/values";
 
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type QueryCtx, query } from "./_generated/server";
+import { nextWelcomeGift } from "./kinds";
 import { appendEvent } from "./log";
 import { currentMode } from "./stripe";
 
@@ -21,7 +22,7 @@ export const byId = internalQuery({
 /**
  * Convex Auth's `createUser` callback for the claim-code method. A citizen
  * exists only as a view of a `citizen.founded` event, whose check enforces the
- * law of citizenship (the claim founds only `andy`; everyone else comes by invite).
+ * law of citizenship. The claim code founds only `andy`.
  */
 export const createFromClaim = internalMutation({
   args: {
@@ -36,6 +37,34 @@ export const createFromClaim = internalMutation({
       payload: { name: method.profile.name },
       visibility: "public",
     });
+    return made as Id<"citizens">;
+  },
+});
+
+/** Found a citizen without an invite. The phone proof is spent by claim:join in this same transaction. */
+export const createFromPhone = internalMutation({
+  args: {
+    method: v.object({ name: v.literal("openJoin"), profile: v.object({ name: v.string() }) }),
+  },
+  returns: v.id("citizens"),
+  handler: async (ctx, { method }) => {
+    const { made } = await appendEvent(ctx, {
+      reality: "main",
+      author: { kind: "system", name: "registrar" },
+      kind: "citizen.founded",
+      payload: { name: method.profile.name },
+      visibility: "public",
+    });
+    const gift = await nextWelcomeGift(ctx);
+    if (gift) {
+      await appendEvent(ctx, {
+        reality: "main",
+        author: { kind: "system", name: "registrar" },
+        kind: "welcome.gift",
+        payload: { citizen: made, funding: "sovereign", memo: "Welcome gift", ...gift },
+        visibility: "private",
+      });
+    }
     return made as Id<"citizens">;
   },
 });
@@ -123,7 +152,7 @@ export const whoAmI = query({
 
 /**
  * How many citizens there are. Anyone may read it. The read is bounded; citizens
- * are few until sign-up opens, and a counter replaces this before they are many.
+ * are counted up to 10,000.
  */
 export const population = query({
   args: {},

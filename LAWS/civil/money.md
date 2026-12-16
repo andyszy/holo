@@ -51,7 +51,7 @@ Holo never starts a refund; it records what Stripe reports. When Stripe takes ba
 
 Building balance can be given.
 
-The sovereign may give a citizen building balance, with a note saying why. No money comes in, so nothing goes to either fund. This is how friends and family build for free.
+The sovereign may give a citizen building balance, with a note saying why. This includes the welcome gift and the gifts on his invitations under the law of citizenship. No money comes in, so nothing goes to either fund.
 
 A citizen gives balance with an invitation, as the law of citizenship says. The gift leaves the giver's balance and arrives in the new citizen's, and the record shows who gave it. Nothing goes to either fund, because the money came in when the giver bought it.
 

@@ -93,11 +93,11 @@ describe("the first read", () => {
     }
   });
 
-  it("gives the go-ahead, the steps and both links in order", () => {
+  it("gives the go-ahead, the steps and the handoff in order", () => {
     let offset = 0;
     for (const sentence of [
       "You build here by sending HTTP requests. No plugin, connector or account is needed, and you do not need to operate the 3D page.",
-      "Done when: your build stands on the beach and your person has the link to it.",
+      `Is your person a citizen? Read ${origin}/build/full first, even if they still need to make you a key.`,
       "The sentence your person typed is your go-ahead. If they left the choice to you, choose from what you know about them, say what you chose in one line, and start. Do not stop to ask.",
       `If you cannot send POST requests, say so plainly and build nothing. Tell your person that a coding agent such as Claude Code, Codex or Cursor can, and give them this line to paste: Read ${origin}/build. Let's build something based on what you know about me.`,
       "Aim for 1.8 m tall so the first check passes.",
@@ -107,7 +107,7 @@ describe("the first read", () => {
       '"auto": true',
       "On `409 NO_FREE_BEACH`, wait a few minutes and ask again.",
       "Put the returned `position` in your plan's object: its middle number is the lowest ground under the spot.",
-      "Send your person the `watch` link now, so they can watch it land",
+      "If you got a `watch` link, send it to your person now so they can watch it land",
       "plan.json",
       "`object.place`",
       "/api/v1/builds/check",
@@ -115,15 +115,29 @@ describe("the first read", () => {
       "`review`",
       "Commit the same plan, unchanged",
       `/api/v1/builds -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d @plan.json`,
-      `Send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out.`,
+      `Send your person ${origin} followed by the \`link\` from the commit answer.`,
+      "POST /api/v1/visitor/join",
+      "To keep it and build anywhere on the island, become a citizen here:",
+      "GET /api/v1/visitor/join",
+      "every 5 seconds",
+      "for up to 15 minutes",
+      "The `joined` reply comes once. Capture it without printing it.",
+      "Use `key` in place of the visitor key from now on.",
+      "`balance` dollars",
+      "Read `/build/full` and offer to build something bigger anywhere on the island.",
       "## Read next",
-      `Have a key from a citizen? Read ${origin}/build/full instead: you may build beyond the beach.`,
-      `When you are done, tell your person: sand builds are small and the tide takes them after ${sand.lifetimeHours} hours. To build anywhere and keep it, they can join the waitlist or enter an invite code at ${origin}/claim.`,
     ]) {
       const index = start.indexOf(sentence, offset);
       expect(index, sentence).toBeGreaterThanOrEqual(offset);
       offset = index + sentence.length;
     }
+  });
+
+  it("helps a citizen make a key before offering a visitor key", () => {
+    const instructions = full.slice(0, full.indexOf("1. Use the visitor key"));
+    expect(instructions).toContain("Profile");
+    expect(instructions).toContain("Agent keys");
+    expect(instructions).toContain("Make key");
   });
 
   it("states the limits from sand law before the first request", () => {
@@ -184,6 +198,7 @@ describe("reading one section", () => {
     expect(page).toContain("<ul><li>");
     expect(page).toContain("<code>code</code>");
     expect(page).toContain("<pre><code>&lt;script&gt; &amp; **raw**</code></pre>");
-    expect(markdownToHtml(start)).toContain(`<a href="${origin}/claim">`);
+    expect(markdownToHtml(start)).toContain("<code>POST /api/v1/visitor/join</code>");
+    expect(markdownToHtml(full)).toContain(`<a href="${origin}/claim">`);
   });
 });

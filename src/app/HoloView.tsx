@@ -19,7 +19,7 @@ import KeysPanel from "./ui/chrome/KeysPanel";
 import { buildStandPoint, type Notice, noticePage, noticesThatFit, PHONE_MAX_NOTICES, siteNoticeText, siteStandPoint } from "./ui/chrome/noticeRules";
 import Notices, { NOTICE_GAP, NOTICE_WIDTH, Veil, VEIL_MS } from "./ui/chrome/Notices";
 import Welcome, { markWelcomed, useWelcomeStored } from "./ui/chrome/Welcome";
-import { welcomeShows, type WelcomeAction } from "./ui/chrome/welcomeRules";
+import { welcomeShows } from "./ui/chrome/welcomeRules";
 import { watchActions, watchCard, watchGoesOn } from "./ui/chrome/watchRules";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
 import { DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeLow, useMedia, useViewportHeight, useViewportWidth, useWidth } from "./ui/chrome/placement";
@@ -100,11 +100,8 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
 
   /** Which glass panel is open above the buttons; one at a time. */
   const [panel, setPanel] = useState<"help" | "account" | null>(null);
-  /** The Build dialog, opened on its waitlist form or not. */
-  const [build, setBuild] = useState<{ waitlist: boolean } | null>(null);
+  const [build, setBuild] = useState(false);
   const [composer, setComposer] = useState(false);
-  /** The visitor copied the line for their agent in this visit (the page holds no record of it after). */
-  const [copiedLine, setCopiedLine] = useState(false);
   const welcomeStored = useWelcomeStored();
   const [drawer, setDrawer] = useState<DrawerState>({ open: false, page: null, theme: LIGHT, loaded: false });
 
@@ -374,14 +371,14 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
     [view, closeCard, openDrawer],
   );
 
-  const openBuild = useCallback((waitlist: boolean) => {
+  const openBuild = useCallback(() => {
     setPanel(null);
     sound.current?.play("tick");
-    setBuild({ waitlist });
+    setBuild(true);
   }, []);
 
   const closeBuild = useCallback(() => {
-    setBuild(null);
+    setBuild(false);
     if (ctaByKeyboard.current) {
       ctaByKeyboard.current = false;
       // After the "give the keys back to the walker" below has run.
@@ -394,19 +391,12 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   }, []);
 
   // Closing the last open thing gives the keyboard back to the walker.
-  const anyOpen = build !== null || panel !== null || composer || drawer.open;
+  const anyOpen = build || panel !== null || composer || drawer.open;
   // The welcome card stands aside while anything else is open, and comes back when it closes, until it is put away.
   // On a watch link the watch card takes the welcome card's place for this visit.
   const showWelcome = !watch && welcomeShows({ ready, me, stored: welcomeStored, busy: anyOpen });
-  const watchWords = watch ? watchCard(watchAnswer) : null;
+  const watchWords = watch ? watchCard(watchAnswer, !!me) : null;
   const showWatch = ready && watchOpen && watchWords !== null && me !== undefined && !anyOpen;
-  const actOnWelcome = useCallback(
-    (a: WelcomeAction) => {
-      markWelcomed();
-      openBuild(a === "waitlist");
-    },
-    [openBuild],
-  );
   const wasOpen = useRef(false);
   useEffect(() => {
     if (wasOpen.current && !anyOpen) view?.focus();
@@ -441,14 +431,14 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   const tipId = useRef(0);
   const menusOpen = useRef(false);
   useEffect(() => {
-    menusOpen.current = panel !== null || build !== null;
+    menusOpen.current = panel !== null || build;
   }, [panel, build]);
   const onWorldClick = useCallback((x: number, y: number) => {
     // The press that closed the drawer, or one that puts a menu away, does nothing else.
     if (closingPress.current || menusOpen.current) {
       closingPress.current = false;
       setPanel(null);
-      setBuild(null);
+      setBuild(false);
       return;
     }
     const inspect = inspectorNow.current;
@@ -477,7 +467,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           setCard(null);
           setTip(null);
           setPanel(null);
-          setBuild(null);
+          setBuild(false);
         }
       }),
     [view, onWorldClick],
@@ -490,7 +480,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
         if (closingPress.current || menusOpen.current) {
           closingPress.current = false;
           setPanel(null);
-          setBuild(null);
+          setBuild(false);
           return;
         }
         inspectorNow.current.dismiss();
@@ -597,11 +587,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           sites={liveSites}
           view={view}
           theme={drawer.theme}
-          onOpenBuild={(waitlist) => {
-            // The waitlist form is glass, made to sit over the world: the drawer's page steps aside for it.
-            if (waitlist) closeDrawer();
-            openBuild(waitlist ?? false);
-          }}
+          onOpenBuild={openBuild}
         />
       )}
       {ready && (
@@ -718,7 +704,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
                       zIndex: Z_CHROME,
                     }
               }
-              onAct={actOnWelcome}
+              onBuild={openBuild}
               onClose={showWatch ? () => setWatchOpen(false) : markWelcomed}
             />
           )}
@@ -734,12 +720,12 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
               data-glass=""
               aria-label={phone ? "Build" : undefined}
               aria-haspopup="dialog"
-              aria-expanded={build !== null}
+              aria-expanded={build}
               onClick={(e) => {
                 ctaByKeyboard.current = e.detail === 0;
                 if (e.detail !== 0) unfocus(e);
                 if (build) closeBuild();
-                else openBuild(false);
+                else openBuild();
               }}
             >
               <BuildLabel showText={!phone} />
@@ -827,7 +813,6 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
                   ? { left: safe.left(EDGE), right: "auto", top: safe.top((phone ? PHONE_CTA_TOP + 2 : EDGE) + 40 + 12), bottom: "auto" }
                   : { left: safe.left(EDGE), right: "auto" }
               }
-              onWaitlist={() => openBuild(true)}
             />
           )}
           {panel === "help" && <KeysPanel touch={touch} levels={levels} onLevels={changeLevels} />}
@@ -835,12 +820,8 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           {build && (
             <BuildDialog
               citizenId={me ? me.id : null}
-              waitlist={build.waitlist}
-              copied={copiedLine}
-              onCopied={() => setCopiedLine(true)}
-              onJoined={markWelcomed}
               onOpenKeys={() => {
-                setBuild(null);
+                setBuild(false);
                 ctaByKeyboard.current = false;
                 openDrawer({ kind: "profile" });
               }}

@@ -7,7 +7,7 @@
  * The parent owns which page is open, the theme, and the Esc and Tab keys.
  */
 import Link from "next/link";
-import { type KeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 
 import type { HoloView } from "../../engine";
 import { type Account, type Me, type Site, watchAccount } from "@/net";
@@ -31,7 +31,7 @@ import { LawPage, LawsPage } from "./pages/LawPages";
 import ProfilePage from "./pages/ProfilePage";
 import RecordPage from "./pages/RecordPage";
 import StewardPage from "./pages/StewardPage";
-import { Button, C, InlineLink, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, TextButton, WaitlistContext, rim, themeVars } from "./parts";
+import { Button, C, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, TextButton, rim, themeVars } from "./parts";
 
 export type DrawerPage =
   | { kind: "build"; siteId: string }
@@ -62,8 +62,8 @@ export interface DrawerProps {
   view: HoloView | null;
   /** Chosen by the parent when the drawer opens. */
   theme: DrawerTheme;
-  /** Opens the chrome's "Build something" dialog, on its waitlist form for a visitor who asks to join. */
-  onOpenBuild(waitlist?: boolean): void;
+  /** Opens the chrome's "Build something" dialog. */
+  onOpenBuild(): void;
 }
 
 /** Two pages are the same row in the navigation. */
@@ -163,10 +163,9 @@ function NavSection({ children, action }: { children: ReactNode; action?: ReactN
 /**
  * The row fixed at the foot of the navigation, as an account row sits at the
  * foot of a sidebar: the citizen's name, which opens Profile, and their
- * balance, which opens Billing. A visitor gets the way to an invite code and
- * the waitlist.
+ * balance, which opens Billing. A visitor can join or sign in.
  */
-function AccountRow({ page, onNavigate, onOpenBuild, me }: Pick<DrawerProps, "page" | "onNavigate" | "onOpenBuild" | "me">) {
+function AccountRow({ page, onNavigate, me }: Pick<DrawerProps, "page" | "onNavigate" | "me">) {
   const [account, setAccount] = useState<Account | undefined>(undefined);
   useEffect(() => (me ? watchAccount(setAccount) : undefined), [me]);
   const shown = me ? account : undefined;
@@ -208,12 +207,9 @@ function AccountRow({ page, onNavigate, onOpenBuild, me }: Pick<DrawerProps, "pa
             </span>
             Visitor
           </span>
-          Holo is by invite only.{" "}
           <Link href="/claim" className="drawer-link" style={{ color: C.accent, fontWeight: 600, textDecoration: "underline", textUnderlineOffset: 3 }}>
-            Enter invite code
-          </Link>{" "}
-          or <InlineLink onClick={() => onOpenBuild(true)}>join the waitlist</InlineLink>.
-          {" "}
+            Become a citizen
+          </Link>.{" "}
           Already a citizen?{" "}
           <Link href={SIGN_IN_HREF} className="drawer-link" style={{ color: C.accent, fontWeight: 600, textDecoration: "underline", textUnderlineOffset: 3 }}>
             Sign in
@@ -305,7 +301,7 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
         <NavGroup>Civil law</NavGroup>
         {lawRows("civil")}
       </div>
-      <AccountRow page={page} onNavigate={onNavigate} onOpenBuild={onOpenBuild} me={me} />
+      <AccountRow page={page} onNavigate={onNavigate} me={me} />
     </nav>
   );
 }
@@ -439,14 +435,7 @@ function keepTypingInFields(e: KeyboardEvent<HTMLDivElement>) {
 }
 
 export default function Drawer(props: DrawerProps) {
-  const { onOpenBuild } = props;
-  const openWaitlist = useCallback(() => onOpenBuild(true), [onOpenBuild]);
-  if (!props.open) return null;
-  return (
-    <WaitlistContext.Provider value={openWaitlist}>
-      <OpenDrawer {...props} />
-    </WaitlistContext.Provider>
-  );
+  return props.open ? <OpenDrawer {...props} /> : null;
 }
 
 function OpenDrawer(props: DrawerProps) {

@@ -127,6 +127,8 @@ export function lawFrom(files: LawFiles): Law {
 
   const citizenship = {
     openSignUp: bool(c, "open_sign_up", "civil/citizenship.md"),
+    welcomeGiftUsd: num(c, "welcome_gift_usd", "civil/citizenship.md", true),
+    welcomeGifts: num(c, "welcome_gifts", "civil/citizenship.md", true),
     foundingCitizenName: str(c, "founding_citizen_name", "civil/citizenship.md"),
     namePattern: str(c, "name_pattern", "civil/citizenship.md"),
     sessionLifetimeDays: num(c, "session_lifetime_days", "civil/citizenship.md", true),
@@ -137,6 +139,7 @@ export function lawFrom(files: LawFiles): Law {
     inviteGiftUsd: num(c, "invite_gift_usd", "civil/citizenship.md"),
     inviteGiftMaxUsd: num(c, "invite_gift_max_usd", "civil/citizenship.md"),
     signInCodesPerNumberPerHour: num(c, "sign_in_codes_per_number_per_hour", "civil/citizenship.md", true),
+    joinTextsPerHour: num(c, "join_texts_per_hour", "civil/citizenship.md", true),
     reservedNames: c.reserved_names as string[],
   };
   if (!new RegExp(citizenship.namePattern).test(citizenship.foundingCitizenName)) {
@@ -144,6 +147,15 @@ export function lawFrom(files: LawFiles): Law {
   }
   if (!Number.isInteger(citizenship.invitesPerPaidCitizen) || citizenship.invitesPerPaidCitizen < 0) {
     throw new Error('LAWS/civil/citizenship.md: "invites_per_paid_citizen" must be a whole number, zero or more');
+  }
+  if (!Number.isSafeInteger(citizenship.welcomeGiftUsd) || citizenship.welcomeGiftUsd > 1000) {
+    throw new Error('LAWS/civil/citizenship.md: "welcome_gift_usd" must be a whole number of dollars from 1 to 1,000');
+  }
+  if (!Number.isSafeInteger(citizenship.welcomeGifts)) {
+    throw new Error('LAWS/civil/citizenship.md: "welcome_gifts" must be a whole number');
+  }
+  if (!Number.isSafeInteger(citizenship.joinTextsPerHour)) {
+    throw new Error('LAWS/civil/citizenship.md: "join_texts_per_hour" must be a whole number');
   }
   if (!Number.isSafeInteger(citizenship.inviteGiftUsd) || citizenship.inviteGiftUsd < 0 || citizenship.inviteGiftUsd > 1000) {
     throw new Error('LAWS/civil/citizenship.md: "invite_gift_usd" must be a whole number of dollars from 0 to 1,000');

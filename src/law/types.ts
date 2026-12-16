@@ -49,11 +49,14 @@ export interface PresenceLaw {
 
 export interface CitizenshipLaw {
   openSignUp: boolean;
+  /** The sovereign's gift in whole dollars, and how many people may receive it. */
+  welcomeGiftUsd: number;
+  welcomeGifts: number;
   foundingCitizenName: string;
   /** Regular expression source a citizen's name must match. */
   namePattern: string;
   sessionLifetimeDays: number;
-  /** Most email addresses the waitlist holds. */
+  /** Bound on the addresses kept from the closed waitlist. */
   waitlistMax: number;
   /**
    * How many people a citizen whose dues are paid may invite, counted by uses:
@@ -71,6 +74,8 @@ export interface CitizenshipLaw {
   inviteGiftMaxUsd: number;
   /** How many sign-in codes one phone number may be texted in an hour. */
   signInCodesPerNumberPerHour: number;
+  /** Codes texted to people joining across the whole world in an hour. */
+  joinTextsPerHour: number;
   /** Names kept back that no citizen may take. */
   reservedNames: string[];
 }

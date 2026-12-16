@@ -3,13 +3,13 @@
  *
  * Three steps, because a sign-in method runs as a mutation and a mutation
  * cannot call Twilio:
- * 1. `start` (an action) texts a code, but only to a citizen's number, to
- *    someone holding an open invite, or to a signed-in citizen changing their
- *    own number. For a number no citizen has, it texts nothing and answers
+ * 1. `start` (an action) texts a code to someone joining or to a citizen
+ *    signing in or changing their number. For sign-in with a number no
+ *    citizen has, it texts nothing and answers
  *    exactly as if it had, so nobody can learn whose number is whose.
  * 2. `finish` (an action) checks the typed code with Twilio and hands back a
  *    one-time proof that this browser holds the number.
- * 3. The proof is spent once, by `claim:signInWithPhone`, `claim:redeemInvite`
+ * 3. The proof is spent once, by `claim:signInWithPhone`, `claim:join`, `claim:redeemInvite`
  *    or `setPhone` below.
  *
  * The world keeps only keyedHash("phone", number): never the number, never
@@ -23,7 +23,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, type MutationCtx, type QueryCtx, query } from "./_generated/server";
 import { currentCitizen } from "./citizens";
 import { findInvite } from "./claim";
-import { inviteUses } from "./kinds";
+import { inviteUses, openJoinMode } from "./kinds";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { LAW } from "./law";
@@ -38,8 +38,7 @@ const CODE_LIFETIME_MS = 10 * 60_000;
 /**
  * Codes one citizen changing their number, or one invite for each person it was
  * made good for, may have texted in an hour, so neither can be used to text
- * many strangers. No limit is shared by everyone: one person could then lock
- * everybody out.
+ * many strangers. Only joining has a world-wide limit.
  */
 const TEXTS_PER_HOLDER_PER_HOUR = 10;
 /**
@@ -113,7 +112,7 @@ export async function recordPhone(ctx: MutationCtx, citizen: Id<"citizens">, pro
   });
 }
 
-/** Whether this copy of Holo can text codes. When it can't, joining needs no number. */
+/** When this copy of Holo cannot text, only an invite lets someone join. */
 export const available = query({
   args: {},
   returns: v.boolean(),
@@ -165,7 +164,7 @@ async function answer<T>(work: () => Promise<T>): Promise<T | { status: "error";
 
 /**
  * Text a code to a number. `signIn` texts only a citizen's number; `join`
- * needs an open invite code; `change` needs a signed-in citizen. Answers
+ * needs open sign-up or an open invite; `change` needs a signed-in citizen. Answers
  * `sent` whether or not a text went out. The number travels in the body,
  * never a URL.
  */
@@ -211,11 +210,13 @@ export const allowSend = internalMutation({
     const now = Date.now();
     let holder: string | null = null;
     let perHolder = TEXTS_PER_HOLDER_PER_HOUR;
-    if (purpose === "join") {
-      const found = await findInvite(ctx, invite ?? "");
+    if (purpose === "join" && invite !== undefined) {
+      const found = await findInvite(ctx, invite);
       if ("error" in found) refuse(found.error, INVITE_MESSAGES[found.error]);
       holder = found.invite._id;
       perHolder = TEXTS_PER_HOLDER_PER_HOUR * inviteUses(found.invite);
+    } else if (purpose === "join" && openJoinMode() === null) {
+      refuse("CLOSED", "Joining without an invite is paused.");
     } else if (purpose === "change") {
       const me = await currentCitizen(ctx);
       if (me === null) refuse("NOT_A_CITIZEN", "Visitors can look but not change anything. Sign in first.");
@@ -226,6 +227,13 @@ export const allowSend = internalMutation({
     }
     const perNumber = LAW.civil.citizenship.signInCodesPerNumberPerHour;
     if ((await usedSince(ctx, phone, "text", now - HOUR, perNumber)).length >= perNumber) fail("SLOW_DOWN");
+    if (purpose === "join") {
+      const cap = LAW.civil.citizenship.joinTextsPerHour;
+      if ((await usedSince(ctx, "joins", "text", now - HOUR, cap)).length >= cap) {
+        refuse("SLOW_DOWN", "Too many people are joining just now. Wait a while, then try again.");
+      }
+      await record(ctx, "joins", "text", 1, HOUR);
+    }
     await record(ctx, phone, "text", 1, HOUR);
     if (holder !== null) await record(ctx, holder, "text", 1, HOUR);
 
@@ -235,7 +243,7 @@ export const allowSend = internalMutation({
       .withIndex("by_holder_kind_at", (q) => q.eq("holder", phone).eq("kind", "decoy"))
       .take(20);
     for (const d of decoys) await ctx.db.delete("keyUse", d._id);
-    // No code goes to a number no citizen has; a decoy answers its checks as a real code would.
+    // For sign-in with a number no citizen has, a decoy answers checks as a real code would.
     if (!send) await record(ctx, phone, "decoy", 1, CODE_LIFETIME_MS);
     return send;
   },
@@ -339,13 +347,12 @@ export const setPhone = citizenMutation({
 
 /**
  * The phone sign-in method's `createUser` (convex/claim.ts). Convex Auth needs
- * one for every method, but a phone number only signs in a citizen who already
- * exists: citizens are made by invite. It is never called, and throws if it is.
+ * one for every method. Signing in again never makes a citizen.
  */
 export const neverCreate = internalMutation({
   args: { method: v.any() },
   returns: v.id("citizens"),
   handler: async (): Promise<Id<"citizens">> => {
-    throw new Error("A phone number signs in an existing citizen; it never makes one.");
+    throw new Error("Signing in needs an existing citizen.");
   },
 });

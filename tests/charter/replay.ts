@@ -85,6 +85,7 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
         continue;
       case "tokens.granted":
       case "tokens.restated":
+      case "welcome.gift":
         add(p.citizen, p.micros);
         cameIn += p.micros as number;
         continue;

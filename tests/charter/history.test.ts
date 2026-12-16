@@ -135,6 +135,7 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
     "takedown.lifted",
     "tokens.purchased",
     "tokens.restated",
+    "welcome.gift",
   ]);
   const before = events.length;
   for (const e of notContent) {

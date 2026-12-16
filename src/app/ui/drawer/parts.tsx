@@ -4,7 +4,7 @@
  * tables. Every page builds from these so the drawer reads as one thing.
  */
 import Link from "next/link";
-import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { type DrawerTheme, FONT, MONO } from "../kit";
 import { MARK_LIGHT } from "../StatusMark";
@@ -131,19 +131,12 @@ export function Button({
 /** A link styled as an outlined pill. */
 export const pillLink: CSSProperties = pill;
 
-/** Opens the waitlist form. The drawer provides it; outside the drawer there is none. */
-export const WaitlistContext = createContext<(() => void) | null>(null);
-
-/** A visitor's two ways in, side by side: an invite code, or the waitlist. */
+/** Both ways to join start at /claim. */
 export function JoinButtons({ style }: { style?: CSSProperties }) {
-  const openWaitlist = useContext(WaitlistContext);
   return (
-    <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 8, ...style }}>
-      <Link href="/claim" className="drawer-btn" style={pillLink}>
-        Enter invite code
-      </Link>
-      {openWaitlist ? <Button onClick={openWaitlist}>Join the waitlist</Button> : null}
-    </span>
+    <Link href="/claim" className="drawer-btn" style={{ ...pillLink, ...style }}>
+      Become a citizen
+    </Link>
   );
 }
 

@@ -43,6 +43,7 @@ export const CREDIT_KINDS = {
   "tokens.granted": "grant",
   "tokens.restated": "grant",
   "invite.gift": "giftIn",
+  "welcome.gift": "giftIn",
   "invite.cancelled": "giftBack",
   "invite.expired": "giftBack",
 } as const;

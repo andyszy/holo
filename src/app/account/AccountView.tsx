@@ -33,9 +33,9 @@ export default function AccountView() {
           <>
             <PageHead kicker="Holo" title="Billing" />
             <p style={body}>
-              Billing belongs to citizens. Holo is by invite only.{" "}
+              Billing belongs to citizens.{" "}
               <Link href="/claim" style={link}>
-                Enter invite code
+                Become a citizen
               </Link>
             </p>
           </>

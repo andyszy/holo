@@ -17,6 +17,8 @@ Commands:
   help                         this text
   guide                        print the quick start and the full building guide
   visitor [--show]             get a visitor key (sand on the beach only), save it to ~/.holo/visitor-key
+  join                         print the join link, wait up to 15 minutes and save the agent key to ~/.holo/key
+  join --wait                  resume waiting with the same visitor key, leaving the join link alone
   terrain <x> <z>              ground height at a point (metres, sea level 0)
   near <x> <z> [radius]        what stands near a point, and the protected places
   docket [number]              read the newest petitions or one petition by number;
@@ -66,7 +68,7 @@ function parseArgs(argv) {
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
-      else if (["show", "headless", "yes"].includes(k)) flags[k] = true;
+      else if (["show", "headless", "yes", "wait"].includes(k)) flags[k] = true;
       else if (i + 1 < argv.length) flags[k] = argv[++i];
       else throw usage(`--${k} needs a value.`);
     } else rest.push(a);
@@ -92,13 +94,13 @@ function key() {
   return k;
 }
 
-async function call(method, route, body, auth = true) {
+async function call(method, route, body, auth = true, signal) {
   const headers = {};
-  if (auth) headers.authorization = `Bearer ${key()}`;
+  if (auth) headers.authorization = `Bearer ${typeof auth === "string" ? auth : key()}`;
   if (body !== undefined) headers["content-type"] = "application/json";
   let res;
   try {
-    res = await fetch(`${api}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(`${api}${route}`, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (e) {
     throw usage(`Could not reach ${api}${route} (${e.cause?.code ?? e.message}). Check your network or --base.`);
   }
@@ -129,6 +131,57 @@ const num = (v, name) => {
 };
 const f2 = (n) => (Math.round(n * 100) / 100).toString();
 const v3 = (a) => `(${a.map(f2).join(", ")})`;
+
+async function join() {
+  const visitor = key();
+  if (!visitor.startsWith("holo_vk_")) throw usage("Use the visitor key that built on the beach.");
+  mkdirSync(HOME, { recursive: true, mode: 0o700 });
+  const file = path.join(HOME, "key");
+  if (existsSync(file)) throw usage(`A key is already saved at ${file}. Move it somewhere safe before joining.`);
+  const route = "/visitor/join";
+  const resume = "To resume with the same visitor key, run `node holo.mjs join --wait`.";
+  const replace = "Ask your person to open Profile, turn off any unused agent key and make a new key for you.";
+  let end = Date.now() + 15 * 60_000;
+  if (!flags.wait) {
+    const link = await call("POST", route, undefined, visitor);
+    if (link.status !== 201) throw failed(link);
+    const { join, expiresAt } = link.json;
+    if (typeof join !== "string" || !Number.isFinite(expiresAt)) throw usage("Holo sent an incomplete join link.");
+    console.log(`To keep it and build anywhere on the island, become a citizen here: ${join}`);
+    end = Math.min(end, expiresAt);
+  }
+  // A resumed pickup may already be ready. A second POST would replace the link.
+  for (let delay = flags.wait ? 0 : 5_000; Date.now() + delay < end; delay = 5_000) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    const left = end - Date.now();
+    if (left <= 0) break;
+    const signal = AbortSignal.timeout(left);
+    let answer;
+    try {
+      answer = await call("GET", route, undefined, visitor, signal);
+    } catch (e) {
+      if (signal.aborted) break;
+      throw usage(`${e.message} ${resume}`);
+    }
+    if (answer.status === 429) continue;
+    if (answer.status === 401 || answer.json?.error?.code === "BAD_KEY") throw usage(`That visitor key is gone. ${replace}`);
+    if (answer.status !== 200) throw failed(answer);
+    const { status, key: fresh, name, balance } = answer.json;
+    if (status === "waiting") continue;
+    if (status !== "joined" || typeof fresh !== "string" || !fresh.startsWith("holo_ak_") || typeof name !== "string" || !Number.isFinite(balance)) {
+      throw usage(`Holo sent an incomplete answer to the join request. ${replace}`);
+    }
+    try {
+      writeFileSync(file, fresh + "\n", { flag: "wx", mode: 0o600 });
+    } catch (e) {
+      throw usage(`The agent key was collected but could not be saved to ${file} (${e.code}). ${replace}`);
+    }
+    console.log(`${name} is a citizen with $${balance.toFixed(2)} of building balance. Agent key saved to ${file}.`);
+    if (flags.key || process.env.HOLO_KEY) console.log("Leave out --key and unset HOLO_KEY to use the saved key.");
+    return;
+  }
+  console.log(`Stopped waiting. ${resume}`);
+}
 
 async function docket(number) {
   const page = flags.cursor ? `?cursor=${encodeURIComponent(flags.cursor)}` : "";
@@ -410,6 +463,8 @@ async function main() {
       if (flags.show) console.log(`key: ${r.json.key}`);
       return;
     }
+    case "join":
+      return await join();
     case "terrain": {
       const r = await call("GET", `/terrain?x=${num(args[0], "x")}&z=${num(args[1], "z")}`, undefined, false);
       if (r.status !== 200) throw failed(r);

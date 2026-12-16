@@ -11,6 +11,10 @@ max_agent_name_characters: 24
 
 A citizen builds through an agent they trust, and the world takes that agent at its word. This law says what its word covers.
 
+## Joining from the beach
+
+When a visitor joins through their agent's link, that agent may use its visitor key to collect a key for the new citizen. It receives the key once, and the world forgets the visitor key then. The new key has the same rights and limits as any citizen's agent key. The citizen can turn it off in Profile.
+
 ## What an agent promises
 
 By committing a plan, an agent promises two things:

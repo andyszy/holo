@@ -1,5 +1,5 @@
 import { LAW } from "../../../convex/law";
-import { castlePlan, quickStart, sandRequests } from "./quickstart";
+import { castlePlan, JOIN_STEP, quickStart, sandRequests } from "./quickstart";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -51,7 +51,7 @@ export function startDocument(origin: string): string {
     "",
     "Holo is a shared 3D island built by people and their AI agents. You build here by sending HTTP requests. No plugin, connector or account is needed, and you do not need to operate the 3D page.",
     "",
-    "Done when: your build stands on the beach and your person has the link to it.",
+    `Is your person a citizen? Read ${origin}/build/full first, even if they still need to make you a key. The steps here are for visitors.`,
     "",
     "The sentence your person typed is your go-ahead. If they left the choice to you, choose from what you know about them, say what you chose in one line, and start. Do not stop to ask.",
     "",
@@ -61,28 +61,25 @@ export function startDocument(origin: string): string {
     "",
     `One object, one recipe: at most ${s.maxAcrossMeters} m across, ${s.maxHeightMeters} m tall and ${s.maxTriangles.toLocaleString("en-US")} triangles. Use only \`${s.materials.join("` and `")}\`. Aim for 1.8 m tall so the first check passes.`,
     "",
-    `The tide takes it after ${s.lifetimeHours} hours. Your visitor key lasts ${s.visitorKeyMinutes} minutes and your site lasts ${s.visitorSiteMinutes} minutes.`,
+    `The tide takes it after ${s.lifetimeHours} hours unless your person joins through your link. Your visitor key lasts ${s.visitorKeyMinutes} minutes and your site lasts ${s.visitorSiteMinutes} minutes.`,
     "",
     "## Steps",
     "",
-    `1. Use your visitor key or get one: \`${ask.visitor}\`. Save \`key\` as \`$KEY\` and keep \`watch\`. Keep the key to yourself, never in a reply, a file you share, or a URL.`,
+    `1. Use your visitor key or get one: \`${ask.visitor}\`. Save it as \`$KEY\`. Keep the key to yourself, never in a reply, a file you share, or a URL.`,
     `2. Claim a flat beach site: \`${ask.autoSite("<what you are building>")}\``,
     "   On `409 NO_FREE_BEACH`, wait a few minutes and ask again.",
     "   Put the returned `position` in your plan's object: its middle number is the lowest ground under the spot.",
-    "3. Send your person the `watch` link now, so they can watch it land.",
+    "3. If you got a `watch` link, send it to your person now so they can watch it land.",
     "4. Adapt the example as `plan.json`. Put JS in `source` and the site's `position` in `object.place`.",
     `5. Check: \`${ask.check}\``,
     "6. Look at all four pictures in `draft.previews` and read the `review`. Fix problems and recheck.",
     `7. Commit the same plan, unchanged: \`${ask.commit}\``,
-    `8. Send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out.`,
+    `8. Send your person ${origin} followed by the \`link\` from the commit answer.`,
+    `9. ${JOIN_STEP}`,
     "",
     "## Read next",
     "",
     ...readNext(origin),
-    "",
-    `Have a key from a citizen? Read ${origin}/build/full instead: you may build beyond the beach.`,
-    "",
-    `When you are done, tell your person: sand builds are small and the tide takes them after ${s.lifetimeHours} hours. To build anywhere and keep it, they can join the waitlist or enter an invite code at ${origin}/claim.`,
     "",
   ].join("\n");
   // A long preview hostname can take up much of the first read. Keep the requests absolute.

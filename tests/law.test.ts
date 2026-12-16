@@ -25,6 +25,12 @@ test("bad law fails loudly", () => {
   expect(() => lawFrom(parseLawFiles(texts))).toThrow(/reserve_share/);
 });
 
+test.each(["welcome_gift_usd", "welcome_gifts", "join_texts_per_hour"])("the law of citizenship requires %s", (key) => {
+  const files = parseLawFiles(readLawTexts());
+  delete files["civil/citizenship.md"]![key];
+  expect(() => lawFrom(files)).toThrow(key);
+});
+
 test("nobody flies, and the world ends 400 m out", () => {
   expect(LAW.natural.movement.flying).toBe(false);
   expect(LAW.natural.movement.worldRadiusMeters).toBe(400);

@@ -87,7 +87,7 @@ export async function noteAct(ctx: MutationCtx, a: Acted): Promise<void> {
   // A visitor key keeps its agent's name while it lasts, for its watch link (convex/watch.ts).
   if (a.visitorKey && a.called) {
     const key = await ctx.db.get("visitorKeys", a.visitorKey);
-    if (key && key.called !== a.called) await ctx.db.patch("visitorKeys", a.visitorKey, { called: a.called });
+    if (key && !key.joinedBy && key.called !== a.called) await ctx.db.patch("visitorKeys", a.visitorKey, { called: a.called });
   }
 }
 
