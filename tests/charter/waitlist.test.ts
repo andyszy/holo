@@ -1,8 +1,7 @@
 // @vitest-environment node
 /**
- * Charter: the waitlist (LAWS/civil/citizenship.md). A visitor may leave an
- * email address and nothing else; it is kept once, never logged, seen by no
- * public function, deleted on request, and the list holds at most the law's number.
+ * Charter: the waitlist is closed. Addresses left before it closed stay
+ * private and can still be deleted on request.
  */
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -21,12 +20,23 @@ const events = (t: World) => t.run(async (ctx) => (await ctx.db.query("events").
 const send = (t: World, body: unknown) =>
   t.fetch("/api/v1/waitlist", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-test("a good address lands once, trimmed and lowercase; twice is still one row", async () => {
+test("the closed endpoint directs everyone to /claim without reading out or adding addresses", async () => {
   const t = world();
-  const res = await send(t, { email: "  Kai@Example.org " });
-  expect(res.status).toBe(201);
-  expect(await res.json()).toEqual({ status: "ok" });
-  expect((await send(t, { email: "kai@example.org" })).status).toBe(201);
+  await t.mutation(internal.waitlist.join, { email: "kai@example.org" });
+  const before = await rows(t);
+  for (const body of [{ email: "kai@example.org" }, { email: "new@example.org" }, {}]) {
+    const res = await send(t, body);
+    expect(res.status).toBe(410);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ error: { code: "CLOSED", message: expect.stringMatching(/waitlist is closed.*\/claim/) } });
+    expect(JSON.stringify(answer)).not.toContain("example.org");
+  }
+  expect(await rows(t)).toEqual(before);
+});
+
+test("the internal list keeps a good address once, trimmed and lowercase", async () => {
+  const t = world();
+  await t.mutation(internal.waitlist.join, { email: "  Kai@Example.org " });
   await t.mutation(internal.waitlist.join, { email: "KAI@EXAMPLE.ORG" });
   const all = await rows(t);
   expect(all).toHaveLength(1);
@@ -34,18 +44,12 @@ test("a good address lands once, trimmed and lowercase; twice is still one row",
   expect(Object.keys(all[0]!).sort()).toEqual(["_creationTime", "_id", "at", "email"]);
 });
 
-test("bad addresses are refused with BAD_EMAIL under the law of citizenship", async () => {
+test("the internal list refuses bad addresses", async () => {
   const t = world();
   for (const email of ["", "kai", "kai@", "@example.org", "kai@example", "kai@@example.org", "kai@exa mple.org", "kai@.org", "kai@example.", `${"a".repeat(250)}@x.org`]) {
     expect(cleanEmail(email), email).toBeNull();
-    const res = await send(t, { email });
-    expect(res.status, email).toBe(422);
-    const body = (await res.json()) as { error: { code: string; law: string; message: string } };
-    expect(body.error).toMatchObject({ code: "BAD_EMAIL", law: "LAWS/civil/citizenship.md" });
-    expect(body.error.message).not.toContain(email.length > 0 ? email : "\u0000");
+    await expect(t.mutation(internal.waitlist.join, { email })).rejects.toThrow(/BAD_EMAIL/);
   }
-  expect((await send(t, { email: 42 })).status).toBe(422);
-  expect((await send(t, {})).status).toBe(422);
   expect(await rows(t)).toEqual([]);
 });
 
@@ -56,22 +60,17 @@ test("the cap refuses a new address with FULL, but one already on the list still
   await t.run(async (ctx) => {
     for (let i = 0; i < max; i++) await ctx.db.insert("waitlist", { email: `p${i}@example.org`, at: longAgo + i });
   });
-  const res = await send(t, { email: "late@example.org" });
-  expect(res.status).toBe(422);
-  expect(((await res.json()) as { error: { code: string } }).error.code).toBe("FULL");
-  expect((await send(t, { email: "p7@example.org" })).status).toBe(201);
+  await expect(t.mutation(internal.waitlist.join, { email: "late@example.org" })).rejects.toThrow(/FULL/);
+  await t.mutation(internal.waitlist.join, { email: "p7@example.org" });
   expect(await rows(t)).toHaveLength(max);
 });
 
-test("more than 20 new addresses a minute, from anyone, is refused with 429 until the minute passes", async () => {
+test("the internal list still limits new addresses to 20 a minute", async () => {
   const t = world();
-  for (let i = 0; i < 20; i++) expect((await send(t, { email: `p${i}@example.org` })).status).toBe(201);
-  const res = await send(t, { email: "p20@example.org" });
-  expect(res.status).toBe(429);
-  expect(res.headers.get("retry-after")).toBeTruthy();
-  expect(((await res.json()) as { error: { code: string; law: string } }).error).toMatchObject({ code: "SLOW_DOWN", law: "LAWS/civil/citizenship.md" });
+  for (let i = 0; i < 20; i++) await t.mutation(internal.waitlist.join, { email: `p${i}@example.org` });
+  await expect(t.mutation(internal.waitlist.join, { email: "p20@example.org" })).rejects.toThrow(/SLOW_DOWN/);
   vi.setSystemTime(Date.now() + 61_000);
-  expect((await send(t, { email: "p20@example.org" })).status).toBe(201);
+  await t.mutation(internal.waitlist.join, { email: "p20@example.org" });
   expect(await rows(t)).toHaveLength(21);
 });
 

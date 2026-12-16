@@ -7,7 +7,7 @@
  */
 import type { WatchAnswer } from "@/net/watch";
 import { LAW } from "../../../../convex/law";
-import type { WelcomeAction } from "./welcomeRules";
+import { type WelcomeAction, welcomeActions } from "./welcomeRules";
 
 export interface WatchCard {
   lead: string;
@@ -53,8 +53,7 @@ export function watchCard(answer: WatchAnswer | null | "unreachable"): WatchCard
 export function watchActions(answer: WatchAnswer | null | "unreachable", citizen: boolean, phone: boolean): WelcomeAction[] {
   if (citizen || answer === null) return [];
   const working = answer !== "unreachable" && answer.status !== "ended";
-  if (working) return ["waitlist"];
-  return phone ? ["waitlist", "build"] : ["build", "waitlist"];
+  return working ? ["join"] : welcomeActions(phone);
 }
 
 /** Whether the page should ask again: the agent may still claim a site or land its build. */

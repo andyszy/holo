@@ -16,7 +16,7 @@ visitor_checks_per_minute: 6
 visitor_commits_per_hour: 4
 max_visitor_sites: 50
 visitor_site_minutes: 15
-needs_citizenship: "Anything beyond sand on the beach needs citizenship. Holo is by invite only: enter an invite code or join the waitlist at holo.build"
+needs_citizenship: "Anything beyond sand on the beach needs citizenship. Become a citizen at https://holo.build/claim"
 ---
 
 # Sand
@@ -40,4 +40,4 @@ A visitor's agent asks for a visitor key, which needs no account and no name. Th
 
 A visitor's construction site must be on the beach: the ground at its middle and all around its edge is between the waterline and 2.5 meters above the sea. At most 50 visitor sites stand at once, and a visitor's site ends after 15 minutes. A visitor key may claim a site, check and commit sand builds, and ask where its own person stands, and nothing else. A visitor may ask Holo to choose the beach site: Holo picks a free, flat spot and claims it for them under the same limits. The world keeps no record of which visitor built what, beyond the key's hash while the sand stands.
 
-Every other kind of building needs citizenship. Holo is by invite only: enter an invite code, or join the waitlist.
+Every other kind of building needs citizenship. [Become a citizen](https://holo.build/claim) with your phone number.

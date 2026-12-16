@@ -29,8 +29,9 @@ try {
   step("Claim andy in the browser");
   const code = mintClaimCode();
   await visit(page, `${BASE}/claim`);
+  await page.getByRole("button", { name: "I have an invite code" }).click();
   await page.fill("#claim-code", code);
-  await page.getByRole("button", { name: "Claim" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.getByText(/Welcome, andy/).waitFor({ timeout: 30_000 });
   const andy = rows("citizens").find((c) => c.name === "andy")._id;
 

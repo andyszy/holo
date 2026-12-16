@@ -6,6 +6,7 @@
  * citizenship. A solid card like the notices, with card buttons and a close
  * button. HoloView places it clear of the middle of the view and the controls.
  */
+import Link from "next/link";
 import { useSyncExternalStore, type CSSProperties } from "react";
 
 import { FONT, Icon, unfocus } from "../kit";
@@ -54,7 +55,7 @@ export function markWelcomed(): void {
 export default function Welcome({
   phone,
   style,
-  onAct,
+  onBuild,
   onClose,
   lead = WELCOME_LEAD,
   body = WELCOME_BODY,
@@ -62,7 +63,7 @@ export default function Welcome({
 }: {
   phone: boolean;
   style: CSSProperties;
-  onAct(a: WelcomeAction): void;
+  onBuild(): void;
   onClose(): void;
   lead?: string;
   body?: string;
@@ -84,14 +85,19 @@ export default function Welcome({
       </div>
       {buttons.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-          {buttons.map((a) => (
+          {buttons.map((a) => a === "join" ? (
+            <Link key={a} href="/claim" className="card-btn" style={{ textDecoration: "none" }} onClick={markWelcomed}>
+              {welcomeLabel(a)}
+            </Link>
+          ) : (
             <button
               key={a}
               type="button"
               className="card-btn"
               onClick={(e) => {
                 unfocus(e);
-                onAct(a);
+                markWelcomed();
+                onBuild();
               }}
             >
               {welcomeLabel(a)}

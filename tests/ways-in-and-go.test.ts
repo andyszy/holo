@@ -15,9 +15,11 @@ describe("signing in from the visitor's panel", () => {
     expect(opensAtSignIn("#ABCD-EFGH", true)).toBe(false);
   });
 
-  it("is offered wherever a visitor is told Holo is by invite", () => {
+  it("is offered beside joining in both visitor menus", () => {
     for (const file of ["src/app/ui/chrome/AccountPanel.tsx", "src/app/ui/drawer/Drawer.tsx"]) {
-      expect(readFileSync(file, "utf8")).toContain("href={SIGN_IN_HREF}");
+      const source = readFileSync(file, "utf8");
+      expect(source).toContain("href={SIGN_IN_HREF}");
+      expect(source).toContain('href="/claim"');
     }
   });
 });

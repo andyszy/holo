@@ -5,8 +5,8 @@ import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
 import { LAW } from "../../../convex/law";
 import { opensAtSignIn } from "./links";
-import { claim, identifyCode, type Me, type PhonePurpose, redeemInvite, signInWithPhone, signOut, watchMe, watchTextsOn } from "@/net";
-import { FONT } from "../ui/kit";
+import { type Account, claim, identifyCode, joinWithPhone, type Me, type PhonePurpose, redeemInvite, signInWithPhone, signOut, watchAccount, watchMe, watchTextsOn } from "@/net";
+import { FONT, MONO, usdFromMicros } from "../ui/kit";
 import { phoneMessage, usePhoneCode } from "../ui/usePhoneCode";
 
 const MESSAGES: Record<string, string> = {
@@ -37,11 +37,14 @@ function nameTrouble(name: string): string | null {
   return null;
 }
 
+type Joining = { code: string; proof?: string } | { code?: undefined; proof: string };
+
 type Step =
+  | { kind: "start" }
   | { kind: "code" }
-  | { kind: "name"; code: string; proof?: string }
-  | { kind: "phone"; code: string; name: string }
-  | { kind: "confirm"; code: string; name: string; proof?: string }
+  | { kind: "name"; joining: Joining }
+  | { kind: "phone"; code?: string }
+  | { kind: "confirm"; name: string; joining: Joining }
   | { kind: "signIn" };
 
 /**
@@ -56,6 +59,7 @@ function PhoneSteps({
   onProof,
   onBack,
   backLabel,
+  initialError,
 }: {
   purpose: PhonePurpose;
   invite?: string;
@@ -64,12 +68,14 @@ function PhoneSteps({
   onProof: (proof: string) => Promise<string | null>;
   onBack: () => void;
   backLabel: string;
+  initialError?: string | null;
 }) {
   const p = usePhoneCode(purpose, invite);
   const [spending, setSpending] = useState(false);
   const busy = p.pending || spending;
 
   if (p.step === "number") {
+    const error = p.error ?? (p.number === "" ? initialError : null);
     return (
       <main style={styles.main}>
         <h1 style={styles.h1}>{heading}</h1>
@@ -105,9 +111,9 @@ function PhoneSteps({
           <button type="submit" disabled={busy || p.number.trim() === ""} style={{ ...styles.button, opacity: busy || p.number.trim() === "" ? 0.55 : 1 }}>
             {p.pending ? "Sending…" : "Text me a code"}
           </button>
-          {p.error ? (
+          {error ? (
             <p role="alert" style={styles.error}>
-              {p.error}
+              {error}
             </p>
           ) : null}
           <p style={{ margin: "18px 0 0" }}>
@@ -190,17 +196,50 @@ function PhoneSteps({
   );
 }
 
+/** Shown after the new session reaches this browser, so the balance includes the gift that landed. */
+function JoinWelcome() {
+  const [account, setAccount] = useState<Account | undefined>(undefined);
+  const [copy, setCopy] = useState<"ready" | "copied" | "manual">("ready");
+  useEffect(() => watchAccount(setAccount), []);
+  const line = `Read ${window.location.origin}/build. I'm a citizen now: help me make a key for you and build something based on what you know about me.`;
+
+  async function copyLine() {
+    try {
+      await navigator.clipboard.writeText(line);
+      setCopy("copied");
+    } catch {
+      setCopy("manual");
+    }
+  }
+
+  return (
+    <>
+      <p role="status">
+        {account ? `You have ${usdFromMicros(account.balanceMicros)} of building balance.` : "Checking your building balance…"} You can build anywhere on the island.
+      </p>
+      <p style={{ marginBottom: 8 }}>Give your coding agent this line:</p>
+      <div style={{ ...styles.input, fontSize: 14, fontFamily: MONO, letterSpacing: 0 }}>
+        <div style={{ userSelect: "all", overflowWrap: "anywhere" }}>{line}</div>
+        <button type="button" className="card-btn card-btn-solid" style={{ marginTop: 12 }} onClick={() => void copyLine()}>
+          {copy === "copied" ? "Copied" : "Copy"}
+        </button>
+        {copy === "manual" && <p role="status" style={styles.note}>Select the line and copy it by hand.</p>}
+      </div>
+    </>
+  );
+}
+
 /**
  * `initialCode` fills the invite-code box (an invitation link hands it over from
  * its fragment, never through a URL a server sees); `intro` replaces the
  * code step's heading with an invitation's greeting.
  */
 export default function ClaimForm({ initialCode = "", intro }: { initialCode?: string; intro?: ReactNode } = {}) {
-  const [step, setStep] = useState<Step>({ kind: "code" });
+  const [step, setStep] = useState<Step>({ kind: initialCode || intro ? "code" : "start" });
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState("");
   const [me, setMe] = useState<Me | undefined>(undefined);
-  const [texts, setTexts] = useState(false);
+  const [texts, setTexts] = useState<boolean | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -210,21 +249,22 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
     () =>
       watchTextsOn((on) => {
         setTexts(on);
-        if (opensAtSignIn(window.location.hash, on)) setStep((now) => (now.kind === "code" ? { kind: "signIn" } : now));
+        if (opensAtSignIn(window.location.hash, on)) setStep((now) => (now.kind === "start" ? { kind: "signIn" } : now));
       }),
     [],
   );
 
   if (me) {
+    const joined = step.kind === "confirm" && step.name === me.name;
     return (
       <main style={styles.main}>
         <h1 style={styles.h1}>Welcome, {me.name}.</h1>
-        <p>This browser is signed in. Your name is yours for good.</p>
+        {joined ? <JoinWelcome /> : <p>This browser is signed in. Your name is yours for good.</p>}
         <p style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <Link href="/" className="card-btn" style={{ textDecoration: "none" }}>
+          <Link href="/" className={joined ? "card-btn card-btn-solid" : "card-btn"} style={{ textDecoration: "none" }}>
             Go to the island
           </Link>
-          <button type="button" className="card-btn" onClick={() => void signOut()}>
+          <button type="button" className="card-btn" onClick={() => void signOut().then(() => setStep({ kind: "start" }))}>
             Sign out
           </button>
         </p>
@@ -249,7 +289,7 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
     void run(async () => {
       const kind = await identifyCode(code);
       if (kind === "invite") {
-        setStep({ kind: "name", code });
+        setStep({ kind: "name", joining: { code } });
         setCode("");
         return;
       }
@@ -264,6 +304,33 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
     });
   }
 
+  if (step.kind === "start") {
+    const canJoin = law.openSignUp && texts;
+    return (
+      <main style={styles.main}>
+        <h1 style={styles.h1}>Become a citizen</h1>
+        <p>New citizens get ${law.welcomeGiftUsd} to build with while the welcome gifts last. An invite carries its own gift.</p>
+        <div style={{ display: "grid", gap: 12 }}>
+          <button type="button" disabled={!canJoin} style={{ ...styles.button, opacity: canJoin ? 1 : 0.55 }} onClick={() => setStep({ kind: "phone" })}>
+            Join with your phone number
+          </button>
+          <button type="button" className="card-btn" onClick={() => setStep({ kind: "code" })}>
+            I have an invite code
+          </button>
+        </div>
+        {!law.openSignUp || texts === false ? <p style={styles.note}>{phoneMessage(law.openSignUp ? "NO_TEXTS" : "CLOSED")}</p> : null}
+        {texts && (
+          <p style={{ marginTop: 28 }}>
+            Already a citizen?{" "}
+            <button type="button" className="card-btn" onClick={() => setStep({ kind: "signIn" })}>
+              Sign in with your phone
+            </button>
+          </p>
+        )}
+      </main>
+    );
+  }
+
   if (step.kind === "name") {
     const trouble = nameTrouble(name);
     return (
@@ -275,7 +342,8 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
             if (name === "" || trouble) return;
             setError(null);
             // A number already proven on this visit carries over; the server says if it has run out.
-            setStep(texts && !step.proof ? { kind: "phone", code: step.code, name } : { kind: "confirm", code: step.code, name, proof: step.proof });
+            const { joining } = step;
+            setStep(texts && !joining.proof ? { kind: "phone", code: joining.code } : { kind: "confirm", name, joining });
           }}
         >
           <label htmlFor="claim-name" style={styles.label}>
@@ -316,16 +384,20 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
   if (step.kind === "phone") {
     return (
       <PhoneSteps
-        key={`join-${step.name}`}
+        key="join"
         purpose="join"
         invite={step.code}
         heading="Your phone number"
         done="Continue"
-        backLabel="Change name"
-        onBack={() => setStep({ kind: "name", code: step.code })}
+        initialError={error}
+        backLabel={step.code === undefined ? "Back" : "Change name"}
+        onBack={() => {
+          setError(null);
+          setStep(step.code === undefined ? { kind: "start" } : { kind: "name", joining: { code: step.code } });
+        }}
         onProof={async (proof) => {
           setError(null);
-          setStep({ kind: "confirm", code: step.code, name: step.name, proof });
+          setStep(step.code === undefined ? { kind: "name", joining: { proof } } : { kind: "confirm", name, joining: { code: step.code, proof } });
           return null;
         }}
       />
@@ -350,6 +422,7 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
   }
 
   if (step.kind === "confirm") {
+    const { joining } = step;
     return (
       <main style={styles.main}>
         <h1 style={styles.h1}>Become {step.name}?</h1>
@@ -361,19 +434,19 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
             style={styles.button}
             onClick={() =>
               void run(async () => {
-                const result = await redeemInvite(step.code, step.name, step.proof);
+                const result = joining.code === undefined ? await joinWithPhone(step.name, joining.proof) : await redeemInvite(joining.code, step.name, joining.proof);
                 if (result === "ok") return;
-                setError(MESSAGES[result] ?? "Something went wrong.");
+                setError(MESSAGES[result] ?? phoneMessage(result));
                 // A name the server refused goes back to the name step, a number to the phone step, and a code that stopped working to the code step.
-                if (result === "NAME_TAKEN" || result === "NAME_RESERVED" || result === "BAD_NAME") setStep({ kind: "name", code: step.code, proof: step.proof });
-                else if (result === "PHONE_UNPROVEN" || result === "NUMBER_TAKEN") setStep({ kind: "phone", code: step.code, name: step.name });
-                else if (result !== "SLOW_DOWN" && result !== "NO_SERVER") setStep({ kind: "code" });
+                if (result === "NAME_TAKEN" || result === "NAME_RESERVED" || result === "BAD_NAME") setStep({ kind: "name", joining });
+                else if (result === "PHONE_UNPROVEN" || result === "NUMBER_TAKEN") setStep({ kind: "phone", code: joining.code });
+                else if (joining.code !== undefined && result !== "SLOW_DOWN" && result !== "NO_SERVER") setStep({ kind: "code" });
               })
             }
           >
             {pending ? "Joining…" : `Become ${step.name}`}
           </button>
-          <button type="button" disabled={pending} className="card-btn" style={{ marginTop: 14 }} onClick={() => setStep({ kind: "name", code: step.code, proof: step.proof })}>
+          <button type="button" disabled={pending} className="card-btn" style={{ marginTop: 14 }} onClick={() => setStep({ kind: "name", joining })}>
             Change name
           </button>
         </div>
@@ -408,6 +481,20 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
         <button type="submit" disabled={pending || code.trim() === ""} style={styles.button}>
           {pending ? "Checking…" : "Continue"}
         </button>
+        {!intro && (
+          <button
+            type="button"
+            disabled={pending}
+            className="card-btn"
+            style={{ marginLeft: 10 }}
+            onClick={() => {
+              setError(null);
+              setStep({ kind: "start" });
+            }}
+          >
+            Back
+          </button>
+        )}
         {error ? (
           <p role="alert" style={styles.error}>
             {error}

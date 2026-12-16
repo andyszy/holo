@@ -161,7 +161,7 @@ export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
           <Composer />
         ) : (
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>Citizens post; visitors read. Holo is by invite only.</p>
+            <p style={{ ...small, flex: "1 1 200px", color: C.ink }}>Citizens post; visitors read.</p>
             <JoinButtons />
           </div>
         )}

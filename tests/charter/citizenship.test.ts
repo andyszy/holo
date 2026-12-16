@@ -1,5 +1,5 @@
 /**
- * Charter: identity is permanent, and tonight only one citizen may exist.
+ * Charter: identity is permanent, and only the founder takes the sovereign's name.
  * Runs the claim flow end to end: mint, claim, reuse, a second citizen, who am I.
  */
 import { expect, test } from "vitest";
@@ -57,7 +57,7 @@ test("minting a new code revokes the old one", async () => {
   expect(await t.mutation(api.claim.claim, { code: old })).toEqual({ status: "error", userError: { error: "INVALID_CODE" } });
 });
 
-test("a second citizen cannot be created tonight", async () => {
+test("the registrar may found another citizen without an invite, but names stay taken", async () => {
   const t = world();
   await t.mutation(api.claim.claim, { code: await mint(t) });
   const found = (name: string) =>
@@ -68,22 +68,29 @@ test("a second citizen cannot be created tonight", async () => {
       payload: { name },
       visibility: "public",
     });
-  await expect(found("bob")).rejects.toThrow(/CLOSED/);
+  await found("bob");
+  await expect(found("bob")).rejects.toThrow(/NAME_TAKEN/);
   await expect(found("andy")).rejects.toThrow(/NAME_TAKEN/);
-  expect(await t.run((ctx) => ctx.db.query("citizens").collect())).toHaveLength(1);
+  expect(await t.query(api.citizens.list, {})).toMatchObject([
+    { name: "andy", role: "sovereign" },
+    { name: "bob", role: "citizen", invitedBy: null },
+  ]);
 });
 
-test("before andy exists, no other name can be founded either", async () => {
+test("joining before andy claims his name gives no one else his role", async () => {
   const t = world();
-  await expect(
-    t.mutation(internal.log.append, {
-      reality: "main",
-      author: { kind: "system", name: "registrar" },
-      kind: "citizen.founded",
-      payload: { name: "mallory" },
-      visibility: "public",
-    }),
-  ).rejects.toThrow(/CLOSED/);
+  await t.mutation(internal.log.append, {
+    reality: "main",
+    author: { kind: "system", name: "registrar" },
+    kind: "citizen.founded",
+    payload: { name: "mallory" },
+    visibility: "public",
+  });
+  await t.mutation(api.claim.claim, { code: await mint(t) });
+  expect(await t.query(api.citizens.list, {})).toMatchObject([
+    { name: "mallory", role: "citizen" },
+    { name: "andy", role: "sovereign" },
+  ]);
 });
 
 test("a claim without the deployment secret is refused", async () => {

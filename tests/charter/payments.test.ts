@@ -263,7 +263,7 @@ test("every balance rebuilds from the log alone", async () => {
   await expect(t.mutation(internal.tokens.draw, { name: "andy", modelCostMicros: 10 ** 12, memo: "a city" })).rejects.toThrow();
   const b = await books(t);
   const rebuilt = replayBalances(b.events);
-  expect(Object.keys(CREDIT_KINDS).sort()).toEqual(["invite.cancelled", "invite.expired", "invite.gift", "tokens.granted", "tokens.purchased", "tokens.restated"]);
+  expect(Object.keys(CREDIT_KINDS).sort()).toEqual(["invite.cancelled", "invite.expired", "invite.gift", "tokens.granted", "tokens.purchased", "tokens.restated", "welcome.gift"]);
   expect(Object.keys(DRAW_KINDS).sort()).toEqual(["check.charged", "invite.made", "tokens.drawn"]);
   expect(Object.fromEntries(rebuilt)).toEqual(Object.fromEntries(b.balances.map((r) => [r.citizen, r.micros])));
   // $25 + $5 paid, $2.50 given, two builds at cost plus 30%, rounded up to the micro-dollar.

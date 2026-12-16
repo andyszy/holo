@@ -201,10 +201,10 @@ describe("the watch page", () => {
   test("only visitors see buttons", () => {
     for (const phone of [false, true]) {
       for (const state of [waiting, site, built, ended, "unreachable"] as const) expect(watchActions(state, true, phone)).toEqual([]);
-      for (const state of [waiting, site, built]) expect(watchActions(state, false, phone)).toEqual(["waitlist"]);
+      for (const state of [waiting, site, built]) expect(watchActions(state, false, phone)).toEqual(["join"]);
     }
-    expect(watchActions(ended, false, false)).toEqual(["build", "waitlist"]);
-    expect(watchActions(ended, false, true)).toEqual(["waitlist", "build"]);
+    expect(watchActions(ended, false, false)).toEqual(["build", "join"]);
+    expect(watchActions(ended, false, true)).toEqual(["join", "build"]);
   });
 
   test("the page keeps asking until the build lands or the link ends", () => {

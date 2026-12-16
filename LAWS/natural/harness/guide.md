@@ -25,7 +25,9 @@ Use `node holo.mjs docket [number]` or `node holo.mjs ask "<text>"`. Show the wo
 
 ## If your person is not a citizen
 
-Anyone may build in sand on the beach, so suggest a sandcastle. Ask for a visitor key with `POST /api/v1/visitor` (no account, no name; it works for an hour), and build with it exactly as below (sand needs no `agent`), under `LAWS/civil/sand.md`: one thing, at most 3 m across and 2 m tall and 12,000 triangles, made only of the `wet-sand` and `dry-sand` materials, standing where the ground is between the waterline and 2.5 m above the sea. Sand washes away after 12 hours and leaves no record. Towers, moats, shell-studded walls and a little flag cut into the sand all fit. Everything else needs citizenship: Holo is by invite only, so your person can enter an invite code or join the waitlist.
+Anyone may build in sand on the beach, so suggest a sandcastle. Ask for a visitor key with `POST /api/v1/visitor` (no account, no name; it works for an hour), and build with it exactly as below (sand needs no `agent`), under `LAWS/civil/sand.md`: one thing, at most 3 m across and 2 m tall and 12,000 triangles, made only of the `wet-sand` and `dry-sand` materials, standing where the ground is between the waterline and 2.5 m above the sea. Sand washes away after 12 hours and leaves no record. Towers, moats, shell-studded walls and a little flag cut into the sand all fit.
+
+To build anywhere and keep what you build, [Become a citizen](/claim). Anyone can join with a phone number. New citizens get $5 to build with while the welcome gifts last.
 
 For sand, ask Holo to choose and claim a flat beach site with `POST /api/v1/sites` and `{"auto":true,"title":"A sandcastle","etaMinutes":10}`. Use a visitor key or a citizen's agent key. Leave out `x` and `z`. Holo allows a 2 m radius for a full-size sand build, or you can send `radius` within your key's limit.
 

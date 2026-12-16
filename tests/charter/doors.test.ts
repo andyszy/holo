@@ -65,6 +65,7 @@ describe("the event kinds", () => {
       "invite.expired": { citizens: false, system: ["registrar"], visibility: "private", law: civil("citizenship") },
       // The gift a new citizen arrives with, credited as they are founded (citizens.createFromInvite).
       "invite.gift": { citizens: false, system: ["registrar"], visibility: "private", law: civil("citizenship") },
+      "welcome.gift": { citizens: false, system: ["registrar"], visibility: "private", law: civil("citizenship") },
       "claim.minted": { citizens: false, system: ["sovereign"], visibility: "private", law: civil("citizenship") },
       "citizen.phone.set": { citizens: true, system: [], visibility: "private", law: civil("citizenship") },
       takedown: { citizens: false, system: ["sovereign", "steward"], visibility: "public", law: "charter" },
@@ -161,7 +162,7 @@ describe("who appends what", () => {
     expect(byFile).toEqual({
       // The internal append: reached only with the deploy key (see the next describe).
       "log.ts": ["(args)"],
-      "citizens.ts": ["citizen.founded", "invite.gift"],
+      "citizens.ts": ["citizen.founded", "invite.gift", "welcome.gift"],
       "invites.ts": ["invite.cancelled", "invite.expired", "invite.made"],
       "claim.ts": ["claim.minted"],
       "phone.ts": ["citizen.phone.set"],
@@ -250,6 +251,7 @@ describe("internal functions", () => {
         "tokens.grant",
         "tokens.restate",
         "waitlist.all",
+        "waitlist.join",
         "waitlist.remove",
       ].sort(),
     );
@@ -336,6 +338,7 @@ describe("the public functions", () => {
       citizenAction: "a signed-in citizen, as themselves",
       authMutation: "anyone, to sign in with a claim code",
       inviteMutation: "anyone, to join with an invite code",
+      joinMutation: "anyone, to join with a proven number",
       phoneMutation: "anyone, to sign in with a proven number",
       auth: "the sign-in library, for the session's own holder",
     };
@@ -382,6 +385,7 @@ describe("the public functions", () => {
       "citizens.whoAmI": anyone,
       "claim.claim": WHO.authMutation,
       "claim.identify": WHO.mutation,
+      "claim.join": WHO.joinMutation,
       "claim.redeemInvite": WHO.inviteMutation,
       "claim.signInWithPhone": WHO.phoneMutation,
       "clock.now": WHO.action,

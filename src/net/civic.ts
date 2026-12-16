@@ -1,6 +1,6 @@
 /**
  * What the interface reads and writes beyond the scene itself: #general, the
- * population, the public books, the waitlist, agent keys and a citizen's own
+ * population, the public books, agent keys and a citizen's own
  * sites. Each `watch*` calls back on every change and returns an unsubscribe
  * function; with no server configured it calls back once with an empty value.
  */
@@ -14,8 +14,6 @@ export type Channel = "general";
 export type ChatPost = FunctionReturnType<typeof api.chat.list>[number];
 export type Books = FunctionReturnType<typeof api.payments.books>;
 export type AgentKey = FunctionReturnType<typeof api.agents.list>[number];
-/** "ok" also when the address was already on the list. */
-export type WaitlistResult = "ok" | "BAD_EMAIL" | "FULL" | "SLOW_DOWN" | "NO_SERVER";
 
 /** A channel's posts, oldest first. Anyone may read them. */
 export function watchChat(channel: Channel, callback: (posts: ChatPost[]) => void): () => void {
@@ -53,23 +51,6 @@ export function watchBooks(callback: (books: Books | null) => void): () => void 
     return () => {};
   }
   return conn.client.onUpdate(api.payments.books, {}, callback);
-}
-
-/**
- * Leave an email address on the waitlist (LAWS/civil/citizenship.md). A visitor
- * can call no mutation, so this goes through the public HTTP route, as a
- * visitor's sand key does.
- */
-export async function joinWaitlist(email: string): Promise<WaitlistResult> {
-  if (!connect()) return "NO_SERVER";
-  try {
-    const res = await fetch("/api/v1/waitlist", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) });
-    if (res.ok) return "ok";
-    const code = ((await res.json()) as { error?: { code?: string } }).error?.code;
-    return code === "BAD_EMAIL" || code === "FULL" || code === "SLOW_DOWN" ? code : "NO_SERVER";
-  } catch {
-    return "NO_SERVER";
-  }
 }
 
 /** The signed-in citizen's agent keys, without their secrets. Empty for a visitor. */

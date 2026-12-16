@@ -1,7 +1,6 @@
 /**
  * Charter: signing in by phone (LAWS/civil/citizenship.md, "Signing in"). A
- * code is texted only to a citizen's number, someone holding an open invite,
- * or a citizen changing their own number; a number gets at most the law's
+ * code is texted to a citizen or someone joining; a number gets at most the law's
  * number of codes an hour; one number belongs to one citizen; the world keeps
  * only a keyed hash of it and shows it to no one. Twilio is a stub here.
  */
@@ -14,6 +13,7 @@ import { LAW } from "../../convex/law";
 import { keyedHash } from "../../convex/secrets";
 import { normalizeNumber } from "../../convex/texts";
 import { sessionIdentity, type World, world } from "../setup";
+import { replayBalances } from "./replay";
 import { serverSources, tableCalls } from "./source";
 
 const law = LAW.civil.citizenship;
@@ -78,6 +78,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   textsOff();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -144,10 +145,148 @@ test("a number no citizen has gets the same answer and no text", async () => {
   expect(twilio.calls.filter((c) => c.to === CAL)).toEqual([]);
 });
 
-test("joining texts nobody without an open invite", async () => {
+test("a proven number founds a citizen with the sovereign's welcome gift, once", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
+  const t = world();
+  await andy(t);
+  const proof = await prove(t, BEA, "join");
+  const result = await t.mutation(api.claim.join, { name: "bea", proof });
+  if (result.status !== "complete") throw new Error(result.userError.error);
+  const bea = signedIn(t, result.tokens);
+  expect(await bea.as.query(api.citizens.whoAmI, {})).toMatchObject({ name: "bea", role: "citizen" });
+  expect(await bea.as.query(api.phone.mine, {})).toMatchObject({ set: true });
+  expect(await bea.as.query(api.payments.account, {})).toMatchObject({
+    balanceMicros: 5_000_000,
+    recent: [{ kind: "giftIn", micros: 5_000_000 }],
+    treasuryCents: 0,
+    reserveCents: 0,
+  });
+  const events = await t.run((ctx) => ctx.db.query("events").collect());
+  expect(events.slice(-3)).toMatchObject([
+    { kind: "citizen.founded", visibility: "public", payload: { name: "bea" } },
+    { kind: "welcome.gift", visibility: "private", payload: { citizen: bea.id, funding: "sovereign", number: 1, micros: 5_000_000 } },
+    { kind: "citizen.phone.set", visibility: "private" },
+  ]);
+  expect(replayBalances(events).get(bea.id)).toBe(5_000_000);
+  expect((await bea.as.query(api.billing.transactions, {}))?.rows).toMatchObject([{ kind: "giftIn", who: "the sovereign", micros: 5_000_000 }]);
+  await expect(
+    t.mutation(internal.log.append, {
+      reality: "main",
+      author: { kind: "system", name: "registrar" },
+      kind: "welcome.gift",
+      visibility: "private",
+      payload: { citizen: bea.id, funding: "sovereign", number: 2, mode: "sandbox", micros: 5_000_000, memo: "Welcome gift" },
+    }),
+  ).rejects.toThrow(/BAD_PAYLOAD/);
+  expect(await t.mutation(api.claim.join, { name: "cal", proof })).toEqual({ status: "error", userError: { error: "PHONE_UNPROVEN" } });
+  const again = await prove(t, BEA, "join");
+  expect(await t.mutation(api.claim.join, { name: "cal", proof: again })).toEqual({ status: "error", userError: { error: "NUMBER_TAKEN" } });
+  expect(await t.query(api.citizens.population, {})).toBe(2);
+});
+
+test("the 500th welcome gift lands and the 501st person still joins", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
+  const t = world();
+  // Start at the last gift before the final place, without making hundreds of sessions.
+  await t.run(async (ctx) => {
+    const at = Date.now();
+    const citizen = await ctx.db.insert("citizens", { name: "kai", role: "citizen", foundedAt: at });
+    await ctx.db.insert("events", {
+      reality: "main", seq: 1, at, author: { kind: "system", name: "registrar" }, kind: "welcome.gift",
+      payload: { citizen, funding: "sovereign", number: 499, mode: "sandbox", micros: 5_000_000, memo: "Welcome gift" },
+      visibility: "private", law: "LAWS/civil/citizenship.md",
+    });
+    await ctx.db.insert("clock", { reality: "main", seq: 1, genesisAt: at, lastAt: at });
+  });
+  for (const [name, number, balanceMicros] of [["bea", BEA, 5_000_000], ["cal", CAL, 0]] as const) {
+    const result = await t.mutation(api.claim.join, { name, proof: await prove(t, number, "join") });
+    if (result.status !== "complete") throw new Error(result.userError.error);
+    const { as, id } = signedIn(t, result.tokens);
+    expect(await as.query(api.payments.account, {})).toMatchObject({ name, balanceMicros });
+    if (name === "cal") {
+      await expect(t.mutation(internal.log.append, {
+        reality: "main", author: { kind: "system", name: "registrar" }, kind: "welcome.gift", visibility: "private",
+        payload: { citizen: id, funding: "sovereign", number: 501, mode: "sandbox", micros: 5_000_000 },
+      })).rejects.toThrow(/NO_GIFT/);
+    }
+  }
+  const events = await t.run((ctx) => ctx.db.query("events").collect());
+  expect(events.filter((e) => e.kind === "welcome.gift")).toMatchObject([{ payload: { number: 499 } }, { payload: { number: 500 } }]);
+});
+
+test("an invitation gives its own gift and leaves the first welcome gift for the next person", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
   const t = world();
   const a = await andy(t);
-  expect(await refused(t.action(api.phone.start, { number: BEA, purpose: "join" }))).toBe("INVALID_CODE");
+  const { code } = await a.as.mutation(api.invites.make, { giftUsd: 12 });
+  const joined = await t.mutation(api.claim.redeemInvite, { code, name: "bea", proof: await prove(t, BEA, "join", code) });
+  if (joined.status !== "complete") throw new Error(joined.userError.error);
+  expect(await signedIn(t, joined.tokens).as.query(api.payments.account, {})).toMatchObject({ balanceMicros: 12_000_000 });
+  const next = await t.mutation(api.claim.join, { name: "cal", proof: await prove(t, CAL, "join") });
+  if (next.status !== "complete") throw new Error(next.userError.error);
+  const events = await t.run((ctx) => ctx.db.query("events").collect());
+  expect(events.filter((e) => e.kind === "welcome.gift")).toMatchObject([{ payload: { number: 1, citizen: next.tokens.userId } }]);
+});
+
+test("name refusals count against the proven number even with a fresh proof", async () => {
+  const t = world();
+  const a = await andy(t);
+  await join(t, a, "bea", BEA);
+  const proof = await prove(t, CAL, "join");
+  for (const [name, error] of [["Bad", "BAD_NAME"], ["andy", "NAME_RESERVED"], ["steward", "NAME_RESERVED"], ["bea", "NAME_TAKEN"]] as const) {
+    expect(await t.mutation(api.claim.join, { name, proof })).toEqual({ status: "error", userError: { error } });
+  }
+  for (let i = 4; i < 30; i++) await t.mutation(api.claim.join, { name: "bea", proof });
+  const fresh = await prove(t, CAL, "join");
+  expect(await t.mutation(api.claim.join, { name: "cal", proof: fresh })).toEqual({ status: "error", userError: { error: "SLOW_DOWN" } });
+});
+
+test("closing sign-up stops both an open join and its texts, even with a live proof", async () => {
+  const t = world();
+  const proof = await prove(t, BEA, "join");
+  const open = law.openSignUp;
+  law.openSignUp = false;
+  try {
+    expect(await refused(t.action(api.phone.start, { number: CAL, purpose: "join" }))).toBe("CLOSED");
+    expect(await t.mutation(api.claim.join, { name: "bea", proof })).toEqual({ status: "error", userError: { error: "CLOSED" } });
+  } finally {
+    law.openSignUp = open;
+  }
+  textsOff();
+  expect(await t.mutation(api.claim.join, { name: "bea", proof })).toEqual({ status: "error", userError: { error: "NO_TEXTS" } });
+  expect(await t.query(api.citizens.population, {})).toBe(0);
+});
+
+test("the world-wide hourly limit covers join texts with and without invites, and leaves sign-in open", async () => {
+  const t = world();
+  const a = await andy(t);
+  const { code } = await a.as.mutation(api.invites.make, {});
+  await t.run(async (ctx) => {
+    const at = Date.now() - 60_000;
+    for (let i = 0; i < law.joinTextsPerHour - 2; i++) {
+      await ctx.db.insert("keyUse", { holder: "joins", kind: "text", n: 1, at, expiresAt: at + 3_600_000 });
+    }
+  });
+  expect(await refused(t.action(api.phone.start, { number: BEA, purpose: "join" }))).toBe("sent");
+  expect(await refused(t.action(api.phone.start, { number: CAL, purpose: "join", invite: code }))).toBe("sent");
+  expect(await refused(t.action(api.phone.start, { number: "+18085550199", purpose: "join" }))).toBe("SLOW_DOWN");
+  expect(await refused(t.action(api.phone.start, { number: BEA, purpose: "join", invite: code }))).toBe("SLOW_DOWN");
+  expect(twilio.sends()).toHaveLength(2);
+  const proof = await prove(a.as, "+18085550199", "change");
+  expect(await refused(a.as.mutation(api.phone.setPhone, { proof }))).toBe("saved");
+  expect((await signInByPhone(t, "+18085550199")).status).toBe("complete");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(Date.now() + 3_600_000);
+    expect(await refused(t.action(api.phone.start, { number: BEA, purpose: "join" }))).toBe("sent");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a supplied invite must be open before a code goes out", async () => {
+  const t = world();
+  const a = await andy(t);
   expect(await refused(t.action(api.phone.start, { number: BEA, purpose: "join", invite: "AAAA-BBBB-CCCC-DDDD-EEEE" }))).toBe("INVALID_CODE");
   const { id, code } = await a.as.mutation(api.invites.make, {});
   await a.as.mutation(api.invites.cancel, { id });
@@ -220,7 +359,7 @@ test("a proof is swept when it runs out", async () => {
   }
 });
 
-test("joining needs a proven number while texts are on, and none while they are off", async () => {
+test("joining with an invite needs a proven number while texts are on, and none while they are off", async () => {
   const t = world();
   const a = await andy(t);
   const { code } = await a.as.mutation(api.invites.make, {});

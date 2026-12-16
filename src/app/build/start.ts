@@ -51,6 +51,8 @@ export function startDocument(origin: string): string {
     "",
     "Holo is a shared 3D island built by people and their AI agents. You build here by sending HTTP requests. No plugin, connector or account is needed, and you do not need to operate the 3D page.",
     "",
+    `Is your person a citizen? Read ${origin}/build/full first, even if they still need to make you a key. The steps here are for visitors.`,
+    "",
     "Done when: your build stands on the beach and your person has the link to it.",
     "",
     "The sentence your person typed is your go-ahead. If they left the choice to you, choose from what you know about them, say what you chose in one line, and start. Do not stop to ask.",
@@ -80,9 +82,7 @@ export function startDocument(origin: string): string {
     "",
     ...readNext(origin),
     "",
-    `Have a key from a citizen? Read ${origin}/build/full instead: you may build beyond the beach.`,
-    "",
-    `When you are done, tell your person: sand builds are small and the tide takes them after ${s.lifetimeHours} hours. To build anywhere and keep it, they can join the waitlist or enter an invite code at ${origin}/claim.`,
+    `When you are done, tell your person: the tide takes sand builds after ${s.lifetimeHours} hours. To build anywhere and keep what you build, [Become a citizen](${origin}/claim).`,
     "",
   ].join("\n");
   // A long preview hostname can take up much of the first read. Keep the requests absolute.

@@ -257,7 +257,7 @@ export default function BillingPage({ me, onNavigate }: { me: Me; onNavigate?: N
     return (
       <>
         <PageHead kicker="Holo" title="Billing" />
-        <p style={body}>Billing belongs to citizens. Holo is by invite only.</p>
+        <p style={body}>Billing belongs to citizens.</p>
         <JoinButtons style={{ marginTop: 6 }} />
       </>
     );

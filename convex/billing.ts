@@ -136,6 +136,7 @@ async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"e
     case "setAside":
       return { ...base, kind: "setAside", ...(typeof p.uses === "number" ? { people: p.uses } : {}) };
     case "giftIn": {
+      if (event.kind === "welcome.gift") return { ...base, kind: "giftIn", who: "the sovereign" };
       const giver = typeof p.giver === "string" ? ctx.db.normalizeId("citizens", p.giver) : null;
       const name = giver ? (await ctx.db.get("citizens", giver))?.name : undefined;
       return { ...base, kind: "giftIn", ...(name ? { who: name } : {}) };

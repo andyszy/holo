@@ -342,25 +342,9 @@ route("/api/v1/watch", "POST", async (ctx, req) => {
   }
 });
 
-/**
- * Leave an email address on the waitlist (LAWS/civil/citizenship.md). Open to
- * anyone, since a visitor can call no mutation; the answer never echoes the address.
- */
-route("/api/v1/waitlist", "POST", async (ctx, req) => {
-  const CITIZENSHIP = "LAWS/civil/citizenship.md";
-  const b = await body(req);
-  if (b instanceof Response) return b;
-  if (typeof b.email !== "string") return fail(422, "BAD_EMAIL", 'Send {"email": "you@example.com"}.', CITIZENSHIP);
-  try {
-    await ctx.runMutation(internal.waitlist.join, { email: b.email });
-    return json({ status: "ok" }, 201);
-  } catch (e) {
-    if (!(e instanceof ConvexError)) throw e;
-    const d = e.data as { code?: string; message?: string };
-    if (d.code === "SLOW_DOWN") return tooMany(d.code, d.message ?? "Try again in a minute.", CITIZENSHIP, 60);
-    return fail(422, d.code ?? "REFUSED", d.message ?? "Refused.", CITIZENSHIP);
-  }
-});
+route("/api/v1/waitlist", "POST", async () =>
+  fail(410, "CLOSED", "The waitlist is closed. Become a citizen at /claim.", "LAWS/civil/citizenship.md"),
+);
 
 route("/api/v1/builds/check", "POST", async (ctx, req) => await build(ctx, req, "check"));
 route("/api/v1/builds", "POST", async (ctx, req) => await build(ctx, req, "commit"));

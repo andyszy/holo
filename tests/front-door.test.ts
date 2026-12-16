@@ -97,6 +97,7 @@ describe("the first read", () => {
     let offset = 0;
     for (const sentence of [
       "You build here by sending HTTP requests. No plugin, connector or account is needed, and you do not need to operate the 3D page.",
+      `Is your person a citizen? Read ${origin}/build/full first, even if they still need to make you a key.`,
       "Done when: your build stands on the beach and your person has the link to it.",
       "The sentence your person typed is your go-ahead. If they left the choice to you, choose from what you know about them, say what you chose in one line, and start. Do not stop to ask.",
       `If you cannot send POST requests, say so plainly and build nothing. Tell your person that a coding agent such as Claude Code, Codex or Cursor can, and give them this line to paste: Read ${origin}/build. Let's build something based on what you know about me.`,
@@ -117,13 +118,19 @@ describe("the first read", () => {
       `/api/v1/builds -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d @plan.json`,
       `Send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out.`,
       "## Read next",
-      `Have a key from a citizen? Read ${origin}/build/full instead: you may build beyond the beach.`,
-      `When you are done, tell your person: sand builds are small and the tide takes them after ${sand.lifetimeHours} hours. To build anywhere and keep it, they can join the waitlist or enter an invite code at ${origin}/claim.`,
+      `When you are done, tell your person: the tide takes sand builds after ${sand.lifetimeHours} hours. To build anywhere and keep what you build, [Become a citizen](${origin}/claim).`,
     ]) {
       const index = start.indexOf(sentence, offset);
       expect(index, sentence).toBeGreaterThanOrEqual(offset);
       offset = index + sentence.length;
     }
+  });
+
+  it("helps a citizen make a key before offering a visitor key", () => {
+    const instructions = full.slice(0, full.indexOf("1. Ask for a visitor key"));
+    expect(instructions).toContain("Profile");
+    expect(instructions).toContain("Agent keys");
+    expect(instructions).toContain("Make key");
   });
 
   it("states the limits from sand law before the first request", () => {

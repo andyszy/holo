@@ -231,7 +231,7 @@ export default function ProfilePage({ me, onSignedOut }: { me: Me; onSignedOut()
     return (
       <>
         <PageHead kicker="Holo" title="Profile" />
-        <p style={body}>Profiles belong to citizens. Holo is by invite only.</p>
+        <p style={body}>Profiles belong to citizens.</p>
         <JoinButtons style={{ marginTop: 6 }} />
       </>
     );

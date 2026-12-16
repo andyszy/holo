@@ -23,6 +23,21 @@ export function inviteGiftMicros(): number {
   return LAW.civil.citizenship.inviteGiftUsd * 1_000_000;
 }
 
+/** Each welcome gift carries the count so far. Reading the last one and appending the next share a transaction. */
+export async function nextWelcomeGift(ctx: QueryCtx) {
+  const mode = currentMode();
+  const law = LAW.civil.citizenship;
+  if (!law.openSignUp || mode === null) return null;
+  const last = await ctx.db
+    .query("events")
+    .withIndex("by_kind", (q) => q.eq("reality", "main").eq("kind", "welcome.gift"))
+    .order("desc")
+    .first();
+  const given = last ? (last.payload as { number: number }).number : 0;
+  if (given >= law.welcomeGifts) return null;
+  return { number: given + 1, mode, micros: law.welcomeGiftUsd * 1_000_000 };
+}
+
 /**
  * Why a gift the sovereign names for each person on his code is refused, or
  * null when it is good: whole dollars from 1 to the law's most.
@@ -469,6 +484,32 @@ export const KINDS: Record<string, KindRule> = {
     async apply(ctx, event) {
       const p = event.payload as { invite: Id<"invites">; giftBackMicros: number };
       await returnGift(ctx, (await ctx.db.get("invites", p.invite)) as Doc<"invites">, event, p.giftBackMicros);
+      return null;
+    },
+  },
+
+  /** The sovereign's welcome gift follows the founding it belongs to, once. */
+  "welcome.gift": {
+    law: "LAWS/civil/citizenship.md",
+    authors: { citizens: false, system: ["registrar"] },
+    visibility: "private",
+    async check(ctx, draft) {
+      const p = obj(draft.payload);
+      const gift = await nextWelcomeGift(ctx);
+      if (!gift) refuse("NO_GIFT", "There is no welcome gift to give.");
+      if (draft.reality !== "main" || p.funding !== "sovereign" || p.number !== gift.number || p.mode !== gift.mode || p.micros !== gift.micros) {
+        refuse("BAD_PAYLOAD", "The welcome gift must be the next one due under the law of citizenship.");
+      }
+      const id = typeof p.citizen === "string" ? ctx.db.normalizeId("citizens", p.citizen) : null;
+      const citizen = id ? await ctx.db.get("citizens", id) : null;
+      const last = await ctx.db.query("events").withIndex("by_reality_seq", (q) => q.eq("reality", "main")).order("desc").first();
+      if (!citizen || citizen.role !== "citizen" || citizen.invitedBy || last?.kind !== "citizen.founded" || citizen.foundedBy !== last._id) {
+        refuse("BAD_PAYLOAD", "A welcome gift goes only to the person who just joined without an invite.");
+      }
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { citizen: Id<"citizens">; micros: number; mode: MoneyMode };
+      await creditTokens(ctx, { citizen: p.citizen, mode: p.mode, micros: p.micros, event: event._id, kind: "giftIn" });
       return null;
     },
   },
