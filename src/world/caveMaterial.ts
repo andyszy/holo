@@ -1,6 +1,7 @@
 import { DoubleSide } from "three";
 import { attribute, color, mix, mx_fractal_noise_float, mx_noise_float, normalWorldGeometry, positionWorld, smoothstep, vec3 } from "three/tsl";
 import { MeshBasicNodeMaterial } from "three/webgpu";
+import { shaderDaylight } from "./shaderTime";
 
 /** Continuous world-space basalt, with baked crevice occlusion and diffuse sky bounce. */
 export function caveMaterial() {
@@ -27,7 +28,8 @@ export function caveMaterial() {
   const base = mix(weathered, dust, path.max(0).mul(ao));
   const pores = grain.mul(0.42).add(grit.mul(0.38)).add(flow.mul(0.44)).add(mass.mul(0.35)).add(1).max(0.2);
   const veins = strata.mul(0.37).add(fleck.mul(0.48)).add(crack.mul(0.66)).add(0.34);
-  const ambient = mix(vec3(0.65, 0.76, 0.92), vec3(1.7, 1.48, 1.13), sky);
+  const ambient = mix(vec3(0.013, 0.024, 0.048), vec3(1.7, 1.48, 1.13),
+    sky.pow(1.65).mul(shaderDaylight.mul(0.93).add(0.07)));
   material.colorNode = base.mul(pores).mul(veins).mul(light).mul(ambient).mul(ao);
   return material;
 }

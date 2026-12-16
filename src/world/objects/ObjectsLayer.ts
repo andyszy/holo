@@ -31,6 +31,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 import type { MeshData } from "@/hooks/mesh";
 import type { PickMesh, PickTarget } from "../pick";
+import { caveGlow, glowMap, steadyEmission } from "./caveGlow";
 import { compileMaterial, releaseMaterial, type ObjectUniforms } from "./compile";
 import { buildPlaque, disposeGroup } from "./plaque";
 import { SiteMarker } from "./site";
@@ -157,9 +158,11 @@ interface Entry {
   ready: boolean;
   dead: boolean;
   plaque: Group | null;
+  glow?: ReturnType<typeof caveGlow>;
 }
 
 export interface ObjectsLayerOptions {
+  caveFloor?: (center: Vector3) => number | undefined;
   /** The sun: its shadow map is refreshed while objects change. */
   shadowLight?: DirectionalLight;
   tier?: string;
@@ -176,11 +179,12 @@ export class ObjectsLayer {
   private firstList = true;
   private shadowDirty = true;
   private readonly tmp = new Vector3();
+  private glowTexture?: ReturnType<typeof glowMap>;
   private readonly ground: (x: number, z: number) => number;
   /** Resolves when every object in the current list has drawn its geometry. */
   private pending = new Set<Promise<unknown>>();
 
-  constructor(ground: (x: number, z: number) => number, options: ObjectsLayerOptions = {}) {
+  constructor(ground: (x: number, z: number) => number, private readonly options: ObjectsLayerOptions = {}) {
     this.group.name = "Objects";
     this.ground = ground;
     this.shadowLight = options.shadowLight;
@@ -318,11 +322,13 @@ export class ObjectsLayer {
     const sphere = box.getBoundingSphere(new Sphere());
     entry.center.copy(sphere.center).applyMatrix4(entry.group.matrixWorld);
     entry.radius = sphere.radius * maxScale(entry.group);
+    const floor = this.options.caveFloor?.(entry.center);
 
     for (const [slot, geometry] of slots) {
       const graph = d.slots[slot];
       if (!graph) console.warn(`object ${d.id}: no material for slot "${slot}"; drawn grey`);
       const env = {
+        covered: floor !== undefined,
         instanced: !!instances,
         hasUv: !!geometry.attributes.uv,
         hasColor: !!geometry.attributes.color,
@@ -335,6 +341,13 @@ export class ObjectsLayer {
         material = compileMaterial({ nodes: {}, out: {} }, env);
       }
       entry.materials.push(material);
+      if (floor !== undefined && graph && material.emissiveNode && !entry.glow) {
+        const color = steadyEmission(graph, geometry);
+        if (color) {
+          entry.glow = caveGlow(this.glowTexture ??= glowMap(), color, entry.center, entry.radius, floor);
+          this.group.add(entry.glow.group);
+        }
+      }
       let solid: MeshStandardNodeMaterial;
       try {
         solid = compileMaterial(graph ?? { nodes: {}, out: {} }, { ...env, solid: true });
@@ -370,6 +383,7 @@ export class ObjectsLayer {
     entry.dead = true;
     this.entries.delete(entry.data.id);
     entry.group.removeFromParent();
+    entry.glow?.dispose();
     for (const m of entry.materials) releaseMaterial(m);
     for (const m of entry.solid) releaseMaterial(m);
     if (entry.ready) {
@@ -398,6 +412,7 @@ export class ObjectsLayer {
       }
       e.uniforms.fade = fade;
       e.group.visible = fade > 0;
+      e.glow?.update(fade);
       const settled = fade >= 1;
       if (settled !== e.settled) {
         e.settled = settled;
@@ -476,6 +491,7 @@ export class ObjectsLayer {
 
   dispose(): void {
     for (const e of [...this.entries.values()]) this.remove(e);
+    this.glowTexture?.dispose();
     for (const m of [...this.sites.values(), ...this.landing]) {
       m.group.removeFromParent();
       m.dispose();

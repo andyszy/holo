@@ -193,7 +193,7 @@ export class Water {
     // Hold the edge itself still so the wet sand and the sound stay with it.
     const damping = pow(smoothstep(0, 4, bottom), 0.75).mul(0.95).add(smoothstep(0, 0.5, bottom).mul(0.05));
     const wave = swashNode(rest);
-    const runup = wave.level.mul(smoothstep(0.08, 0.85, bottom).oneMinus());
+    const runup = wave.level.mul(smoothstep(0.08, 0.85, bottom).oneMinus()).mul(smoothstep(-2, -1, bottom));
     material.positionNode = positionGeometry.add(displacement.mul(damping)).add(vec3(0, runup, 0));
     // Sample the coast per pixel as well. Interpolating across the sparse
     // outer grid would move the surf line when the camera snaps.
@@ -369,7 +369,12 @@ export class Water {
     const internal = mix(this.waterColor.rgb.mul(vec3(0.32, 1.38, 1.24)), reflectedSand,
       exp(vec3(-1.3, -0.42, -0.33).mul(floorDepth.add(bouncePath))));
     const below = mix(internal, sky.mul(vec3(0.7, 1.06, 1.15)).add(internal.mul(0.25)), window);
-    material.colorNode = frontFacing.select(above, below);
+    // The same water sheet extends under the island. Only excavations expose
+    // this part; still at sea level, with ripples but no reflected sky.
+    const incidence = dot(normalize(vec3(ripples.x, 1, ripples.y)), view).abs();
+    const pool = mix(vec3(0.009, 0.095, 0.108), vec3(0.004, 0.014, 0.032), incidence.oneMinus().pow(5))
+      .add(vec3(0.09, 0.25, 0.31).mul(smoothstep(0.085, 0.21, ripples.length())));
+    material.colorNode = depth.lessThan(-1.5).select(pool, frontFacing.select(above, below));
 
     const film = new NodeMaterial();
     film.transparent = true;
@@ -422,11 +427,12 @@ export class Water {
   /** Approximate surface at the eye, omitting horizontal chop and short FFT waves. */
   surfaceHeight(x: number, z: number) {
     const depth = -this.options.heightAt(x, z);
+    if (depth <= -2) return 0;
     const smooth = (v: number) => {
       const f = Math.max(0, Math.min(1, v));
       return f * f * (3 - 2 * f);
     };
-    const runup = swashLevel(x, z, this.seconds) * (1 - smooth((depth - 0.08) / 0.77));
+    const runup = swashLevel(x, z, this.seconds) * (1 - smooth((depth - 0.08) / 0.77)) * smooth(depth + 2);
     return runup + (0.05 * smooth(depth / 0.5) + 0.95 * Math.pow(smooth(depth / 4), 0.75)) * this.surface.heightAt(x, z);
   }
 

@@ -66,6 +66,7 @@ import { windAt } from "./wind";
 
 /** Mesh facts that change the shader. */
 export interface CompileEnv {
+  covered?: boolean;
   instanced?: boolean;
   hasUv?: boolean;
   hasColor?: boolean;
@@ -477,7 +478,7 @@ const cache = new Map<string, { material: MeshStandardNodeMaterial; users: numbe
  * material; call `releaseMaterial` once per call when done.
  */
 export function compileMaterial(graph: MaterialGraph, env: CompileEnv = {}): MeshStandardNodeMaterial {
-  const key = `${graphHash(graph)}|${env.instanced ? 1 : 0}${env.hasUv ? 1 : 0}${env.hasColor ? 1 : 0}${env.solid ? 1 : 0}`;
+  const key = `${graphHash(graph)}|${env.instanced ? 1 : 0}${env.hasUv ? 1 : 0}${env.hasColor ? 1 : 0}${env.solid ? 1 : 0}${env.covered ? 1 : 0}`;
   const hit = cache.get(key);
   if (hit) {
     hit.users++;
@@ -500,6 +501,10 @@ export function compileMaterial(graph: MaterialGraph, env: CompileEnv = {}): Mes
   const clamp3 = (n: AnyNode, lo: number, hi: number): AnyNode => (n ? clamp(n, lo, hi) : null);
   const base = clamp3(fragment.output("baseColor"), 0, 1);
   if (base) material.colorNode = base as Node<"vec3">;
+  if (env.covered) {
+    material.lights = false;
+    material.colorNode = (base ? base as Node<"vec3"> : vec3(1)).mul(vec3(0.013, 0.024, 0.048));
+  }
   const rough = clamp3(fragment.output("roughness"), 0.02, 1);
   material.roughnessNode = (rough ?? float(OUTPUTS.roughness.default as number)) as Node<"float">;
   const metal = clamp3(fragment.output("metalness"), 0, 1);

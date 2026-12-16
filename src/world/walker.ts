@@ -368,7 +368,12 @@ export class Walker {
       this.surfaceNear = undefined;
       this.camera.updateProjectionMatrix();
     }
-    const bob = this.swimming ? BOB * Math.sin(this.clock * 1.7) + 0.5 * BOB * Math.sin(this.clock * 2.9 + 1) : 0;
+    let bob = this.swimming ? BOB * Math.sin(this.clock * 1.7) + 0.5 * BOB * Math.sin(this.clock * 2.9 + 1) : 0;
+    if (this.swimming && this.passage) {
+      const depth = -tileHeight(this.passage, this.feet.x, this.feet.z);
+      const float = Math.min(1, (depth - this.law.swimDepthMeters) / 0.25);
+      bob = bob * float * 0.3 + (1 - float) * (this.law.eyeHeightMeters - this.law.swimDepthMeters - SWIM_EYE);
+    }
     this.camera.position.set(this.feet.x, this.feet.y + this.law.eyeHeightMeters + bob, this.feet.z);
     this.applyRotation();
   }

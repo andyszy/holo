@@ -9,6 +9,8 @@ export interface Cave {
   floor: number;
   height: number;
   cells: Cell[];
+  /** [floor, clear height] at successive grid lines north of the ramp. */
+  profile?: Cell[];
 }
 export type CaveCall = ({ hook: "cave.carve"; object?: string } & Cave) | { hook: "cave.refill"; object: string };
 export type Box = { min: Vec3; max: Vec3 };
@@ -33,14 +35,16 @@ export function caveShape(c: CaveCall) {
   if (c.object !== undefined && (typeof c.object !== "string" || !c.object || c.object.length > 128)) return false;
   if (c.hook === "cave.refill") return !!c.object;
   return cell(c.mouth) && Number.isFinite(c.floor) && Number.isFinite(c.height) &&
-    Array.isArray(c.cells) && c.cells.length > 0 && c.cells.length <= 160 && c.cells.every(cell);
+    Array.isArray(c.cells) && c.cells.length > 0 && c.cells.length <= 160 && c.cells.every(cell) &&
+    (c.profile === undefined || (Array.isArray(c.profile) && c.profile.length <= 160 &&
+      c.profile.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))));
 }
 
 export function footprint(c: Cave): Box {
   const [x, z] = c.mouth;
   const xs = [x - 2, x + 2, ...c.cells.map(p => p[0])];
   return {
-    min: [Math.min(...xs) * CELL, c.floor, Math.min(...c.cells.map(p => p[1])) * CELL],
+    min: [Math.min(...xs) * CELL, Math.min(c.floor, ...c.profile?.map(p => p[0]) ?? []), Math.min(...c.cells.map(p => p[1])) * CELL],
     max: [(Math.max(...xs) + 1) * CELL, c.floor + c.height, (z + 2) * CELL],
   };
 }
@@ -108,10 +112,12 @@ export function tiles(c: Cave) {
     const slope = index < RUN;
     const points: Cell[] = [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]];
     const surface = caps.find(t => t.i === i && t.j === j)?.floor ?? surfaceAt(i, j);
+    const line = (b: number) => c.profile?.[z - RUN - b - 1];
     const floor = points.map(([a, b]) => slope
       ? Math.fround(c.floor + (terrain(a, z) - c.floor) * Math.min(1, (b - z + RUN) / (RUN - 1)))
-      : c.floor);
-    return { i, j, slope, mouth: index === 0, floor, surface, cave: c };
+      : line(b)?.[0] ?? c.floor);
+    const roof = points.map(([, b], k) => floor[k]! + (line(b)?.[1] ?? c.height));
+    return { i, j, slope, mouth: index === 0, floor, roof, surface, cave: c };
   });
 }
 
@@ -175,7 +181,7 @@ export function caveTriangles(c: Cave, shading?: number[]) {
     const top = tileHeight({ ...t, floor: t.surface }, u * CELL, v * CELL);
     const rise = Math.sqrt(clamp(rim(u, v) / 1.65));
     const rough = basalt.sample(u * 1.7, v * 1.7) * 0.39 + basalt.sample(u * 5, v * 5) * 0.17;
-    const roof = tileHeight(t, u * CELL, v * CELL) + c.height;
+    const roof = tileHeight({ ...t, floor: t.roof }, u * CELL, v * CELL);
     const ledge = clamp(0.32 + rough + 0.25 * basalt.sample(u * 0.62, v * 0.72));
     return roof + Math.max(0, Math.min(top - roof - 0.5, ledge + rise * (1.1 + rough)));
   };
@@ -285,8 +291,8 @@ export function caveTriangles(c: Cave, shading?: number[]) {
 
 function passage(c: Cave, ctx: CaveContext, input: PlacementInput) {
   const [x, z] = c.mouth;
-  if (c.floor < input.law.lowestBaseMeters || c.floor <= 0 || c.height < ctx.body + 0.25 ||
-      c.floor + c.height > input.law.highestTopMeters) return "Keep a dry floor above sea level and a quarter metre of spare headroom.";
+  if (c.profile && c.profile.length !== z - RUN - Math.min(...c.cells.map(p => p[1])))
+    return "Give one floor and clear height per row beyond the ramp.";
   const remaining = new Set(c.cells.map(([i, j]) => key(i, j)));
   if (remaining.size !== c.cells.length || c.cells.some(([, j]) => j >= z - RUN)) return "Use distinct covered cells north of the ramp.";
   const queue: Cell[] = [[x, z - RUN - 1]];
@@ -306,7 +312,12 @@ function passage(c: Cave, ctx: CaveContext, input: PlacementInput) {
     return "The ramp must descend, with at most one metre of fall in two along either axis.";
   for (const t of tiles(c)) {
     if (t.surface.some(h => h <= ctx.beach)) return "No cuts on or under the beach.";
-    if (t.surface.some((h, k) => h < t.floor[k]! + c.height + 0.5))
+    if (t.floor.some((h, k) => h < input.law.lowestBaseMeters || t.roof[k]! > input.law.highestTopMeters ||
+        t.roof[k]! + 1e-9 < Math.max(0, h) + ctx.body + 0.25))
+      return "Leave a full body and a quarter metre of air above both floor and sea level.";
+    if (!t.slope && Math.abs(t.floor[0]! - t.floor[2]!) > CELL / 2)
+      return "Passages may rise or fall at most one in two.";
+    if (t.surface.some((h, k) => h < t.roof[k]! + 0.5))
       return "Keep the ramp in the hillside and half a metre of intact rock over every covered cell.";
   }
 }
@@ -319,7 +330,8 @@ export function checkCave(call: CaveCall, input: PlacementInput): string | Cave 
   const prior = ctx.caves.find(o => o.id === call.object);
   if (call.object !== undefined && !prior?.mine) return "Only the maker may change a standing cave.";
   const next = call.hook === "cave.carve"
-    ? { mouth: call.mouth, cells: call.cells, floor: call.floor, height: call.height } : null;
+    ? { mouth: call.mouth, cells: call.cells, floor: call.floor, height: call.height,
+        ...(call.profile ? { profile: call.profile } : {}) } : null;
   if (next) {
     const problem = passage(next, ctx, input);
     if (problem) return problem;
@@ -345,8 +357,9 @@ export function checkCave(call: CaveCall, input: PlacementInput): string | Cave 
 }
 
 export function decoration(c: Cave, b: Box, body: number) {
-  if (b.min[1] < c.floor + body + 0.15 || b.max[1] > c.floor + c.height || !inside(footprint(c), b.min[0], b.min[2])) return false;
-  const cells = new Set(c.cells.map(([i, j]) => key(i, j)));
+  if (!inside(footprint(c), b.min[0], b.min[2])) return false;
+  const cells = new Set(tiles(c).filter(t => !t.slope && t.floor.every(h => h === t.floor[0]) &&
+    b.min[1] >= Math.max(0, ...t.floor) + body + 0.15 && b.max[1] <= Math.min(...t.roof)).map(t => key(t.i, t.j)));
   const margin = bend - (bend - WALL) * Math.SQRT1_2;
   for (let i = Math.floor((b.min[0] - margin) / CELL); i <= Math.floor((b.max[0] + margin) / CELL); i++)
     for (let j = Math.floor((b.min[2] - margin) / CELL); j <= Math.floor((b.max[2] + margin) / CELL); j++)
