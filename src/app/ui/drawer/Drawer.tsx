@@ -11,6 +11,7 @@ import { type KeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, u
 
 import type { HoloView } from "../../engine";
 import { type Account, type Me, type Site, watchAccount } from "@/net";
+import { SIGN_IN_HREF } from "../../claim/links";
 import { type DrawerTheme, FONT, Icon, usdFromMicros } from "../kit";
 import { type LawEntry, laws } from "./laws";
 import AgentPage from "./pages/AgentPage";
@@ -207,6 +208,12 @@ function AccountRow({ page, onNavigate, onOpenBuild, me }: Pick<DrawerProps, "pa
             Enter invite code
           </Link>{" "}
           or <InlineLink onClick={() => onOpenBuild(true)}>join the waitlist</InlineLink>.
+          {" "}
+          Already a citizen?{" "}
+          <Link href={SIGN_IN_HREF} className="drawer-link" style={{ color: C.accent, fontWeight: 600, textDecoration: "underline", textUnderlineOffset: 3 }}>
+            Sign in
+          </Link>
+          .
         </div>
       )}
     </div>
@@ -396,7 +403,7 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
     case "citizens":
       return <CitizensPage me={props.me} sites={props.sites} view={props.view} onClose={props.onClose} />;
     case "record":
-      return <RecordPage me={props.me} event={page.event} onNavigate={props.onNavigate} />;
+      return <RecordPage me={props.me} event={page.event} view={props.view} onNavigate={props.onNavigate} onClose={props.onClose} />;
     case "docket":
       return <DocketPage me={props.me} draft={page.draft} onNavigate={props.onNavigate} />;
     case "petition":

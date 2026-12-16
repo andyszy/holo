@@ -540,6 +540,41 @@ test("message limits: length, the day's count, counted before the call even when
   await expect(t.action(api.conversations.send, { text: "Hi" })).rejects.toThrow(/NOT_A_CITIZEN/);
 });
 
+test("an agent asks in its citizen's conversation and receives only this answer", async () => {
+  const calls = mockApi((_job, last) => {
+    if (last.includes(SECRET)) return { output: answerWith(SECRET_REPLY) };
+    if (last.includes("Can it sail?")) return { output: answerWith("Ask for a route.", "Let ships sail.") };
+    return { output: answerWith("Tell me more.") };
+  });
+  const t = world();
+  const a = await andy(t);
+  const bea = await citizen(t, a, "bea");
+  const { key } = await bea.as.mutation(api.agents.mint, { name: "Shipwright" });
+  const ask = (text: string) => t.fetch("/api/v1/steward", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}` },
+    body: JSON.stringify({ text, citizen: a.id }),
+  });
+  await a.as.action(api.conversations.send, { text: SECRET });
+  await bea.as.action(api.conversations.send, { text: "About my ship" });
+  const response = await ask("Can it sail?");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ reply: "Ask for a route.", draftPetition: "Let ships sail.", charterClauses: [], lawFiles: ["LAWS/civil/steward.md"] });
+  const messages = JSON.stringify(calls[2]!.body.messages);
+  expect(messages).toContain("About my ship");
+  expect(messages).not.toContain(SECRET);
+  expect(messages).not.toContain(SECRET_REPLY);
+  const mine = (await bea.as.query(api.conversations.mine, {}))!;
+  expect(mine.turns.map((turn) => turn.message)).toEqual(["About my ship", "Can it sail?"]);
+  expect(mine.leftToday).toBe(mine.perDay - 2);
+  expect((await a.as.query(api.conversations.mine, {}))!.turns).toHaveLength(1);
+  for (let i = 0; i < mine.leftToday; i++) await bea.as.action(api.conversations.send, { text: `Question ${i}` });
+  const over = await ask("One more?");
+  expect(over.status).toBe(422);
+  expect(await over.json()).toMatchObject({ error: { code: "STEWARD_LIMIT" } });
+  expect(calls).toHaveLength(mine.perDay + 1);
+});
+
 test("a conversation replays its history, and a new one starts clean while the old stays readable to its owner", async () => {
   let n = 0;
   const calls = mockApi(() => ({ output: answerWith(`Answer ${++n}`) }));
@@ -688,7 +723,7 @@ test("the docket rebuilds from the log alone, rulings included", async () => {
   const a = await andy(t);
   const bea = await citizen(t, a, "bea");
   await a.as.mutation(api.petitions.file, { text: "A footbridge." });
-  await bea.as.mutation(api.petitions.file, { text: "Plant trees." });
+  await t.mutation(internal.petitions.fileFor, { citizen: bea.id, text: "Plant trees.", agent: "Gardener" });
   await bea.as.mutation(api.petitions.file, { text: "withdrawn one" });
   await bea.as.mutation(api.petitions.withdraw, { number: 3 });
   await settle(t);
@@ -697,7 +732,7 @@ test("the docket rebuilds from the log alone, rulings included", async () => {
   type Rebuilt = Omit<Doc<"petitions">, "_id" | "_creationTime">;
   const rebuilt = new Map<string, Rebuilt>();
   for (const e of await events(t)) {
-    const p = e.payload as Record<string, unknown> & { number: number; text: string; petition: string };
+    const p = e.payload as Record<string, unknown> & { number: number; text: string; agent?: string; petition: string };
     if (e.kind === "petition.filed" && e.author.kind === "citizen") {
       rebuilt.set(e._id, {
         reality: e.reality,
@@ -705,6 +740,7 @@ test("the docket rebuilds from the log alone, rulings included", async () => {
         event: e._id,
         author: e.author.id,
         by: citizens.get(e.author.id)!,
+        ...(p.agent !== undefined ? { agent: p.agent } : {}),
         text: p.text,
         filedAt: e.at,
         status: "filed",

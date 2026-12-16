@@ -1365,6 +1365,7 @@ export const KINDS: Record<string, KindRule> = {
       const p = obj(draft.payload);
       if (draft.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only citizens file petitions.");
       petitionProblem(p.text);
+      if (p.agent !== undefined) text(p, "agent", LAW.civil.agents.maxAgentNameCharacters);
       const newest = await ctx.db
         .query("petitions")
         .withIndex("by_reality_number", (q) => q.eq("reality", draft.reality))
@@ -1378,7 +1379,7 @@ export const KINDS: Record<string, KindRule> = {
     },
     async apply(ctx, event) {
       if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only citizens file petitions.");
-      const p = event.payload as { number: number; text: string };
+      const p = event.payload as { number: number; text: string; agent?: string };
       const citizen = await ctx.db.get("citizens", event.author.id);
       return await ctx.db.insert("petitions", {
         reality: event.reality,
@@ -1386,6 +1387,7 @@ export const KINDS: Record<string, KindRule> = {
         event: event._id,
         author: event.author.id,
         by: citizen?.name ?? "",
+        ...(p.agent !== undefined ? { agent: p.agent } : {}),
         text: p.text,
         filedAt: event.at,
         status: "filed",

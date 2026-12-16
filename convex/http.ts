@@ -12,12 +12,13 @@ import { ConvexError } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, httpAction } from "./_generated/server";
+import { sendFor } from "./conversations";
 import { HARNESS, LAW, LAW_TEXTS } from "./law";
 import { githubWebhook } from "./github";
 import { agentGuide } from "./guide";
 import { stripeWebhook } from "./payments";
 import { personAnswer, VISITOR_AWAY_MESSAGE } from "./person";
-import { watchLink } from "./watch";
+import { siteOrigin, watchLink } from "./watch";
 import { AGENT_NAME_HEADER, agentName } from "../src/hooks/agent";
 import { groundHeight } from "../src/hooks/terrain";
 import { EXAMPLES } from "../src/app/build/examples";
@@ -139,6 +140,49 @@ route("/api/v1/guide", "GET", async (_ctx, req) => {
 });
 
 route("/api/v1/laws", "GET", async () => json({ files: LAW_TEXTS, harness: Object.keys(HARNESS) }));
+
+route("/api/v1/petitions", "GET", async (ctx, req) => {
+  const q = new URL(req.url).searchParams;
+  const numItems = Number(q.get("limit") ?? 20);
+  if (!Number.isSafeInteger(numItems) || numItems < 1) return fail(400, "BAD_LIMIT", "Give a positive whole number for limit.");
+  const cursor = q.get("cursor");
+  try {
+    return json(await ctx.runQuery(internal.petitions.docketForAgent, { paginationOpts: { numItems, cursor } }));
+  } catch (e) {
+    if (cursor !== null && e instanceof Error && e.message.includes("InvalidCursor")) return fail(400, "BAD_CURSOR", "Use the previous page's continueCursor.");
+    throw e;
+  }
+});
+
+http.route({
+  pathPrefix: "/api/v1/petitions/",
+  method: "GET",
+  handler: httpAction(async (ctx, req) => {
+    const raw = new URL(req.url).pathname.slice("/api/v1/petitions/".length);
+    const number = Number(raw);
+    const petition = /^\d+$/.test(raw) && Number.isSafeInteger(number) ? await ctx.runQuery(internal.petitions.oneForAgent, { number }) : null;
+    return petition ? json(petition) : fail(404, "NO_SUCH_PETITION", "There is no such petition.", "LAWS/civil/petitions.md");
+  }),
+});
+
+async function citizenPost(ctx: ActionCtx, req: Request, to: "petitions" | "steward"): Promise<Response> {
+  const agent = await agentOf(ctx, req);
+  if (agent instanceof Response) return agent;
+  if (agent.visitor) return fail(403, "NEEDS_CITIZENSHIP", "Asking and filing need a citizen's key.", "LAWS/civil/agents.md", undefined, true);
+  const b = await body(req);
+  if (b instanceof Response) return b;
+  if (typeof b.text !== "string") return fail(400, "BAD_TEXT", 'Send {"text": "..."}.');
+  try {
+    if (to === "steward") return json(await sendFor(ctx, agent.citizen, b.text));
+    const { number } = await ctx.runMutation(internal.petitions.fileFor, { citizen: agent.citizen, text: b.text, agent: agent.keyName });
+    return json({ number, link: `${siteOrigin()}/?petition=${number}` }, 201);
+  } catch (e) {
+    return refused(e, agent);
+  }
+}
+
+route("/api/v1/petitions", "POST", (ctx, req) => citizenPost(ctx, req, "petitions"));
+route("/api/v1/steward", "POST", (ctx, req) => citizenPost(ctx, req, "steward"));
 
 function terrainPoint(x: unknown, z: unknown) {
   const xn = Number(x), zn = Number(z);

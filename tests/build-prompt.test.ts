@@ -3,10 +3,14 @@
  * citizen's carries the whole key, the screen shows it masked, and a visitor's
  * builds in sand with no key.
  */
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { buildPrompt, maskKey } from "@/app/ui/chrome/buildPrompt";
 import { agentGuide } from "../convex/guide";
+import { LAW } from "../convex/law";
 import { quickStart } from "../src/app/build/quickstart";
 
 const KEY = "holo_ak_0123456789abcdefWXYZ";
@@ -32,6 +36,20 @@ describe("the build prompt", () => {
 
 describe("the quick start", () => {
   const text = quickStart("https://holo.build");
+
+  it("shows how to ask for a missing hook and get consent before filing", () => {
+    const heading = "## When the world can't do what your person asked";
+    for (const guide of [text, agentGuide().markdown]) {
+      expect(guide.split(heading)).toHaveLength(2);
+      expect(guide.indexOf(heading)).toBeLessThan(guide.indexOf("## If your person is not"));
+      expect(guide).toContain("GET /api/v1/petitions");
+      expect(guide).toContain("POST /api/v1/steward");
+      expect(guide).toContain(`${LAW.civil.steward.stewardMessagesPerCitizenPerDay} messages a day`);
+      expect(guide).toContain("file them only after they say yes (`POST /api/v1/petitions`)");
+      expect(guide).toContain(`Your person may file ${LAW.civil.petitions.petitionsPerCitizenPerDay} a day.`);
+      expect(guide).toContain("GET /api/v1/petitions/{number}");
+    }
+  });
 
   it("tells the agent to keep a key from its person to itself", () => {
     expect(text).toContain("never write it back in a reply, in a file you share or in a URL");
@@ -81,6 +99,25 @@ describe("the quick start", () => {
   it("puts a visitor's sand build in front of them on the beach", () => {
     expect(text).toContain("With a visitor key the same holds on sand");
     expect(text).toContain("the nearest spot ahead of them where sand may be built");
+  });
+});
+
+describe("holo.mjs", () => {
+  const run = (...args: string[]) => execFileSync(process.execPath, ["public/holo.mjs", ...args], { encoding: "utf8" });
+
+  it("lists the docket and both citizen commands in help", () => {
+    const help = run("help");
+    expect(help).toContain("docket [number]");
+    expect(help).toContain('ask "<text>"');
+    expect(help).toContain("petition <file.txt> [--yes]");
+  });
+
+  it("shows the exact file and waits for --yes before using a key", () => {
+    const file = "LAWS/civil/petitions.md";
+    const preview = run("petition", file, "--key=");
+    expect(preview).toContain(readFileSync(file, "utf8"));
+    expect(preview).toContain("public and permanent");
+    expect(preview).toContain("--yes");
   });
 });
 

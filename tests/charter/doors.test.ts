@@ -278,7 +278,7 @@ describe("internal functions", () => {
     const steward = [...fns].filter(([n, f]) => f.isInternal && /^(rulings|stewardBooks|conversations|office)\./.test(n)).map(([n]) => n);
     expect(steward.sort()).toEqual(
       [
-        // A citizen's message: counted and checked, then the answer stored (from conversations.send, a citizen's own action).
+        // A citizen's message from the browser or an agent key, through conversations.sendFor.
         "conversations.begin",
         "conversations.finish",
         // Rulings: the runner takes the desk and the oldest waiting petition, rules, and records the outcome.
@@ -466,6 +466,10 @@ describe("the HTTP routes", () => {
         "GET /api/v1/terrain",
         "POST /api/v1/terrain",
         "GET /api/v1/objects",
+        "GET /api/v1/petitions",
+        "GET /api/v1/petitions/*",
+        "POST /api/v1/petitions",
+        "POST /api/v1/steward",
         "POST /api/v1/sites",
         "DELETE /api/v1/sites/*",
         "POST /api/v1/visitor",

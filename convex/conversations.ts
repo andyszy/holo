@@ -4,7 +4,8 @@
  * into words. "A conversation with the steward is private to the citizen who
  * had it" (and the charter, article 2.5): the turns live in tables only the
  * citizen's own session reads, through queries that take no citizen id, and
- * never in the log. The cost of each answer is kept exactly in private and
+ * never in the log. An agent sees only the answer to its message.
+ * The cost of each answer is kept exactly in private and
  * reaches the public books only as part of the day's line (convex/stewardBooks.ts).
  *
  * A citizen has one ongoing conversation and may start a new one; the old one
@@ -15,7 +16,7 @@ import { v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, type MutationCtx, query, type QueryCtx } from "./_generated/server";
+import { type ActionCtx, internalMutation, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenAction, citizenMutation } from "./functions";
@@ -198,23 +199,29 @@ function failureWords(r: Extract<StewardResult<Answer>, { ok: false }>): string 
   return "The steward couldn't answer that. Try putting it another way; this message still counts toward today's.";
 }
 
+/** The citizen comes from the session or the agent key. Return only this turn's answer. */
+export async function sendFor(ctx: ActionCtx, citizen: Id<"citizens">, text: string): Promise<Answer> {
+  const job = await ctx.runMutation(internal.conversations.begin, { citizen, text });
+  const result = await answer(
+    { citizenName: job.citizenName, history: job.history, message: job.message },
+    {
+      charter: CHARTER_TEXT,
+      laws: LAW_TEXTS,
+      state: job.state,
+      limits: { maxPetitionCharacters: LAW.civil.petitions.maxPetitionCharacters, maxMessageCharacters: LAW.civil.steward.maxStewardMessageCharacters },
+    },
+    { budget: { spentThisMonthMicros: job.spentThisMonthMicros, budgetUsdPerMonth: LAW.civil.steward.stewardBudgetUsdPerMonth } },
+  );
+  await ctx.runMutation(internal.conversations.finish, { citizen, conversation: job.conversation, message: job.message, result });
+  if (!result.ok) refuse("STEWARD_FAILED", failureWords(result));
+  return result.value;
+}
+
 /** Send the steward a message as the signed-in citizen. The answer appears in `mine`. */
 export const send = citizenAction({
   args: { text: v.string() },
   handler: async (ctx, { text }): Promise<null> => {
-    const job = await ctx.runMutation(internal.conversations.begin, { citizen: ctx.citizen._id, text });
-    const result = await answer(
-      { citizenName: job.citizenName, history: job.history, message: job.message },
-      {
-        charter: CHARTER_TEXT,
-        laws: LAW_TEXTS,
-        state: job.state,
-        limits: { maxPetitionCharacters: LAW.civil.petitions.maxPetitionCharacters, maxMessageCharacters: LAW.civil.steward.maxStewardMessageCharacters },
-      },
-      { budget: { spentThisMonthMicros: job.spentThisMonthMicros, budgetUsdPerMonth: LAW.civil.steward.stewardBudgetUsdPerMonth } },
-    );
-    await ctx.runMutation(internal.conversations.finish, { citizen: ctx.citizen._id, conversation: job.conversation, message: job.message, result });
-    if (!result.ok) refuse("STEWARD_FAILED", failureWords(result));
+    await sendFor(ctx, ctx.citizen._id, text);
     return null;
   },
 });

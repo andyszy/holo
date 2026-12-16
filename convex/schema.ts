@@ -84,6 +84,7 @@ export default defineSchema({
     author: v.id("citizens"),
     /** The author's name, copied in because names never change. */
     by: v.string(),
+    agent: v.optional(v.string()),
     text: v.string(),
     filedAt: v.number(),
     status: vPetitionStatus,

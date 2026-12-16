@@ -143,6 +143,10 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
         setLevels(saved);
         sound.current = handle.sound;
         setView(handle.view);
+        const petition = Number(new URLSearchParams(window.location.search).get("petition"));
+        if (!watch && Number.isSafeInteger(petition) && petition > 0) {
+          setDrawer({ open: true, loaded: true, page: { kind: "petition", number: petition }, theme: handle.view ? themeFor(handle.view.dayPhase()) : LIGHT });
+        }
         setBehind(handle.view?.viewMode() === "third");
         setTouch(window.matchMedia("(pointer: coarse)").matches);
         stop = () => {
@@ -162,7 +166,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
       abort.abort();
       stop?.();
     };
-  }, [law]);
+  }, [law, watch]);
 
   // React has taken over the page: the line about Holo for readers without JavaScript goes.
   const hydrated = useSyncExternalStore(noSubscription, () => true, () => false);

@@ -319,7 +319,7 @@ async function everything(as: Reader, agentKey: string | null): Promise<string> 
     }
   }
   const headers: Record<string, string> = agentKey ? { authorization: `Bearer ${agentKey}` } : {};
-  for (const path of ["/api/v1/objects?near=0,0&radius=400", "/api/v1/laws", "/api/v1/guide", "/api/v1/terrain?x=40&z=40", `/api/v1/drafts/${fx.draft}`, "/api/v1/person"]) {
+  for (const path of ["/api/v1/objects?near=0,0&radius=400", "/api/v1/laws", "/api/v1/guide", "/api/v1/terrain?x=40&z=40", `/api/v1/drafts/${fx.draft}`, "/api/v1/person", "/api/v1/petitions", "/api/v1/petitions/1"]) {
     const res = await fx.t.fetch(path, { headers });
     parts.push(`${path}: ${await res.text()}`);
   }
