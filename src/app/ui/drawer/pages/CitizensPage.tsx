@@ -17,8 +17,8 @@ import { StatusMark } from "../../StatusMark";
 import { AgentFacts, AgentRow, PersonFacts } from "../../StatusFacts";
 import { agentsOf, presentNames } from "../../status";
 import { SEEN_MS } from "../../status";
-import { PersonIcon, TwinkleIcon } from "../../chrome/icons";
-import { agentsInWords, citizensInWords } from "../../counts";
+import { PersonIcon, TwinkleIcon, VisitorIcon } from "../../chrome/icons";
+import { agentsInWords, citizensInWords, visitorsInWords } from "../../counts";
 import { useCounts, useStatusWorld } from "../../useStatusWorld";
 import { C, Empty, LIGHT_TONE, PageHead, Section } from "../parts";
 import { useNow } from "../useNow";
@@ -114,11 +114,15 @@ export default function CitizensPage({ me, sites, view, onClose }: { me: Me; sit
   return (
     <>
       <PageHead kicker={`Public · ${citizens.length.toLocaleString("en-US")}`} title="Citizens" />
-      {/* The pill's two counts in words, from the same place (src/app/ui/counts.ts). */}
+      {/* The pill's three counts in words, from the same place (src/app/ui/counts.ts). */}
       <div style={{ display: "grid", gap: 4, font: `400 15px/1.5 ${FONT}`, color: C.ink }}>
         <p style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
           <PersonIcon size={17} />
           {`${citizensInWords(counts.citizens ?? citizens.length)}, ${here.length.toLocaleString("en-US")} here now`}
+        </p>
+        <p style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+          <VisitorIcon size={17} />
+          {visitorsInWords(counts.visitors)}
         </p>
         <p style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
           <TwinkleIcon size={17} />

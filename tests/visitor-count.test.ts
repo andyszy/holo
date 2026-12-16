@@ -1,0 +1,125 @@
+// @vitest-environment node
+/** A page counts only while a visitor can see the world, even when a report takes a long time. */
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import type { Id } from "../convex/_generated/dataModel";
+import { LAW } from "../convex/law";
+import type { leaveHere, reportHere } from "@/net/visitorsHere";
+import { createVisitorCounter } from "@/world/people/visitorCount";
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+const interval = LAW.natural.presence.visitorReportSeconds * 1000;
+const row = "first" as Id<"visitorsHere">;
+
+function page() {
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
+  const win = new EventTarget();
+  const report = vi.fn<typeof reportHere>().mockResolvedValue(row);
+  const leave = vi.fn<typeof leaveHere>().mockResolvedValue(undefined);
+  const counter = createVisitorCounter({ document: doc, window: win, report, leave, timers: globalThis });
+  const visibility = (state: DocumentVisibilityState) => {
+    doc.visibilityState = state;
+    doc.dispatchEvent(new Event("visibilitychange"));
+  };
+  return { counter, report, leave, visibility, win };
+}
+
+test("a visitor reports on the first frame and sends back the same row every report interval", async () => {
+  const { counter, report } = page();
+  counter.setVisitor(true);
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).not.toHaveBeenCalled();
+  counter.started();
+  expect(report.mock.calls).toEqual([[null]]);
+  await vi.advanceTimersByTimeAsync(interval - 1);
+  expect(report).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(interval + 1);
+  expect(report.mock.calls).toEqual([[null], [row], [row]]);
+  counter.dispose();
+});
+
+test("hiding the tab leaves at once and coming back starts with no row", async () => {
+  const { counter, report, leave, visibility, win } = page();
+  counter.started();
+  counter.setVisitor(true);
+  await vi.advanceTimersByTimeAsync(0);
+  visibility("hidden");
+  expect(leave.mock.calls).toEqual([[row]]);
+  await vi.advanceTimersByTimeAsync(interval * 2);
+  expect(report).toHaveBeenCalledTimes(1);
+  visibility("visible");
+  expect(report.mock.calls).toEqual([[null], [null]]);
+  await vi.advanceTimersByTimeAsync(0);
+  win.dispatchEvent(new Event("pagehide"));
+  expect(leave.mock.calls).toEqual([[row], [row]]);
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).toHaveBeenCalledTimes(2);
+  counter.dispose();
+});
+
+test("signing in leaves the row and stops reports", async () => {
+  const { counter, report, leave } = page();
+  counter.setVisitor(true);
+  counter.started();
+  await vi.advanceTimersByTimeAsync(0);
+  counter.setVisitor(false);
+  expect(leave.mock.calls).toEqual([[row]]);
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).toHaveBeenCalledTimes(1);
+  counter.dispose();
+});
+
+test("a page waiting to hear who is signed in and a citizen's page both stay quiet", async () => {
+  const { counter, report } = page();
+  counter.started();
+  await vi.advanceTimersByTimeAsync(interval);
+  counter.setVisitor(false);
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).not.toHaveBeenCalled();
+  counter.dispose();
+});
+
+test("a row that arrives after disposal is left at once", async () => {
+  const { counter, report, leave } = page();
+  counter.setVisitor(true);
+  counter.started();
+  counter.dispose();
+  expect(leave).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(leave.mock.calls).toEqual([[row]]);
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).toHaveBeenCalledTimes(1);
+});
+
+test("a slow report finishes before a returning page starts fresh", async () => {
+  const { counter, report, leave, visibility } = page();
+  let finish!: (id: Id<"visitorsHere">) => void;
+  report.mockReturnValueOnce(new Promise<Id<"visitorsHere">>((resolve) => {
+    finish = resolve;
+  }));
+  counter.setVisitor(true);
+  counter.started();
+  await vi.advanceTimersByTimeAsync(interval);
+  visibility("hidden");
+  visibility("visible");
+  expect(report).toHaveBeenCalledTimes(1);
+  const late = "late" as Id<"visitorsHere">;
+  finish(late);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(leave.mock.calls).toEqual([[late]]);
+  expect(report.mock.calls).toEqual([[null], [null]]);
+  counter.dispose();
+  expect(leave).toHaveBeenLastCalledWith(row);
+});
+
+test("the next report keeps the row after a failure and forgets it after a null reply", async () => {
+  const { counter, report } = page();
+  report.mockResolvedValueOnce(row).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(null);
+  counter.setVisitor(true);
+  counter.started();
+  await vi.advanceTimersByTimeAsync(interval * 3);
+  expect(report.mock.calls).toEqual([[null], [row], [row], [null]]);
+  counter.dispose();
+});

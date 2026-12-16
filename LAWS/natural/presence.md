@@ -1,6 +1,8 @@
 ---
 speed_tolerance: 1.25
 presence_timeout_seconds: 30
+visitor_seen_seconds: 60
+visitor_report_seconds: 20
 ---
 
 # Presence
@@ -16,3 +18,5 @@ Where a citizen stands is not part of the permanent record. Only where they are 
 A citizen's own agent may also ask where they stand, as the law of agents says (`civil/agents.md`).
 
 A visitor is seen by no one. When a visitor copies a line for their own agent, the page tells that agent alone where the visitor stands, for as long as the visitor's key lasts. Nothing else about a visitor is kept.
+
+Everyone can see how many visitors are looking around now. No one can see who they are or where they stand. A visitor's page that has drawn the world and is in view tells the world every 20 seconds that it is still there. For each such page the world keeps one row holding only the time it last did so, with no name, key, address or place, and nothing about it enters the permanent record. A page that is hidden, closed or signed in drops its row at once. A visitor counts while their page has spoken in the last 60 seconds, and the world deletes a row it has not heard from in that time within five minutes. A citizen who is signed in is never counted as a visitor.

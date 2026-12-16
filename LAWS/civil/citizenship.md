@@ -21,7 +21,7 @@ A citizen's name is permanent. Once taken it belongs to that citizen for good: i
 
 A citizen who signs in stays signed in on that browser for up to 365 days.
 
-Anyone who has not signed in is a visitor. A visitor can see everything public and the world's clock, and can change nothing. The world keeps no record of visitors, except an email address a visitor chooses to leave on the waitlist. While a visitor's key lasts, their page tells that key's agent where they stand, as the law of presence says.
+Anyone who has not signed in is a visitor. A visitor can see everything public and the world's clock, and can change nothing. The world keeps no record of visitors, except an email address a visitor chooses to leave on the waitlist and the count of visitors looking around now, as the law of presence says. While a visitor's key lasts, their page tells that key's agent where they stand, as the law of presence says.
 
 ## Signing in
 

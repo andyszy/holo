@@ -229,7 +229,7 @@ export default function StewardPage({ me, onNavigate }: { me: Me; onNavigate(pag
           <p style={body}>Petitions filed now wait on the docket, in the order they were filed, until the steward takes office.</p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 18 }}>
             <Button primary onClick={() => onNavigate({ kind: "laws" })}>
-              Open the Holo code of laws
+              Open the Code of Laws
             </Button>
             <Button onClick={() => onNavigate({ kind: "docket" })}>Open the docket</Button>
           </div>

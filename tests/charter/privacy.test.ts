@@ -69,6 +69,8 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "presence.here": () => ({ reality: "main" }),
   "sites.live": () => ({ reality: "main" }),
   "takedowns.builds": () => ({}),
+  // Only a number: how many visitors' pages spoke since then (LAWS/natural/presence.md).
+  "visitors.count": () => ({ since: 0 }),
   "world.objects": () => ({ reality: "main" }),
   "world.record": ({ draft, things }) => [draft, ...things].map((id) => ({ id })),
 };

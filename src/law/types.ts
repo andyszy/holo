@@ -43,6 +43,8 @@ export interface PresenceLaw {
   /** Multiplier on the distance a step may cover, for network jitter. At least 1. */
   speedTolerance: number;
   presenceTimeoutSeconds: number;
+  visitorSeenSeconds: number;
+  visitorReportSeconds: number;
 }
 
 export interface CitizenshipLaw {
