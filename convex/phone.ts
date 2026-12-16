@@ -23,7 +23,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, type MutationCtx, type QueryCtx, query } from "./_generated/server";
 import { currentCitizen } from "./citizens";
 import { findInvite } from "./claim";
-import { inviteUses } from "./kinds";
+import { inviteUses, openJoinMode } from "./kinds";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { LAW } from "./law";
@@ -215,8 +215,8 @@ export const allowSend = internalMutation({
       if ("error" in found) refuse(found.error, INVITE_MESSAGES[found.error]);
       holder = found.invite._id;
       perHolder = TEXTS_PER_HOLDER_PER_HOUR * inviteUses(found.invite);
-    } else if (purpose === "join" && !LAW.civil.citizenship.openSignUp) {
-      refuse("CLOSED", "Joining without an invite is closed.");
+    } else if (purpose === "join" && openJoinMode() === null) {
+      refuse("CLOSED", "Joining without an invite is paused.");
     } else if (purpose === "change") {
       const me = await currentCitizen(ctx);
       if (me === null) refuse("NOT_A_CITIZEN", "Visitors can look but not change anything. Sign in first.");

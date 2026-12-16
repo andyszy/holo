@@ -4,8 +4,8 @@ import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { LAW } from "../../../convex/law";
-import { joinCodeFrom, opensAtSignIn } from "./links";
-import { type Account, checkJoinLink, claim, identifyCode, joinWithPhone, type Me, type PhonePurpose, redeemInvite, signInWithPhone, signOut, watchAccount, watchMe, watchTextsOn } from "@/net";
+import { type JoinLink, opensAtSignIn, watchJoinLinks } from "./links";
+import { type Account, checkJoinLink, claim, identifyCode, joinWithPhone, type Me, type PhonePurpose, redeemInvite, signInWithPhone, signOut, watchAccount, watchBooks, watchMe, watchTextsOn } from "@/net";
 import { FONT, MONO, usdFromMicros } from "../ui/kit";
 import { phoneMessage, usePhoneCode } from "../ui/usePhoneCode";
 
@@ -41,13 +41,14 @@ type Joining = { code: string; proof?: string; joinCode?: never } | { code?: und
 type Joined = "ok" | "linked" | "expired";
 
 type Step =
-  | { kind: "start"; note?: string }
-  | { kind: "code" }
+  | { kind: "checking" }
+  | { kind: "start"; note?: string; joinCode?: string }
+  | { kind: "code"; joinCode?: string }
   | { kind: "name"; joining: Joining }
   | { kind: "phone"; code?: string; joinCode?: string }
   | { kind: "confirm"; name: string; joining: Joining }
   | { kind: "joined"; result: Joined }
-  | { kind: "signIn" };
+  | { kind: "signIn"; joinCode?: string };
 
 /**
  * Type a number, have a code texted, type the code back. `onProof` spends the
@@ -223,7 +224,7 @@ function JoinWelcome({ result }: { result: Joined }) {
         {account ? `You have ${usdFromMicros(account.balanceMicros)} of building balance.` : "Checking your building balance…"} You can build anywhere on the island.
       </p>
       {result === "linked" ? (
-        <p>What your agent still has standing on the beach is yours to keep. Your agent can pick up its key now. You can turn it off in Profile.</p>
+        <p>What your agent still has standing on the beach is yours to keep. Tell your agent you've joined so it can pick up its key. You can turn the key off in Profile.</p>
       ) : (
         <>
           {result === "expired" && <p>The link ran out before you joined. Your agent will need a new key.</p>}
@@ -252,44 +253,31 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
   const [name, setName] = useState("");
   const [me, setMe] = useState<Me | undefined>(undefined);
   const [texts, setTexts] = useState<boolean | undefined>(undefined);
+  const [booksOpen, setBooksOpen] = useState<boolean | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const link = useRef<Promise<Step> | null>(null);
+  const link = useRef<Promise<JoinLink> | null>(null);
+  const paused = !law.openSignUp || booksOpen === false;
+  const canJoin = law.openSignUp && booksOpen && texts;
 
   useEffect(() => watchMe(setMe), []);
-  // Strict mode runs the effect twice. Keep the one check after clearing the address bar.
-  useEffect(() => {
-    const joinCode = joinCodeFrom(window.location.hash);
-    if (joinCode !== null) {
-      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-      link.current = checkJoinLink(joinCode).then<Step, Step>(
-        (live) =>
-          live
-            ? { kind: "phone", joinCode }
-            : { kind: "start", note: "Your agent's link has run out. You can still join with your phone number." },
-        () => ({ kind: "start", note: "Holo couldn't check your agent's link. Open it again to keep what your agent built." }),
-      );
-    }
-    let active = true;
-    const stop = watchTextsOn((on) => {
-      if (!link.current || !on || !law.openSignUp) {
-        link.current = null;
+  useEffect(() => watchBooks((books) => setBooksOpen(books?.open ?? false)), []);
+  useEffect(
+    () =>
+      watchTextsOn((on) => {
         setTexts(on);
         if (opensAtSignIn(window.location.hash, on)) setStep((now) => (now.kind === "start" ? { kind: "signIn" } : now));
-        return;
-      }
-      void link.current.then((next) => {
-        if (!active || !link.current) return;
-        link.current = null;
-        setTexts(on);
-        setStep((now) => (now.kind === "start" ? next : now));
-      });
-    });
-    return () => {
-      active = false;
-      stop();
-    };
-  }, []);
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      watchJoinLinks(link, checkJoinLink, (next) => {
+        setError(null);
+        setStep((now) => (now.kind === "joined" ? now : next));
+      }),
+    [],
+  );
 
   if (me) {
     const joined = step.kind === "joined";
@@ -310,6 +298,9 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
   }
 
   if (step.kind === "joined") return <main style={styles.main} role="status">Signing you in…</main>;
+  if (step.kind === "checking" || (step.kind === "phone" && step.joinCode && !paused && canJoin === undefined)) {
+    return <main style={styles.main} role="status">Checking your agent&rsquo;s link…</main>;
+  }
 
   async function run(work: () => Promise<void>) {
     setError(null);
@@ -328,7 +319,7 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
     void run(async () => {
       const kind = await identifyCode(code);
       if (kind === "invite") {
-        setStep({ kind: "name", joining: { code } });
+        setStep((now) => (now === step ? { kind: "name", joining: { code } } : now));
         setCode("");
         return;
       }
@@ -343,26 +334,36 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
     });
   }
 
-  if (step.kind === "start") {
-    const canJoin = law.openSignUp && texts;
+  if (step.kind === "start" || (step.kind === "phone" && step.code === undefined && !canJoin)) {
+    const { joinCode } = step;
     return (
       <main style={styles.main}>
         <h1 style={styles.h1}>Become a citizen</h1>
-        {step.note && <p role="status">{step.note}</p>}
-        <p>New citizens get ${law.welcomeGiftUsd} to build with while the welcome gifts last. An invite carries its own gift.</p>
+        {step.kind === "start" && step.note && !paused && <p role="status">{step.note}</p>}
+        {paused ? (
+          <p role="status">{phoneMessage("CLOSED")}</p>
+        ) : (
+          <p>New citizens get ${law.welcomeGiftUsd} to build with while the welcome gifts last. An invite carries its own gift.</p>
+        )}
+        {joinCode && <p>Use your agent&rsquo;s link to keep what it built. Joining separately leaves it on the beach until the tide takes it.</p>}
         <div style={{ display: "grid", gap: 12 }}>
-          <button type="button" disabled={!canJoin} style={{ ...styles.button, opacity: canJoin ? 1 : 0.55 }} onClick={() => setStep({ kind: "phone" })}>
-            Join with your phone number
+          <button type="button" disabled={!canJoin} style={{ ...styles.button, opacity: canJoin ? 1 : 0.55 }} onClick={() => setStep({ kind: "phone", joinCode })}>
+            {joinCode ? "Continue with your agent's link" : "Join with your phone number"}
           </button>
-          <button type="button" className="card-btn" onClick={() => setStep({ kind: "code" })}>
+          {joinCode && (
+            <button type="button" className="card-btn" disabled={!canJoin} onClick={() => setStep({ kind: "phone" })}>
+              Join without this agent
+            </button>
+          )}
+          <button type="button" className="card-btn" onClick={() => setStep({ kind: "code", joinCode })}>
             I have an invite code
           </button>
         </div>
-        {!law.openSignUp || texts === false ? <p style={styles.note}>{phoneMessage(law.openSignUp ? "NO_TEXTS" : "CLOSED")}</p> : null}
+        {!paused && texts === false && <p style={styles.note}>{phoneMessage("NO_TEXTS")}</p>}
         {texts && (
           <p style={{ marginTop: 28 }}>
             Already a citizen?{" "}
-            <button type="button" className="card-btn" onClick={() => setStep({ kind: "signIn" })}>
+            <button type="button" className="card-btn" onClick={() => setStep({ kind: "signIn", joinCode })}>
               Sign in with your phone
             </button>
           </p>
@@ -434,15 +435,16 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
         backLabel={step.code === undefined ? "Back" : "Change name"}
         onBack={() => {
           setError(null);
-          setStep(step.code === undefined ? { kind: "start" } : { kind: "name", joining: { code: step.code } });
+          setStep(step.code === undefined ? { kind: "start", joinCode: step.joinCode } : { kind: "name", joining: { code: step.code } });
         }}
         onProof={async (proof) => {
           setError(null);
-          setStep(
-            step.code === undefined
+          setStep((now) => {
+            if (now !== step) return now;
+            return step.code === undefined
               ? { kind: "name", joining: { proof, joinCode: step.joinCode } }
-              : { kind: "confirm", name, joining: { code: step.code, proof } },
-          );
+              : { kind: "confirm", name, joining: { code: step.code, proof } };
+          });
           return null;
         }}
       />
@@ -457,7 +459,7 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
         heading="Sign in with your phone"
         done="Sign in"
         backLabel="I have an invite code"
-        onBack={() => setStep({ kind: "code" })}
+        onBack={() => setStep({ kind: "code", joinCode: step.joinCode })}
         onProof={async (proof) => {
           const result = await signInWithPhone(proof);
           return result === "ok" ? null : phoneMessage(result);
@@ -491,9 +493,13 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
                 }
                 setError(MESSAGES[result] ?? phoneMessage(result));
                 // A name the server refused goes back to the name step, a number to the phone step, and a code that stopped working to the code step.
-                if (result === "NAME_TAKEN" || result === "NAME_RESERVED" || result === "BAD_NAME") setStep({ kind: "name", joining });
-                else if (result === "PHONE_UNPROVEN" || result === "NUMBER_TAKEN") setStep({ kind: "phone", code: joining.code, joinCode: joining.joinCode });
-                else if (joining.code !== undefined && result !== "SLOW_DOWN" && result !== "NO_SERVER") setStep({ kind: "code" });
+                setStep((now) => {
+                  if (now !== step) return now;
+                  if (result === "NAME_TAKEN" || result === "NAME_RESERVED" || result === "BAD_NAME") return { kind: "name", joining };
+                  if (result === "PHONE_UNPROVEN" || result === "NUMBER_TAKEN") return { kind: "phone", code: joining.code, joinCode: joining.joinCode };
+                  if (joining.code !== undefined && result !== "SLOW_DOWN" && result !== "NO_SERVER") return { kind: "code" };
+                  return now;
+                });
               })
             }
           >
@@ -552,7 +558,7 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
             style={{ marginLeft: 10 }}
             onClick={() => {
               setError(null);
-              setStep({ kind: "start" });
+              setStep({ kind: "start", joinCode: step.joinCode });
             }}
           >
             Back
@@ -574,7 +580,7 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
             style={{ marginLeft: 10 }}
             onClick={() => {
               setError(null);
-              setStep({ kind: "signIn" });
+              setStep({ kind: "signIn", joinCode: step.joinCode });
             }}
           >
             Sign in with your phone

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { holdsMyKey, myAgentKey } from "@/net/myKey";
@@ -9,7 +8,8 @@ import { LAW } from "../../../../convex/law";
 import { FONT, MONO } from "../kit";
 import { buildPrompt, maskKey } from "./buildPrompt";
 import { panel, Z_DIALOG } from "./style";
-import { BECOME_CITIZEN, BUILD_SANDCASTLE } from "./welcomeRules";
+import { KEEP_SAND } from "./watchRules";
+import { BUILD_SANDCASTLE } from "./welcomeRules";
 
 const quiet = { color: "rgba(255,255,255,0.72)" };
 
@@ -230,19 +230,13 @@ export default function BuildDialog({
         ) : (
           <>
             <p style={{ margin: "12px 0 0", fontSize: 14, textWrap: "pretty" }}>
-              Your agent builds it in sand on the beach, and the tide takes it back after {LAW.civil.sand.lifetimeHours} hours.
+              Sand washes away after {LAW.civil.sand.lifetimeHours} hours unless you keep it. {KEEP_SAND}
             </p>
             {key !== null && (
               <p style={{ ...quiet, margin: "8px 0 0", fontSize: 13.5, textWrap: "pretty" }}>
                 The key in this line lets your agent see where you stand while this page is open, so it can build in front of you. No one else sees you.
               </p>
             )}
-            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.18)" }}>
-              <span style={{ ...quiet, flex: "1 1 160px", fontSize: 14 }}>Want to build anywhere and keep what you build?</span>
-              <Link href="/claim" className="card-btn" style={{ textDecoration: "none" }}>
-                {BECOME_CITIZEN}
-              </Link>
-            </div>
           </>
         )}
       </div>

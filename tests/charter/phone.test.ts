@@ -210,8 +210,35 @@ test("the 500th welcome gift lands and the 501st person still joins", async () =
       })).rejects.toThrow(/NO_GIFT/);
     }
   }
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_charter_not_a_real_key");
+  const live = await t.mutation(api.claim.join, { name: "dee", proof: await prove(t, "+18085550146", "join") });
+  if (live.status !== "complete") throw new Error(live.userError.error);
+  expect(await signedIn(t, live.tokens).as.query(api.payments.account, {})).toMatchObject({ mode: "live", balanceMicros: 5_000_000 });
+
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
+  const back = await t.mutation(api.claim.join, { name: "eve", proof: await prove(t, "+18085550147", "join") });
+  if (back.status !== "complete") throw new Error(back.userError.error);
+  expect(await signedIn(t, back.tokens).as.query(api.payments.account, {})).toMatchObject({ mode: "sandbox", balanceMicros: 0 });
   const events = await t.run((ctx) => ctx.db.query("events").collect());
-  expect(events.filter((e) => e.kind === "welcome.gift")).toMatchObject([{ payload: { number: 499 } }, { payload: { number: 500 } }]);
+  expect(events.filter((e) => e.kind === "welcome.gift")).toMatchObject([
+    { payload: { mode: "sandbox", number: 499 } },
+    { payload: { mode: "sandbox", number: 500 } },
+    { payload: { mode: "live", number: 1 } },
+  ]);
+});
+
+test("closed books pause open joins before a text or a founding and leave a live proof usable", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
+  const t = world();
+  const proof = await prove(t, BEA, "join");
+  vi.stubEnv("STRIPE_SECRET_KEY", undefined);
+  expect(await refused(t.action(api.phone.start, { number: CAL, purpose: "join" }))).toBe("CLOSED");
+  expect(twilio.sends()).toHaveLength(1);
+  expect(await t.mutation(api.claim.join, { name: "bea", proof })).toEqual({ status: "error", userError: { error: "CLOSED" } });
+  expect(await t.query(api.citizens.population, {})).toBe(0);
+  expect(await t.run((ctx) => ctx.db.query("events").first())).toBeNull();
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
+  expect((await t.mutation(api.claim.join, { name: "bea", proof })).status).toBe("complete");
 });
 
 test("an invitation gives its own gift and leaves the first welcome gift for the next person", async () => {
@@ -229,6 +256,7 @@ test("an invitation gives its own gift and leaves the first welcome gift for the
 });
 
 test("name refusals count against the proven number even with a fresh proof", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
   const t = world();
   const a = await andy(t);
   await join(t, a, "bea", BEA);
@@ -242,6 +270,7 @@ test("name refusals count against the proven number even with a fresh proof", as
 });
 
 test("closing sign-up stops both an open join and its texts, even with a live proof", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
   const t = world();
   const proof = await prove(t, BEA, "join");
   const open = law.openSignUp;
@@ -258,6 +287,7 @@ test("closing sign-up stops both an open join and its texts, even with a live pr
 });
 
 test("the world-wide hourly limit covers join texts with and without invites, and leaves sign-in open", async () => {
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
   const t = world();
   const a = await andy(t);
   const { code } = await a.as.mutation(api.invites.make, {});

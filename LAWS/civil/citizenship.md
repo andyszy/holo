@@ -20,7 +20,7 @@ join_texts_per_hour: 300
 
 The world opens with one citizen, the sovereign, named `andy`. He takes his place by entering a one-time claim code.
 
-Anyone may become a citizen by proving their phone number and choosing a name. One number makes one citizen. A person may also join with an invite code, which carries its own gift.
+Anyone may become a citizen by proving their phone number and choosing a name. A number belongs to one citizen at a time and cannot found another citizen while they hold it. A person may also join with an invite code, which carries its own gift.
 
 A join link from a visitor's agent opens the same phone sign-up and lets the new citizen keep what that agent built on the beach.
 

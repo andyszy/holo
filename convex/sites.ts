@@ -32,6 +32,11 @@ export async function claimSite(
   const sand = LAW.civil.sand;
   const { etaMinutes } = args;
   const visitor = !args.citizen;
+  // A join or pickup can finish after the HTTP action read the key.
+  if (visitor) {
+    const key = args.visitorKey ? await ctx.db.get("visitorKeys", args.visitorKey) : null;
+    if (!key || key.joinedBy || key.expiresAt <= Date.now()) refuse("BAD_KEY", "That visitor key is gone or has run out.");
+  }
   const title = args.title.trim();
   const requested = args.radius ?? (args.auto ? sand.maxAcrossMeters / 2 + SITE_MARGIN_METERS : NaN);
   const manual = args.auto ? null : { x: args.x ?? NaN, z: args.z ?? NaN, radius: requested };

@@ -3,8 +3,13 @@
  * citizen's carries the whole key, the screen shows it masked, and a visitor's
  * builds in sand with no key.
  */
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
@@ -130,6 +135,45 @@ describe("holo.mjs", () => {
     expect(preview).toContain(readFileSync(file, "utf8"));
     expect(preview).toContain("public and permanent");
     expect(preview).toContain("--yes");
+  });
+
+  it("resumes a timed-out join with GET alone and saves the one-time reply privately", async () => {
+    const home = mkdtempSync(join(tmpdir(), "holo-join-"));
+    const visitor = "holo_vk_test";
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url} ${req.headers.authorization}`);
+      res.setHeader("content-type", "application/json");
+      if (req.method === "POST") {
+        res.statusCode = 201;
+        res.end(JSON.stringify({ join: "https://example.org/claim#join=test", expiresAt: Date.now() + 1000 }));
+      } else if (requests.length === 2) {
+        res.end(JSON.stringify({ status: "joined", name: "bea", key: KEY, balance: 5 }));
+      } else {
+        res.statusCode = 401;
+        res.end(JSON.stringify({ error: { code: "BAD_KEY", message: "Gone." } }));
+      }
+    });
+    try {
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing test server port");
+      const env = { ...process.env, HOME: home, HOLO_BASE: `http://127.0.0.1:${address.port}`, HOLO_KEY: visitor };
+      const cli = (...args: string[]) => promisify(execFile)(process.execPath, ["public/holo.mjs", "join", ...args], { env, encoding: "utf8" });
+      expect((await cli()).stdout).toContain("node holo.mjs join --wait");
+      const { stdout, stderr } = await cli("--wait");
+      expect(requests).toEqual([`POST /api/v1/visitor/join Bearer ${visitor}`, `GET /api/v1/visitor/join Bearer ${visitor}`]);
+      expect(stdout + stderr).not.toContain(KEY);
+      expect(stdout).toContain("bea is a citizen");
+      expect(readFileSync(join(home, ".holo", "key"), "utf8").trim()).toBe(KEY);
+      rmSync(join(home, ".holo", "key"));
+      await expect(cli("--wait")).rejects.toMatchObject({ stderr: expect.stringMatching(/Profile.*make a new key/) });
+      expect(requests.at(-1)).toBe(`GET /api/v1/visitor/join Bearer ${visitor}`);
+    } finally {
+      server.close();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

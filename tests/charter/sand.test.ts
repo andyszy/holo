@@ -267,6 +267,21 @@ describe("joining from the beach", () => {
     expect(await owner.as.query(api.agents.list, {})).toMatchObject([{ name: "Agent from the beach" }]);
   }, 20_000);
 
+  test("a site claim that arrives after joining, pickup or expiry leaves no reservation", async () => {
+    const t = world();
+    const { id, key } = await visitorKey(t);
+    const claim = (visitorKey: Id<"visitorKeys">) => t.mutation(internal.sites.claim, { visitorKey, auto: true, title: "Castle", etaMinutes: 5 });
+    const { code } = await linkFor(t, key);
+    expect((await join(t, "bea", "+15555550106", code)).linked).toBe(true);
+    await expect(claim(id)).rejects.toThrow(/BAD_KEY/);
+    expect((await request(t, key, "GET")).status).toBe(200);
+    await expect(claim(id)).rejects.toThrow(/BAD_KEY/);
+    const other = await visitorKey(t);
+    await t.run((ctx) => ctx.db.patch("visitorKeys", other.id, { expiresAt: Date.now() - 1 }));
+    await expect(claim(other.id)).rejects.toThrow(/BAD_KEY/);
+    expect(await t.run((ctx) => ctx.db.query("sites").collect())).toEqual([]);
+  });
+
   test("a visitor key and its link run out together even before the scheduled sweep", async () => {
     const t = world();
     const { key } = await visitorKey(t);
@@ -295,6 +310,9 @@ describe("joining from the beach", () => {
     } finally {
       law.openSignUp = open;
     }
+    vi.stubEnv("STRIPE_SECRET_KEY", undefined);
+    expect(await (await request(t, key, "POST")).json()).toMatchObject({ error: { code: "CLOSED" } });
+    vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
     vi.stubEnv("HOLO_FAKE_TEXTS", undefined);
     vi.stubEnv("TWILIO_VERIFY_SERVICE_SID", undefined);
     expect(await (await request(t, key, "POST")).json()).toMatchObject({ error: { code: "NO_TEXTS" } });

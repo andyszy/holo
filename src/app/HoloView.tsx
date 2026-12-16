@@ -395,7 +395,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   // The welcome card stands aside while anything else is open, and comes back when it closes, until it is put away.
   // On a watch link the watch card takes the welcome card's place for this visit.
   const showWelcome = !watch && welcomeShows({ ready, me, stored: welcomeStored, busy: anyOpen });
-  const watchWords = watch ? watchCard(watchAnswer) : null;
+  const watchWords = watch ? watchCard(watchAnswer, !!me) : null;
   const showWatch = ready && watchOpen && watchWords !== null && me !== undefined && !anyOpen;
   const wasOpen = useRef(false);
   useEffect(() => {

@@ -107,7 +107,7 @@ describe("the first read", () => {
       '"auto": true',
       "On `409 NO_FREE_BEACH`, wait a few minutes and ask again.",
       "Put the returned `position` in your plan's object: its middle number is the lowest ground under the spot.",
-      "Send your person the `watch` link now, so they can watch it land",
+      "If you got a `watch` link, send it to your person now so they can watch it land",
       "plan.json",
       "`object.place`",
       "/api/v1/builds/check",
@@ -115,13 +115,14 @@ describe("the first read", () => {
       "`review`",
       "Commit the same plan, unchanged",
       `/api/v1/builds -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d @plan.json`,
-      `Send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out.`,
+      `Send your person ${origin} followed by the \`link\` from the commit answer.`,
       "POST /api/v1/visitor/join",
       "To keep it and build anywhere on the island, become a citizen here:",
       "GET /api/v1/visitor/join",
       "every 5 seconds",
-      "Stop after 15 minutes",
-      "On `joined`, keep the new `key` to yourself",
+      "for up to 15 minutes",
+      "The `joined` reply comes once. Capture it without printing it.",
+      "Use `key` in place of the visitor key from now on.",
       "`balance` dollars",
       "Read `/build/full` and offer to build something bigger anywhere on the island.",
       "## Read next",
@@ -133,7 +134,7 @@ describe("the first read", () => {
   });
 
   it("helps a citizen make a key before offering a visitor key", () => {
-    const instructions = full.slice(0, full.indexOf("1. Ask for a visitor key"));
+    const instructions = full.slice(0, full.indexOf("1. Use the visitor key"));
     expect(instructions).toContain("Profile");
     expect(instructions).toContain("Agent keys");
     expect(instructions).toContain("Make key");

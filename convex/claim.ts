@@ -33,7 +33,7 @@ import type { AuthCore as AuthCoreWithMethods } from "../node_modules/@convex-de
 import { auth } from "./auth";
 import { refuse } from "./errors";
 import { appendEvent } from "./log";
-import { inviteState, inviteUses, nameProblem } from "./kinds";
+import { inviteState, inviteUses, nameProblem, openJoinMode } from "./kinds";
 import { LAW } from "./law";
 import { record, usedSince } from "./limits";
 import { phoneHolder, proofRow, recordPhone } from "./phone";
@@ -320,7 +320,7 @@ export const join = joinMutation({
   ),
   handler: async (ctx, { name: typed, proof, joinCode }) => {
     const fail = (error: NameError | "SLOW_DOWN" | "CLOSED" | "NO_TEXTS" | "PHONE_UNPROVEN" | "NUMBER_TAKEN") => ({ status: "error" as const, userError: { error } });
-    if (!LAW.civil.citizenship.openSignUp) return fail("CLOSED");
+    if (openJoinMode() === null) return fail("CLOSED");
     if (!textsOn()) return fail("NO_TEXTS");
     const db = ctx as unknown as MutationCtx;
     const proven = await proofRow(db, proof);

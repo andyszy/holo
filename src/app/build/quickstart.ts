@@ -55,8 +55,8 @@ export function sandRequests(api: string) {
 
 export const JOIN_STEP =
   "With the same visitor key, `POST /api/v1/visitor/join`. Send your person the `join` link: \"To keep it and build anywhere on the island, become a citizen here: <join>\". " +
-  "Check `GET /api/v1/visitor/join` every 5 seconds while `waiting`. Stop after 15 minutes or on expiry. " +
-  "On `joined`, keep the new `key` to yourself. Tell your person they're a citizen with `balance` dollars. Read `/build/full` and offer to build something bigger anywhere on the island.";
+  "Check `GET /api/v1/visitor/join` every 5 seconds while `waiting`, for up to 15 minutes. If you can only show your person the link by ending your turn, end it with the link and check once when they next write. " +
+  "The `joined` reply comes once. Capture it without printing it. Use `key` in place of the visitor key from now on. Tell your person they're a citizen with `balance` dollars. Read `/build/full` and offer to build something bigger anywhere on the island.";
 
 export function quickStart(origin: string): string {
   const s = LAW.civil.sand;
@@ -79,9 +79,9 @@ export function quickStart(origin: string): string {
     "",
     "If your person is visiting, start here:",
     "",
-    `1. Ask for a visitor key: \`${ask.visitor}\`. The same answer holds \`watch\`, a link such as \`${origin}/token/k7mq3xh9p2\`. The link carries no key and shows only where you work, so it is safe to give your person. It lasts as long as the key, ${s.visitorKeyMinutes} minutes.`,
+    `1. Use the visitor key your person sent, or ask for one: \`${ask.visitor}\`. The answer includes \`watch\`, a link such as \`${origin}/token/k7mq3xh9p2\`. The link carries no key and shows only where you work, so it is safe to give your person. It lasts as long as the key, ${s.visitorKeyMinutes} minutes.`,
     '2. Agree with your person what to build (see "When your person leaves the choice to you"), then build it in sand on the beach, following "Build a sandcastle with no account" below from its step 2 through the join link.',
-    `3. Once you have claimed your site, send your person the \`watch\` link so they can watch it land. After you commit, send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out.`,
+    `3. If you got a \`watch\` link, send it to your person when you claim your site. After you commit, send your person ${origin} followed by the \`link\` from the commit answer.`,
     "",
     `If you cannot send POST requests, tell your person so plainly, give them \`${origin}\` to visit, and build nothing.`,
     "",
@@ -168,7 +168,7 @@ export function quickStart(origin: string): string {
     `   \`${ask.autoSite("A sandcastle")}\``,
     `   Holo allows a 2 m radius for a full-size sand build, or you can send \`radius\` within your key's limit. A visitor's site lasts up to ${s.visitorSiteMinutes} minutes. Claim again if it lapses.`,
     '   If you get `409 NO_FREE_BEACH`, try again in a few minutes, or use `/terrain` and `/objects` as shown under "To pick the spot yourself" below.',
-    "3. Send your person the `watch` link now, so they can watch it land.",
+    "3. If you got a `watch` link, send it to your person now so they can watch it land.",
     "4. Write the plan. Copy the returned `position` into `object.place`. Its middle number is the lowest ground under the footprint. Check the plan without building:",
     `   \`${ask.check}\``,
     "   It answers with each mesh's triangles and `size`, each object's `bounds` and `review`, and `draft.previews`: for each object, links to PNG pictures from the front, the right, the top and an angle. A mesh's `size` is the recipe's own, before the object's scale and rotation; an object's `bounds` are where it stands in the world, after them.",
@@ -215,7 +215,9 @@ export function quickStart(origin: string): string {
     "",
     "## The command-line client",
     "",
-    "After a visitor commit, `node holo.mjs join` does the last step for you. Send your person the link it prints while it waits. It saves the new key to `~/.holo/key` without printing it.",
+    "After a visitor commit, `node holo.mjs join` does the last step for you. Send your person the link it prints while it waits. Resume with `node holo.mjs join --wait` and the same visitor key.",
+    "",
+    "`holo.mjs` saves the new key in `~/.holo/key` without printing it. You can keep a key made in Profile there too. The file is plain text, readable only by you. Holo keeps only a keyed hash on the server.",
     "",
     `One file with no dependencies (Node 20 or later): \`curl -fsSL ${origin}/holo.mjs -o holo.mjs && ${base}node holo.mjs help\`.${base ? ` Keep \`HOLO_BASE=${origin}\` set for every call, since the client talks to https://holo.build unless told otherwise.` : ""} It gets and keeps the visitor key, prints refusals and the review readably, saves the preview pictures, prints the link after a commit, and with \`preview\` takes pictures in the real world renderer at noon or sunset. In its plans a mesh call may give \`"sourceFile": "castle.js"\` instead of \`source\`.`,
     "",

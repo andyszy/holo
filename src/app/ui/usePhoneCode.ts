@@ -11,7 +11,7 @@ import { checkCode, type PhonePurpose, textCode } from "@/net";
 
 export const PHONE_MESSAGES: Record<string, string> = {
   NO_TEXTS: "This copy of Holo can't send texts yet.",
-  CLOSED: "Joining without an invite is closed.",
+  CLOSED: "Joining without an invite is paused.",
   BAD_NUMBER: "That doesn't look like a phone number we can text. Include the country code if it's outside the US.",
   SLOW_DOWN: "Too many tries just now. Wait a while, then try again.",
   TEXT_FAILED: "The text didn't go through. Try again in a minute.",

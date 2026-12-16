@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { SIGN_IN_HASH, SIGN_IN_HREF, joinCodeFrom, opensAtSignIn } from "../src/app/claim/links";
+import { type JoinLink, SIGN_IN_HASH, SIGN_IN_HREF, joinCodeFrom, opensAtSignIn, watchJoinLinks } from "../src/app/claim/links";
 
 describe("signing in from the visitor's panel", () => {
   it("links to the claim page's phone step", () => {
@@ -13,6 +13,39 @@ describe("signing in from the visitor's panel", () => {
     expect(joinCodeFrom("?join=holo_join_example")).toBeNull();
     expect(joinCodeFrom(SIGN_IN_HASH)).toBeNull();
     expect(joinCodeFrom("#ABCD-EFGH")).toBeNull();
+  });
+
+  it("clears a replacement fragment and ignores the first check when it finishes late", async () => {
+    const location = new URL("https://example.org/claim?from=beach#join=first");
+    const history = { state: {}, replaceState: (_state: unknown, _title: string, path: string) => { location.href = new URL(path, location).href; } };
+    const win = Object.assign(new EventTarget(), { location, history });
+    vi.stubGlobal("window", win);
+    const pending: { current: Promise<JoinLink> | null } = { current: null };
+    const shown: JoinLink[] = [];
+    let finish!: (live: boolean) => void;
+    const first = new Promise<boolean>((resolve) => { finish = resolve; });
+    const check = vi.fn((code: string) => code === "first" ? first : Promise.resolve(true));
+    const listen = () => watchJoinLinks(pending, check, (step) => shown.push(step));
+    const stop = listen();
+    stop();
+    const unsubscribe = listen();
+    try {
+      expect(location.href).toBe("https://example.org/claim?from=beach");
+      const old = pending.current;
+      location.hash = "#join=second";
+      win.dispatchEvent(new Event("hashchange"));
+      expect(location.hash).toBe("");
+      expect(shown.at(-1)).toEqual({ kind: "checking" });
+      await pending.current;
+      expect(shown.at(-1)).toEqual({ kind: "phone", joinCode: "second" });
+      finish(false);
+      await old;
+      expect(shown.at(-1)).toEqual({ kind: "phone", joinCode: "second" });
+      expect(check.mock.calls).toEqual([["first"], ["second"]]);
+    } finally {
+      unsubscribe();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("opens the phone step only when asked and when this world can text", () => {

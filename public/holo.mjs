@@ -18,6 +18,7 @@ Commands:
   guide                        print the quick start and the full building guide
   visitor [--show]             get a visitor key (sand on the beach only), save it to ~/.holo/visitor-key
   join                         print the join link, wait up to 15 minutes and save the agent key to ~/.holo/key
+  join --wait                  resume waiting with the same visitor key, leaving the join link alone
   terrain <x> <z>              ground height at a point (metres, sea level 0)
   near <x> <z> [radius]        what stands near a point, and the protected places
   docket [number]              read the newest petitions or one petition by number;
@@ -67,7 +68,7 @@ function parseArgs(argv) {
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
-      else if (["show", "headless", "yes"].includes(k)) flags[k] = true;
+      else if (["show", "headless", "yes", "wait"].includes(k)) flags[k] = true;
       else if (i + 1 < argv.length) flags[k] = argv[++i];
       else throw usage(`--${k} needs a value.`);
     } else rest.push(a);
@@ -138,30 +139,48 @@ async function join() {
   const file = path.join(HOME, "key");
   if (existsSync(file)) throw usage(`A key is already saved at ${file}. Move it somewhere safe before joining.`);
   const route = "/visitor/join";
-  const link = await call("POST", route, undefined, visitor);
-  if (link.status !== 201) throw failed(link);
-  const { join, expiresAt } = link.json;
-  if (typeof join !== "string" || !Number.isFinite(expiresAt)) throw usage("Holo sent an incomplete join link.");
-  console.log(`To keep it and build anywhere on the island, become a citizen here: ${join}`);
-  const end = Math.min(expiresAt, Date.now() + 15 * 60_000);
-  while (Date.now() + 5_000 < end) {
-    await new Promise((resolve) => setTimeout(resolve, 5_000));
+  const resume = "To resume with the same visitor key, run `node holo.mjs join --wait`.";
+  const replace = "Ask your person to open Profile, turn off any unused agent key and make a new key for you.";
+  let end = Date.now() + 15 * 60_000;
+  if (!flags.wait) {
+    const link = await call("POST", route, undefined, visitor);
+    if (link.status !== 201) throw failed(link);
+    const { join, expiresAt } = link.json;
+    if (typeof join !== "string" || !Number.isFinite(expiresAt)) throw usage("Holo sent an incomplete join link.");
+    console.log(`To keep it and build anywhere on the island, become a citizen here: ${join}`);
+    end = Math.min(end, expiresAt);
+  }
+  // A resumed pickup may already be ready. A second POST would replace the link.
+  for (let delay = flags.wait ? 0 : 5_000; Date.now() + delay < end; delay = 5_000) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     const left = end - Date.now();
     if (left <= 0) break;
-    const answer = await call("GET", route, undefined, visitor, AbortSignal.timeout(left));
+    const signal = AbortSignal.timeout(left);
+    let answer;
+    try {
+      answer = await call("GET", route, undefined, visitor, signal);
+    } catch (e) {
+      if (signal.aborted) break;
+      throw usage(`${e.message} ${resume}`);
+    }
     if (answer.status === 429) continue;
+    if (answer.status === 401 || answer.json?.error?.code === "BAD_KEY") throw usage(`That visitor key is gone. ${replace}`);
     if (answer.status !== 200) throw failed(answer);
     const { status, key: fresh, name, balance } = answer.json;
     if (status === "waiting") continue;
     if (status !== "joined" || typeof fresh !== "string" || !fresh.startsWith("holo_ak_") || typeof name !== "string" || !Number.isFinite(balance)) {
-      throw usage("Holo sent an incomplete answer to the join request.");
+      throw usage(`Holo sent an incomplete answer to the join request. ${replace}`);
     }
-    writeFileSync(file, fresh + "\n", { flag: "wx", mode: 0o600 });
+    try {
+      writeFileSync(file, fresh + "\n", { flag: "wx", mode: 0o600 });
+    } catch (e) {
+      throw usage(`The agent key was collected but could not be saved to ${file} (${e.code}). ${replace}`);
+    }
     console.log(`${name} is a citizen with $${balance.toFixed(2)} of building balance. Agent key saved to ${file}.`);
     if (flags.key || process.env.HOLO_KEY) console.log("Leave out --key and unset HOLO_KEY to use the saved key.");
     return;
   }
-  console.log("Stopped waiting. No agent key was collected.");
+  console.log(`Stopped waiting. ${resume}`);
 }
 
 async function docket(number) {

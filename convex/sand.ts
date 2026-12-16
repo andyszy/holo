@@ -16,6 +16,7 @@ import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from
 import { mintKey } from "./agents";
 import { draftHolds, keepSand, spendDraft, vReuse } from "./builds";
 import { refuse } from "./errors";
+import { openJoinMode } from "./kinds";
 import { LAW } from "./law";
 import { vObjectMesh } from "./model";
 import { keyedHash, randomSecret } from "./secrets";
@@ -99,7 +100,7 @@ export const makeJoinLink = internalMutation({
   handler: async (ctx, { visitorKey, called }) => {
     const row = await liveVisitor(ctx, visitorKey);
     if (row.joinedBy) refuse("BAD_KEY", "That visitor key has already brought someone in.");
-    if (!LAW.civil.citizenship.openSignUp) refuse("CLOSED", "Joining without an invite is closed.");
+    if (openJoinMode() === null) refuse("CLOSED", "Joining without an invite is paused.");
     if (!textsOn()) refuse("NO_TEXTS", "This copy of Holo can't send texts yet.");
     const code = randomSecret("holo_join_");
     const joinHash = await keyedHash(JOIN_PURPOSE, code);

@@ -25,15 +25,21 @@ export function inviteGiftMicros(): number {
   return LAW.civil.citizenship.inviteGiftUsd * 1_000_000;
 }
 
-/** Each welcome gift carries the count so far. Reading the last one and appending the next share a transaction. */
+/** Joining without an invite waits for the books, even when the welcome gifts have run out. */
+export function openJoinMode(): MoneyMode | null {
+  return LAW.civil.citizenship.openSignUp ? currentMode() : null;
+}
+
+/** Count gifts in these books only. Reading the last one and appending the next share a transaction. */
 export async function nextWelcomeGift(ctx: QueryCtx) {
-  const mode = currentMode();
+  const mode = openJoinMode();
   const law = LAW.civil.citizenship;
-  if (!law.openSignUp || mode === null) return null;
+  if (mode === null) refuse("CLOSED", "Joining without an invite is paused.");
   const last = await ctx.db
     .query("events")
     .withIndex("by_kind", (q) => q.eq("reality", "main").eq("kind", "welcome.gift"))
     .order("desc")
+    .filter((q) => q.eq(q.field("payload.mode"), mode))
     .first();
   const given = last ? (last.payload as { number: number }).number : 0;
   if (given >= law.welcomeGifts) return null;
