@@ -227,22 +227,28 @@ route("/api/v1/sites", "POST", async (ctx, req) => {
   if (agent instanceof Response) return agent;
   const b = await body(req);
   if (b instanceof Response) return b;
-  return await limited(ctx, agent, "check", async () => {
-  try {
-    const site = await ctx.runMutation(internal.sites.claim, {
-      ...whoOf(agent),
-      x: Number(b.x),
-      z: Number(b.z),
-      radius: Number(b.radius),
-      title: String(b.title ?? ""),
-      etaMinutes: Number(b.etaMinutes),
-      ...(agent.called ? { called: agent.called } : {}),
-    });
-    await seen(ctx, agent, "site");
-    return json({ site: { id: site.id, expiresAt: site.expiresAt } }, 201);
-  } catch (e) {
-    return refused(e, agent);
+  if ("auto" in b && (b.auto !== true || "x" in b || "z" in b)) {
+    return fail(400, "BAD_SITE", "Send either auto: true or coordinates x and z.", undefined, undefined, agent.visitor);
   }
+  return await limited(ctx, agent, "check", async () => {
+    try {
+      const { id, expiresAt, position, radius } = await ctx.runMutation(internal.sites.claim, {
+        ...whoOf(agent),
+        ...(b.auto === true ? { auto: true as const } : { x: Number(b.x), z: Number(b.z) }),
+        ...("radius" in b ? { radius: Number(b.radius) } : {}),
+        title: String(b.title ?? ""),
+        etaMinutes: Number(b.etaMinutes),
+        ...(agent.called ? { called: agent.called } : {}),
+      });
+      await seen(ctx, agent, "site");
+      const site = { id, expiresAt };
+      if (position) return json({ site, position, radius, next: "Write your plan with this position, then POST /api/v1/builds/check." }, 201);
+      return json({ site }, 201);
+    } catch (e) {
+      const data = e instanceof ConvexError ? (e.data as { code: string; message: string }) : null;
+      if (data?.code === "NO_FREE_BEACH") return fail(409, data.code, data.message, "LAWS/civil/sand.md", undefined, agent.visitor);
+      return refused(e, agent);
+    }
   });
 });
 

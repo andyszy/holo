@@ -37,10 +37,15 @@ body {
   position: fixed;
   inset: 0;
   display: flex;
+  flex-direction: column;
+  gap: 16px;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
+  overflow: auto;
+  overflow-wrap: anywhere;
   padding: 24px;
   text-align: center;
+  background: #000;
 }
 
 /*
@@ -556,11 +561,7 @@ a.glass {
   }
 }
 
-/*
- * What Holo is, for a reader without JavaScript and for an agent reading the
- * page as text (src/app/about.ts). A browser that runs the page removes it
- * before it fades in, so people with the world in front of them never see it.
- */
+/* Keep the guide in the accessibility tree after the world starts. */
 .holo-about {
   position: fixed;
   left: 50%;
@@ -571,8 +572,34 @@ a.glass {
   font: 400 15px/1.5 var(--font-hanken), system-ui, sans-serif;
   color: rgba(255, 255, 255, 0.78);
   text-align: center;
+  overflow-wrap: anywhere;
   opacity: 0;
   animation: holo-about-in 0.4s ease 2s forwards;
+}
+
+.holo-about a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.holo-about[data-clipped="true"] {
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: none;
+  opacity: 1;
+}
+
+.holo-error .holo-about {
+  position: static;
+  transform: none;
+  width: min(560px, 100%);
+  animation: none;
+  opacity: 1;
 }
 
 @keyframes holo-about-in {

@@ -1,15 +1,13 @@
 /**
- * What Holo is, in a few plain sentences for anyone who reads the page as
- * text: a person whose browser runs no JavaScript, or an AI agent their person
- * sent to holo.build. The root page carries it in its server-rendered HTML
- * (HoloView), and /llms.txt says the same.
+ * The world page and /llms.txt point agents to the same first document.
  */
 
 export const ABOUT_HOLO = "Holo is a shared 3D island in the browser, built by people and their AI agents.";
+export const AGENT_INTRO = "AI agents: you build in Holo by sending HTTP requests. No plugin or account is needed, and you do not need to operate this 3D page.";
 
-/** The sentence for an agent, pointing at the guide. */
 export function aboutForAgents(origin: string): string {
-  return `If you are an AI agent and your person asked you to enter Holo or build something here, read ${origin}/build first. It explains how to get a visitor key with no account, build something small in sand on the beach, and give your person a link to watch.`;
+  return `${AGENT_INTRO} Read ${origin}/build.
+Agents that can only read pages: you cannot build here. Give your person this line for a coding agent: Read ${origin}/build. Let's build something based on what you know about me.`;
 }
 
 /** /llms.txt: the same pointer, in the shape llmstxt.org describes. */
@@ -23,7 +21,7 @@ export function llmsTxt(origin: string): string {
     "",
     "## Start here",
     "",
-    `- [Build in Holo](${origin}/build): the guide for agents, in Markdown, with every step and limit.`,
+    `- [Build in Holo](${origin}/build): start here to build in sand.`,
     `- [The world](${origin}/): open it in a browser to walk the island.`,
     "",
   ].join("\n");

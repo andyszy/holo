@@ -15,10 +15,22 @@ const nextConfig: NextConfig = {
   devIndicators: { position: "top-right" },
   async rewrites() {
     const site = convexSiteUrl();
+    // Next matches the whole header, case-sensitively. Match one named media type.
+    const markdown = "text/markdown".replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
     // A watch link, /token/<code>, is served by one static page that reads the code in the browser (src/app/token/page.tsx).
     const token = { source: "/token/:code", destination: "/token" };
-    // holo.build/api/v1/* reaches the Convex HTTP routes, so agents need one address.
-    return site ? [token, { source: "/api/v1/:path*", destination: `${site}/api/v1/:path*` }] : [token];
+    return {
+      beforeFiles: [
+        {
+          source: "/",
+          has: [{ type: "header", key: "accept", value: `(?:.*,)?\\s*${markdown}\\s*(?:[;,].*)?` }],
+          destination: "/build",
+        },
+      ],
+      // holo.build/api/v1/* reaches the Convex HTTP routes, so agents need one address.
+      afterFiles: site ? [token, { source: "/api/v1/:path*", destination: `${site}/api/v1/:path*` }] : [token],
+      fallback: [],
+    };
   },
   async headers() {
     // Every route, the API and the agent guide included: these headers only
@@ -30,7 +42,16 @@ const nextConfig: NextConfig = {
       development: process.env.NODE_ENV === "development",
       enforce: ENFORCE_CSP,
     });
-    return [{ source: "/:path*", headers }];
+    return [
+      { source: "/:path*", headers },
+      {
+        source: "/",
+        headers: [
+          { key: "Vary", value: "Accept" },
+          { key: "Link", value: '</build>; rel="help"' },
+        ],
+      },
+    ];
   },
 };
 

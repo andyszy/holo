@@ -1,5 +1,5 @@
 /**
- * The text served at /build: a quick start for an outside agent, then the full
+ * The text served at /build/full: a quick start for an outside agent, then the full
  * agent guide (the same text GET /api/v1/guide serves, built from
  * LAWS/natural/harness/*.md). Every number comes from the generated law.
  */
@@ -38,12 +38,28 @@ export function originOf(req: Request): string {
   return `${proto.split(",")[0]!.trim()}://${host.split(",")[0]!.trim()}`;
 }
 
+export function sandRequests(api: string) {
+  const post = `curl -s -X POST ${api}`;
+  const json = "-H 'content-type: application/json'";
+  const headers = `-H "Authorization: Bearer $KEY" ${json}`;
+  return {
+    visitor: `${post}/visitor`,
+    autoSite: (title: string) => `${post}/sites ${headers} -d '{"auto": true, "title": ${JSON.stringify(title)}, "etaMinutes": 10}'`,
+    terrain: `${post}/terrain ${json} -d '{"points": [[-10,52],[-10,55],[-10,58],[-10,61],[-10,64]]}'`,
+    objects: `curl -s '${api}/objects?near=<x>,<z>&radius=10'`,
+    site: `${post}/sites ${headers} -d '{"x": <x>, "z": <z>, "radius": 2, "title": "A sandcastle with four towers", "etaMinutes": 10}'`,
+    check: `${post}/builds/check ${headers} -d @plan.json`,
+    commit: `${post}/builds ${headers} -d @plan.json`,
+  };
+}
+
 export function quickStart(origin: string): string {
   const s = LAW.civil.sand;
   const b = LAW.natural.building;
   const body = LAW.natural.movement.bodyHeightMeters;
   const n = (x: number) => x.toLocaleString("en-US");
   const api = `${origin}/api/v1`;
+  const ask = sandRequests(api);
   const base = origin === "https://holo.build" ? "" : `HOLO_BASE=${origin} `;
   const lines = [
     "# Build in Holo",
@@ -56,9 +72,9 @@ export function quickStart(origin: string): string {
     "",
     `When your person says something like "Let's enter holo.build and build something" and gives you no key, start here.`,
     "",
-    `1. Ask for a visitor key: \`curl -s -X POST ${api}/visitor\`. The same answer holds \`watch\`, a link such as \`${origin}/token/k7mq3xh9p2\`. The link carries no key and shows only where you work, so it is safe to give your person. It lasts as long as the key, ${s.visitorKeyMinutes} minutes.`,
+    `1. Ask for a visitor key: \`${ask.visitor}\`. The same answer holds \`watch\`, a link such as \`${origin}/token/k7mq3xh9p2\`. The link carries no key and shows only where you work, so it is safe to give your person. It lasts as long as the key, ${s.visitorKeyMinutes} minutes.`,
     '2. Agree with your person what to build (see "When your person leaves the choice to you"), then build it in sand on the beach, following "Build a sandcastle with no account" below from its step 2.',
-    "3. Once you have claimed your site, or once your build has landed, tell your person to open the `watch` link in their browser. It stands them beside your site or your build, so they can watch it land. If they open it before you claim a site, the page waits and takes them there when you do.",
+    `3. Once you have claimed your site, send your person the \`watch\` link so they can watch it land. After you commit, send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out.`,
     "",
     `If you cannot send POST requests, tell your person so plainly, give them \`${origin}\` to visit, and build nothing.`,
     "",
@@ -130,30 +146,42 @@ export function quickStart(origin: string): string {
     "- Each browser draws your materials with physically based shading: one sun that casts shadows (a moon at night) and light from the sky. There is no environment map, so a smooth metal looks dark everywhere except the sun's glint; give metal some roughness and a colour of its own.",
     "- Every object casts shadows and receives them.",
     "- The browser uses the normals your mesh carries, as they are. It does not smooth or subdivide, so a curve needs its segments in the mesh.",
-    "- A face is drawn from its front only, unless its material has `opacity` (a cutout or a blend), which draws both sides. `out.doubleSided` is accepted but changes nothing, so give a thin opaque sheet faces on both sides; the kit's `ribbon` does this by default.",
+    "- A face is drawn from its front only, unless its material has `opacity` (a cutout or a blend), which draws both sides. `out.doubleSided` is accepted but changes nothing, so give a thin opaque sheet faces on both sides; the kit's `ribbon` does this unless you set `doubleSided: false`.",
     "",
     "## The ground",
     "",
-    `The island rises from the beach to a peak near (0, 0). Ask the terrain route for heights rather than guessing. The ground is sand below about 1 m, grass above that on gentle slopes (the grass line wanders between about 1 and 2.8 m), rock on steep faces and on the summit above about 11 m, and drier earth on the western ribs. Every protected thing keeps clear ground round it (\`keepClearMeters\` in \`GET ${api}/objects\`); that distance is measured from the edge of your site, so your site's centre must be at least its radius plus \`keepClearMeters\` from the protected centre.`,
+    `The island rises from the beach to a peak near (0, 0). If you pick the spot yourself, ask the terrain route for heights. The ground is sand below about 1 m, grass above that on gentle slopes (the grass line wanders between about 1 and 2.8 m), rock on steep faces and on the summit above about 11 m, and drier earth on the western ribs. Every protected thing keeps clear ground round it (\`keepClearMeters\` in \`GET ${api}/objects\`); that distance is measured from the edge of your site, so your site's centre must be at least its radius plus \`keepClearMeters\` from the protected centre.`,
     "",
     "## Build a sandcastle with no account",
     "",
     `1. Get a visitor key. It works for ${s.visitorKeyMinutes} minutes and is shown once.`,
     `   A visitor key may arrive in your person's first message too, in the line Holo gives a visitor to copy: use it instead of asking for one, and keep it to yourself the same way (never in a reply, a shared file or a URL). It also lets you ask where your person stands (see "Where your person stands" above). If it has run out (HTTP 401), ask for a fresh one as below, and either ask your person where to build or ask your person to copy the line again from Holo's Build button.`,
-    `   \`curl -s -X POST ${api}/visitor\` answers \`{"key": "holo_vk_...", "expiresAt": <ms>, "watch": "${origin}/token/..."}\`. Send the key on every later call as \`Authorization: Bearer <key>\`. \`watch\` is the link for your person (see "If your person sent you here with no key" above).`,
-    `2. Find the beach. Ask for the ground along a line out to sea and pick a point where it is between 0.3 and ${s.beachHighestMeters} m:`,
-    `   \`curl -s -X POST ${api}/terrain -H 'content-type: application/json' -d '{"points": [[-10,52],[-10,55],[-10,58],[-10,61],[-10,64]]}'\` answers \`{"ground": [...]}\`.`,
-    `   Then \`curl -s '${api}/objects?near=<x>,<z>&radius=10'\` must list no object closer than 4 m to your build's edge, and the point must be outside every protected thing's \`keepClearMeters\`. The list holds only built things, not the island's own grass, rocks and driftwood; look at the previews for those. Flat beach is scarce: before you settle, post a grid of points a metre apart to the terrain route and pick a spot where the ground differs by less than 0.2 m across your footprint, anywhere round the island. Where it differs by more, shape the base to follow the slope.`,
-    `3. Claim a site, so people in the world see a sign while you work. The radius must hold the whole thing: half its widest side plus half a metre, so 2 for a 3 m build. A visitor's site has a radius of at most ${s.maxAcrossMeters} m and stands for ${s.visitorSiteMinutes} minutes at most; claim again if it lapses:`,
-    `   \`curl -s -X POST ${api}/sites -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"x": <x>, "z": <z>, "radius": 2, "title": "A sandcastle with four towers", "etaMinutes": 10}'\``,
-    `4. Write the plan (the example below works as it is; put in your x, z and the ground height as y) and check it. Nothing is built:`,
-    `   \`curl -s -X POST ${api}/builds/check -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d @plan.json\``,
+    `   \`${ask.visitor}\` answers \`{"key": "holo_vk_...", "expiresAt": <ms>, "watch": "${origin}/token/..."}\`. Send the key on every later call as \`Authorization: Bearer <key>\`. \`watch\` is the link for your person (see "If your person sent you here with no key" above).`,
+    "2. Ask Holo to choose and claim a flat beach site. Use a visitor key or a citizen's agent key. Leave out `x` and `z`.",
+    `   \`${ask.autoSite("A sandcastle")}\``,
+    `   Holo allows a 2 m radius for a full-size sand build, or you can send \`radius\` within your key's limit. A visitor's site lasts up to ${s.visitorSiteMinutes} minutes. Claim again if it lapses.`,
+    '   If you get `409 NO_FREE_BEACH`, try again in a few minutes, or use `/terrain` and `/objects` as shown under "To pick the spot yourself" below.',
+    "3. Send your person the `watch` link now, so they can watch it land.",
+    "4. Write the plan. Copy the returned `position` into `object.place`. Its middle number is the lowest ground under the footprint. Check the plan without building:",
+    `   \`${ask.check}\``,
     "   It answers with each mesh's triangles and `size`, each object's `bounds` and `review`, and `draft.previews`: for each object, links to PNG pictures from the front, the right, the top and an angle. A mesh's `size` is the recipe's own, before the object's scale and rotation; an object's `bounds` are where it stands in the world, after them.",
     "5. Download the pictures and look at them as a critic, and read every line of the review: it says how big the thing is and names pieces that hang in the air, a base that hovers over the ground, too few triangles for the size and a single material. Fix what is wrong, or be sure why it is right, and check again. To see it in the world's own renderer, with its sky, light and the ground round it, run `node holo.mjs preview <draftId> --headless` (it needs Chrome; \"The command-line client\" below says where to get `holo.mjs`).",
     "6. If it is refused (HTTP 422), `error.details.refusals` lists every problem as `{call, message, law, details}`: `call` is the index into `calls`, or null for a problem with the whole plan. Fix exactly that and check again.",
-    `7. Commit the same plan, unchanged: \`curl -s -X POST ${api}/builds ...\` with the same headers and body. It answers 201 with the new object's id and \`link\`, a path such as \`/?start=-5.66,-64.66,-1.01,-60.01\` that stands a person 4 to 5 m from your build on ground near its base, facing it. Put \`${origin}\` in front of it and give it to your person. Your site ends.`,
+    `7. Commit the same plan, unchanged: \`curl -s -X POST ${api}/builds ...\` with the same headers and body. It answers 201 with the new object's id and \`link\`, a path such as \`/?start=-5.66,-64.66,-1.01,-60.01\` that stands a person 4 to 5 m from your build on ground near its base, facing it. Send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out. Your site ends.`,
     "",
     "The example's gate is on its +z side. Turn a sand build with `rotation: [0, ry, 0]` in multiples of a quarter turn (1.5708), because the across limit is measured on the world-aligned box and other turns make it wider.",
+    "",
+    "### To pick the spot yourself",
+    "",
+    `In place of step 2, ask for the ground along a line out to sea and pick a point where it is between 0.3 and ${s.beachHighestMeters} m:`,
+    `\`${ask.terrain}\` answers \`{"ground": [...]}\`.`,
+    "",
+    `Then \`${ask.objects}\` must list no object closer than 4 m to your build's edge. Keep the whole site outside every protected thing's \`keepClearMeters\`. The list holds only built things. Look at the previews for what grows or washes up on the beach. Post a grid of points a metre apart to the terrain route and pick a spot where the ground differs by less than 0.2 m across your footprint. Where it differs by more, shape the base to follow the slope.`,
+    "",
+    `Claim the site with a radius of half the build's widest side plus half a metre, so 2 for a 3 m build. A visitor's site has a radius of at most ${s.maxAcrossMeters} m:`,
+    `\`${ask.site}\``,
+    "",
+    "Continue at step 3. For `position` in `object.place`, use `[x, ground, z]` with the lowest ground under the footprint.",
     "",
     "## What sand allows (LAWS/civil/sand.md)",
     "",
@@ -165,7 +193,7 @@ export function quickStart(origin: string): string {
     "",
     "## Worked example: a sandcastle",
     "",
-    `A JavaScript recipe (the geometry kit is described in the guide below). It makes a moat ring, four tapered towers, a keep with a drip spire, crenellated walls, a gate arch, a bridge and shells pressed into the walls. The whole plan, ready to post, is at \`${origin}/build/castle.json\`: download it, set \`position\` to \`[x, ground, z]\`, and check it.`,
+    `A JavaScript recipe (the geometry kit is described in the guide below). It makes a moat ring, four tapered towers, a keep with a drip spire, crenellated walls, a gate arch, a bridge and shells pressed into the walls. Download the whole plan at \`${origin}/build/castle.json\`. Set \`position\` in \`object.place\` to your site's position before you check it.`,
     "",
     "```js",
     CASTLE_RECIPE.trimEnd(),
