@@ -68,9 +68,11 @@ export function stateBlock(s: WorldSnapshot): string {
   ].join("\n");
 }
 
-export function rulingRequest(p: PetitionInput, state: WorldSnapshot): string {
+export function rulingRequest(p: PetitionInput, state: WorldSnapshot, correction?: string): string {
   return [
     "Job: rule on one petition.",
+    `Keep each field comfortably below its hard character limit: summary ${CAPS.summary}, reasons ${CAPS.reasons}, cost_and_risk ${CAPS.costAndRisk}. Count spaces and punctuation. Use null for change_kind when declining.`,
+    ...(correction ? [`The previous ruling failed validation: ${correction}. Correct this and return a complete new ruling.`] : []),
     "",
     stateBlock(state),
     "",

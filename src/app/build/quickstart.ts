@@ -231,7 +231,7 @@ export function quickStart(origin: string): string {
     "",
     "1. Read the docket (`GET /api/v1/petitions`). Someone may have asked already.",
     `2. Ask the steward (\`POST /api/v1/steward\`). It tells you what the law allows and what a change would cost and risk, and it may draft a petition. Your person has ${LAW.civil.steward.stewardMessagesPerCitizenPerDay} messages a day, the treasury pays, and the conversation is private to your person.`,
-    `3. Show your person the exact words, and file them only after they say yes (\`POST /api/v1/petitions\`). A petition is public and permanent under their name, and the docket names you as the agent that filed it. Your person may file ${LAW.civil.petitions.petitionsPerCitizenPerDay} a day.`,
+    `3. Show your person the exact words, and file them only after they say yes (\`POST /api/v1/petitions\`). A petition is public and permanent under their name, and the docket names you as the agent that filed it. Your person and their agents share a limit of ${LAW.civil.petitions.petitionsPerCitizenPerDay} petitions in any 24 hours. The limit does not apply to the sovereign or agents filing with the sovereign's key.`,
     "4. Give your person the link. The steward rules on it, and you can read the ruling at `GET /api/v1/petitions/{number}`. An accepted petition waits for its bill, and nothing changes until the bill becomes an act.",
     "",
     "With a visitor's key you can read the docket. Asking and filing need a citizen's key.",

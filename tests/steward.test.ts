@@ -217,6 +217,9 @@ describe("a ruling", () => {
     expect(body.output_config.format.type).toBe("json_schema");
     expect(body.output_config.format.schema.properties.decision!.enum).toEqual(["declined", "accepted"]);
     expect(body.output_config.format.schema.properties.law_files!.items!.enum).toContain("LAWS/civil/money.md");
+    expect(body.output_config.format.schema.properties.cost_and_risk).toMatchObject({ description: expect.stringContaining("4000 characters") });
+    expect(JSON.stringify(body.output_config.format.schema)).not.toMatch(/"(minLength|maxLength|maxItems|uniqueItems)":/);
+    expect(body.system[0]!.text).toContain("cost_and_risk 4000");
     expect(body.messages).toHaveLength(1);
     expect(body.messages[0]!.content).toContain("Treasury: $12.34");
     expect(body.messages[0]!.content).toContain('"author":"andy"');
@@ -354,13 +357,13 @@ describe("untrusted petitions", () => {
     const cut = await rule(petition("A bridge."), context(), opts(mockApi('{"decision":"acc', { stop_reason: "max_tokens" }).fetch));
     expect(cut.ok || [cut.code, cut.retryable]).toEqual(["TRUNCATED", true]);
     const other = await rule(petition("A bridge."), context(), opts(mockApi(RULING, { model: "claude-opus-4-8" }).fetch));
-    expect(other.ok || other.code).toBe("BAD_OUTPUT");
+    expect(other).toMatchObject({ code: "BAD_OUTPUT", retryable: false });
     for (const r of [refused, cut, other]) if (!r.ok) expect(r.spent?.costMicros).toBe(250_400);
   });
 
   it("refuses an answer with no usage, since its cost would be unknown", async () => {
     const r = await rule(petition("A bridge."), context(), opts(mockApi(RULING, { usage: {} }).fetch));
-    expect(r.ok || r.code).toBe("BAD_OUTPUT");
+    expect(r).toMatchObject({ code: "BAD_OUTPUT", retryable: false });
   });
 });
 

@@ -123,8 +123,10 @@ export type StewardResult<T> =
       code: StewardFailureCode;
       /** Plain words, safe to show the sovereign; never contains the API key. */
       message: string;
-      /** True when the same call may succeed later unchanged (rate limits, overload, timeouts). */
+      /** True when the call may succeed later, with a correction for invalid rulings. */
       retryable: boolean;
+      /** Server-authored feedback only, never the raw reply or an API error. */
+      correction?: string;
       /** What was spent anyway. Null when nothing was billed (the call never reached the model, or the API refused it). */
       spent: Spent | null;
       /**

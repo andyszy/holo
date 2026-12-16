@@ -245,10 +245,14 @@ async function call<T>(
   try {
     raw = JSON.parse(out);
   } catch {
-    return done(fail("BAD_OUTPUT", "The model's reply was not one JSON object.", { spent }));
+    const failure = fail("BAD_OUTPUT", "The model's reply was not one JSON object.", { spent });
+    return done(job === "rule" ? { ...failure, retryable: true, correction: "return just one JSON object matching the schema" } : failure);
   }
   const checked = parse(raw);
-  if (!checked.ok) return done(fail("BAD_OUTPUT", `The model's reply failed the server's checks: ${checked.problem}.`, { spent }));
+  if (!checked.ok) {
+    const failure = fail("BAD_OUTPUT", `The model's reply failed the server's checks: ${checked.problem}.`, { spent });
+    return done(job === "rule" ? { ...failure, retryable: true, correction: checked.problem } : failure);
+  }
   return done({ ok: true, value: checked.value, spent });
 }
 
@@ -265,7 +269,7 @@ function failEarly<T>(job: StewardJob, code: StewardFailureCode, message: string
  * Rule on one petition. Returns a ruling: declined, or accepted with its kind
  * of change, with reasons and citations. Drafts nothing and changes nothing.
  */
-export async function rule(petition: PetitionInput, ctx: StewardContext, opts: StewardOptions): Promise<StewardResult<Ruling>> {
+export async function rule(petition: PetitionInput, ctx: StewardContext, opts: StewardOptions, correction?: string): Promise<StewardResult<Ruling>> {
   const bad = checkContext(ctx);
   if (bad) return failEarly("rule", "BAD_INPUT", `The steward's context is incomplete: ${bad}.`);
   if (!Number.isSafeInteger(petition.number) || petition.number <= 0) return failEarly("rule", "BAD_INPUT", "The petition has no docket number.");
@@ -277,7 +281,7 @@ export async function rule(petition: PetitionInput, ctx: StewardContext, opts: S
 
   const clauses = charterClauses(ctx.charter).map((c) => c.id);
   const files = citableLawFiles(ctx.laws);
-  const messages = [{ role: "user", content: rulingRequest(petition, ctx.state) }];
+  const messages = [{ role: "user", content: rulingRequest(petition, ctx.state, correction) }];
   return call("rule", ctx, opts, messages, rulingSchema(clauses, files), (raw) => checkRuling(raw, clauses, files));
 }
 

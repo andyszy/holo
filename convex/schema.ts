@@ -181,12 +181,13 @@ export default defineSchema({
   /**
    * The steward's desk: at most one row, the petition it is ruling on now
    * (convex/rulings.ts). Taking it is a mutation, so two runs can never rule at
-   * once; a row past `expiresAt` was left by a run that died and may be taken.
+   * once; an expired desk may be taken even after a queue-wide pause.
    */
   stewardClaim: defineTable({
     number: v.number(),
     claimedAt: v.number(),
     expiresAt: v.number(),
+    paused: v.optional(v.boolean()),
   }),
 
   /** Failed tries at ruling on one petition, until it is ruled or given up on. */
@@ -197,6 +198,9 @@ export default defineSchema({
     nextTryAt: v.number(),
     /** Set when the runner stopped trying; the next filing or the hourly sweep clears it. */
     gaveUpAt: v.optional(v.number()),
+    /** Hard failures and exhausted validation retries wait a day, even across filings. */
+    cooldown: v.optional(v.boolean()),
+    correction: v.optional(v.string()),
     lastCode: v.string(),
     lastMessage: v.string(),
   }).index("by_number", ["number"]),

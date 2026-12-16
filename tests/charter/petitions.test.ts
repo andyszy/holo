@@ -49,7 +49,7 @@ const docket = (t: World, numItems = 50) => t.query(api.petitions.docket, { pagi
 
 test("the law of petitions is read from LAWS/civil/petitions.md", () => {
   expect(law.maxPetitionCharacters).toBe(1000);
-  expect(law.petitionsPerCitizenPerDay).toBe(3);
+  expect(law.petitionsPerCitizenPerDay).toBe(10);
 });
 
 test("only a citizen files: a visitor is refused and nothing is written", async () => {
@@ -121,7 +121,8 @@ test("empty, too-long and control-character petitions are refused, and nothing i
 
 test("a citizen files at most the law's number in 24 hours, withdrawn ones included", async () => {
   const t = world();
-  const a = await andy(t);
+  const sovereign = await andy(t);
+  const a = await citizen(t, sovereign, "kai");
   const file = (text: string) => a.as.mutation(api.petitions.file, { text });
   await file("first");
   vi.advanceTimersByTime(60 * 60_000);
@@ -130,13 +131,13 @@ test("a citizen files at most the law's number in 24 hours, withdrawn ones inclu
   await expect(file("one too many")).rejects.toThrow(/PETITION_LIMIT/);
   // Still the same day by the clock's 24 hours, though a calendar day may have turned.
   vi.advanceTimersByTime(DAY - 2 * 60 * 60_000);
-  await expect(file("still too many")).rejects.toThrow(`A citizen may file ${law.petitionsPerCitizenPerDay} petitions in a day.`);
+  await expect(file("still too many")).rejects.toThrow(`You and your agents may file ${law.petitionsPerCitizenPerDay} petitions in any 24 hours.`);
   // Once the first is more than 24 hours old, one more may be filed, and only one.
   vi.advanceTimersByTime(60 * 60_000 + 1);
   await file("a day later");
   await expect(file("and another")).rejects.toThrow(/PETITION_LIMIT/);
   // The limit is each citizen's own.
-  const bea = await citizen(t, a, "bea");
+  const bea = await citizen(t, sovereign, "bea");
   await bea.as.mutation(api.petitions.file, { text: "bea's first" });
   expect((await petitionEvents(t)).filter((e) => e.kind === "petition.filed")).toHaveLength(law.petitionsPerCitizenPerDay + 2);
 });
@@ -246,7 +247,7 @@ test("an agent files for its citizen and shares the browser's limits", async () 
   const file = (text: string) => t.fetch("/api/v1/petitions", {
     method: "POST",
     headers: { authorization: `Bearer ${key}` },
-    body: JSON.stringify({ text, citizen: a.id, agent: "Someone else" }),
+    body: JSON.stringify({ text, citizen: a.id, role: "sovereign", agent: "Someone else" }),
   });
   const long = await file("x".repeat(law.maxPetitionCharacters + 1));
   expect(long.status).toBe(422);
@@ -265,6 +266,26 @@ test("an agent files for its citizen and shares the browser's limits", async () 
   const over = await file("One more");
   expect(over.status).toBe(422);
   expect(await over.json()).toMatchObject({ error: { code: "PETITION_LIMIT" } });
+});
+
+test("the sovereign and an authorized agent may both file beyond the quota, with normal validation and attribution", async () => {
+  const t = world();
+  const a = await andy(t);
+  const { key } = await a.as.mutation(api.agents.mint, { name: "Shipwright" });
+  for (let i = 0; i < law.petitionsPerCitizenPerDay; i++) await a.as.mutation(api.petitions.file, { text: `Petition ${i}` });
+  await expect(a.as.mutation(api.petitions.file, { text: "From the browser" })).resolves.toEqual({ number: 11 });
+  const file = (text: string) => t.fetch("/api/v1/petitions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}` },
+    body: JSON.stringify({ text }),
+  });
+  expect((await file("x".repeat(law.maxPetitionCharacters + 1))).status).toBe(422);
+  expect((await file("From the agent")).status).toBe(201);
+  expect((await docket(t)).page.slice(0, 2)).toMatchObject([
+    { number: 12, by: "andy", agent: "Shipwright", status: "filed" },
+    { number: 11, by: "andy", agent: null, status: "filed" },
+  ]);
+  expect(await petitionEvents(t)).toHaveLength(12);
 });
 
 test("the HTTP docket and a single petition are public, with the newest first", async () => {

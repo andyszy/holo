@@ -1429,9 +1429,11 @@ export const KINDS: Record<string, KindRule> = {
         .order("desc")
         .first();
       if (p.number !== (newest?.number ?? 0) + 1) refuse("BAD_PAYLOAD", "A petition takes the next number on the docket.");
+      const author = await ctx.db.get("citizens", draft.author.id);
+      if (author?.role === "sovereign") return;
       const recent = await petitionsFiledInLastDay(ctx, draft.author.id, Date.now(), law.petitionsPerCitizenPerDay);
       if (recent.length >= law.petitionsPerCitizenPerDay) {
-        refuse("PETITION_LIMIT", `A citizen may file ${law.petitionsPerCitizenPerDay} petitions in a day. You can file again 24 hours after your earliest one today.`);
+        refuse("PETITION_LIMIT", `You and your agents may file ${law.petitionsPerCitizenPerDay} petitions in any 24 hours. You can file again 24 hours after the oldest filing in that window.`);
       }
     },
     async apply(ctx, event) {

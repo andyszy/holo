@@ -95,7 +95,7 @@ export const countRead = internalMutation({
 
 /**
  * A citizen's petitions filed in the 24 real hours before `now`, at most `cap`
- * of them (LAWS/civil/petitions.md: "A citizen may file 3 in a day"). Read
+ * of them (LAWS/civil/petitions.md). Read
  * from the docket, which is a view of the log, so the count never forgets a
  * petition: withdrawn and taken-down ones count too, since they were filed.
  */
