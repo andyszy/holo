@@ -9,7 +9,7 @@
 import { expect, test } from "vitest";
 
 import { accessibleName, variants } from "@/app/ui/chrome/DrawerPill";
-import { agentsAtWorkNow, agentsInWords, citizensInWords } from "@/app/ui/counts";
+import { agentsAtWorkNow, agentsInWords, citizensInWords, visitorsInWords } from "@/app/ui/counts";
 import { agentsOf, type AtWorkRow, ago, presentNames, PRESENT_MS, SEEN_MS, stewardStatus, timeLeft } from "@/app/ui/status";
 
 const NOW = 1_000_000_000;
@@ -63,19 +63,30 @@ test("times read plainly", () => {
   expect(timeLeft(6 * 60_000)).toBe("about 6 min left");
 });
 
-test("the pill's counts: citizens, and agents at work right now, said in words for those who cannot see the icons", () => {
+test("the pill says all three counts in words for those who cannot see the icons", () => {
   expect(agentsAtWorkNow([{ at: NOW }, { at: NOW - SEEN_MS - 1 }], NOW)).toBe(1);
   expect(citizensInWords(1)).toBe("1 citizen");
+  expect(visitorsInWords(0)).toBe("0 visitors looking around");
+  expect(visitorsInWords(1)).toBe("1 visitor looking around");
+  expect(visitorsInWords(2)).toBe("2 visitors looking around");
+  expect(visitorsInWords(1234)).toBe("1,234 visitors looking around");
   expect(agentsInWords(2)).toBe("2 agents at work");
-  expect(accessibleName({ day: "Day 63", time: "3:40 pm", counts: { citizens: 4, agents: 2 } })).toBe("Open the drawer. Day 63. 3:40 pm. 4 citizens. 2 agents at work.");
-  expect(accessibleName({ day: "Day 63", time: "3:40 pm", counts: { citizens: 1, agents: 1 } })).toBe("Open the drawer. Day 63. 3:40 pm. 1 citizen. 1 agent at work.");
+  expect(accessibleName({ day: "Day 63", time: "3:40 pm", counts: { citizens: 4, visitors: 0, agents: 2 } })).toBe("Open the drawer. Day 63. 3:40 pm. 4 citizens. 0 visitors looking around. 2 agents at work.");
+  expect(accessibleName({ day: "Day 63", time: "3:40 pm", counts: { citizens: 1, visitors: 1, agents: 1 } })).toBe("Open the drawer. Day 63. 3:40 pm. 1 citizen. 1 visitor looking around. 1 agent at work.");
+  expect(accessibleName({ day: "Day 66", time: "4:00 am", counts: { citizens: 1, visitors: 2, agents: 0 } })).toBe("Open the drawer. Day 66. 4:00 am. 1 citizen. 2 visitors looking around. 0 agents at work.");
   expect(accessibleName({ day: null, time: null, counts: null })).toBe("Open the drawer.");
 });
 
-test("where the pill does not fit, it drops both counts first, then stacks the day over the time", () => {
-  expect(variants({ day: "Day 63", time: "3:40 pm", counts: { citizens: 4, agents: 0 } })).toEqual([
+test("the pill tries the time with the counts before giving the clock the space to itself", () => {
+  const counts = { citizens: 4, visitors: 2, agents: 0 };
+  expect(variants({ day: "Day 63", time: "3:40 pm", counts })).toEqual([
     { clock: ["Day 63", "3:40 pm"], counts: true, stacked: false },
+    { clock: ["3:40 pm"], counts: true, stacked: false },
     { clock: ["Day 63", "3:40 pm"], counts: false, stacked: false },
     { clock: ["Day 63", "3:40 pm"], counts: false, stacked: true },
+  ]);
+  expect(variants({ day: null, time: "3:40 pm", counts })).toEqual([
+    { clock: ["3:40 pm"], counts: true, stacked: false },
+    { clock: ["3:40 pm"], counts: false, stacked: false },
   ]);
 });

@@ -59,6 +59,7 @@ import type * as stripe from "../stripe.js";
 import type * as takedowns from "../takedowns.js";
 import type * as texts from "../texts.js";
 import type * as tokens from "../tokens.js";
+import type * as visitors from "../visitors.js";
 import type * as waitlist from "../waitlist.js";
 import type * as watch from "../watch.js";
 import type * as world from "../world.js";
@@ -121,6 +122,7 @@ declare const fullApi: ApiFromModules<{
   takedowns: typeof takedowns;
   texts: typeof texts;
   tokens: typeof tokens;
+  visitors: typeof visitors;
   waitlist: typeof waitlist;
   watch: typeof watch;
   world: typeof world;
