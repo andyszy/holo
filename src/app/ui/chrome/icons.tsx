@@ -5,7 +5,10 @@
  * the bundle carries only these. They take the button's colour.
  * The four-point star (`TwinkleIcon`) means an agent, everywhere in the interface; nothing else uses it.
  */
+import { ArrowUpIcon as ArrowUp } from "@phosphor-icons/react/dist/csr/ArrowUp";
+import { CoinsIcon as Coins } from "@phosphor-icons/react/dist/csr/Coins";
 import { EyeIcon as Eye } from "@phosphor-icons/react/dist/csr/Eye";
+import { TerminalWindowIcon as TerminalWindow } from "@phosphor-icons/react/dist/csr/TerminalWindow";
 import { HammerIcon as Hammer } from "@phosphor-icons/react/dist/csr/Hammer";
 import { PenNibIcon as PenNib } from "@phosphor-icons/react/dist/csr/PenNib";
 import { PersonSimpleWalkIcon as PersonSimpleWalk } from "@phosphor-icons/react/dist/csr/PersonSimpleWalk";
@@ -47,6 +50,21 @@ export function BuildLabel({ size = SIZE, showText = true }: { size?: number; sh
       {showText && "Build"}
     </>
   );
+}
+
+/** Send what is typed in the build box. */
+export function SendIcon({ size = 18 }: { size?: number }) {
+  return <ArrowUp size={size} weight="bold" aria-hidden />;
+}
+
+/** Build with Holo's agent, paid from the balance beside it. */
+export function BalanceIcon({ size = 18 }: { size?: number }) {
+  return <Coins size={size} aria-hidden />;
+}
+
+/** Build with your own coding agent. */
+export function OwnAgentIcon({ size = 18 }: { size?: number }) {
+  return <TerminalWindow size={size} aria-hidden />;
 }
 
 export function LegislateIcon() {
