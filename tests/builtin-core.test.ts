@@ -7,6 +7,7 @@ import {
   costBudgetMicros,
   createSession,
   findSessions,
+  PRESENCE_NOT_KEPT,
   createVault,
   deleteSession,
   deleteVault,
@@ -96,8 +97,11 @@ describe("the hosted Agents API", () => {
   });
 
   it("finds sessions by their metadata, for a create whose reply was lost", async () => {
-    const o = api({ object: "list", data: [session], has_more: false });
+    const mine = { ...session, metadata: { holo_session: "abc" } };
+    const o = api({ object: "list", data: [{ ...session, id: "sess_other", metadata: { holo_session: "xyz" } }, mine], has_more: false });
+    // Only a session whose own metadata matches counts, whatever the list was filtered by.
     expect(await findSessions(o, { holo_session: "abc" })).toMatchObject({ ok: true, value: [{ id: session.id, consumedCents: 20 }] });
+    expect((await findSessions(o, { holo_session: "abc" })).ok && (await findSessions(o, { holo_session: "abc" }) as { value: unknown[] }).value).toHaveLength(1);
     expect(o.fetch.mock.calls[0]![0]).toBe("https://api.openai.com/v1/agents/sessions?limit=20&order=desc&metadata%5Bholo_session%5D=abc");
     expect(await findSessions(api({ object: "list", data: [{ id: 1 }] }), { holo_session: "abc" })).toMatchObject({ ok: false, code: "BAD_RESPONSE" });
   });
@@ -302,10 +306,15 @@ describe("the chat relay", () => {
   });
 
   it("unwraps completed work and shows the tail and exit code of failed work", () => {
-    expect(lineOf(command)).toEqual({
+    const guide = { ...command, command: command.command.replace("/person", "/guide") };
+    expect(lineOf(guide)).toEqual({
       itemId: "cmd_test", role: "work", final: false,
-      text: `curl -s https://holo.build/api/v1/person -H "Authorization: Bearer $HOLO_KEY"\n${command.output}`,
+      text: `curl -s https://holo.build/api/v1/guide -H "Authorization: Bearer $HOLO_KEY"\n${command.output}`,
     });
+    // Where the citizen stands is answered to the agent and never kept (review 7, S2).
+    const here = lineOf({ ...command, output: '{"here":true,"position":[12.5,0,-3.25],"heading":1.2}' })!;
+    expect(here.text).toBe(`curl -s https://holo.build/api/v1/person -H "Authorization: Bearer $HOLO_KEY"\n${PRESENCE_NOT_KEPT}`);
+    expect(here.text).not.toContain("12.5");
     const tail = "x".repeat(600);
     expect(lineOf({ ...command, command: "build", status: "failed", output: `old${tail}`, exit_code: 2 })?.text).toBe(`build\n…${tail}\nexit 2`);
     expect(lineOf({ ...command, status: "in_progress" })).toBeNull();

@@ -6,7 +6,7 @@ import { type BuiltinAgentState, closeBuiltinAgent, sendToBuiltinAgent, startBui
 import { FONT, plainError } from "../../kit";
 import { StatusMark } from "../../StatusMark";
 import { Button, C, ErrorLine, PageHead, TextButton, body, mono, small, tabular } from "../parts";
-import { type CitizenState, type Line, type Session, activity, amount, deliveryNote, meter } from "./agentWords";
+import { type CitizenState, type Line, type Session, activity, amount, deliveryNote, exactAmount, meter } from "./agentWords";
 
 const MAX_CHARACTERS = 4000;
 
@@ -151,7 +151,8 @@ function Composer({ session }: { session: Session }) {
         </p>
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 10, flexWrap: "wrap" }}>
           <Button primary type="submit" disabled={!canSend}>{sending ? "Sending…" : "Send"}</Button>
-          <TextButton disabled={disabled || sending} onClick={() => void endSession()}>End session</TextButton>
+          {/* End stays within reach while a message is sending: the server withholds any retry once the session stops. */}
+          <TextButton disabled={disabled} onClick={() => void endSession()}>End session</TextButton>
         </div>
         {error ? <ErrorLine>{error}</ErrorLine> : null}
       </form>
@@ -200,9 +201,10 @@ function Talk({ state }: { state: CitizenState }) {
           <p style={body}>
             Holo&apos;s own agent builds with you, using your key and your building balance. What its work uses is charged from your balance every few seconds as it
             goes, and checks of its plans are charged as for any agent. It starts when your balance holds at least {amount(state.floorMicros)} and stops if it falls below that.
-            A session runs three hours at most, and a plan it left waiting for balance is dropped when it ends.
+            A session runs three hours at most and stops after 20 idle minutes, and a plan it left waiting for balance is dropped when it ends.
+            You can start ten sessions a day.
           </p>
-          <p style={{ ...body, ...tabular }}>Balance now: {amount(state.balanceMicros)}</p>
+          <p style={{ ...body, ...tabular }}>Balance now: {exactAmount(state.balanceMicros)}</p>
           <Button primary disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : "Start"}</Button>
           {error ? <ErrorLine>{error}</ErrorLine> : null}
         </>
@@ -227,7 +229,16 @@ export default function AgentPage() {
       </>
     );
   }
-  if (!state?.enabled) return null;
+  if (!state) return null;
+  if (!state.enabled) {
+    // Reached only from a drawer that was open when the switch went off.
+    return (
+      <>
+        <PageHead kicker="Build" title="Built-in agent" />
+        <p style={body}>The built-in agent is switched off.</p>
+      </>
+    );
+  }
   return (
     <>
       <PageHead kicker="Build" title="Built-in agent" />

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { activity, chipAction, deliveryNote, LATER_NOTE, meter } from "../src/app/ui/drawer/pages/agentWords";
+import { activity, chipAction, deliveryNote, exactAmount, LATER_NOTE, meter } from "../src/app/ui/drawer/pages/agentWords";
 
 test("the meter shows even a tiny charge", () => {
   expect(meter({ usedMicros: 0 })).toBe("Used $0.00 so far");
@@ -31,4 +31,12 @@ test("with the agent off, or before the server answers, the chip shows the note 
   expect(chipAction(false)).toBe("The built-in agent opens later.");
   expect(chipAction(false)).toBe(LATER_NOTE);
   expect(chipAction(true)).toBe("open");
+});
+
+test("the balance on the start panel keeps every digit, so just under the floor never reads as the floor", () => {
+  expect(exactAmount(249_870)).toBe("$0.24987");
+  expect(exactAmount(250_000)).toBe("$0.25");
+  expect(exactAmount(5_000_000)).toBe("$5.00");
+  expect(exactAmount(1)).toBe("$0.000001");
+  expect(exactAmount(0)).toBe("$0.00");
 });

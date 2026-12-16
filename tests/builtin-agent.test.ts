@@ -5,7 +5,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import { estimateCostMicros, lineOf, spendLimitCents } from "../convex/builtin";
 import {
   CLOSING_AT_MOST, EARLIER_REASON, FINAL_READS, POLL_QUIET_AT_MOST, READ_EVERY, REASONS, RESTARTS_AT_MOST, SESSION_AT_MOST, STARTING_AT_MOST, STARTS_PER_DAY,
-  REBILL_EVERY, SEND_TRIES, TIDY_AFTER_MINUTES, UNRECONCILED, WATCH_EVERY,
+  REBILL_EVERY, SEND_TRIES, TIDY_AFTER_MINUTES, TIDY_CHECK_AFTER, UNRECONCILED, WATCH_EVERY,
 } from "../convex/builtinAgent";
 import { keyWorks } from "../convex/agents";
 import { reversalTerms } from "../convex/kinds";
@@ -63,7 +63,12 @@ function fakeAgents() {
       case `POST ${sessions}`: return Response.json({ ...session, usage: null, spend_control: { consumed: 0 } });
       case `GET ${remote}`: return Response.json(session);
       case `POST ${remote}/events`: return Response.json({ accepted: true });
-      case `GET ${sessions}`: return Response.json({ object: "list", data: found, has_more: false });
+      case `GET ${sessions}`: {
+        // A filtered list: each session found carries the metadata asked for, unless a test gave it other metadata.
+        const asked = url.searchParams.get("metadata[holo_session]");
+        const data = found.map((s) => ({ metadata: { holo_session: asked }, ...(s as object) }));
+        return Response.json({ object: "list", data, has_more: false });
+      }
       case `GET ${remote}/items`: {
         const after = url.searchParams.get("after");
         const start = items.findIndex((item) => item.id === after) + 1;
@@ -191,7 +196,7 @@ test("off means no session, key, charge, scheduled work or network", async () =>
   expect(fake.requests).toHaveLength(0);
 });
 
-test("a missing setting or unknown price refuses before reserving", async () => {
+test("a missing setting or unknown price refuses before a session is admitted", async () => {
   const { start, keys } = await citizen();
   vi.stubEnv("OPENAI_API_KEY", undefined);
   await expect(start()).rejects.toThrow(/OPENAI_API_KEY/);
@@ -492,6 +497,9 @@ test("retries of a failed deletion stop after a few", async () => {
     expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === vault)).toHaveLength(1 + TIDY_AFTER_MINUTES.length);
     expect(await sessionRow(t)).toMatchObject({ leftAtOpenAI: "vault_test", tidyTries: 1 + TIDY_AFTER_MINUTES.length });
     expect(await scheduled(t, "tidy")).toHaveLength(0);
+    // A check after the last attempt marks what is left for the operator (review 7, S5).
+    await later(t, TIDY_CHECK_AFTER);
+    expect(await sessionRow(t)).toMatchObject({ unreconciled: UNRECONCILED.leftOver });
     expect(JSON.stringify(warn.mock.calls)).not.toContain("vault_test");
   } finally {
     warn.mockRestore();
@@ -689,7 +697,7 @@ test("review 6, blocker 2: a session is charged OpenAI's count; a reading withou
   expect(fake.requests.filter((r) => r.method === "DELETE")).toEqual([]);
   expect(await sessionRow(other.t)).toMatchObject({ unreconciled: UNRECONCILED.noFinal, leftAtOpenAI: "sess_test, vault_test" });
   expect(await costs(other.t)).toEqual([]);
-  expect(await other.t.query(internal.builtinAgent.unreconciled, {})).toMatchObject([{ session: other.session, why: UNRECONCILED.noFinal, consumedCents: 0 }]);
+  expect(await other.t.query(internal.builtinAgent.unreconciled, {})).toMatchObject({ rows: [{ session: other.session, why: UNRECONCILED.noFinal, consumedCents: 0 }], cursor: null });
 });
 
 const SECRET = "whsec_test_builtin_0123456789";
@@ -830,11 +838,13 @@ test("readings charge once however often, late or out of order they come, after 
   Object.assign(fake.session, { usage: small, spend_control: { consumed: 20 } });
   await pump();
   expect(await sessionRow(t)).toMatchObject({ consumedCents: 51, usage: { inputTokens: 387_499 }, billedCostMicros: 510_000 });
-  // The session closes on that lower count, which charges nothing and gives nothing back.
+  // The session closes on that lower count, which charges nothing and gives nothing back. A lower count is
+  // never final (review 7, blocker 1), so closing reads its six times and cleanup will not delete on it.
   fake.session.status = "idle";
   await t.action(internal.builtinAgent.finish, { session, reason: "closed" });
-  await later(t, 0);
+  await later(t, FINAL_READS * READ_EVERY);
   expect(await sessionRow(t)).toMatchObject({ status: "closed" });
+  await lacks(t, "finalAt");
   expect(await billed(t)).toHaveLength(2);
   // After the close, 70 cents arrives twice, then an older 60: charged once.
   const view = (cents: number) => ({ usage: null, consumedCents: cents, status: "idle" });
@@ -1499,11 +1509,13 @@ test("review 6, blocker 1: a polling reading is charged at once, even when the s
   fake.items.push({ id: "said", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Done." }] });
   // The citizen ends the session while the poll is fetching items.
   fake.before.set(`GET ${remote}/items`, close);
+  const polls = (await scheduled(t, "pump")).length;
   await pump();
   expect(await costs(t)).toEqual([350_000]);
   expect(await sessionRow(t)).toMatchObject({ _id: session, status: "closing", consumedCents: 35 });
-  // The chat side belonged to the loop that was stopped: nothing is written from it.
-  expect((await lines(t)).filter((l) => l.role === "agent")).toEqual([]);
+  // The answer this poll fetched is kept (review 7, S3), and nothing more is scheduled for the chat.
+  expect((await lines(t)).filter((l) => l.role === "agent").map((l) => l.text)).toEqual(["Done."]);
+  expect(await scheduled(t, "pump")).toHaveLength(polls);
 });
 
 test("review 6, blocker 1: a create reply's count is kept and charged even when the launch has lost the session", async () => {
@@ -1523,7 +1535,9 @@ test("review 6, blocker 3: a busy delete waits, and the next attempt reads and c
   await finish();
   await later(t, 0);
   expect(await costs(t)).toEqual([200_000]);
-  expect(await sessionRow(t)).toMatchObject({ status: "closed", finalAt: expect.any(Number), leftAtOpenAI: "sess_test, vault_test" });
+  // The busy answer takes back the finality the reading gave (review 7, S5).
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", leftAtOpenAI: "sess_test, vault_test" });
+  await lacks(t, "finalAt");
   // Cancels carry their own idempotency keys.
   const cancels = fake.requests.filter((r) => r.path === `${remote}/events` && r.body.includes("input.cancel"));
   expect(cancels.length).toBeGreaterThanOrEqual(2);
@@ -1584,9 +1598,9 @@ test("review 6, blocker 4: a create never found is Holo's cost, marked for the o
   await expect(start()).rejects.toThrow(/START_FAILED/);
   await later(t, TIDY_AFTER_MINUTES.reduce((a, b) => a + b, 0) * 60_000 + 60_000);
   expect(await costs(t)).toEqual([]);
-  expect(await sessionRow(t)).toMatchObject({ status: "closed", unreconciled: UNRECONCILED.lostCreate, billedMicros: 0 });
-  await lacks(t, "leftAtOpenAI");
-  expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([vault]);
+  // The vault stays, with the mark, for the operator: a session made with it may still exist (review 7, S1).
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", unreconciled: UNRECONCILED.lostCreate, billedMicros: 0, leftAtOpenAI: "vault_test" });
+  expect(fake.requests.filter((r) => r.method === "DELETE")).toEqual([]);
 });
 
 test("review 6, blocker 5: any debit that leaves the balance below the floor stops the session in the same transaction", async () => {
@@ -1644,4 +1658,84 @@ test("with the agent off, Profile lists every key, as before the agent existed",
   expect(await keys()).toHaveLength(50);
   vi.stubEnv("HOLO_BUILTIN_AGENT", undefined);
   expect(await keys()).toHaveLength(60);
+});
+
+// Review 7.
+
+/** A create whose reply is lost and whose session the first lookup does not find, so the launch fails. */
+async function lostCreate() {
+  fake.failures.set(`POST ${sessions}`, 503);
+  const who = await citizen();
+  await expect(who.start()).rejects.toThrow(/START_FAILED/);
+  await later(who.t, 0);
+  expect(await sessionRow(who.t)).toMatchObject({ status: "closed", lostCreate: true });
+  return who;
+}
+
+for (const later404 of ["no count", "a lower count", "gone"] as const) {
+  test(`review 7, blocker 1: the count a late lookup carries is charged when the session is found, and a later reading with ${later404} deletes nothing`, async () => {
+    const { t } = await lostCreate();
+    // The lookup finds the session with 20 cents counted; the reading after the cancel says otherwise.
+    fake.found.push({ ...fake.session, spend_control: { consumed: 20 } });
+    if (later404 === "no count") fake.session.spend_control = { consumed: null as unknown as number };
+    if (later404 === "a lower count") fake.session.spend_control = { consumed: 0 };
+    if (later404 === "gone") fake.failures.set(`GET ${remote}`, 404);
+    await later(t, TIDY_AFTER_MINUTES[0]! * 60_000 + 1000);
+    expect(await costs(t)).toEqual([200_000]);
+    expect(await sessionRow(t)).toMatchObject({ openaiSession: "sess_test", consumedCents: 20, billedCostMicros: 200_000 });
+    await lacks(t, "finalAt");
+    // No Build line was ever sent, and still no reading without a full count is final.
+    expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === remote)).toEqual([]);
+    if (later404 === "gone") expect(await sessionRow(t)).toMatchObject({ unreconciled: UNRECONCILED.gone });
+    else expect(await sessionRow(t)).toMatchObject({ leftAtOpenAI: expect.stringContaining("sess_test") });
+  });
+}
+
+test("review 7, blocker 2: a retry is admitted afresh, so a stop during its wait sends nothing more, and closing cancels at once", async () => {
+  const { t, me, send, keys } = await opened();
+  const key = (await keys())[0]!;
+  const posts = () => fake.requests.filter((r) => r.path === `${remote}/events` && r.body.includes("input.message"));
+  const before = posts().length;
+  // The first attempt gets no clear answer; while it is out, the citizen revokes the key.
+  fake.failures.set(`POST ${remote}/events`, 500);
+  fake.before.set(`POST ${remote}/events`, () => me.mutation(api.agents.revoke, { id: key.id }));
+  const sending = send("One more thing.").catch((e: Error) => e);
+  await later(t, 1000);
+  // Closing has already cancelled, while the message was still unresolved.
+  fake.failures.clear();
+  const cancels = () => fake.requests.filter((r) => r.path === `${remote}/events` && r.body.includes("input.cancel"));
+  expect(await sessionRow(t)).toMatchObject({ closingReason: REASONS.revoked, inFlight: 1 });
+  expect(cancels().length).toBeGreaterThanOrEqual(1);
+  await later(t, SEND_TRIES * READ_EVERY);
+  expect(String(await sending)).toMatch(/SEND_UNCONFIRMED/);
+  // Only the first attempt went out; the retry after the stop was withheld.
+  expect(posts().length - before).toBe(1);
+  expect((await lines(t)).find((l) => l.text === "One more thing.")).toMatchObject({ delivery: "unknown" });
+  await later(t, FINAL_READS * READ_EVERY);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", unreconciled: UNRECONCILED.lateSend });
+});
+
+test("review 7, blocker 2: once the session stops, a message taken before is not admitted, and is withheld rather than sent", async () => {
+  const { t, session } = await opened();
+  // Taken while the session was open; the session stops before the action sends it.
+  const taken = await t.mutation(internal.builtinAgent.outgoing, { citizen: (await sessionRow(t))!.citizen, session, text: "Late." });
+  if ("ended" in taken) throw new Error("not taken");
+  await t.mutation(internal.builtinAgent.stop, { session, reason: "closed" });
+  const before = fake.requests.length;
+  const admitted = await t.query(internal.builtinAgent.admits, { session });
+  expect(admitted).toBe(false);
+  await t.mutation(internal.builtinAgent.sent, { session, line: taken.line, outcome: "withheld" });
+  expect(fake.requests).toHaveLength(before);
+  expect((await lines(t)).find((l) => l.text === "Late.")).toMatchObject({ delivery: "failed" });
+  expect((await lines(t)).at(-1)!.text).toContain("not sent because the session stopped");
+});
+
+test("review 7, S4: a change of books stops the session even when OpenAI's count has not risen, and nothing more is sent", async () => {
+  const { t, pump, send } = await opened();
+  await pump();
+  expect(await costs(t)).toEqual([200_000]);
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_builtin_not_a_real_key");
+  await expect(send("Still there?")).rejects.toThrow(/SESSION_ENDED/);
+  expect(await sessionRow(t)).toMatchObject({ status: "closing", closingReason: REASONS.books });
+  await lacks(t, "otherBooks");
 });

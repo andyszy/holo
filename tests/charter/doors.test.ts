@@ -182,7 +182,7 @@ describe("who appends what", () => {
       "stewardBooks.ts": ["payment.received", "treasury.spent"],
       "tokens.ts": ["tokens.drawn", "tokens.granted", "tokens.restated"],
       "checks.ts": ["check.charged"],
-      // Only the session's start and end touch the balance.
+      // Each rise in OpenAI's count is charged as it is read; starting a session takes nothing.
       "builtinAgent.ts": ["agent.billed"],
       // The Stripe webhook: `a.kind` is one of the kinds its validator admits (next test).
       "payments.ts": ["(a.kind)", "payment.reversed"],

@@ -226,8 +226,12 @@ function sessionPath(id: string) {
   return `${SESSIONS}/${encodeURIComponent(id)}`;
 }
 
+/** A reading of another session than the one asked for is no reading of it. */
 export function getSession(o: AgentsApiOptions, id: string) {
-  return request(o, "GET", sessionPath(id), readSession);
+  return request(o, "GET", sessionPath(id), (raw, clean) => {
+    const view = readSession(raw, clean);
+    return view && view.id === id ? view : null;
+  });
 }
 
 /**
@@ -244,7 +248,9 @@ export function findSessions(o: AgentsApiOptions, metadata: Record<string, strin
     for (const item of raw.data) {
       const view = readSession(item, clean);
       if (!view) return null;
-      found.push(view);
+      // Only a session whose own metadata matches, whatever the list was filtered by.
+      const own = record(item) && record(item.metadata) ? item.metadata : null;
+      if (own && Object.entries(metadata).every(([k, value]) => own[k] === value)) found.push(view);
     }
     return found;
   });

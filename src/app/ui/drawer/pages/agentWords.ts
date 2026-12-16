@@ -10,6 +10,16 @@ export function amount(micros: number): string {
   return signedUsd(micros).replace(/^\+/, "");
 }
 
+/** Every digit the balance holds, so an amount just under the floor never reads as the floor: "$0.24987". */
+export function exactAmount(micros: number): string {
+  const sign = micros < 0 ? "−" : "";
+  const fixed = (Math.abs(micros) / 1_000_000).toFixed(6);
+  const [whole, frac] = fixed.split(".");
+  let cents = frac!;
+  while (cents.length > 2 && cents.endsWith("0")) cents = cents.slice(0, -1);
+  return `${sign}$${whole}.${cents}`;
+}
+
 /** What the session has been charged so far. A count OpenAI gives after it ends adds to it. */
 export function meter({ usedMicros }: Pick<Session, "usedMicros">): string {
   return `Used ${amount(usedMicros)} so far`;
