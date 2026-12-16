@@ -23,21 +23,22 @@ export function caveSection(c: Cave) {
   const section = new Map<number, number[]>();
   for (let j = c.mouth[1] + 1; j >= min[2] / CELL; j--) section.set(j, surfaceAt(c.mouth[0], j));
   for (const t of list) {
-    const color = t.slope ? 0xffbb60 : 0xfff3c9;
+    const color = Math.min(...t.floor) < 0 ? 0x43c2d9 : t.slope ? 0xffbb60 : 0xfff3c9;
     rect(40 + (t.i * CELL - min[0]) * plan, 380 + (t.j * CELL - min[2]) * plan, CELL * plan - 1, CELL * plan - 1, color);
   }
   for (let col = 0; col + 0.5 < span * scale; col++) {
     const z = max[2] - (col + 0.5) / scale;
     const j = Math.floor(z / CELL);
     const t = list.find(t => t.i === c.mouth[0] && t.j === j);
-    const screen = (y: number) => 320 - (y - c.floor) * scale;
+    const screen = (y: number) => 320 - (y - min[1]) * scale;
     const cap = caps.find(t => t.j === j);
     const ground = cap ? capHeight(cap, x, z) : tileHeight({ i: c.mouth[0], j, floor: section.get(j)! }, x, z);
     rect(30 + col, screen(ground), 1, 360 - screen(ground), 0x59473d);
     if (t) {
       const floor = tileHeight(t, x, z);
-      const top = screen(floor + c.height);
+      const top = screen(tileHeight({ ...t, floor: t.roof }, x, z));
       rect(30 + col, top, 1, screen(floor) - top, t.slope ? 0xffbb60 : 0xfff3c9);
+      if (floor < 0) rect(30 + col, screen(0), 1, screen(floor) - screen(0), 0x43c2d9);
     }
   }
   const chunk = (name: string, data: Buffer) => {

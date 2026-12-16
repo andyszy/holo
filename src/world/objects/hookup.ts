@@ -10,7 +10,7 @@
  *                             draft in through window.__holoPreview.show(draft)
  */
 import { Box3, Vector3, type PerspectiveCamera } from "three";
-import { caveBounds } from "@/hooks/caves";
+import { atCell, caveBounds } from "@/hooks/caves";
 
 import type { World } from "@/world/World";
 import { ObjectsLayer } from "./ObjectsLayer";
@@ -109,7 +109,10 @@ export function attachObjects(opts: {
 }): ObjectsHookup {
   const { world, camera, params } = opts;
   const ground = (x: number, z: number) => world.groundHeight(x, z);
-  const layer = new ObjectsLayer(ground, { shadowLight: world.sky.sunLight, tier: world.qualityName });
+  const layer = new ObjectsLayer(ground, {
+    shadowLight: world.sky.sunLight, tier: world.qualityName,
+    covered: ({ x, y, z }) => world.passages.has(atCell(x, z)) && y < ground(x, z),
+  });
   world.scene.add(layer.group);
   const hook = (cam: PerspectiveCamera) => {
     layer.setTier(world.qualityName);

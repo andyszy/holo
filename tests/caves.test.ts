@@ -35,7 +35,7 @@ test("the preview fits a real site and the old top-down entrance is refused", ()
   expect(checkPlacements({ ...input, calls: [old], site: { ...site, x: -12, z: -3 } }).refusals[0]?.message).toMatch(/uphill/);
 });
 
-test("only checked, connected, dry cuts under intact cover", () => {
+test("only checked, connected cuts under intact cover", () => {
   expect(checkPlacements(input).refusals).toEqual([]);
   const bad = (opts: Partial<PlacementInput>) => expect(checkPlacements({ ...input, ...opts }).refusals.length).toBeGreaterThan(0);
   for (const patch of [{ floor: -11 }, { floor: 0 }, { floor: 1 }, { height: 1.8 }, { height: 4 }, { cells: [[-14, 1], [-13, 0]] as Cave["cells"] }])
@@ -50,6 +50,18 @@ test("only checked, connected, dry cuts under intact cover", () => {
   expect(checkSandCalls([call], LAW.civil.sand, true)[0]?.code).toBe("NEEDS_CITIZENSHIP");
   for (const calls of [[call, call], [{ ...call, cells: [null] }], [{ ...call, height: Infinity }], [{ hook: "cave.refill" }]])
     expect(checkPlanShape({ calls }, law).refusals[0]?.code).toBe("BAD_CAVE");
+});
+
+test("a flooded route needs continuous air, gentle banks and a way out", () => {
+  const wet: typeof call = { ...call, mouth: [-17, 10], floor: 0.25,
+    cells: [[-17, 3], [-17, 2], [-17, 1]], profile: [[-0.55, 3], [-1.4, 3.8], [-1.9, 4.2]] };
+  const check = (patch: Partial<Cave>) => checkPlacements({ ...input, site: { x: -29, z: 11, radius: 12 },
+    calls: [{ ...wet, ...patch }] }).refusals;
+  expect(check({})).toEqual([]);
+  expect(check({ profile: [[-0.55, 3], [-1.4, 3.8], [-1.9, 3.8]] })[0]?.message).toMatch(/air/);
+  expect(check({ profile: [[-0.55, 3], [-1.5, 3.8], [-1.9, 4.2]] })[0]?.message).toMatch(/one in two/);
+  expect(check({ profile: [] })[0]?.message).toMatch(/row/);
+  expect(check({ cells: [[-17, 3], [-16, 2], [-16, 1]] })[0]?.message).toMatch(/daylight/);
 });
 
 test("only the maker's entire overhead decoration fits; even the surface above is reserved", () => {

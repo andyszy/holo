@@ -160,6 +160,7 @@ interface Entry {
 }
 
 export interface ObjectsLayerOptions {
+  covered?: (center: Vector3) => boolean;
   /** The sun: its shadow map is refreshed while objects change. */
   shadowLight?: DirectionalLight;
   tier?: string;
@@ -180,7 +181,7 @@ export class ObjectsLayer {
   /** Resolves when every object in the current list has drawn its geometry. */
   private pending = new Set<Promise<unknown>>();
 
-  constructor(ground: (x: number, z: number) => number, options: ObjectsLayerOptions = {}) {
+  constructor(ground: (x: number, z: number) => number, private readonly options: ObjectsLayerOptions = {}) {
     this.group.name = "Objects";
     this.ground = ground;
     this.shadowLight = options.shadowLight;
@@ -323,6 +324,7 @@ export class ObjectsLayer {
       const graph = d.slots[slot];
       if (!graph) console.warn(`object ${d.id}: no material for slot "${slot}"; drawn grey`);
       const env = {
+        covered: this.options.covered?.(entry.center),
         instanced: !!instances,
         hasUv: !!geometry.attributes.uv,
         hasColor: !!geometry.attributes.color,
