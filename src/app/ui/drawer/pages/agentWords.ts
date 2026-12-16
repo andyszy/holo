@@ -22,7 +22,8 @@ export function exactAmount(micros: number): string {
 
 /** What the session has been charged so far. A count OpenAI gives after it ends adds to it. */
 export function meter({ usedMicros }: Pick<Session, "usedMicros">): string {
-  return `Used ${amount(usedMicros)} so far`;
+  // Every digit, as at the start: a $0.104 charge reads as $0.104, not $0.10.
+  return `Used ${exactAmount(usedMicros)} so far`;
 }
 
 /** From the session's own state (a message on its way, or OpenAI saying a turn runs), never from the last line shown. */

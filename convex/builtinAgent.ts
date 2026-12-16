@@ -93,6 +93,8 @@ export const UNRECONCILED = {
  * settles, with no sign OpenAI worked on it, before the turn counts as over.
  */
 export const TURN_GRACE = 30_000;
+/** A session with nothing to do this long stops. */
+export const IDLE_AT_MOST = 20 * MINUTE;
 /** How long after the last cleanup attempt is dispatched its outcome is checked. */
 export const TIDY_CHECK_AFTER = 10 * MINUTE;
 type Unreconciled = keyof typeof UNRECONCILED;
@@ -473,7 +475,13 @@ function exactDollars(micros: number): string {
  */
 function onlyMatch(found: Lookup): SessionView | null {
   const ids = new Set(found.sessions.map((s) => s.id));
-  return ids.size === 1 && found.unreadable === 0 ? found.sessions[0]! : null;
+  if (ids.size !== 1 || found.unreadable !== 0) return null;
+  // The same session listed more than once: the highest count any copy carries, and the most usage, whatever the order.
+  const counted = found.sessions.filter((s) => typeof s.consumedCents === "number");
+  const best = counted.length ? counted.reduce((a, b) => (b.consumedCents! > a.consumedCents! ? b : a)) : found.sessions[0]!;
+  const tokens = (s: SessionView) => (s.usage ? s.usage.inputTokens + s.usage.outputTokens : -1);
+  const usage = found.sessions.reduce((a, b) => (tokens(b) > tokens(a) ? b : a)).usage;
+  return { ...best, usage };
 }
 
 /**
@@ -494,6 +502,8 @@ function uncertain(result: ApiResult<unknown>): boolean {
 async function refusal(ctx: QueryCtx, row: Session): Promise<Reason | null> {
   if (process.env.HOLO_BUILTIN_AGENT !== "1") return "off";
   if (pastDeadline(row)) return "longest";
+  // The 20 idle minutes have passed even if no poll has noticed yet: a new message does not reset them.
+  if (row.status === "open" && idleNow(row, Date.now())) return "idle";
   // Books first: the session's key stops working in other books too, and the books are why.
   if (currentMode() !== row.mode) return "books";
   if (!keyWorks(await ctx.db.get("agentKeys", row.key), row.citizen)) return "revoked";
@@ -614,15 +624,20 @@ export const sent = internalMutation({
     const mine = row.turn?.line === line;
     // A message OpenAI plainly did not take frees the turn; one that may have gone keeps it until a reading shows it over.
     const turn = !mine ? row.turn : outcome === "delivered" || outcome === "unknown" ? { ...row.turn!, settledAt: now } : undefined;
-    if (outcome === "delivered") {
-      // OpenAI starts a turn for a delivered message; the next reading says how it goes.
+    if (outcome === "delivered" || outcome === "unknown") {
+      // OpenAI may have started a turn for it: a fresh loop takes over, so only a status read after this
+      // settling can say the turn is over (turnAfter), and no older poll's chat side is kept. Older polls'
+      // counts are still charged: each reading goes through `reading` whatever its loop.
       const open = row.status === "open";
       const gen = row.pumpGen + 1;
-      await ctx.db.patch("builtinSessions", session, { inFlight, turn, ...(open ? { pumpGen: gen, remoteStatus: "in_progress" } : {}) });
+      await ctx.db.patch("builtinSessions", session, {
+        inFlight, turn, ...(outcome === "unknown" ? { unknownSendAt: now } : {}), ...(open ? { pumpGen: gen, remoteStatus: "in_progress" } : {}),
+      });
       if (open) await ctx.scheduler.runAfter(0, internal.builtinAgent.pump, { session, gen });
-      return null;
+      if (outcome === "delivered") return null;
+    } else {
+      await ctx.db.patch("builtinSessions", session, { inFlight, turn });
     }
-    await ctx.db.patch("builtinSessions", session, { inFlight, turn, ...(outcome === "unknown" ? { unknownSendAt: now } : {}) });
     await writeLine(ctx, row, "notice", FAILED[outcome]);
     return null;
   },
@@ -709,6 +724,11 @@ export const polling = internalQuery({
  * current loop of an open session only. The count was charged already, by
  * `reading`, before the items were fetched.
  */
+/** Twenty minutes with nothing to do: OpenAI last said idle, nothing is on its way and no turn is outstanding. */
+function idleNow(row: Pick<Session, "remoteStatus" | "inFlight" | "turn" | "lastActivityAt">, now: number): boolean {
+  return row.remoteStatus === "idle" && (row.inFlight ?? 0) === 0 && !row.turn && now - row.lastActivityAt >= IDLE_AT_MOST;
+}
+
 /**
  * The outstanding turn after a poll, or undefined once it is over. Over means
  * its message's sending settled and OpenAI now reports the session stopped,
@@ -717,8 +737,9 @@ export const polling = internalQuery({
  * started any turn it took. A stopped session has no running turn and so no
  * queued one.
  */
-function turnAfter(turn: Session["turn"], status: string | undefined, worked: boolean, now: number): Session["turn"] {
-  if (!turn?.settledAt) return turn;
+function turnAfter(turn: Session["turn"], status: string | undefined, worked: boolean, now: number, sampledAt: number): Session["turn"] {
+  // A poll that read OpenAI's status before the message settled says nothing about its turn.
+  if (!turn?.settledAt || sampledAt < turn.settledAt) return turn;
   const seen = turn.seen || worked;
   if (status && STOPPED.has(status) && (seen || now - turn.settledAt >= TURN_GRACE)) return undefined;
   return seen === !!turn.seen ? turn : { ...turn, seen };
@@ -737,14 +758,22 @@ async function settleBy(ctx: MutationCtx, session: Id<"builtinSessions">, line: 
 export const record = internalMutation({
   args: {
     ...pumpArgs, cursor: v.optional(v.string()), status: v.optional(v.string()),
+    /** When this poll read OpenAI's status. */
+    sampledAt: v.optional(v.number()),
     failure: v.optional(v.union(v.literal("gone"), v.literal("retry"))),
     lines: v.array(v.object({
       itemId: v.string(), role: v.union(v.literal("person"), v.literal("agent"), v.literal("work")), text: v.string(), final: v.boolean(),
     })),
   },
-  handler: async (ctx, { session, gen, cursor, status, failure, lines }): Promise<null> => {
+  handler: async (ctx, { session, gen, cursor, status, sampledAt, failure, lines }): Promise<null> => {
     const row = await ctx.db.get("builtinSessions", session);
-    if (!row || row.pumpGen !== gen || (row.status !== "open" && row.status !== "closing")) return null;
+    if (!row) return null;
+    // Finished lines a poll fetched are kept once the session has closed under it: they may be the only copy.
+    if (row.status === "closed") {
+      await keepLines(ctx, row, lines);
+      return null;
+    }
+    if (row.pumpGen !== gen || (row.status !== "open" && row.status !== "closing")) return null;
     const now = Date.now();
     const busy = status === "in_progress";
     let active = busy || (cursor !== undefined && cursor !== row.cursor);
@@ -762,7 +791,7 @@ export const record = internalMutation({
     // This poll's own reading may have stopped the session (its charge took the balance below the floor):
     // the answer it fetched is kept, and nothing more is scheduled.
     if (row.status !== "open") return null;
-    const turn = turnAfter(row.turn, status, worked, now);
+    const turn = turnAfter(row.turn, status, worked, now, sampledAt ?? 0);
     const lastActivityAt = active ? now : row.lastActivityAt;
     const pumpFailures = failure ? row.pumpFailures + 1 : 0;
     // A loop that writes is alive, so the watch's count of restarts starts again.
@@ -773,7 +802,7 @@ export const record = internalMutation({
     const reason: Reason | null =
       failure === "gone" ? "gone"
       : pumpFailures >= 5 ? "silent"
-      : status === "idle" && (row.inFlight ?? 0) === 0 && now - lastActivityAt >= 20 * MINUTE ? "idle"
+      : status === "idle" && idleNow({ ...row, lastActivityAt, remoteStatus: status, turn }, now) ? "idle"
       : pastDeadline(row, now) ? "longest"
       : null;
     if (reason) await startClosing(ctx, row, reason);
@@ -801,11 +830,14 @@ export const pump = internalAction({
       await ctx.runMutation(internal.builtinAgent.switchedOff, args);
       return null;
     }
+    const sampledAt = Date.now();
     const result = await getSession(api, job.remote);
     // Charged now, before anything else can go wrong or the loop is replaced.
     if (result.ok) await ctx.runMutation(internal.builtinAgent.reading, { session: args.session, view: readingOf(result.value) });
-    const read = result.ok ? await finishedLines(api, job.remote, job.vault, job.cursor) : { cursor: job.cursor, lines: [], failure: result.status === 404 ? "gone" as const : "retry" as const };
-    await ctx.runMutation(internal.builtinAgent.record, { ...args, ...read, ...(result.ok ? { status: redact(result.value.status) } : {}) });
+    const { cursor, lines, failure } = result.ok
+      ? await finishedLines(api, job.remote, job.vault, job.cursor)
+      : { cursor: job.cursor, lines: [], failure: result.status === 404 ? "gone" as const : "retry" as const };
+    await ctx.runMutation(internal.builtinAgent.record, { ...args, cursor, lines, failure, sampledAt, ...(result.ok ? { status: redact(result.value.status) } : {}) });
     return null;
   },
 });
@@ -820,12 +852,14 @@ async function finishedLines(api: AgentsApiOptions, remote: string, vault: strin
   let cursor = from;
   const lines: ChatLine[] = [];
   let held = false;
+  let complete = false;
   for (let page = 0, after = cursor; page < 5; page++) {
     const batch = await listItems(api, remote, { after, limit: 50 });
     if (!batch.ok) {
       failure = batch.status === 404 ? "gone" : "retry";
       break;
     }
+    complete = !batch.value.hasMore && !held;
     const before = after;
     for (const item of batch.value.items) {
       if (!item || typeof item !== "object") continue;
@@ -840,9 +874,10 @@ async function finishedLines(api: AgentsApiOptions, remote: string, vault: strin
       after = item.id;
       if (!held) cursor = item.id;
     }
+    complete = !batch.value.hasMore && !held;
     if (!batch.value.hasMore || after === before) break;
   }
-  return { cursor, lines, failure };
+  return { cursor, lines, failure, complete: complete && !failure };
 }
 
 /**
@@ -850,11 +885,19 @@ async function finishedLines(api: AgentsApiOptions, remote: string, vault: strin
  * more and kept: an answer the citizen was charged for is not lost to the
  * race between the last poll and the close. No poll is started.
  */
-async function drain(ctx: ActionCtx, api: AgentsApiOptions, session: Id<"builtinSessions">, remote: string) {
+async function drain(ctx: ActionCtx, api: AgentsApiOptions, session: Id<"builtinSessions">, remote: string): Promise<boolean> {
   const from = await ctx.runQuery(internal.builtinAgent.drainFrom, { session });
-  if (!from) return;
-  const read = await finishedLines(api, remote, from.vault, from.cursor);
-  if (read.lines.length) await ctx.runMutation(internal.builtinAgent.lateLines, { session, cursor: read.cursor, lines: read.lines });
+  if (!from) return false;
+  let cursor = from.cursor;
+  for (let round = 0; round < 4; round++) {
+    const read = await finishedLines(api, remote, from.vault, cursor);
+    if (read.lines.length || read.cursor !== cursor) await ctx.runMutation(internal.builtinAgent.lateLines, { session, cursor: read.cursor, lines: read.lines });
+    if (read.failure) return false;
+    if (read.complete) return true;
+    cursor = read.cursor;
+  }
+  // Not read to the end: the next cleanup attempt goes on from here before it deletes.
+  return false;
 }
 
 export const drainFrom = internalQuery({
@@ -876,16 +919,21 @@ export const lateLines = internalMutation({
   handler: async (ctx, { session, cursor, lines }): Promise<null> => {
     const row = await ctx.db.get("builtinSessions", session);
     if (!row) return null;
-    for (const line of lines) {
-      if (line.role === "person") continue;
-      const seen = await ctx.db.query("builtinLines")
-        .withIndex("by_session_item", (q) => q.eq("session", session).eq("itemId", line.itemId)).first();
-      if (!seen) await writeLine(ctx, row, line.role, line.text, line.final, line.itemId);
-    }
+    await keepLines(ctx, row, lines);
     await ctx.db.patch("builtinSessions", session, { cursor: cursor ?? row.cursor });
     return null;
   },
 });
+
+/** Writes finished lines not yet kept, each item once. */
+async function keepLines(ctx: MutationCtx, row: Session, lines: ChatLine[]): Promise<void> {
+  for (const line of lines) {
+    if (line.role === "person") continue;
+    const seen = await ctx.db.query("builtinLines")
+      .withIndex("by_session_item", (q) => q.eq("session", row._id).eq("itemId", line.itemId)).first();
+    if (!seen) await writeLine(ctx, row, line.role, line.text, line.final, line.itemId);
+  }
+}
 
 /** Ends a session that is starting or open, for the trial functions and tests. True if it was. */
 export const stop = internalMutation({
@@ -1263,8 +1311,9 @@ export const unreconcile = internalMutation({
   args: { session: vSession, why: v.union(v.literal("gone"), v.literal("noFinal"), v.literal("notDeleted"), v.literal("lostCreate"), v.literal("noKey")) },
   handler: async (ctx, { session, why }): Promise<null> => {
     const row = await ctx.db.get("builtinSessions", session);
-    // A 404 after a final count is the deletion of an earlier attempt whose reply was lost.
-    if (row && !(why === "gone" && row.finalAt)) await markUnreconciled(ctx, row, why);
+    // A 404 after a final count is the deletion of an earlier attempt whose reply was lost. No final count
+    // at the last attempt, while one is kept and not taken back, means it was charged but not deleted.
+    if (row && !(why === "gone" && row.finalAt)) await markUnreconciled(ctx, row, why === "noFinal" && row.finalAt ? "notDeleted" : why);
     return null;
   },
 });
@@ -1326,19 +1375,17 @@ export const tidy = internalAction({
       }
     }
     let sessionDone = !remote;
-    let charged = false;
     if (remote) {
       const cancelled = await cancelTurn(api, remote, `${session}:tidy:${attempt ?? 0}`);
       const read = await getSession(api, remote);
       if (read.ok) {
         const accepted = cancelled.ok || cancelled.status === 404;
         const final = await ctx.runMutation(internal.builtinAgent.reading, { session, view: readingOf(read.value), afterCancel: accepted });
-        if (final) {
-          await drain(ctx, api, session, remote);
+        // Deleted only once every finished answer has been read and kept.
+        if (final && (await drain(ctx, api, session, remote))) {
           const removed = await deleteSession(api, remote);
           if (removed.ok) sessionDone = true;
           else {
-            charged = removed.status !== 409;
             if (removed.status === 409) await ctx.runMutation(internal.builtinAgent.notFinal, { session });
             console.warn(`Built-in agent session ${session}: the remote session was not deleted (HTTP ${removed.status}).`);
           }
@@ -1347,7 +1394,8 @@ export const tidy = internalAction({
         sessionDone = true;
         await ctx.runMutation(internal.builtinAgent.unreconcile, { session, why: "gone" });
       }
-      if (!sessionDone && last) await ctx.runMutation(internal.builtinAgent.unreconcile, { session, why: charged ? "notDeleted" : "noFinal" });
+      // The mutation reads the session's own finality: a final count kept, and not taken back, means it was not deleted.
+      if (!sessionDone && last) await ctx.runMutation(internal.builtinAgent.unreconcile, { session, why: "noFinal" });
     }
     const tried = [remote, job.vault].filter((id): id is string => Boolean(id));
     const left = remote && !sessionDone ? [remote] : [];

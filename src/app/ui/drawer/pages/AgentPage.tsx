@@ -204,7 +204,8 @@ function Talk({ state }: { state: CitizenState }) {
             Holo&apos;s own agent builds with you, using your key and your building balance. What its work uses is charged from your balance every few seconds as it
             goes, and checks of its plans are charged as for any agent. It starts when your balance holds at least {amount(state.floorMicros)} and stops if it falls below that.
             A session runs three hours at most and stops after 20 idle minutes, and a plan it left waiting for balance is dropped when it ends.
-            You can start it ten times in 24 hours, and it works on one message at a time.
+            You can start it ten times in 24 hours, counting starts that failed, and it works on one message at a time. OpenAI is also
+            told to stop it once its work has cost 95 percent of what your balance held at the start, before the surcharge.
           </p>
           <p style={{ ...body, ...tabular }}>Balance now: {exactAmount(state.balanceMicros)}</p>
           <Button primary disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : "Start"}</Button>

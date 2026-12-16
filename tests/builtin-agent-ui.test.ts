@@ -5,6 +5,7 @@ import { activity, chipAction, deliveryNote, exactAmount, LATER_NOTE, meter } fr
 test("the meter shows even a tiny charge", () => {
   expect(meter({ usedMicros: 0 })).toBe("Used $0.00 so far");
   expect(meter({ usedMicros: 520 })).toBe("Used $0.00052 so far");
+  expect(meter({ usedMicros: 104_000 })).toBe("Used $0.104 so far");
 });
 
 test("an open session says it is working only while a message is on its way or OpenAI says a turn runs", () => {

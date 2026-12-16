@@ -5,7 +5,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import { estimateCostMicros, lineOf, spendLimitCents } from "../convex/builtin";
 import {
   CLOSING_AT_MOST, EARLIER_REASON, FINAL_READS, POLL_QUIET_AT_MOST, READ_EVERY, REASONS, RESTARTS_AT_MOST, SESSION_AT_MOST, STARTING_AT_MOST, STARTS_PER_DAY,
-  REBILL_EVERY, SEND_TRIES, SENDS_AT_MOST, TIDY_AFTER_MINUTES, TIDY_CHECK_AFTER, TURN_GRACE, UNRECONCILED, WATCH_EVERY,
+  REBILL_EVERY, SEND_TRIES, SENDS_AT_MOST, TIDY_AFTER_MINUTES, TIDY_CHECK_AFTER, TURN_GRACE, IDLE_AT_MOST, UNRECONCILED, WATCH_EVERY,
 } from "../convex/builtinAgent";
 import { keyWorks } from "../convex/agents";
 import { reversalTerms } from "../convex/kinds";
@@ -173,6 +173,8 @@ let answers = 0;
 async function answer(t: World) {
   fake.items.push({ id: `answer_${++answers}`, type: "message", role: "assistant", status: "completed", phase: "final_answer", content: [{ type: "output_text", text: "Done." }] });
   const row = (await sessionRow(t))!;
+  // A poll reads OpenAI after the message settled (review 9, blocker 1).
+  vi.setSystemTime(Date.now() + 10);
   await t.action(internal.builtinAgent.pump, { session: row._id, gen: row.pumpGen });
   expect((await sessionRow(t))!.turn).toBeUndefined();
 }
@@ -1823,21 +1825,56 @@ test("review 8, blocker 2: one turn at a time, from any tab, so no message waits
   await lacks(t, "turn");
 });
 
-test("review 8, blocker 2: a turn is freed only on evidence it ended, and at once when OpenAI plainly did not take the message", async () => {
+test("review 8, blocker 2 and review 9, blocker 1: a turn is freed only by a status read after it settled, and at once when OpenAI plainly did not take the message", async () => {
   const { t, send, state } = await opened();
   const row = () => sessionRow(t);
+  const poll = async () => {
+    vi.setSystemTime(Date.now() + 10);
+    await t.action(internal.builtinAgent.pump, { session: (await row())!._id, gen: (await row())!.pumpGen });
+  };
   // Delivered, and the next reading says idle before any work shows: not yet evidence, since the turn may not have started.
-  const gen = (await row())!.pumpGen;
-  await t.action(internal.builtinAgent.pump, { session: (await row())!._id, gen });
+  await poll();
   expect((await row())!.turn).toMatchObject({ settledAt: expect.any(Number) });
-  expect((await state())).toMatchObject({ session: { busy: true } });
+  expect(await state()).toMatchObject({ session: { busy: true } });
   // OpenAI works on it, then reads idle: over.
   fake.session.status = "in_progress";
-  await t.action(internal.builtinAgent.pump, { session: (await row())!._id, gen });
+  await poll();
   expect((await row())!.turn).toMatchObject({ seen: true });
   fake.session.status = "idle";
-  await t.action(internal.builtinAgent.pump, { session: (await row())!._id, gen });
+  await poll();
   await lacks(t, "turn");
+
+  // Review 9: an older poll read idle; then message A goes, and its delivery is left unknown.
+  const before = (await row())!;
+  const oldSample = Date.now();
+  vi.setSystemTime(Date.now() + 10);
+  fake.failures.set(`POST ${remote}/events`, 500);
+  const a = send("A.").catch((e: Error) => e);
+  await later(t, SEND_TRIES * READ_EVERY);
+  expect(String(await a)).toMatch(/SEND_UNCONFIRMED/);
+  fake.failures.clear();
+  const settled = (await row())!;
+  // Unknown settles like a delivery: a fresh loop takes over.
+  expect(settled.pumpGen).toBeGreaterThan(before.pumpGen);
+  expect(settled.turn).toMatchObject({ settledAt: expect.any(Number) });
+  // The older poll's idle status arrives now, with A's first commentary: it frees nothing, from either loop.
+  const commentary = [{ itemId: "a_commentary", role: "agent" as const, text: "Starting A.", final: false }];
+  for (const gen of [before.pumpGen, settled.pumpGen]) {
+    await t.mutation(internal.builtinAgent.record, { session: settled._id, gen, status: "idle", sampledAt: oldSample, lines: commentary });
+    expect((await row())!.turn).toMatchObject({ line: settled.turn!.line });
+  }
+  // So a second tab's message is still refused: nothing waits in OpenAI's queue behind A.
+  await expect(send("B.")).rejects.toThrow(/BUSY/);
+  // An older poll's count is still charged.
+  await t.mutation(internal.builtinAgent.reading, { session: settled._id, view: { usage: null, consumedCents: 30, status: "idle" } });
+  expect((await costs(t)).at(-1)).toBe(300_000);
+  // A status read after A settled, once OpenAI has worked on it and reads idle, frees it.
+  fake.session.status = "in_progress";
+  await poll();
+  fake.session.status = "idle";
+  await poll();
+  await lacks(t, "turn");
+
   // A message OpenAI refuses frees the turn straight away.
   fake.failures.set(`POST ${remote}/events`, 400);
   await expect(send("Refused.")).rejects.toThrow(/SEND_FAILED/);
@@ -1871,7 +1908,7 @@ test("review 8, S1: a send whose action died is settled as unknown once, and a r
   expect((await lines(t)).find((l) => l.text === "Maybe.")).toMatchObject({ delivery: "unknown" });
 });
 
-test("review 8, S3: a paid answer still on its way when the session closes is read once more and kept before the session is deleted", async () => {
+test("review 8, S3 and review 9: a paid answer is kept when the session closes under its poll, and cleanup deletes only after reading every finished answer", async () => {
   const { t, pump, finish } = await opened();
   await pump();
   // A finished answer and a reading arrive together; the session closes entirely before the poll's items return.
@@ -1882,12 +1919,20 @@ test("review 8, S3: a paid answer still on its way when the session closes is re
     expect(await sessionRow(t)).toMatchObject({ status: "closed" });
   });
   await pump();
-  // That poll's answer arrived after the close and was not written by it.
-  expect((await lines(t)).map((l) => l.text)).not.toContain("Your bench is built.");
+  // The poll's own answer is kept even though the session closed under it (review 9).
+  expect((await lines(t)).filter((l) => l.text === "Your bench is built.")).toHaveLength(1);
+  // Another answer is listed that no poll saw, and cleanup's read of the answers fails.
+  fake.items.push({ id: "lamp", type: "message", role: "assistant", status: "completed", phase: "final_answer", content: [{ type: "output_text", text: "And a lamp." }] });
+  fake.failures.set(`GET ${remote}/items`, 503);
   await later(t, 0);
-  // Cleanup reads it once before it deletes, and writes it once.
-  const kept = (await lines(t)).filter((l) => l.text === "Your bench is built.");
-  expect(kept).toHaveLength(1);
+  // Cleanup could not read the answers to the end, so it deletes nothing yet.
+  expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === remote)).toHaveLength(0);
+  expect((await lines(t)).map((l) => l.text)).not.toContain("And a lamp.");
+  fake.failures.delete(`GET ${remote}/items`);
+  await later(t, TIDY_AFTER_MINUTES[0]! * 60_000 + 1000);
+  // The next attempt reads it, keeps each answer once, then deletes.
+  expect((await lines(t)).filter((l) => l.text === "And a lamp.")).toHaveLength(1);
+  expect((await lines(t)).filter((l) => l.text === "Your bench is built.")).toHaveLength(1);
   expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === remote)).toHaveLength(1);
   expect(await costs(t)).toEqual([200_000, 210_000]);
 });
@@ -1916,4 +1961,47 @@ test("review 8, S5: a final count whose remote session cannot be deleted is mark
   } finally {
     warn.mockRestore();
   }
+});
+
+// Review 9.
+
+for (const [label, counts] of [["0 then 20", [0, 20]], ["20 then 0", [20, 0]], ["no count then 20", [null, 20]]] as const) {
+  test(`review 9, blocker 2: the same session listed twice (${label}) is adopted at its highest count, and a zero reading after deletes nothing`, async () => {
+    const { t } = await lostCreate();
+    for (const consumed of counts) fake.found.push({ ...fake.session, spend_control: consumed === null ? {} : { consumed } });
+    // The reading after the cancel says idle at zero.
+    Object.assign(fake.session, { status: "idle", spend_control: { consumed: 0 } });
+    await later(t, TIDY_AFTER_MINUTES[0]! * 60_000 + 1000);
+    expect(await costs(t)).toEqual([200_000]);
+    expect(await sessionRow(t)).toMatchObject({ openaiSession: "sess_test", consumedCents: 20 });
+    await lacks(t, "finalAt");
+    expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === remote)).toEqual([]);
+  });
+}
+
+test("review 9: a final count kept, then a last cleanup attempt that cannot read, is marked as not deleted", async () => {
+  const { t, finish } = await opened();
+  fake.failures.set(`DELETE ${remote}`, 500);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await finish();
+    await later(t, 0);
+    expect(await sessionRow(t)).toMatchObject({ finalAt: expect.any(Number) });
+    // Every later read fails: the reason comes from the finality kept, not from the last attempt alone.
+    fake.failures.set(`GET ${remote}`, 500);
+    await later(t, TIDY_AFTER_MINUTES.reduce((a, b) => a + b, 0) * 60_000 + TIDY_CHECK_AFTER);
+    expect(await sessionRow(t)).toMatchObject({ unreconciled: UNRECONCILED.notDeleted });
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("review 9: once 20 idle minutes have passed, a new message is refused and the session stops, even before a poll notices", async () => {
+  const { t, send } = await opened();
+  await answer(t);
+  // The polling loop is lost, so no poll observes the idle time.
+  await cancelPending(t, "pump");
+  vi.setSystemTime(Date.now() + IDLE_AT_MOST + 1000);
+  await expect(send("Still there?")).rejects.toThrow(/SESSION_ENDED/);
+  expect(await sessionRow(t)).toMatchObject({ status: "closing", closingReason: REASONS.idle });
 });
