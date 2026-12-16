@@ -56,6 +56,8 @@ Squares are 1.75 metres on a side. Approach from lower ground facing north into 
 
 For new or revised cuts, every point must have half a metre of intact cover and a full standing height plus a quarter metre of air above the higher of floor and sea level. Measure the decoration clearance from that same higher level. This leaves a continuous route back to daylight without diving. Existing cuts and builds are not changed.
 
+The optional `profile` on `cave.carve` gives `[floor elevation, clear height]` at each successive north edge beyond the ramp, one pair per row through the northernmost cell. All branches share those levels. Without it the passages stay flat. For a profiled cut, read the pairs for water depth and clearance: the section is a sketch using the ramp's clear height and does not mark water.
+
 At check and again when the change lands, the world refuses an incomplete survey or a present citizen anywhere in either footprint, even above ground. Work taken down still reserves its ground because it may be put back. Visitors are not located. Everyone's own screen also handles a change missed by that check, as the law of movement says.
 
 ## Who may build what

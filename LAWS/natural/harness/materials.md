@@ -21,7 +21,6 @@ A material is data: a graph of nodes from the catalogue below, never shader code
 - Types are float, vec2 and vec3. A float can go anywhere; a vec2 or vec3 only where that size is wanted (use `split` for one component, `combine` to build a vec3).
 - No cycles. At most the law's number of nodes.
 - `out` names what the graph drives. Anything left out takes its default.
-- In caves, rock screens out sunlight but not `emissive`. A steady glow from a constant or vertex colour can also leave a faint halo and a pool of colour on the floor. These are soft accents, not lights that illuminate other objects. Daylight still follows the world clock.
 - To move vertices (wind sway, breathing), set `out.displacement` to a vec3 in metres and `out.displacementLimit` to the most it may move; the law caps that at a fraction of the object's size, and the shader clamps to it.
 - For lights that come on at night, read `daylight`: 1 by day, 0 at night, easing through dusk and dawn as the sun crosses the horizon, the same for everyone at the same moment. `sunHeight` is the sun's height itself (about 0.95 at noon, -0.95 at midnight), for things that change later in the night. This graph glows only at night:
 
