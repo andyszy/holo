@@ -23,6 +23,8 @@ Commands:
                                use --cursor from the last page to read older ones
   ask "<text>"                 ask the steward privately and wait for the answer
   petition <file.txt> [--yes]  show the words; add --yes to file after your person agrees
+  site auto "<title>" <etaMinutes> [radius]
+                               let Holo choose and claim a flat beach site
   site <x> <z> <radius> "<title>" <etaMinutes>
                                claim a construction site; people in the world see the sign
   release [siteId]             give up the site you claimed (site keeps its id in ~/.holo/site)
@@ -440,13 +442,23 @@ async function main() {
       if (args.length !== 1) throw usage("Give: node holo.mjs petition file.txt");
       return await petition(args[0]);
     case "site": {
-      if (args.length < 5) throw usage('Give: node holo.mjs site <x> <z> <radius> "<title>" <etaMinutes>');
-      const body = { x: num(args[0], "x"), z: num(args[1], "z"), radius: num(args[2], "radius"), title: args[3], etaMinutes: num(args[4], "etaMinutes") };
+      let body;
+      if (args[0] === "auto") {
+        if (args.length < 3 || args.length > 4) throw usage('Give: node holo.mjs site auto "<title>" <etaMinutes> [radius]');
+        body = { auto: true, title: args[1], etaMinutes: num(args[2], "etaMinutes") };
+        if (args[3] !== undefined) body.radius = num(args[3], "radius");
+      } else {
+        if (args.length < 5) throw usage('Give: node holo.mjs site <x> <z> <radius> "<title>" <etaMinutes>');
+        body = { x: num(args[0], "x"), z: num(args[1], "z"), radius: num(args[2], "radius"), title: args[3], etaMinutes: num(args[4], "etaMinutes") };
+      }
       const r = await call("POST", "/sites", body);
       if (r.status !== 201) throw failed(r);
+      const { site, position, radius, next } = r.json;
       mkdirSync(HOME, { recursive: true, mode: 0o700 });
-      writeFileSync(path.join(HOME, "site"), r.json.site.id + "\n");
-      console.log(`site ${r.json.site.id} claimed at (${body.x}, ${body.z}), radius ${body.radius} m; it lapses ${new Date(r.json.site.expiresAt).toISOString()}`);
+      writeFileSync(path.join(HOME, "site"), site.id + "\n");
+      const at = body.auto ? `position ${JSON.stringify(position)}, radius ${radius} m` : `(${body.x}, ${body.z}), radius ${body.radius} m`;
+      console.log(`site ${site.id} claimed at ${at}; it lapses ${new Date(site.expiresAt).toISOString()}`);
+      if (body.auto) console.log(`next: ${next}`);
       return;
     }
     case "release": {

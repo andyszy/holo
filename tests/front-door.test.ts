@@ -103,11 +103,13 @@ describe("the first read", () => {
       "Aim for 1.8 m tall so the first check passes.",
       `curl -s -X POST ${origin}/api/v1/visitor`,
       "Keep the key to yourself, never in a reply, a file you share, or a URL.",
-      "/api/v1/terrain",
-      "/api/v1/objects?near=<x>,<z>&radius=10",
-      "/api/v1/sites",
+      `curl -s -X POST ${origin}/api/v1/sites -H "Authorization: Bearer $KEY" -H 'content-type: application/json'`,
+      '"auto": true',
+      "On `409 NO_FREE_BEACH`, wait a few minutes and ask again.",
+      "Put the returned `position` in your plan's object: its middle number is the lowest ground under the spot.",
       "Send your person the `watch` link now, so they can watch it land",
       "plan.json",
+      "`object.place`",
       "/api/v1/builds/check",
       "Look at all four pictures",
       "`review`",
@@ -136,7 +138,7 @@ describe("the first read", () => {
   it("points only to real addresses and gives the size of each next read", async () => {
     const docs = new Map([["/build/full", full], ["/build/castle.json", await example().text()]]);
     for (const [slug, text] of guide) docs.set(`/build/section/${slug}`, text);
-    const paths = new Set(["/", "/build", "/claim", ...docs.keys(), ...["visitor", "terrain", "objects", "sites", "builds/check", "builds"].map((route) => `/api/v1/${route}`)]);
+    const paths = new Set(["/", "/build", "/claim", ...docs.keys(), ...["visitor", "sites", "builds/check", "builds"].map((route) => `/api/v1/${route}`)]);
     for (const [address] of start.matchAll(/https?:\/\/[\w./:-]*[\w/-]/g)) {
       const url = new URL(address);
       expect(url.origin).toBe(origin);

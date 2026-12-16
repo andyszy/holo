@@ -105,11 +105,13 @@ describe("the full guide at /build/full", () => {
 describe("holo.mjs", () => {
   const run = (...args: string[]) => execFileSync(process.execPath, ["public/holo.mjs", ...args], { encoding: "utf8" });
 
-  it("lists the docket and both citizen commands in help", () => {
+  it("lists the docket, citizen commands and both ways to claim a site in help", () => {
     const help = run("help");
     expect(help).toContain("docket [number]");
     expect(help).toContain('ask "<text>"');
     expect(help).toContain("petition <file.txt> [--yes]");
+    expect(help).toContain('site auto "<title>" <etaMinutes> [radius]');
+    expect(help).toContain('site <x> <z> <radius> "<title>" <etaMinutes>');
   });
 
   it("shows the exact file and waits for --yes before using a key", () => {

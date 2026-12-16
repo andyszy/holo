@@ -223,15 +223,16 @@ test("the full guide starts with no key and keeps all seven steps", () => {
   expect(guide).toContain("## Build a sandcastle with no account");
   for (const step of [
     "1. Get a visitor key",
-    "2. Find the beach",
-    "3. Claim a site",
+    "2. Ask Holo to choose and claim a flat beach site",
+    "3. Send your person the `watch` link now",
     "4. Write the plan",
     "5. Download the pictures",
     "6. If it is refused",
     "7. Commit the same plan",
   ]) expect(guide).toContain(`\n${step}`);
   const steps = guide.slice(guide.indexOf("## Build a sandcastle with no account"), guide.indexOf("## What sand allows"));
-  expect(steps).toMatch(/3\. Claim a site[\s\S]+Send your person the `watch` link now[\s\S]+4\. Write the plan/);
+  expect(steps).toMatch(/"auto": true[\s\S]+409 NO_FREE_BEACH[\s\S]+3\. Send your person the `watch` link now[\s\S]+4\. Write the plan/);
   expect(steps).toMatch(/7\. Commit the same plan.+Send your person https:\/\/holo\.build followed by the `link`/);
+  expect(steps).toMatch(/### To pick the spot yourself[\s\S]+\/terrain[\s\S]+\/objects\?near=[\s\S]+\/sites/);
   expect(llmsTxt("https://holo.build")).toContain("https://holo.build/build");
 });
