@@ -254,6 +254,113 @@ export default defineSchema({
   stewardCarry: defineTable({ micros: v.number() }),
 
   /**
+   * A citizen's private session with the built-in agent. Only the ordinary
+   * key's row id lives here. Its charges (agent.billed) are private events;
+   * the chat and OpenAI's identifiers never enter the log.
+   */
+  builtinSessions: defineTable({
+    citizen: v.id("citizens"),
+    status: v.union(v.literal("starting"), v.literal("open"), v.literal("closing"), v.literal("closed")),
+    key: v.id("agentKeys"),
+    /** The books the session is charged in: this deployment's when it started. */
+    mode: vMode,
+    model: v.string(),
+    openaiSession: v.optional(v.string()),
+    vault: v.optional(v.string()),
+    /** The last item fully relayed, never one still in progress. */
+    cursor: v.optional(v.string()),
+    usage: v.optional(v.object({ inputTokens: v.number(), cachedTokens: v.number(), outputTokens: v.number() })),
+    consumedCents: v.optional(v.number()),
+    /** The latest reading gave no count from OpenAI. Nothing is charged for it; a later count is. */
+    uncounted: v.optional(v.boolean()),
+    remoteStatus: v.optional(v.string()),
+    remoteCreatedAt: v.optional(v.number()),
+    /** What the tokens and sandbox time kept cost at list price. Shown to the operator, never charged. */
+    estimateMicros: v.number(),
+    /** What it has been charged up to (agent.billed): cost, then what was drawn and what the balance could not pay. */
+    billedCostMicros: v.number(),
+    billedMicros: v.number(),
+    shortfallMicros: v.number(),
+    /** The newest charge's event, for the session's one row on Billing. */
+    lastBilledEvent: v.optional(v.id("events")),
+    /** Messages sent to OpenAI whose outcome is not known yet (the Build line included). Closing waits for them. */
+    inFlight: v.optional(v.number()),
+    /**
+     * The one turn the session may have outstanding at OpenAI: its message's
+     * line, when it was taken, when its sending settled and whether OpenAI was
+     * seen working on it. No other message is taken while it is here, so no
+     * turn waits in OpenAI's queue to start after a stop.
+     */
+    turn: v.optional(v.object({
+      line: v.id("builtinLines"),
+      since: v.number(),
+      settledAt: v.optional(v.number()),
+      seen: v.optional(v.boolean()),
+    })),
+    /** A message has gone to OpenAI: until then the session has done no work and needs no count. */
+    inputSent: v.optional(v.boolean()),
+    /** When a message's delivery was last left unknown. */
+    unknownSendAt: v.optional(v.number()),
+    /** Holo asked OpenAI to make the session and never learned whether it did. Cleanup looks it up by its Holo id. */
+    lostCreate: v.optional(v.boolean()),
+    /** When OpenAI last gave a final count: the session stopped, nothing in flight, the count present. Only then is it deleted. */
+    finalAt: v.optional(v.number()),
+    /** A count OpenAI gave in other books than this deployment's, kept on the row and charged when those books are back. */
+    otherBooks: v.optional(v.boolean()),
+    /**
+     * Work OpenAI may have done that Holo can no longer read or confirm. Holo
+     * pays it, never the citizen (LAWS/civil/money.md). Fixed words, for the
+     * operator; the remote session is left undeleted when no final count came.
+     */
+    unreconciled: v.optional(v.string()),
+    /** Sending a message replaces the polling loop. Older generations stop without writing. */
+    pumpGen: v.number(),
+    pumpFailures: v.number(),
+    startedAt: v.number(),
+    lastActivityAt: v.number(),
+    /** When the polling loop last wrote. The session's watch restarts a loop that has gone quiet. */
+    lastPumpAt: v.optional(v.number()),
+    /** When closing began: sandbox time stops counting here, and the watch takes over a close that never finished. */
+    closingAt: v.optional(v.number()),
+    /** Plans its agent left waiting, dropped when its key was revoked (closing, or closed). */
+    droppedPlans: v.optional(v.number()),
+    /** The watch moves an open session to closing here, and closes one that has not finished closing soon after. Absent on rows from before it. */
+    deadlineAt: v.optional(v.number()),
+    /** Polling loops the watch restarted in a row with none of them writing. */
+    restarts: v.optional(v.number()),
+    closingReason: v.optional(v.string()),
+    closedAt: v.optional(v.number()),
+    /** Remote ids not deleted yet, comma-separated. Deletion runs after closing and is retried a few times, each try reading and charging OpenAI's count first; after that the sovereign deletes them. */
+    leftAtOpenAI: v.optional(v.string()),
+    tidyTries: v.optional(v.number()),
+    /** Which chain of deletion retries is current; a new chain (closing, or ids learned late) replaces the old one. */
+    tidyGen: v.optional(v.number()),
+    /** The deadline's two timers are scheduled. Absent on rows from before they were (see watchUnfinished). */
+    timersSet: v.optional(v.boolean()),
+  })
+    .index("by_citizen_started", ["citizen", "startedAt"])
+    .index("by_status_timers", ["status", "timersSet"])
+    .index("by_key", ["key"])
+    .index("by_unreconciled", ["unreconciled"]),
+
+  /** Private to the session's citizen. Only relayed lines have an OpenAI item id. */
+  builtinLines: defineTable({
+    session: v.id("builtinSessions"),
+    citizen: v.id("citizens"),
+    at: v.number(),
+    role: v.union(v.literal("person"), v.literal("agent"), v.literal("work"), v.literal("notice")),
+    text: v.string(),
+    final: v.boolean(),
+    itemId: v.optional(v.string()),
+    /** The Build line Holo sent for the citizen to start the session; the page labels it "Sent for you". */
+    launch: v.optional(v.boolean()),
+    /** A citizen's message: whether it reached OpenAI. Its line id is the request's idempotency key, kept on retry. */
+    delivery: v.optional(v.union(v.literal("sending"), v.literal("delivered"), v.literal("failed"), v.literal("unknown"))),
+  })
+    .index("by_session_at", ["session", "at"])
+    .index("by_session_item", ["session", "itemId"]),
+
+  /**
    * A citizen's conversations with the steward (LAWS/civil/steward.md: private
    * to the citizen who had it). Never in the log. Only the citizen's own
    * session reads them, through queries that take no citizen id.
@@ -401,6 +508,7 @@ export default defineSchema({
   })
     .index("by_citizen", ["citizen", "createdAt"])
     .index("by_key_plan", ["key", "planHash"])
+    .index("by_key_state", ["key", "state"])
     .index("by_state", ["state", "createdAt"])
     .index("by_expires", ["expiresAt"]),
 
@@ -481,13 +589,9 @@ export default defineSchema({
     event: v.id("events"),
   })
     .index("by_citizen_mode", ["citizen", "mode"])
+    .index("by_citizen_mode_kind", ["citizen", "mode", "kind"])
     .index("by_event", ["event"]),
 
-  /**
-   * Every Stripe payment the books counted, so a refund or dispute can find it
-   * and never reverse more than was paid. A view of `tokens.purchased` and
-   * `dues.paid`, written only by their apply and `payment.reversed`'s in kinds.ts.
-   */
   stripePayments: defineTable({
     mode: vMode,
     citizen: v.id("citizens"),
@@ -580,11 +684,16 @@ export default defineSchema({
     hash: v.string(),
     createdAt: v.number(),
     revokedAt: v.optional(v.number()),
+    /** A key that stops working at this time whatever else happens: a built-in agent session's key, at the session's deadline. */
+    expiresAt: v.optional(v.number()),
+    /** A key that works only while the deployment keeps these books: a built-in agent session's key, in its session's. */
+    books: v.optional(vMode),
     /** When the key last took a request slot (convex/limits.ts `begin`), so its citizen can tell a live key from a forgotten one. */
     lastUsedAt: v.optional(v.number()),
   })
     .index("by_hash", ["hash"])
-    .index("by_citizen", ["citizen"]),
+    .index("by_citizen", ["citizen"])
+    .index("by_citizen_revoked", ["citizen", "revokedAt"]),
 
   /** Construction sites: ephemeral, like presence. Not part of the permanent record. */
   sites: defineTable({

@@ -64,12 +64,14 @@ export const vTokenEntryKind = v.union(
   v.literal("purchase"),
   v.literal("grant"),
   v.literal("draw"),
+  /** What the built-in agent's work used (agent.billed); Billing shows a session's charges as one row. */
+  v.literal("agent"),
   v.literal("reversal"),
   v.literal("setAside"),
   v.literal("giftIn"),
   v.literal("giftBack"),
 );
-export type TokenEntryKind = "purchase" | "grant" | "draw" | "reversal" | "setAside" | "giftIn" | "giftBack";
+export type TokenEntryKind = "purchase" | "grant" | "draw" | "agent" | "reversal" | "setAside" | "giftIn" | "giftBack";
 
 /**
  * The gift an invitation carries for each place (LAWS/civil/citizenship.md).

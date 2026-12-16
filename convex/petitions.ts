@@ -12,6 +12,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
+import { requireLiveKey } from "./agents";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { appendEvent } from "./log";
@@ -120,9 +121,10 @@ export const oneForAgent = internalQuery({
 
 /** The law of petitions checks the filing as the event is written. */
 export const fileFor = internalMutation({
-  args: { citizen: v.id("citizens"), text: v.string(), agent: v.optional(v.string()) },
+  args: { citizen: v.id("citizens"), text: v.string(), agent: v.optional(v.string()), key: v.optional(v.id("agentKeys")) },
   returns: v.object({ number: v.number() }),
-  handler: async (ctx, { citizen, text, agent }) => {
+  handler: async (ctx, { citizen, text, agent, key }) => {
+    await requireLiveKey(ctx, key, citizen);
     // Line endings pasted from Windows become plain newlines rather than a refusal.
     const clean = text.replace(/\r\n/g, "\n").trim();
     const newest = await ctx.db

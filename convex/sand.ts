@@ -13,7 +13,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { mintKey } from "./agents";
+import { mintKey, requireLiveKey } from "./agents";
 import { draftHolds, keepSand, spendDraft, vReuse } from "./builds";
 import { refuse } from "./errors";
 import { openJoinMode } from "./kinds";
@@ -188,6 +188,7 @@ export const land = internalMutation({
   handler: async (ctx, args) => {
     const law = LAW.civil.sand;
     const { bounds, model, reuse, ...who } = args;
+    await requireLiveKey(ctx, who.key, who.citizen);
     const visitor = who.visitorKey ? await ctx.db.get("visitorKeys", who.visitorKey) : null;
     if (who.visitorKey && (!visitor || visitor.joinedBy || visitor.expiresAt <= Date.now())) {
       return { ok: false as const, code: "BAD_KEY" as const, message: "That visitor key is gone or has run out." };

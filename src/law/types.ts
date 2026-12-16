@@ -90,6 +90,8 @@ export interface MoneyLaw {
   tokenPacksUsd: number[];
   /** What a second of a check costs to run, in US dollars, before the surcharge. */
   checkUsdPerSecond: number;
+  /** The balance below which a session with the built-in agent does not start, and stops, in US dollars. */
+  builtinAgentFloorUsd: number;
 }
 
 export interface BuildingLaw {

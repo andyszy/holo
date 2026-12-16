@@ -10,6 +10,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx, query } from "./_generated/server";
+import { keyWorks } from "./agents";
 import { currentCitizen } from "./citizens";
 import { type BuildPayload, type BuiltObject, keptSandPayload } from "./kinds";
 import { LAW } from "./law";
@@ -126,8 +127,7 @@ export const land = internalMutation({
     if (args.reuse && !(await draftHolds(ctx, args.reuse))) return { ok: false, refusals: [], stale: true };
     // The key may have been revoked (or the citizen gone) since the plan was checked: look again, here.
     if (args.key) {
-      const key = await ctx.db.get("agentKeys", args.key);
-      if (!key || key.revokedAt || key.citizen !== args.citizen) {
+      if (!keyWorks(await ctx.db.get("agentKeys", args.key), args.citizen)) {
         return { ok: false, refusals: [{ call: null, hook: null, code: "BAD_KEY", message: "That key has been revoked or is unknown, so it can build nothing.", law: "LAWS/natural/building.md" }] };
       }
     }

@@ -4,6 +4,7 @@ token_surcharge: 0.30
 reserve_share: 0.10
 token_packs_usd: [5, 10, 25]
 check_usd_per_second: 0.0001
+builtin_agent_floor_usd: 0.25
 ---
 
 # Money
@@ -55,6 +56,18 @@ The sovereign may give a citizen building balance, with a note saying why. This 
 A citizen gives balance with an invitation, as the law of citizenship says. The gift leaves the giver's balance and arrives in the new citizen's, and the record shows who gave it. Nothing goes to either fund, because the money came in when the giver bought it.
 
 When Stripe takes back a payment, balance already given away counts as spent.
+
+## The built-in agent
+
+The built-in agent is off until the sovereign switches it on.
+
+Holo's built-in agent builds with a key made for the citizen who starts it, with that citizen's rights. A session starts only when the citizen's building balance holds at least the floor of 25 cents. While it runs, Holo reads OpenAI's count of what the agent's own work has used every few seconds and charges each rise at once, at cost plus the surcharge in force, as a check is charged: from what the balance holds, with any rest recorded as shortfall. Only OpenAI's count is charged: a reading without one charges nothing. Checks of the agent's plans are charged as for any agent.
+
+A citizen can start a session ten times in 24 hours, counting starts that failed. The agent works on one message at a time: the next can be sent once it has answered. A session stops the moment anything takes the balance below the floor, when the citizen ends it or revokes its key, after 20 minutes with nothing to do, or after three hours. Its key is revoked as soon as it stops, and stops working at three hours whatever else happens, and a plan it left waiting for balance is dropped, since no agent is left to ask for the result. OpenAI may still count the work the agent had under way when it stopped. Holo charges that count whenever it arrives, after the session has ended too, so a session can spend past the floor by at most the work already under way when the balance fell below it. Holo also tells OpenAI to stop a session once it has used 95 percent of what the balance held when it started, at cost, since OpenAI may stop late. Holo pays for any work OpenAI may have done that Holo cannot read, such as a session whose reply to being made was lost, or a message that reached the agent after the last count.
+
+When Stripe takes back a payment, the balance is taken back as this law says for any balance, whether or not a session is running. If that leaves less than the floor, the session stops in the same step.
+
+The conversation is private to the citizen.
 
 ## What no one can do
 

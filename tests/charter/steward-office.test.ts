@@ -629,6 +629,7 @@ function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: stri
     "beings.mine": {},
     "billing.transactions": { limit: 500 },
     "builds.draft": { id: ids.conversation },
+    "builtinAgent.state": {},
     "checks.mine": {},
     "chat.list": { channel: "general" },
     "citizens.list": {},

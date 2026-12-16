@@ -359,7 +359,7 @@ describe("checks are paid from the balance", () => {
     const held = (r as { held?: { status: number; code: string; message: string; details: Record<string, unknown> } }).held!;
     expect(held).toMatchObject({ status: 402, code: "NEEDS_BALANCE", details: { balanceMicros: 0, neededMicros: checkPrice(longestCheckMs()).priceMicros, waiting: true } });
     expect(held.message).toBe(
-      "Your plan is saved and waiting. Checking it needs $0.0156 in your building balance, and the balance holds $0.00. Add to it on the Billing page in Holo. The plan is then checked by itself, and sending it again returns the result.",
+      "Your plan is saved and waiting. Checking it needs $0.0156 in your building balance, and the balance holds $0.00. Add to it on the Billing page in Holo. The plan is then checked by itself, and sending it again returns the result. If your key is revoked first, the plan is dropped.",
     );
     expect((await a.check(cupPlan("Cup")) as { held?: { code: string } }).held?.code).toBe("NEEDS_BALANCE");
     expect(await waitingRows(t)).toHaveLength(1);

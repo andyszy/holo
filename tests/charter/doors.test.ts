@@ -86,6 +86,8 @@ describe("the event kinds", () => {
       "invite.funded": { citizens: false, system: ["stripe"], visibility: "private", law: civil("money") },
       // A check by the citizen's agent, drawn from their balance after it ran (checks.chargeCheck).
       "check.charged": { citizens: true, system: [], visibility: "private", law: civil("money") },
+      // What the citizen's built-in agent session used since its last charge, drawn from their own balance (builtinAgent.charge).
+      "agent.billed": { citizens: true, system: [], visibility: "private", law: civil("money") },
       // The one-time restatement, dollar for dollar, in the citizen's favour (tokens.restate, command line only).
       "tokens.restated": { citizens: false, system: ["steward"], visibility: "private", law: civil("money") },
       "chat.posted": { citizens: true, system: [], visibility: "public", law: civil("speech") },
@@ -181,6 +183,8 @@ describe("who appends what", () => {
       "stewardBooks.ts": ["payment.received", "treasury.spent"],
       "tokens.ts": ["tokens.drawn", "tokens.granted", "tokens.restated"],
       "checks.ts": ["check.charged"],
+      // Each rise in OpenAI's count is charged as it is read; starting a session takes nothing.
+      "builtinAgent.ts": ["agent.billed"],
       // The Stripe webhook: `a.kind` is one of the kinds its validator admits (next test).
       "payments.ts": ["(a.kind)", "payment.reversed"],
     });
@@ -240,6 +244,16 @@ describe("internal functions", () => {
         "acts.stall",
         "agents.mintFor",
         "agents.revokeFor",
+        // Ends one built-in agent session now and charges its count as usual, for an operator or a trial (convex/builtinAgent.ts).
+        "builtinAgent.finish",
+        // A built-in agent trial on a world nobody can sign in to: found a citizen by the sovereign's invite, then start, send, read and close as that citizen. All refuse unless HOLO_BUILTIN_AGENT=1 (convex/builtinAgent.ts).
+        "builtinAgent.trialCitizen",
+        "builtinAgent.trialClose",
+        "builtinAgent.trialRead",
+        "builtinAgent.trialSend",
+        "builtinAgent.trialStart",
+        // For the operator: built-in agent sessions whose count Holo could not settle, which Holo pays for (convex/builtinAgent.ts).
+        "builtinAgent.unreconciled",
         "claim.mint",
         "claim.mintFor",
         "invites.makeForSovereign",
@@ -376,6 +390,14 @@ describe("the public functions", () => {
       // A petition's bills on the docket: public, like the petition (LAWS/civil/bills.md).
       "bills.forPetition": anyone,
       "builds.draft": anyone,
+      // A visitor sees only availability; a citizen sees only their own session.
+      "builtinAgent.state": anyone,
+      // Start a session with the caller's own key and balance.
+      "builtinAgent.start": citizen,
+      // Speak only to the caller's open session.
+      "builtinAgent.send": citizen,
+      // End that session; its last count is charged when read.
+      "builtinAgent.close": citizen,
       // A citizen's own plans waiting for balance (LAWS/civil/agents.md).
       "checks.mine": anyone,
       "chat.list": anyone,
@@ -475,6 +497,9 @@ describe("the HTTP routes", () => {
         "DELETE /api/v1/visitor/where",
         // A watch link's page asks what its code shows: a visitor key's site or sand build, which anyone can see (convex/watch.ts).
         "POST /api/v1/watch",
+        // The quick start and its worked examples on the deployment's own site address, for the built-in agent on a world with no Next site in front; 404 unless HOLO_BUILTIN_AGENT=1 (convex/http.ts).
+        "GET /build",
+        "GET /build/*",
         "POST /stripe/webhook",
         // GitHub's signed webhook for bills (convex/github.ts): the docket's only source for them.
         "POST /github",

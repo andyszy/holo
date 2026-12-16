@@ -118,6 +118,8 @@ test("a takedown can hide content only: never a founding, money, an invite, a nu
     // Bills and acts (tests/charter/acts.test.ts): a takedown refuses them by the same list of content kinds.
     "act.enacted",
     "act.stalled",
+    // A charge for the built-in agent's work is a private draw, not content (tests/builtin-agent.test.ts).
+    "agent.billed",
     "bill.closed",
     "bill.drafting",
     "bill.merged",

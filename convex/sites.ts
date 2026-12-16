@@ -12,6 +12,7 @@ import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx, query } from "./_generated/server";
 import { findBeach, inWorld, protectedOverlap, siteGround, siteOverlap } from "./beach";
 import { currentCitizen } from "./citizens";
+import { requireLiveKey } from "./agents";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { LAW } from "./law";
@@ -28,6 +29,7 @@ export async function claimSite(
   ctx: MutationCtx,
   args: { citizen?: Id<"citizens">; key?: Id<"agentKeys">; visitorKey?: Id<"visitorKeys">; auto?: true; x?: number; z?: number; radius?: number; title: string; etaMinutes: number; called?: string },
 ): Promise<{ id: Id<"sites">; expiresAt: number; position?: Vec3; radius?: number }> {
+  await requireLiveKey(ctx, args.key, args.citizen);
   const law = LAW.natural.building;
   const sand = LAW.civil.sand;
   const { etaMinutes } = args;

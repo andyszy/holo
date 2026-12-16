@@ -1,6 +1,8 @@
 /** What the scene and the pages use from the server. */
 export { readPaymentMethod, startCardPortal, startDuesCheckout, startTokenCheckout, watchAccount, watchTransactions, watchWaitingChecks } from "./account";
 export type { Account, PaymentMethod, TransactionRow, Transactions, WaitingChecks } from "./account";
+export { closeBuiltinAgent, sendToBuiltinAgent, startBuiltinAgent, watchBuiltinAgent } from "./builtinAgent";
+export type { BuiltinAgentState } from "./builtinAgent";
 export { mintKey, postChat, releaseSite, revokeKey, watchBooks, watchChat, watchKeys, watchPopulation } from "./civic";
 export type { AgentKey, Books, Channel, ChatPost } from "./civic";
 export { clockStatus, startClockSync, watchWorldClock, worldTime } from "./clock";

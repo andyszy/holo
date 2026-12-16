@@ -17,6 +17,7 @@ import { refuse } from "./errors";
 import { LAW } from "./law";
 import { booksMode } from "./ledger";
 import type { MoneyMode, TokenEntryKind } from "./ledgerKinds";
+import { stopBelowFloor } from "./builtinStop";
 import { appendEvent } from "./log";
 import { currentMode } from "./stripe";
 import { MICROS_PER_CENT, priceMicros } from "../src/law/money";
@@ -26,11 +27,13 @@ import { MICROS_PER_CENT, priceMicros } from "../src/law/money";
  * that records how much, so every balance can be rebuilt from the log alone.
  * - `tokens.drawn`: a build's cost recorded by hand (tests and the CLI), at cost plus the surcharge.
  * - `check.charged`: a check made with a citizen's agent key (LAWS/civil/money.md, "Checks").
+ * - `agent.billed`: what the built-in agent's own work used since its last charge.
  * - `invite.made`: an invitation's gifts set aside from its maker's balance.
  */
-export const DRAW_KINDS: Readonly<Record<string, { field: string; entry: "draw" | "setAside" }>> = {
+export const DRAW_KINDS: Readonly<Record<string, { field: string; entry: "draw" | "agent" | "setAside" }>> = {
   "tokens.drawn": { field: "chargedMicros", entry: "draw" },
   "check.charged": { field: "drawnMicros", entry: "draw" },
+  "agent.billed": { field: "drawnMicros", entry: "agent" },
   "invite.made": { field: "setAsideMicros", entry: "setAside" },
 };
 
@@ -79,6 +82,8 @@ async function write(ctx: MutationCtx, citizen: Id<"citizens">, mode: MoneyMode,
   if (row) await ctx.db.patch("tokenBalances", row._id, { micros: after, updatedBy: event });
   else await ctx.db.insert("tokenBalances", { citizen, mode, micros: after, updatedBy: event });
   await ctx.db.insert("tokenEntries", { citizen, mode, kind, micros: delta, balanceAfterMicros: after, at: logged.at, event });
+  // A built-in agent session stops in the same transaction as the debit that takes the balance below its floor.
+  if (delta < 0) await stopBelowFloor(ctx, citizen, mode, after);
   return after;
 }
 
@@ -95,13 +100,18 @@ export async function creditTokens(
   const logged = await ctx.db.get("events", args.event);
   if (!logged || CREDIT_KINDS[logged.kind as keyof typeof CREDIT_KINDS] !== args.kind) refuse("NOT_A_CREDIT", "Only a credit's own event raises a balance.");
   const after = await write(ctx, args.citizen, args.mode, args.event, args.kind, args.micros);
+  await wakeWaiting(ctx, args.citizen);
+  return after;
+}
+
+/** Runs the citizen's waiting plans, oldest first, if any wait (LAWS/civil/agents.md). The runner checks the balance itself. */
+export async function wakeWaiting(ctx: MutationCtx, citizen: Id<"citizens">): Promise<void> {
   const waiting = await ctx.db
     .query("waitingChecks")
-    .withIndex("by_citizen", (q) => q.eq("citizen", args.citizen))
+    .withIndex("by_citizen", (q) => q.eq("citizen", citizen))
     .filter((q) => q.eq(q.field("state"), "waiting"))
     .first();
-  if (waiting) await ctx.scheduler.runAfter(0, internal.buildNode.runWaiting, { citizen: args.citizen });
-  return after;
+  if (waiting) await ctx.scheduler.runAfter(0, internal.buildNode.runWaiting, { citizen });
 }
 
 /**
@@ -117,7 +127,10 @@ export async function settleReversal(
   const logged = await ctx.db.get("events", args.event);
   if (!logged || logged.kind !== "payment.reversed") refuse("NOT_A_REVERSAL", "Only a recorded reversal takes credit back.");
   if (!Number.isSafeInteger(args.micros)) refuse("BAD_AMOUNT", "A reversal changes a balance by a whole number of micro-dollars.");
-  return await write(ctx, args.citizen, args.mode, args.event, "reversal", args.micros);
+  const after = await write(ctx, args.citizen, args.mode, args.event, "reversal", args.micros);
+  // Change from part-emptied places can leave more balance than before.
+  if (args.micros > 0) await wakeWaiting(ctx, args.citizen);
+  return after;
 }
 
 /**

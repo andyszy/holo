@@ -9,6 +9,7 @@ import { compareValues, type Value } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_CAPS, reviewOutcome, reviewProblem, SHA, STEP } from "./billKinds";
+import { billableCostMicros } from "./builtin/meter";
 import { refuse } from "./errors";
 import { LAW, LAW_TEXTS } from "./law";
 import { petitionsFiledInLastDay } from "./limits";
@@ -205,6 +206,10 @@ export function checkInBounds(point: unknown): Point {
 
 function sameAuthor(a: Author, b: Author): boolean {
   return a.kind === "citizen" && b.kind === "citizen" ? a.id === b.id : a.kind === "system" && b.kind === "system" && a.name === b.name;
+}
+
+export function requireBuiltinAgent(): void {
+  if (process.env.HOLO_BUILTIN_AGENT !== "1") refuse("NOT_ENABLED", "The built-in agent is not enabled.");
 }
 
 /** Why a name cannot be taken, or null if it can (by pattern and the reserved names; not whether it is taken). */
@@ -1239,6 +1244,58 @@ export const KINDS: Record<string, KindRule> = {
       if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only a citizen's balance is drawn.");
       const p = event.payload as { chargedMicros: number };
       await drawDown(ctx, { citizen: event.author.id, micros: p.chargedMicros, event: event._id });
+      return null;
+    },
+  },
+
+  /**
+   * What the built-in agent's own work used since the last charge
+   * (LAWS/civil/money.md, "The built-in agent"), at cost plus the surcharge,
+   * drawn from the balance as a check is: what is there, with any rest
+   * recorded as shortfall. Each charge carries on from the one before (the
+   * session row's billed cost), for the highest count OpenAI has confirmed
+   * (billableCostMicros: a reading without a count adds nothing, and Holo's
+   * estimate is never charged), so a reading counts once however often it
+   * arrives, and a charge written through the log can bill nothing OpenAI's
+   * count does not show. Private.
+   */
+  "agent.billed": {
+    law: "LAWS/civil/money.md",
+    authors: { citizens: true, system: [] },
+    visibility: "private",
+    async check(ctx, draft) {
+      // No flag check: a reading that arrives after the agent is switched off is still charged.
+      const p = obj(draft.payload);
+      exactKeys(p, ["citizen", "session", "mode", "model", "costBeforeMicros", "costMicros", "priceMicros", "drawnMicros", "shortfallMicros", "consumedCents", "usage"], "A charge for the built-in agent");
+      if (draft.author.kind !== "citizen" || p.citizen !== draft.author.id) refuse("BAD_PAYLOAD", "A charge names its own citizen.");
+      const sessionId = typeof p.session === "string" ? ctx.db.normalizeId("builtinSessions", p.session) : null;
+      const session = sessionId ? await ctx.db.get("builtinSessions", sessionId) : null;
+      if (!session || session.citizen !== draft.author.id) refuse("BAD_PAYLOAD", "A charge names its citizen's own session.");
+      const mode = booksMode();
+      if (p.mode !== mode || p.mode !== session.mode) refuse("WRONG_MODE", "A session is charged in the books it started in, while they are this deployment's.");
+      if (p.model !== session.model) refuse("BAD_PAYLOAD", "A charge names its session's model.");
+      if (p.costBeforeMicros !== session.billedCostMicros) refuse("ALREADY_BILLED", "A charge carries on from the session's last one.");
+      const cost = billableCostMicros(session);
+      if (p.costMicros !== cost || cost <= session.billedCostMicros) refuse("BAD_PAYLOAD", "A charge is for what OpenAI's count shows the session used since its last charge.");
+      if (p.consumedCents !== (session.consumedCents ?? null) || JSON.stringify(p.usage) !== JSON.stringify(session.usage ?? null)) {
+        refuse("BAD_PAYLOAD", "A charge carries the readings it was priced from.");
+      }
+      const surcharge = LAW.civil.money.tokenSurcharge;
+      const price = priceMicros(cost, surcharge) - priceMicros(session.billedCostMicros, surcharge);
+      const drawn = Math.min(price, await available(ctx, draft.author.id, mode));
+      if (p.priceMicros !== price || p.drawnMicros !== drawn || p.shortfallMicros !== price - drawn) {
+        refuse("BAD_PAYLOAD", "A charge draws exactly what the money law prices, as far as the balance goes.");
+      }
+    },
+    async apply(ctx, event) {
+      const p = event.payload as { citizen: Id<"citizens">; session: Id<"builtinSessions">; costMicros: number; drawnMicros: number; shortfallMicros: number };
+      if (p.drawnMicros > 0) await drawDown(ctx, { citizen: p.citizen, micros: p.drawnMicros, event: event._id });
+      // Marks the row, however the event was written, so the next charge carries on from this one.
+      const row = (await ctx.db.get("builtinSessions", p.session))!;
+      await ctx.db.patch("builtinSessions", p.session, {
+        billedCostMicros: p.costMicros, billedMicros: row.billedMicros + p.drawnMicros, shortfallMicros: row.shortfallMicros + p.shortfallMicros,
+        lastBilledEvent: event._id,
+      });
       return null;
     },
   },

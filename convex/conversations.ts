@@ -18,6 +18,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalMutation, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { currentCitizen } from "./citizens";
+import { requireLiveKey } from "./agents";
 import { refuse } from "./errors";
 import { citizenAction, citizenMutation } from "./functions";
 import { LAW, LAW_TEXTS } from "./law";
@@ -131,8 +132,9 @@ function cleanMessage(text: string): string {
  * the day's messages are used up.
  */
 export const begin = internalMutation({
-  args: { citizen: v.id("citizens"), text: v.string() },
-  handler: async (ctx: MutationCtx, { citizen, text }) => {
+  args: { citizen: v.id("citizens"), text: v.string(), key: v.optional(v.id("agentKeys")) },
+  handler: async (ctx: MutationCtx, { citizen, text, key }) => {
+    await requireLiveKey(ctx, key, citizen);
     if (!(await stewardInOffice())) refuse("NOT_IN_OFFICE", "The steward has not taken office yet.");
     const me = await ctx.db.get("citizens", citizen);
     if (!me) refuse("NOT_A_CITIZEN", "Visitors can look but not change anything. Sign in first.");
@@ -199,9 +201,9 @@ function failureWords(r: Extract<StewardResult<Answer>, { ok: false }>): string 
   return "The steward couldn't answer that. Try putting it another way; this message still counts toward today's.";
 }
 
-/** The citizen comes from the session or the agent key. Return only this turn's answer. */
-export async function sendFor(ctx: ActionCtx, citizen: Id<"citizens">, text: string): Promise<Answer> {
-  const job = await ctx.runMutation(internal.conversations.begin, { citizen, text });
+/** The citizen comes from the session or the agent key (`key`, checked again as the message is taken). Return only this turn's answer. */
+export async function sendFor(ctx: ActionCtx, citizen: Id<"citizens">, text: string, key?: Id<"agentKeys">): Promise<Answer> {
+  const job = await ctx.runMutation(internal.conversations.begin, { citizen, text, ...(key ? { key } : {}) });
   const result = await answer(
     { citizenName: job.citizenName, history: job.history, message: job.message },
     {

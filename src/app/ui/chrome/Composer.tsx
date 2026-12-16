@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { postChat } from "@/net";
+import { chipAction } from "../drawer/pages/agentWords";
 import { plainError, unfocus } from "../kit";
 import { caption, panel } from "./style";
 
@@ -16,26 +17,31 @@ const VISITOR_NOTE = (
 
 /**
  * The composer bar: where a message goes (the chips) and what it says. Only
- * #general takes posts here. The Steward chip opens the steward's page, where
- * citizens talk with it; the built-in agent comes later. A solid card like
+ * #general takes posts here. The other chips open their conversations in
+ * the drawer when available. A solid card like
  * the Build dialog, with card buttons and a field; its note above is plain
  * words over the world.
  */
 export default function Composer({
   citizen,
+  builtinAgent,
   style,
   measure,
   onPosted,
   onSteward,
+  onBuiltinAgent,
   onClose,
 }: {
   citizen: boolean;
+  /** Whether the server says the built-in agent is on (whoAmI); false until it answers. */
+  builtinAgent: boolean;
   /** Where the bar stands; the page works it out around the drawer and the buttons. */
   style: CSSProperties;
   measure(el: HTMLElement | null): void;
   onPosted(): void;
   /** Opens the steward's page, which says whether it is in office. */
   onSteward(): void;
+  onBuiltinAgent(): void;
   onClose(): void;
 }) {
   const [text, setText] = useState("");
@@ -102,7 +108,13 @@ export default function Composer({
           className="card-btn"
           onClick={(e) => {
             unfocus(e);
-            setNote("The built-in agent opens later.");
+            const action = chipAction(builtinAgent);
+            if (action === "open") {
+              setNote(null);
+              onBuiltinAgent();
+            } else {
+              setNote(action);
+            }
           }}
         >
           Built-in agent

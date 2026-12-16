@@ -1,0 +1,81 @@
+/** Whole micro-dollars throughout, except where the API takes or reports whole cents. */
+import { MICROS_PER_CENT, priceMicros } from "../../src/law/money";
+import type { Usage } from "./agentsApi";
+
+/** Micro-dollars per million tokens. Cache writes last 30 minutes. */
+interface Rates {
+  input: number;
+  cached: number;
+  cacheWrite: number;
+  output: number;
+}
+
+export interface ModelPrice {
+  short: Rates;
+  /** Long rates apply above this many input tokens in one request, not across the session. */
+  longAbove: number;
+  long: Rates;
+}
+
+const usd = (dollars: number) => Math.round(dollars * 1_000_000);
+
+export const PRICES_CHECKED = "2026-12-15";
+
+/** https://developers.openai.com/api/docs/models/gpt-6.3-astra */
+export const PRICES: Readonly<Record<string, ModelPrice>> = {
+  "gpt-6.3-astra": {
+    short: { input: usd(8), cached: usd(0.40), cacheWrite: usd(10), output: usd(40) },
+    longAbove: 272_000,
+    long: { input: usd(16), cached: usd(0.80), cacheWrite: usd(20), output: usd(60) },
+  },
+};
+
+/** Small (1 GB): $0.03 per 20 minutes, five minutes minimum. https://developers.openai.com/api/docs/pricing */
+const SANDBOX_MINUTE_MICROS = usd(0.03) / 20;
+
+/**
+ * The session doesn't say which requests were long or which tokens were
+ * written to cache. Use short rates, and count uncached input as plain input
+ * ("list"), or, for a figure that errs high, as cache writes ("cautious").
+ */
+export function estimateCostMicros(model: string, usage: Usage, sandboxMinutes: number, uncachedAs: "cautious" | "list" = "cautious"): number {
+  const price = Object.hasOwn(PRICES, model) ? PRICES[model] : undefined;
+  if (!price) throw new Error("No price is known for this agent model.");
+  const rates = price.short;
+  const uncached = Math.max(0, usage.inputTokens - usage.cachedTokens);
+  const tokens = uncached * (uncachedAs === "cautious" ? rates.cacheWrite : rates.input) + usage.cachedTokens * rates.cached + usage.outputTokens * rates.output;
+  const minutes = Math.max(5, Math.ceil(sandboxMinutes));
+  return Math.ceil(tokens / 1_000_000) + minutes * SANDBOX_MINUTE_MICROS;
+}
+
+/**
+ * What a session is charged up to: the highest count OpenAI has confirmed, and
+ * nothing for a reading without one. Holo's own estimate is never charged.
+ * Charges only ever rise (convex/kinds.ts, agent.billed), so a lower count
+ * later charges nothing.
+ */
+export function billableCostMicros(a: { consumedCents?: number | null }): number {
+  return typeof a.consumedCents === "number" ? a.consumedCents * MICROS_PER_CENT : 0;
+}
+
+/** The balance a session needs to start and to keep going (LAWS/civil/money.md, builtin_agent_floor_usd). */
+export function floorMicros(floorUsd: number): number {
+  if (!Number.isFinite(floorUsd) || floorUsd <= 0 || floorUsd > 5) throw new Error("The built-in agent's floor must be above zero and at most $5.");
+  return usd(floorUsd);
+}
+
+/** Check both sides of the division against the money law's own rounding rule. */
+export function costBudgetMicros(micros: number, surcharge: number): number {
+  let cost = Math.floor(micros / (1 + surcharge));
+  while (cost > 0 && priceMicros(cost, surcharge) > micros) cost -= 1;
+  while (priceMicros(cost + 1, surcharge) <= micros) cost += 1;
+  return cost;
+}
+
+// OpenAI says the limit is best-effort: readings lag and spend can exceed it. Leave 5% under it.
+const STOP_FRACTION = 0.95;
+
+/** OpenAI's own spend limit for a session: what the balance held when it started, less the surcharge. */
+export function spendLimitCents(balanceMicros: number, surcharge: number): number {
+  return Math.max(1, Math.floor((costBudgetMicros(balanceMicros, surcharge) * STOP_FRACTION) / MICROS_PER_CENT));
+}
