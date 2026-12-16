@@ -21,6 +21,18 @@ body {
   outline: none;
 }
 
+/*
+ * A page that reads like a document (/account). html and body stay locked
+ * above for the world, so such a page fills the screen and scrolls itself.
+ */
+.holo-page {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
 .holo-hint {
   position: fixed;
   left: 16px;
