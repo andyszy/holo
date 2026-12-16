@@ -181,6 +181,22 @@ describe("8. sand rests on the beach under its whole footprint", () => {
     expect(codes(checkSandObjects([sandObj([0, g + 1.5, -60], [-0.5, 0, -0.5], [0.5, 0.5, 0.5])], groundHeight, [], sand, false))).toContain("NOT_RESTING");
   });
 
+  test("a tall build and a high base give different advice under the same height law", () => {
+    const check = (base: number, height: number) =>
+      checkSandObjects([sandObj([0, base, 0], [-1, 0, -1], [1, height, 1])], () => 1, [], sand, true);
+    const heightLaw = { code: "TOO_TALL", law: "LAWS/civil/sand.md#max_height_meters" };
+    expect(check(1, 2.25)[0]).toMatchObject({
+      ...heightLaw,
+      message: "This is 2.25 m tall and sand may be 2 m. Lower it to 1.9 m and check again.",
+      details: { tall: 2.25, limit: 2 },
+    });
+    expect(check(1.25, 2)).toMatchObject([{
+      ...heightLaw,
+      message: "The top is 2.25 m above the lowest ground under it and sand may be 2 m. Set the base on the lowest ground and check again.",
+      details: { top: 3.25, ground: 1, limit: 2 },
+    }]);
+  });
+
   test("a footprint that reaches off the beach is refused even when its origin is on it", () => {
     // From (0, -60) the beach climbs to the grass about 5 m inland (z = -55 is 1.5 m, z = -52.5 is about 3 m).
     const g = groundHeight(0, -56);
