@@ -5,6 +5,8 @@
 import { describe, expect, it } from "vitest";
 
 import { LAW } from "../convex/law";
+import { placeBuildBox } from "@/app/ui/chrome/placement";
+import { EDGE, GAP } from "@/app/ui/chrome/style";
 import {
   BUILD_SANDCASTLE,
   BECOME_CITIZEN,
@@ -17,6 +19,26 @@ import {
 } from "@/app/ui/chrome/welcomeRules";
 
 const visitor = { ready: true, me: null, stored: null, busy: false };
+
+describe("the build box and the card above it", () => {
+  it("centres in the visible world and narrows between the two rows", () => {
+    const wide = placeBuildBox(1440, 232, 220, 240);
+    expect(wide.left + wide.width / 2).toBe((1440 + 232) / 2);
+    expect(wide.width).toBe(560);
+    const tight = placeBuildBox(920, 0, 220, 240);
+    expect(tight.raised).toBe(false);
+    expect(tight.left).toBeGreaterThanOrEqual(EDGE + 220 + GAP);
+    expect(tight.left + tight.width).toBeLessThanOrEqual(920 - EDGE - 240 - GAP);
+  });
+
+  it("rises above the rows when a drawer page leaves too little room", () => {
+    const box = placeBuildBox(1080, 660, 220, 240);
+    expect(box.raised).toBe(true);
+    expect(box.left).toBeGreaterThanOrEqual(660 + EDGE);
+    expect(box.left + box.width).toBeLessThanOrEqual(1080 - EDGE);
+    expect(box.left + box.width / 2).toBe((1080 + 660) / 2);
+  });
+});
 
 describe("the welcome card shows once per browser", () => {
   it("shows to a visitor on arrival, once the world is drawn", () => {

@@ -114,7 +114,7 @@ async function citizen(usd = 5) {
   const id = (await me.query(api.citizens.whoAmI, {}))!.id;
   if (usd > 0) await t.mutation(internal.tokens.grant, { name: "andy", usd, memo: "test balance" });
   const state = () => me.query(api.builtinAgent.state, {});
-  const start = () => me.action(api.builtinAgent.start, {});
+  const start = (idea?: string) => me.action(api.builtinAgent.start, idea === undefined ? {} : { idea });
   const keys = () => me.query(api.agents.list, {});
   // The page names the session it shows; these name the citizen's newest, or one that no longer exists.
   const shown = async () =>
@@ -219,6 +219,25 @@ test("a missing setting or unknown price refuses before a session is admitted", 
   await expect(start()).rejects.toThrow(/NOT_CONFIGURED/);
   expect(await keys()).toEqual([]);
   expect(fake.requests).toHaveLength(0);
+});
+
+test("start writes and sends the citizen's idea in the first line", async () => {
+  const { t, start } = await citizen();
+  await start("  A lighthouse\nwith a bell  ");
+  const first = (await lines(t))[0]!;
+  expect(first).toMatchObject({ role: "person", launch: true, text: "Read holo.build/build. My Holo key is $HOLO_KEY. Let's build this: A lighthouse with a bell" });
+  const request = fake.requests.find((r) => r.path === `${remote}/events`)!;
+  expect(JSON.parse(request.body).events[0].input[0].content[0].text).toBe(first.text);
+});
+
+test("start counts the idea like a message and refuses over 4,000 characters before opening a session", async () => {
+  const { t, start } = await citizen();
+  const idea = "a".repeat(3999) + "\u{10400}";
+  await expect(start(idea + "b")).rejects.toThrow(/MESSAGE_TOO_LONG/);
+  expect(await sessionRow(t)).toBeNull();
+  expect(fake.requests).toHaveLength(0);
+  await start(idea);
+  expect((await lines(t))[0]!.text.endsWith(idea)).toBe(true);
 });
 
 test("start takes nothing from the balance; only the vault credential receives the ordinary key", async () => {

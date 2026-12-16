@@ -11,7 +11,7 @@ const KEYS: [string, string][] = [
   ["Space", "Jump"],
   ["Deep water", "You swim; the same keys steer"],
   ["V", "Your own eyes or a view from behind (or the button by the speaker)"],
-  ["Enter", "Write to #general"],
+  ["Enter", "Build"],
   ["Tab", "Open the drawer"],
   ["M", "Sound on or off"],
   ["Esc", "Close a menu"],

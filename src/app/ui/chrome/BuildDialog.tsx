@@ -42,11 +42,13 @@ type KeyState = { s: "getting" } | { s: "making" } | { s: "ready"; key: string }
  */
 export default function BuildDialog({
   citizenId,
+  idea,
   onOpenKeys,
   onClose,
 }: {
   /** The signed-in citizen's id, or null for a visitor. */
   citizenId: string | null;
+  idea?: string;
   /** Open the Profile page, where keys are listed and turned off. */
   onOpenKeys(): void;
   onClose(): void;
@@ -62,16 +64,9 @@ export default function BuildDialog({
 
   const key = keyState.s === "ready" ? keyState.key : null;
   // What Copy puts on the clipboard, and what the box shows: the same line with the key masked.
-  const prompt = citizen
-    ? key === null
-      ? null
-      : buildPrompt(host, key)
-    : key !== null
-      ? buildPrompt(host, key, "visitor")
-      : keyState.s === "none"
-        ? buildPrompt(host, null)
-        : null;
-  const shown = key === null ? prompt : buildPrompt(host, maskKey(key), citizen ? "citizen" : "visitor");
+  const kind = citizen ? "citizen" : "visitor";
+  const prompt = key !== null || (!citizen && keyState.s === "none") ? buildPrompt(host, key, kind, idea) : null;
+  const shown = key === null ? prompt : buildPrompt(host, maskKey(key), kind, idea);
 
   useEffect(() => {
     if (citizenId !== null) return;

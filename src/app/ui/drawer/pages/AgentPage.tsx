@@ -61,6 +61,28 @@ function ChatLine({ line }: { line: Line }) {
   }
 }
 
+export function AgentLines({ lines }: Pick<CitizenState, "lines">) {
+  if (!lines.length) return null;
+  return (
+    <ol aria-label="Your conversation with Astra" aria-live="polite" style={{ listStyle: "none", margin: 0, padding: 0, overflowWrap: "anywhere" }}>
+      {lines.map((line, i) => (
+        <li key={`${line.at}:${i}`} style={{ marginBottom: 12 }}>
+          <ChatLine line={line} />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function AgentActivity({ status, working }: Pick<Session, "status" | "working">) {
+  const progress = activity(status, working);
+  return progress ? (
+    <p role="status" style={{ ...small, marginBottom: 8 }}>
+      <span aria-hidden><StatusMark kind="working" /></span> {progress}
+    </p>
+  ) : null;
+}
+
 function Composer({ session }: { session: Session }) {
   const id = useId();
   const [text, setText] = useState("");
@@ -68,7 +90,6 @@ function Composer({ session }: { session: Session }) {
   const [ending, setEnding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const status = ending ? "closing" : session.status;
-  const progress = activity(status, session.working);
   const disabled = status !== "open";
   const message = text.trim();
   const length = [...message].length;
@@ -104,11 +125,7 @@ function Composer({ session }: { session: Session }) {
 
   return (
     <>
-      {progress ? (
-        <p role="status" style={{ ...small, marginBottom: 8 }}>
-          <span aria-hidden><StatusMark kind="working" /></span> {progress}
-        </p>
-      ) : null}
+      <AgentActivity status={status} working={session.working} />
       <p style={{ ...small, ...tabular }}>{meter(session)}</p>
       <form
         onSubmit={(e) => {
@@ -187,15 +204,7 @@ function Talk({ state }: { state: CitizenState }) {
 
   return (
     <>
-      {lines.length ? (
-        <ol aria-label="Your conversation with Astra" aria-live="polite" style={{ listStyle: "none", margin: 0, padding: 0, overflowWrap: "anywhere" }}>
-          {lines.map((line, i) => (
-            <li key={`${line.at}:${i}`} style={{ marginBottom: 12 }}>
-              <ChatLine line={line} />
-            </li>
-          ))}
-        </ol>
-      ) : null}
+      <AgentLines lines={lines} />
       {session && session.status !== "closed" ? (
         <Composer key={session.id} session={session} />
       ) : (

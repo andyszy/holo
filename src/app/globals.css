@@ -330,6 +330,16 @@ a.glass {
   }
 }
 
+/* Leave room for the build box beside a page even on a narrow computer. */
+@media (max-width: 980px) {
+  .drawer-root[data-page="1"] .drawer-nav {
+    display: none;
+  }
+  .drawer-back {
+    display: inline-flex;
+  }
+}
+
 /* Phone: a solid sheet over the lower 62% of the screen, the sky still in view. */
 @media (max-width: 700px) {
   .drawer-root {
@@ -344,18 +354,12 @@ a.glass {
   .drawer-root[data-page="1"] {
     background: var(--d-paper);
   }
-  .drawer-root[data-page="1"] .drawer-nav {
-    display: none;
-  }
   .drawer-nav,
   .drawer-page {
     width: 100% !important;
     flex: 1 1 auto;
     min-height: 0;
     border-right: 0 !important;
-  }
-  .drawer-back {
-    display: inline-flex;
   }
   .drawer-grabber {
     display: block;
@@ -467,58 +471,12 @@ a.glass {
   transition: opacity 330ms ease-in-out;
 }
 
-.chrome-chip {
-  flex: none;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 15px;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: none;
-  color: #fff;
-  text-shadow: inherit;
-  font: 600 13.5px/1 var(--holo-font);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.chrome-chip[aria-pressed="true"] {
-  border-color: transparent;
-  background: rgba(255, 255, 255, 0.9);
-  color: #101722;
-  text-shadow: none;
-}
-
-.chrome-chip:focus-visible,
 .chrome-field:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
 
-.chrome-field {
-  flex: 1 1 160px;
-  min-width: 0;
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  background: none;
-  color: #fff;
-  text-shadow: inherit;
-  font: 500 14.5px/1 var(--holo-font);
-}
-
-.chrome-field:focus {
-  outline: none;
-}
-
-.chrome-field::placeholder {
-  color: rgba(255, 255, 255, 0.8);
-}
-
-.chrome-field:disabled {
-  cursor: not-allowed;
-}
-
-/* A text field on a dark solid card: BuildDialog's email field, at a card button's height and corner. */
+/* A text field on a dark solid card, at a card button's height and corner. */
 .card-field {
   flex: 1 1 160px;
   min-width: 0;
@@ -541,13 +499,19 @@ a.glass {
   }
 }
 
-/* A card button that is on, such as the composer's "#general": the chip's filled look, kept on hover and press. */
-.card-btn[aria-pressed="true"],
-.card-btn[aria-pressed="true"]:hover:not(:disabled),
-.card-btn[aria-pressed="true"]:active:not(:disabled) {
-  border-color: transparent;
-  background: rgba(255, 255, 255, 0.9);
-  color: #101722;
+/* One to four lines, including padding and the field's border. */
+textarea.chrome-field {
+  line-height: 20px;
+  padding-block: 5px;
+  max-height: 92px;
+  resize: none;
+}
+@media (pointer: coarse) {
+  textarea.chrome-field {
+    font-size: 16px;
+    padding-block: 9px;
+    max-height: 100px;
+  }
 }
 
 .chrome-range {
