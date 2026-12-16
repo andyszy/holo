@@ -8,6 +8,17 @@ import { daylightFromSun } from "@/world/clock";
 import { setShaderSun, shaderDaylight, shaderSunHeight } from "@/world/shaderTime";
 
 describe("material compiler", () => {
+  it("keeps a glowing decoration separate from sunlit copies of its material", () => {
+    const graph = starterGraph("emissive-lamp");
+    const outdoors = compileMaterial(graph);
+    const cave = compileMaterial(graph, { covered: true });
+    expect(outdoors.lights).toBe(true);
+    expect(cave.lights).toBe(false);
+    expect(cave.emissiveNode).toBeTruthy();
+    releaseMaterial(cave);
+    releaseMaterial(outdoors);
+  });
+
   it("compiles every starter without error and caches by graph", () => {
     for (const name of Object.keys(STARTERS)) {
       const g = starterGraph(name);
