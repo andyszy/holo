@@ -519,6 +519,7 @@ a.glass {
   box-shadow: var(--glass-rim), 0 0 0 2px rgba(255, 255, 255, 0.55);
 }
 .build-field {
+  box-sizing: border-box;
   flex: 1 1 auto;
   min-width: 0;
   height: 32px;
