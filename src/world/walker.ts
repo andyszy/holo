@@ -15,6 +15,7 @@
 import { Euler, Vector3, type PerspectiveCamera } from "three";
 
 import type { MovementLaw } from "@/law/types";
+import { type Tile, atCell, CELL, tileHeight } from "@/hooks/caves";
 import { MONKEYPOD_SITE } from "./island";
 import { mulberry32 } from "./prng";
 
@@ -67,11 +68,17 @@ export class Walker {
   private readonly euler = new Euler(0, 0, 0, "YXZ");
   private readonly move = new Vector3();
   private detach: (() => void) | null = null;
+  private passage?: Tile;
+  private surfaceNear?: number;
+  get inCave() {
+    return !!this.passage;
+  }
 
   constructor(
     readonly camera: PerspectiveCamera,
     private readonly law: MovementLaw,
     private readonly groundHeight: (x: number, z: number) => number,
+    private readonly passages?: ReadonlyMap<string, Tile>,
   ) {}
 
   /**
@@ -83,6 +90,7 @@ export class Walker {
    * on its seaward side, facing the sea.
    */
   standAtArrival(seed: number): void {
+    this.passage = undefined;
     const rand = mulberry32(seed ^ 0xa771fe);
     const site = MONKEYPOD_SITE;
     // Seaward is +Z (south) from the terrace; stay within 50 degrees of it.
@@ -103,6 +111,7 @@ export class Walker {
 
   /** Stand on the ground at (x, z), facing the point (faceX, faceZ). Used by links to a place ("go to the site"). */
   standAt(x: number, z: number, faceX: number, faceZ: number): void {
+    this.passage = undefined;
     this.feet.set(x, Math.max(this.groundHeight(x, z), 0), z);
     this.vy = 0;
     this.onGround = true;
@@ -115,6 +124,7 @@ export class Walker {
   }
 
   standOnBeach(bearing: number): void {
+    this.passage = undefined;
     const cx = Math.cos(bearing);
     const cz = Math.sin(bearing);
     let d = this.law.worldRadiusMeters * 0.5;
@@ -206,8 +216,52 @@ export class Walker {
     this.place();
   }
 
+  // A covered tile has two floors. Only crossing the daylight lip selects the lower one.
+  private moveAcross(x: number, z: number) {
+    const map = this.passages!;
+    const t = map.get(atCell(x, z));
+    const old = this.passage;
+    if (old) {
+      const lip = old.cave.mouth[1] * CELL;
+      if (z >= lip) {
+        if (x < old.i * CELL + 0.12 || x > (old.i + 1) * CELL - 0.12) return;
+        this.passage = undefined;
+      } else {
+        if (!t || t.cave !== old.cave) return;
+        // Leave space between the eye's near plane and walls, including inside corners.
+        for (const dx of [-0.12, 0.12]) for (const dz of [-0.12, 0.12]) {
+          if (z + dz < lip && map.get(atCell(x + dx, z + dz))?.cave !== old.cave) return;
+        }
+        if (!t.open && this.feet.y + this.law.bodyHeightMeters > t.roof) return;
+        this.passage = t;
+      }
+    } else if (t?.open) {
+      if (this.feet.z < t.cave.mouth[1] * CELL || x < t.i * CELL + 0.12 || x > (t.i + 1) * CELL - 0.12) return;
+      this.passage = t;
+    }
+    this.feet.x = x;
+    this.feet.z = z;
+  }
+
   private step(dt: number): void {
     const law = this.law;
+    if (this.passage || this.passages?.size) {
+      const { x, z } = this.feet;
+      const here = this.passages?.get(atCell(x, z));
+      // Also covers an unseen visitor, a delayed subscription or a takedown.
+      if (this.passage && here !== this.passage) {
+        this.passage = undefined;
+        this.feet.y = this.groundHeight(x, z);
+        this.vy = 0;
+        this.onGround = true;
+      }
+      if (!this.passage && here?.open) {
+        this.passage = here;
+        this.feet.x = Math.min((here.i + 1) * CELL - 0.12, Math.max(here.i * CELL + 0.12, x));
+        this.feet.y = tileHeight(here, this.feet.x, z);
+        this.vy = 0;
+      }
+    }
     const h = this.held;
     this.clock += dt;
     if (h.has("ArrowLeft")) this.yaw += TURN * dt;
@@ -236,8 +290,13 @@ export class Walker {
         : law.walkSpeedMetersPerSecond;
     if (this.move.lengthSq() > 0) {
       this.move.normalize().multiplyScalar(speed * push * dt);
-      this.feet.x += this.move.x;
-      this.feet.z += this.move.z;
+      if (this.passages?.size) {
+        this.moveAcross(this.feet.x + this.move.x, this.feet.z);
+        this.moveAcross(this.feet.x, this.feet.z + this.move.z);
+      } else {
+        this.feet.x += this.move.x;
+        this.feet.z += this.move.z;
+      }
     }
     const r = Math.hypot(this.feet.x, this.feet.z);
     const maxR = law.worldRadiusMeters;
@@ -246,7 +305,7 @@ export class Walker {
       this.feet.z *= maxR / r;
     }
 
-    const ground = this.groundHeight(this.feet.x, this.feet.z);
+    const ground = this.passage ? tileHeight(this.passage, this.feet.x, this.feet.z) : this.groundHeight(this.feet.x, this.feet.z);
     const depth = -ground; // sea level is 0
     const jump = h.has("Space") || this.jumpQueued;
     this.jumpQueued = false;
@@ -269,6 +328,13 @@ export class Walker {
     }
     this.vy -= law.gravityMetersPerSecondSquared * dt;
     this.feet.y += this.vy * dt;
+    if (this.passage && !this.passage.open) {
+      const limit = Math.min(this.passage.roof - law.bodyHeightMeters, ground + 0.15);
+      if (this.feet.y > limit) {
+        this.feet.y = limit;
+        this.vy = 0;
+      }
+    }
     if (this.feet.y <= ground) {
       this.feet.y = ground;
       this.vy = 0;
@@ -284,6 +350,15 @@ export class Walker {
 
   /** Put the camera at the eye. */
   private place(): void {
+    if (this.passage && this.surfaceNear === undefined) {
+      this.surfaceNear = this.camera.near;
+      this.camera.near = 0.035;
+      this.camera.updateProjectionMatrix();
+    } else if (!this.passage && this.surfaceNear !== undefined) {
+      this.camera.near = this.surfaceNear;
+      this.surfaceNear = undefined;
+      this.camera.updateProjectionMatrix();
+    }
     const bob = this.swimming ? BOB * Math.sin(this.clock * 1.7) + 0.5 * BOB * Math.sin(this.clock * 2.9 + 1) : 0;
     this.camera.position.set(this.feet.x, this.feet.y + this.law.eyeHeightMeters + bob, this.feet.z);
     this.applyRotation();

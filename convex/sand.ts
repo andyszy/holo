@@ -14,7 +14,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { mintKey, requireLiveKey } from "./agents";
-import { draftHolds, keepSand, spendDraft, vReuse } from "./builds";
+import { caveSurvey, draftHolds, keepSand, spendDraft, vReuse } from "./builds";
+import { footprint, overlaps } from "../src/hooks/caves";
 import { refuse } from "./errors";
 import { openJoinMode } from "./kinds";
 import { LAW } from "./law";
@@ -164,7 +165,7 @@ async function sitesOf(ctx: QueryCtx, who: Builder) {
 /** Others' live sites, which a sand build must keep out of. */
 export const context = internalQuery({
   args: { citizen: v.optional(v.id("citizens")), key: v.optional(v.id("agentKeys")), visitorKey: v.optional(v.id("visitorKeys")) },
-  handler: async (ctx, who) => ({ otherSites: (await sitesOf(ctx, who)).others }),
+  handler: async (ctx, who) => ({ otherSites: (await sitesOf(ctx, who)).others, caves: (await caveSurvey(ctx)).caves }),
 });
 
 /** Put a checked sand build on the beach. Never a log event. The oldest washes away past the law's number. */
@@ -198,6 +199,9 @@ export const land = internalMutation({
     const { others, own } = await sitesOf(ctx, who);
     const [x, y, z] = args.position as [number, number, number];
     const box = bounds ?? { min: [x, y, z], max: [x, y, z] };
+    if ((await caveSurvey(ctx)).caves.some(o => overlaps(box, footprint(o.cave)))) {
+      return { ok: false as const, code: "CAVE_RESERVED" as const, message: "Keep the cave and its approach clear." };
+    }
     for (const s of others) {
       if (boxMeetsCircle(box.min, box.max, s)) return { ok: false as const, code: "IN_SITE" as const, message: `It reaches into "${s.title}", someone else's construction site.` };
     }

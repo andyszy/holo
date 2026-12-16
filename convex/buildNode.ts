@@ -31,6 +31,8 @@ import { type MeasuredMesh, checkPlacements } from "../src/hooks/placement";
 import { type HookCall, type Refusal, type Vec3, checkPlanShape, lawKey } from "../src/hooks/plan";
 import { checkSandCalls, checkSandObjects } from "../src/hooks/sand";
 import { groundHeight } from "../src/hooks/terrain";
+import { CELL, footprint, overlaps } from "../src/hooks/caves";
+import { caveSection } from "../src/server/caveSection";
 import { planAgent } from "../src/hooks/agent";
 import { type LoosePieces, loosePieces, reviewObject, standLink } from "../src/hooks/review";
 import { planHash } from "../src/server/planHash";
@@ -340,8 +342,8 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   // Check every placement against the law and the world as it is.
   const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
   const context = actor.citizen && !sand
-    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds })
-    : { authorName: "", site: null, existing: [], handlesTaken: [] };
+    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(c => c.hook.startsWith("cave.")) })
+    : { authorName: "", site: null, existing: [], handlesTaken: [], caveContext: undefined };
   const materials = new Map<string, MaterialGraph>([...shape.materials].map(([id, m]) => [id, m.graph]));
   const placed = checkPlacements({
     calls,
@@ -349,6 +351,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     materials,
     authorName: context.authorName,
     site: context.site,
+    caveContext: context.caveContext,
     requireSite: mode === "commit" && !sand,
     protectedThings: LAW.civil.protected,
     existing: new Map(context.existing),
@@ -360,6 +363,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   refusals.push(...placed.refusals);
   if (sand && placed.refusals.length === 0) {
     const sandContext = await ctx.runQuery(internal.sand.context, who(actor));
+    if (sandContext.caves.some(c => placed.objects.some(o => overlaps(o.bounds, footprint(c.cave))))) {
+      refusals.push({ call: null, hook: null, code: "CAVE_RESERVED", message: "Keep the cave and its approach clear." });
+    }
     refusals.push(...checkSandObjects(placed.objects, groundHeight, sandContext.otherSites, LAW.civil.sand, visitor));
   }
   if (refusals.length) return { ok: false, mode, refusals, meshes };
@@ -425,7 +431,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       }
       loose = looseByMesh.get(o.mesh) ?? null;
     }
-    const review = reviewObject({
+    const review = o.cave ? [`Inspect the section and plan. The ramp faces north; headroom is ${o.cave.height} m.`] : reviewObject({
       bounds: o.bounds,
       renderedTriangles: o.renderedTriangles,
       slots: o.measured.slots.length,
@@ -443,7 +449,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       renderedTriangles: o.renderedTriangles,
       bounds: o.bounds,
       review,
-      ...(mode === "commit" ? { link: standLink(o.bounds, o.rotation, groundHeight).path } : {}),
+      ...(mode === "commit" ? { link: o.cave
+        ? `/?start=${o.position[0]},${o.position[2] + CELL / 2},${o.position[0]},${o.position[2]}`
+        : standLink(o.bounds, o.rotation, groundHeight).path } : {}),
     };
   });
   const link = objectsSummary[0]?.link;
@@ -492,6 +500,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   for (const o of placed.objects) {
     const meshId = o.mesh;
     const previewFiles: Record<string, Id<"_storage">> = {};
+    if (o.cave) files.push((previewFiles.section = await store(ctx, caveSection(o.cave), "image/png")));
     if (meshId) {
       // Previews share what is left of the plan's sandbox time; without time left, the draft has no pictures.
       const left = Math.min(law.sandboxTimeMs, deadline - Date.now());
@@ -506,6 +515,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       if (pics.ok) for (const [view, png] of Object.entries(pics.pictures)) files.push((previewFiles[view] = await store(ctx, png, "image/png")));
     }
     draftObjects.push({
+      ...(o.cave ? { cave: o.cave } : {}),
       kind: o.kind,
       object: o.object ?? null,
       name: o.name,

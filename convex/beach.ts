@@ -53,7 +53,7 @@ export function siteGround({ x, z, radius }: Site, groundAt = groundHeight) {
   return { low, high, beach: onBeach(low, high) };
 }
 
-function bounds(o: Doc<"objects"> | Doc<"sandBuilds">) {
+export function bounds(o: Doc<"objects"> | Doc<"sandBuilds">) {
   const position: Vec3 = [o.position.x, o.position.y, o.position.z];
   if (!o.mesh) return { position, min: position, max: position };
   const box = worldBounds(o.mesh.min as Vec3, o.mesh.max as Vec3, {

@@ -14,6 +14,7 @@ import { float, mix, mx_noise_float, positionGeometry, positionWorld, smoothstep
 import { MeshStandardNodeMaterial } from "three/webgpu";
 
 import type { TierName } from "@/law/types";
+import { atCell } from "@/hooks/caves";
 import { type IslandShape, MONKEYPOD_SITE, TERRAIN_HALF_SIZE } from "./island";
 import { mulberry32, Noise2D } from "./prng";
 import { TIERS } from "./quality";
@@ -21,6 +22,11 @@ import { TIERS } from "./quality";
 /** Sample the same heightAt grid and b-c diagonal as island.buildGeometry.
  * The analytic surface can differ from the rendered one by an entire pebble. */
 export class Ground {
+  holes = new Set<string>();
+
+  cut(x: number, z: number) {
+    return this.holes.size > 0 && this.holes.has(atCell(x, z));
+  }
   private segments = 0;
   private cell = 0;
   private heights = new Float32Array();
@@ -292,6 +298,7 @@ export class Scatter {
         pose.quaternion.setFromUnitVectors(up, ground.normal);
         pose.rotateY(yaw);
         pose.scale.copy(scale);
+        if (ground.cut(x, z)) pose.scale.setScalar(0);
         pose.updateMatrix();
         mesh.setMatrixAt(i, pose.matrix);
       }

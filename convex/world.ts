@@ -20,6 +20,7 @@ const vObject = v.object({
   id: v.union(v.id("objects"), v.id("sandBuilds")),
   kind: v.string(),
   data: v.any(),
+  carved: v.optional(v.boolean()),
   position: vPoint,
   /** Who made it, or null for sand (no record is kept of who built sand). */
   owner: v.union(vAuthor, v.null()),
@@ -88,6 +89,7 @@ export const objects = query({
           id: o._id,
           kind: o.kind,
           data: o.data,
+          ...(o.carved ? { carved: true } : {}),
           position: o.position,
           owner: o.owner,
           by,

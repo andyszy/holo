@@ -175,6 +175,14 @@ export class ViewRig {
   update(dt: number): void {
     const w = this.walker;
     const feet = w.feet;
+    if (w.inCave) {
+      this.own.visible = 0;
+      this.heading = w.yaw;
+      this.pivotY = feet.y + this.pivotAbove();
+      this.lastFeet.copy(feet);
+      this.distance = 0;
+      return;
+    }
     this.sinceDrag += dt;
     if (!this.started) {
       this.started = true;
@@ -244,6 +252,7 @@ export class ViewRig {
 
   /** Put the camera where the view says, now (also after a drag between frames, so a tap picks along the right ray). */
   place(): void {
+    if (this.walker.inCave) return;
     if (this.mode === "first" && this.blend >= 1) return; // the walker has put the eye in place
     if (this.mode === "third") this.orbitPose(this.toPos, this.toQuat);
     else {

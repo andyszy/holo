@@ -6,9 +6,10 @@
  * answer an agent gets from `check` is the answer `commit` gives.
  */
 import type { BuildingLaw, ProtectedThing } from "../law/types";
+import { type Cave, type CaveContext, CELL, caveBounds, caveTriangles, checkCave, decoration, footprint, overlaps } from "./caves";
 import type { MaterialGraph } from "./materials";
 import { validateGraph } from "./materials";
-import { type HookCall, type Instance, type Plaque, type Refusal, type Vec3, lawKey, plaqueCorners, worldBounds, worldPoints } from "./plan";
+import { type HookCall, type Instance, type Plaque, type Refusal, type Transform, type Vec3, lawKey, plaqueCorners, worldBounds, worldPoints } from "./plan";
 
 /** What the server measured of one evaluated mesh. */
 export interface MeasuredMesh {
@@ -43,6 +44,7 @@ export interface Site {
 }
 
 export interface PlacementInput {
+  caveContext?: CaveContext;
   calls: HookCall[];
   meshes: Map<string, MeasuredMesh>;
   materials: Map<string, MaterialGraph>;
@@ -78,8 +80,26 @@ export function lowestGround(groundAt: (x: number, z: number) => number, min: Ve
 
 const allFinite = (...vs: Vec3[]) => vs.every((v) => v.every(Number.isFinite));
 
+/** The same conservative envelope for a proposed placement and an existing foundation. */
+export function buildEnvelope(mesh: MeasuredMesh, transform: Transform, plaque: Plaque | null, materials: Record<string, MaterialGraph>) {
+  const bounds = worldBounds(mesh.min, mesh.max, transform);
+  const plaqueBox = plaque ? worldPoints(plaqueCorners(plaque), transform) : null;
+  let moves = 0;
+  for (const g of Object.values(materials)) {
+    const limit = g?.out;
+    if (limit?.displacement !== undefined && typeof limit.displacementLimit === "number" && limit.displacementLimit > 0) moves = Math.max(moves, limit.displacementLimit);
+  }
+  const moveGrow = moves * (transform.scale ?? 1) * Math.max(1, ...(transform.instances ?? []).map(k => k.scale ?? 1));
+  for (let a = 0; a < 3; a++) {
+    bounds.min[a] = Math.min(bounds.min[a]!, plaqueBox?.min[a] ?? Infinity) - moveGrow;
+    bounds.max[a] = Math.max(bounds.max[a]!, plaqueBox?.max[a] ?? -Infinity) + moveGrow;
+  }
+  return { bounds, plaqueBox, moveGrow };
+}
+
 /** An object as the plan leaves it: what the log event records and the view stores. */
 export interface ResolvedObject {
+  cave?: Cave;
   call: number;
   kind: "place" | "revise";
   /** For a revision, the object's id. */
@@ -122,6 +142,22 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
     const r = (code: string, message: string, lawRef?: string, details?: Record<string, unknown>) =>
       refusals.push({ call: i, hook: call.hook, code, message, ...(lawRef ? { law: lawRef } : {}), ...(details ? { details } : {}) });
 
+    if (call.hook === "cave.carve" || call.hook === "cave.refill") {
+      if (input.calls.length !== 1) return r("BAD_CAVE", "Change one cave alone.");
+      const cave = checkCave(call, input);
+      if (typeof cave === "string") return r("BAD_CAVE", cave, "LAWS/natural/building.md");
+      if (!cave) return removals.push(call.object!);
+      const bounds = caveBounds(cave);
+      const triangles = caveTriangles(cave).length / 9;
+      rendered += triangles;
+      objects.push({
+        call: i, kind: call.object ? "revise" : "place", ...(call.object ? { object: call.object } : {}),
+        name: "Cave", cave, mesh: null, measured: { ...bounds, triangles, slots: [], bytes: 0 },
+        materials: {}, materialIds: null, position: [(cave.mouth[0] + 0.5) * CELL, cave.floor, cave.mouth[1] * CELL],
+        rotation: [0, 0, 0], scale: 1, instances: null, plaque: null, handle: null, bounds, renderedTriangles: triangles,
+      });
+      return;
+    }
     if ((call.hook === "object.remove" || call.hook === "object.revise") && input.site?.protectedId) {
       return r("PROTECTED", `This site is for placing "${input.site.protectedId}" only; change other things from another site.`, "LAWS/civil/protected.md");
     }
@@ -170,13 +206,11 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
     const plaque = call.plaque === undefined ? (prior?.plaque ?? null) : call.plaque;
     const handle = call.hook === "object.place" ? (call.handle ?? null) : (prior?.handle ?? null);
     const transform = { position, rotation, scale, ...(instances ? { instances } : {}) };
-    const bounds = worldBounds(measured.min, measured.max, transform);
+    const { bounds, plaqueBox, moveGrow } = buildEnvelope(measured, transform, plaque, materials);
     // Fail closed: a mesh, transform or plaque that is not finite is refused before any other test (NaN compares false).
     if (!allFinite(measured.min, measured.max, position, rotation) || !Number.isFinite(scale) || !allFinite(bounds.min, bounds.max)) {
       return r("BAD_GEOMETRY", "The object's size or place is not a finite number of metres; check the recipe, position, rotation, scale and instances.", lawKey("max_object_size_meters"));
     }
-    let plaqueBox: { min: Vec3; max: Vec3 } | null = null;
-    let moveGrow = 0;
     // A plaque sits on its object: its face within the mesh's own box grown by the law's margin, and part of the object's bounds.
     if (plaque) {
       const m = law.plaqueMarginMeters;
@@ -189,31 +223,10 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
           margin: m,
         });
       }
-      const pb = worldPoints(corners, transform);
-      plaqueBox = pb;
-      for (let a = 0; a < 3; a++) {
-        bounds.min[a] = Math.min(bounds.min[a]!, pb.min[a]!);
-        bounds.max[a] = Math.max(bounds.max[a]!, pb.max[a]!);
-      }
     }
     // Displacement is capped by the single mesh's own size, and the object's bounds grow by the most it may move.
     const meshSize = Math.max(measured.max[0] - measured.min[0], measured.max[1] - measured.min[1], measured.max[2] - measured.min[2]);
     const cap = meshSize * law.maxDisplacementFraction;
-    let moves = 0;
-    for (const g of Object.values(materials)) {
-      const limit = (g as { out?: { displacement?: unknown; displacementLimit?: unknown } })?.out;
-      if (limit?.displacement !== undefined && typeof limit.displacementLimit === "number" && limit.displacementLimit > 0) moves = Math.max(moves, limit.displacementLimit);
-    }
-    if (moves > 0) {
-      const instanceScale = Math.max(1, ...(instances ?? []).map((k) => k.scale ?? 1));
-      const grow = moves * scale * instanceScale;
-      moveGrow = grow;
-      for (let a = 0; a < 3; a++) {
-        bounds.min[a] = bounds.min[a]! - grow;
-        bounds.max[a] = bounds.max[a]! + grow;
-      }
-    }
-    if (!allFinite(bounds.min, bounds.max)) return r("BAD_GEOMETRY", "The object's bounds are not finite numbers of metres.", lawKey("max_object_size_meters"));
     const size: Vec3 = [bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]];
     const copies = instances?.length ?? 1;
     const renderedTriangles = measured.triangles * copies;
@@ -269,7 +282,16 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
       r("NO_SITE", "Claim a construction site where you will build before committing (POST /api/v1/sites).", "LAWS/natural/building.md");
     }
 
-    if (input.groundAt) {
+    let decorated = false;
+    if (input.caveContext) {
+      for (const { cave, mine } of input.caveContext.caves) {
+        if (!overlaps(bounds, footprint(cave))) continue;
+        if (!mine || biggest > law.maxObjectSizeMeters || !decoration(cave, bounds, input.caveContext.body))
+          r("CAVE_RESERVED", "Keep the entire cave and approach clear except for its maker's overhead decorations.");
+        else decorated = true;
+      }
+    }
+    if (input.groundAt && !decorated) {
       const ground = lowestGround(input.groundAt, bounds.min, bounds.max);
       if (!(bounds.max[1] >= ground)) {
         r(

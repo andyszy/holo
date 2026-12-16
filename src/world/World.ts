@@ -3,7 +3,8 @@
  * the owner calls `seek(t)` with a clock value it got from outside, then
  * `render(camera)`. Nothing in here reads the wall clock or unseeded randomness.
  */
-import { PCFShadowMap, Scene, Vector3, type PerspectiveCamera } from "three";
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshStandardMaterial, PCFShadowMap, Scene, Vector3, type PerspectiveCamera } from "three";
+import { type Cave, type Tile, CELL, caveTriangles, key, tiles } from "@/hooks/caves";
 import type { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
@@ -11,7 +12,7 @@ import { dayPhase, moonDirection, sunDirection } from "./clock";
 import { Glass } from "./glass";
 import { Grass } from "./grass";
 import { Ground, Scatter } from "./scatter";
-import { Island } from "./island";
+import { Island, TERRAIN_HALF_SIZE } from "./island";
 import type { QualitySettings } from "./quality";
 import { setShaderSun, setShaderTime } from "./shaderTime";
 import type { Sky } from "./sky";
@@ -38,6 +39,9 @@ export class World {
   readonly grass: Grass;
   readonly scatter: Scatter;
   private readonly ground: Ground;
+  readonly passages = new Map<string, Tile>();
+  private cuts = "[]";
+  private rock?: Mesh<BufferGeometry, MeshStandardMaterial>;
   readonly water: Water;
   private readonly immersion = new Underwater();
   readonly director: SkyDirector;
@@ -103,8 +107,50 @@ export class World {
     this.scene.add(sunLight, sunLight.target, sky.moonLight, sky.moonLight.target, sky.ambient);
   }
 
+  setCaves(caves: Cave[]) {
+    const signature = JSON.stringify(caves);
+    if (signature === this.cuts) return;
+    this.cuts = signature;
+    const previous = new Map(this.passages);
+    this.passages.clear();
+    this.ground.holes.clear();
+    const positions: number[] = [];
+    for (const cave of caves) {
+      const list = tiles(cave);
+      const old = previous.get(key(list[0]!.i, list[0]!.j))?.cave;
+      const same = old && JSON.stringify(old) === JSON.stringify(cave);
+      for (const t of list) {
+        const id = key(t.i, t.j);
+        if (t.open) this.ground.holes.add(id);
+        this.passages.set(id, same ? previous.get(id)! : t);
+      }
+      positions.push(...caveTriangles(cave));
+    }
+    if (this.rock) {
+      this.scene.remove(this.rock);
+      this.rock.geometry.dispose();
+      this.rock.material.dispose();
+      this.rock = undefined;
+    }
+    if (positions.length) {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+      geometry.computeVertexNormals();
+      this.rock = new Mesh(geometry, new MeshStandardMaterial({ color: 0x998575, side: DoubleSide, roughness: 1 }));
+      this.rock.receiveShadow = this.rock.castShadow = true;
+      this.scene.add(this.rock);
+    }
+    const segments = caves.length ? 2 * TERRAIN_HALF_SIZE / CELL : this.quality.islandSegments;
+    this.island.setSegments(segments, this.ground.holes);
+    this.ground.setGeometry(this.island.mesh.geometry);
+    this.grass.setTier(this.quality.name);
+    this.scatter.setTier(this.quality.name);
+    this.shadowFresh = false;
+  }
+
   /** Ground height under (x, z), never below the sea floor. */
   groundHeight(x: number, z: number): number {
+    if (this.passages.size && Math.abs(x) < TERRAIN_HALF_SIZE && Math.abs(z) < TERRAIN_HALF_SIZE) return this.ground.sample(x, z);
     return this.island.shape.heightAt(x, z);
   }
 
@@ -187,7 +233,7 @@ export class World {
     this.water.setTier(quality.name);
     this.director.setQuality(quality);
     this.water.resolutionScale = quality.waterResolutionScale;
-    this.island.setSegments(quality.islandSegments);
+    if (!this.passages.size) this.island.setSegments(quality.islandSegments);
     if (changed) {
       this.ground.setGeometry(this.island.mesh.geometry);
       this.grass.setTier(quality.name);
@@ -248,6 +294,8 @@ export class World {
   }
 
   dispose(): void {
+    this.rock?.geometry.dispose();
+    this.rock?.material.dispose();
     this.grass.dispose();
     this.scatter.dispose();
     this.island.dispose();

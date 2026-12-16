@@ -215,6 +215,10 @@ export function fixtureSource(opts: FixtureOptions): ObjectSource {
       : undefined,
   };
   const objects: Drawable[] = [];
+  if (names.includes("cave")) objects.push({
+    id: "fixture-cave", position: [-11.375, 6.6, 1.75], slots: {},
+    cave: { mouth: [-7, 1], floor: 6.6, height: 2.4, cells: [[-7, -6], [-7, -7], [-8, -7], [-7, -8], [-8, -8], [-7, -9]] },
+  });
   if (names.includes("palm") || names.includes("plaque")) objects.push(palm);
   if (names.includes("bigtree")) objects.push(...bigTreeStandIn(inlandSpot(ground, 100, 40)));
   const sites: Site[] = [];
