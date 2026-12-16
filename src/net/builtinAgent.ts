@@ -1,6 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 
 import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import { connect } from "./connection";
 
 export type BuiltinAgentState = FunctionReturnType<typeof api.builtinAgent.state>;
@@ -26,12 +27,13 @@ export async function startBuiltinAgent(): Promise<void> {
   await client.action(api.builtinAgent.start, {});
 }
 
-export async function sendToBuiltinAgent(text: string): Promise<void> {
+/** Names the session the page shows, so a stale tab cannot reach a newer one. */
+export async function sendToBuiltinAgent(session: Id<"builtinSessions">, text: string): Promise<void> {
   const client = await readyClient();
-  await client.action(api.builtinAgent.send, { text });
+  await client.action(api.builtinAgent.send, { session, text });
 }
 
-export async function closeBuiltinAgent(): Promise<void> {
+export async function closeBuiltinAgent(session: Id<"builtinSessions">): Promise<void> {
   const client = await readyClient();
-  await client.action(api.builtinAgent.close, {});
+  await client.action(api.builtinAgent.close, { session });
 }

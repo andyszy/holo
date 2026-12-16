@@ -20,6 +20,7 @@ import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, httpAction, internalMutation, internalQuery, type MutationCtx, query, type QueryCtx } from "./_generated/server";
+import { settleBeforeReversal } from "./builtinAgent";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenAction } from "./functions";
@@ -584,6 +585,8 @@ async function recordReversal(ctx: MutationCtx, a: Record_): Promise<string> {
   const total = Math.min(row.paidCents, r.cumulative ? Math.max(row.reversedCents, r.amountCents) : row.reversedCents + r.amountCents);
   const reversedCents = total - row.reversedCents;
   if (reversedCents <= 0) return await markEvent(ctx, a, "nothing more to reverse");
+  // An open built-in agent session ends and settles first, so its hold is spent or back in the balance.
+  if (row.for !== "dues") await settleBeforeReversal(ctx, row.citizen, row.mode);
   const terms = await reversalTerms(ctx, row, reversedCents);
   const payload: ReversalPayload = {
     ...(a.payload as Pick<ReversalPayload, "reason" | "stripe">),

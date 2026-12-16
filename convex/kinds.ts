@@ -1214,6 +1214,8 @@ export const KINDS: Record<string, KindRule> = {
       const session = sessionId ? await ctx.db.get("builtinSessions", sessionId) : null;
       if (!session || session.citizen !== draft.author.id || session.reserveEvent !== reserve._id) refuse("BAD_PAYLOAD", "A settlement names its session.");
       if (session.settleEvent) refuse("ALREADY_SETTLED", "That hold has already been settled.");
+      // Only a session that has stopped taking work is settled, so nothing it does after is left unpaid.
+      if (session.status !== "closing") refuse("NOT_CLOSING", "A session is settled once it is closing.");
       if (typeof p.costMicros !== "number" || !Number.isSafeInteger(p.costMicros) || p.costMicros < 0) {
         refuse("BAD_PAYLOAD", "A cost is a whole number of micro-dollars, zero or more.");
       }
@@ -1832,8 +1834,10 @@ type DuesPayload = { citizen: string; mode: MoneyMode; stripeAt: number; stripe:
 
 /**
  * Gifts a reversal takes from one hold: a code's, or a paid invitation's whose
- * code is not made yet. Or a claim on a built-in agent session's hold, paid at
- * its settlement from what the session did not use (backMicros and usesAfter 0).
+ * code is not made yet. Reversals recorded before a reversal first settled an
+ * open built-in agent session could instead claim that session's hold, paid at
+ * its settlement (`session`, with backMicros and usesAfter 0); no new reversal
+ * does, but the log keeps them and the replay reads them.
  */
 export interface HoldTake {
   invite?: Id<"invites">;
@@ -1967,24 +1971,9 @@ async function reversedBefore(ctx: QueryCtx, row: Doc<"stripePayments">): Promis
 }
 
 /**
- * The citizen's unsettled built-in agent session in these books, and how much
- * of its hold earlier reversals have not claimed. At most one session is
- * unsettled at a time, and it is the citizen's newest.
- */
-async function sessionHold(ctx: QueryCtx, citizen: Id<"citizens">, mode: MoneyMode): Promise<{ session: Id<"builtinSessions">; unclaimedMicros: number } | null> {
-  const session = await ctx.db.query("builtinSessions").withIndex("by_citizen_started", (q) => q.eq("citizen", citizen)).order("desc").first();
-  if (!session || session.status === "closed" || !session.reserveEvent) return null;
-  const reserve = await ctx.db.get("events", session.reserveEvent);
-  if ((reserve?.payload as { mode?: unknown } | undefined)?.mode !== mode) return null;
-  return { session: session._id, unclaimedMicros: Math.max(0, session.holdMicros - (session.claimMicros ?? 0)) };
-}
-
-/**
  * What reversing `reversedCents` more of a payment takes back, and from where.
- * A built-in agent session's hold is balance the citizen set aside to spend,
- * so it counts as balance: taken right after the free balance, before any
- * place on a code, and paid at the session's settlement from what it leaves
- * unused.
+ * A built-in agent session open for the citizen is settled before this is
+ * worked out (payments.ts), so its hold is back in the balance or spent.
  * Balance comes back in proportion to the cents reversed, counted on the
  * running total so a full reversal returns exactly what the payment is worth
  * now. Never more than was paid. Only what no rule can reach is shortfall.
@@ -2000,15 +1989,9 @@ export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, r
   let fromBalanceMicros = 0;
   let rest = clawbackMicros;
   if (row.for === "tokens") {
-    // The balance first, then what a session holds of it.
+    // The balance first.
     fromBalanceMicros = Math.min(rest, await available(ctx, row.citizen, row.mode));
     rest -= fromBalanceMicros;
-    const held = rest > 0 ? await sessionHold(ctx, row.citizen, row.mode) : null;
-    if (held && held.unclaimedMicros > 0) {
-      const takenMicros = Math.min(rest, held.unclaimedMicros);
-      fromHolds.push({ session: held.session, takenMicros, backMicros: 0, usesAfter: 0 });
-      rest -= takenMicros;
-    }
     // Then gifts this balance set aside on the buyer's own codes and that no one took yet, oldest code first.
     if (rest > 0) {
       const codes = await ctx.db
@@ -2045,13 +2028,6 @@ export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, r
       const room = (await returnedByCode(ctx, hold.invite)) + before.backMicros - before.takenMicros;
       fromBalanceMicros = Math.max(0, Math.min(rest, room, await available(ctx, row.citizen, row.mode)));
       rest -= fromBalanceMicros;
-      // What a session holds of that balance, within the same room.
-      const held = rest > 0 ? await sessionHold(ctx, row.citizen, row.mode) : null;
-      const takenMicros = held ? Math.max(0, Math.min(rest, room - fromBalanceMicros, held.unclaimedMicros)) : 0;
-      if (held && takenMicros > 0) {
-        fromHolds.push({ session: held.session, takenMicros, backMicros: 0, usesAfter: 0 });
-        rest -= takenMicros;
-      }
     }
   }
   return { clawbackMicros, fromBalanceMicros, fromHolds, shortfallMicros: rest };
@@ -2085,10 +2061,6 @@ async function applyPaymentReversal(ctx: MutationCtx, event: Written): Promise<v
     if (h.invite) {
       const code = (await ctx.db.get("invites", h.invite)) as Doc<"invites">;
       await ctx.db.patch("invites", code._id, { uses: h.usesAfter, gift: { ...code.gift!, heldMicros: code.gift!.heldMicros - gone } });
-    } else if (h.session) {
-      // The hold already left the balance. The claim is paid when the session settles.
-      const session = (await ctx.db.get("builtinSessions", h.session)) as Doc<"builtinSessions">;
-      await ctx.db.patch("builtinSessions", session._id, { claimMicros: (session.claimMicros ?? 0) + h.takenMicros });
     } else if (h.paid) {
       const paid = (await ctx.db.get("invitePayments", h.paid)) as Doc<"invitePayments">;
       await ctx.db.patch("invitePayments", paid._id, { uses: h.usesAfter, heldMicros: paid.heldMicros - gone, ...(h.usesAfter === 0 ? { closedBy: event._id } : {}) });

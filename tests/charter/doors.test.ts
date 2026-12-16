@@ -253,8 +253,6 @@ describe("internal functions", () => {
         "builtinAgent.trialRead",
         "builtinAgent.trialSend",
         "builtinAgent.trialStart",
-        // Run once after deploying the watch: gives sessions started before it a deadline and a watch (convex/builtinAgent.ts).
-        "builtinAgent.watchUnfinished",
         "claim.mint",
         "claim.mintFor",
         "invites.makeForSovereign",

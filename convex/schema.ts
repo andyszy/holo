@@ -303,6 +303,8 @@ export default defineSchema({
     /** Remote ids not deleted yet, comma-separated. Deletion runs after settling and is retried a few times; after that the sovereign deletes them. */
     leftAtOpenAI: v.optional(v.string()),
     tidyTries: v.optional(v.number()),
+    /** Which chain of deletion retries is current; a new chain (settling, or ids learned late) replaces the old one. */
+    tidyGen: v.optional(v.number()),
   })
     .index("by_citizen_started", ["citizen", "startedAt"])
     .index("by_status", ["status"]),

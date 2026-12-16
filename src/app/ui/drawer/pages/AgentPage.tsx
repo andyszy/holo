@@ -79,7 +79,7 @@ function Composer({ session, last }: { session: Session; last?: Line }) {
     setSending(true);
     setError(null);
     try {
-      await sendToBuiltinAgent(message);
+      await sendToBuiltinAgent(session.id, message);
       setText("");
     } catch (err) {
       setError(plainError(err));
@@ -92,7 +92,7 @@ function Composer({ session, last }: { session: Session; last?: Line }) {
     setEnding(true);
     setError(null);
     try {
-      await closeBuiltinAgent();
+      await closeBuiltinAgent(session.id);
       // Close schedules the work. Stay disabled until the query reports it ended.
     } catch (err) {
       setEnding(false);
