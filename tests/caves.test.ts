@@ -3,7 +3,7 @@ import { DoubleSide, PerspectiveCamera, Raycaster, Vector3, BufferGeometry, Floa
 import { expect, test } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { LAW } from "../convex/law";
-import { type Cave, type CaveContext, capHeight, capTiles, caveTriangleCount, caveTriangles, key, tiles } from "../src/hooks/caves";
+import { type Cave, type CaveContext, CELL, atCell, capHeight, capTiles, caveTriangleCount, caveTriangles, key, tileHeight, tiles } from "../src/hooks/caves";
 import { type PlacementInput, checkPlacements } from "../src/hooks/placement";
 import { checkPlanShape } from "../src/hooks/plan";
 import { checkSandCalls } from "../src/hooks/sand";
@@ -62,6 +62,62 @@ test("a flooded route needs continuous air, gentle banks and a way out", () => {
   expect(check({ profile: [[-0.55, 3], [-1.5, 3.8], [-1.9, 4.2]] })[0]?.message).toMatch(/one in two/);
   expect(check({ profile: [] })[0]?.message).toMatch(/row/);
   expect(check({ cells: [[-17, 3], [-16, 2], [-16, 1]] })[0]?.message).toMatch(/daylight/);
+});
+
+test("a swimmer can reach dry ground and return through the rendered passage with air the whole way", () => {
+  const route: Cave = { mouth: [-17, 10], floor: 0.25, height: 2.3,
+    cells: [[-17, 3], [-17, 2], [-17, 1], [-17, 0], [-17, -1], [-17, -2], [-17, -3], [-16, 1]],
+    profile: [[-0.55, 2.55], [-1.3, 3.3], [-1.8, 3.8], [-1.8, 3.8], [-1, 3], [-0.2, 2.2], [0.6, 2.1]] };
+  expect(checkPlacements({ ...input, site: { x: -29, z: 7, radius: 16 },
+    calls: [{ hook: "cave.carve", ...route }] }).refusals).toEqual([]);
+  const map = new Map(tiles(route).map(t => [key(t.i, t.j), t]));
+  const rock = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ side: DoubleSide }));
+  const shading: number[] = [];
+  const positions = caveTriangles(route, shading);
+  rock.geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  const down = new Vector3(0, -1, 0);
+  for (const t of map.values()) {
+    for (const offset of [0.3, 0.5, 0.7]) {
+      const x = (t.i + 0.5) * CELL, z = (t.j + offset) * CELL;
+      const floor = tileHeight(t, x, z);
+      const from = new Vector3(x, Math.max(0, floor) + 1, z);
+      const below = new Raycaster(from, down).intersectObject(rock)[0]!;
+      const above = new Raycaster(from, down.clone().negate()).intersectObject(rock)[0]!;
+      expect(below.point.y).toBeCloseTo(floor);
+      expect(above.distance).toBeGreaterThanOrEqual(1 - 1e-5);
+      const light = shading[below.face!.a * 3 + 2]!;
+      if (t.mouth) expect(light).toBeGreaterThan(0.6);
+      if (!t.slope) expect(light).toBeLessThan(0.11);
+    }
+  }
+  const camera = new PerspectiveCamera();
+  const walker = new Walker(camera, LAW.natural.movement, groundHeight, map);
+  const middle = -16.5 * CELL;
+  walker.standAt(middle, 11 * CELL, middle, 0);
+  for (const direction of [1, -1]) {
+    walker.setPad(direction, 0);
+    const modes = new Set<string>();
+    for (let i = 0; i < 1100; i++) {
+      walker.update(1 / 60);
+      const { x, z } = walker.feet;
+      if (!walker.inCave) {
+        if (direction < 0) break;
+        continue;
+      }
+      const floor = tileHeight(map.get(atCell(x, z))!, x, z);
+      expect(walker.swimming).toBe(floor < -1.3);
+      expect(camera.position.y).toBeGreaterThan(0.1);
+      modes.add(walker.swimming ? "swim" : floor < 0 ? "wade" : "walk");
+      if (direction > 0 && z < -4.55) break;
+    }
+    expect(modes.size).toBe(3);
+    expect(walker.inCave).toBe(direction > 0);
+    expect(walker.feet.y).toBeGreaterThan(0);
+    if (direction > 0) expect(walker.feet.z).toBeLessThan(-4.55);
+    else expect(walker.feet.z).toBeGreaterThanOrEqual(10 * CELL);
+  }
+  rock.geometry.dispose();
+  rock.material.dispose();
 });
 
 test("only the maker's entire overhead decoration fits; even the surface above is reserved", () => {

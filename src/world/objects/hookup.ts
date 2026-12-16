@@ -111,7 +111,10 @@ export function attachObjects(opts: {
   const ground = (x: number, z: number) => world.groundHeight(x, z);
   const layer = new ObjectsLayer(ground, {
     shadowLight: world.sky.sunLight, tier: world.qualityName,
-    covered: ({ x, y, z }) => world.passages.has(atCell(x, z)) && y < ground(x, z),
+    caveFloor: ({ x, y, z }) => {
+      const tile = world.passages.get(atCell(x, z));
+      return tile && y < ground(x, z) ? tile.floor[0] : undefined;
+    },
   });
   world.scene.add(layer.group);
   const hook = (cam: PerspectiveCamera) => {

@@ -313,7 +313,7 @@ function passage(c: Cave, ctx: CaveContext, input: PlacementInput) {
   for (const t of tiles(c)) {
     if (t.surface.some(h => h <= ctx.beach)) return "No cuts on or under the beach.";
     if (t.floor.some((h, k) => h < input.law.lowestBaseMeters || t.roof[k]! > input.law.highestTopMeters ||
-        t.roof[k]! < Math.max(0, h) + ctx.body + 0.25))
+        t.roof[k]! + 1e-9 < Math.max(0, h) + ctx.body + 0.25))
       return "Leave a full body and a quarter metre of air above both floor and sea level.";
     if (!t.slope && Math.abs(t.floor[0]! - t.floor[2]!) > CELL / 2)
       return "Passages may rise or fall at most one in two.";
