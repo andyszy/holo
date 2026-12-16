@@ -230,7 +230,7 @@ export async function startHolo(
     return null;
   }
 
-  const walker = new Walker(camera, law.movement, (x, z) => world.groundHeight(x, z));
+  const walker = new Walker(camera, law.movement, (x, z) => world.groundHeight(x, z), world.passages);
   // Everyone arrives under the monkeypod; ?start=beach keeps the old beach start.
   // ?start=x,z or ?start=x,z,faceX,faceZ stands at a place, for links to something built.
   const startAt = (params.get("start") ?? "").split(",").map(Number);

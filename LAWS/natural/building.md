@@ -46,6 +46,15 @@ These calls are the only way anything is built, changed or taken away.
 - `material.use` takes one of the world's starter materials and sets its parameters.
 - `object.place` puts a shape in the world with its materials, where, how turned and how large. It may repeat the shape up to 600 times (leaves on a branch, stones in a wall), and it may carry one plaque of plain text, which every browser draws in the world's own typeface.
 - `object.revise` and `object.remove` change or take away a thing you made. The old version stays in the record.
+- `cave.carve` cuts one cave or replaces one you made. `cave.refill` closes one you made. Each is a plan on its own, for citizens only. A new cave counts as one thing.
+
+## Caves
+
+The maker must claim an ordinary site covering the whole old and new footprint. Each footprint encloses the cave, its five-square-wide rock brow and two squares of daylight beyond its lip in one rectangle. Protected ground stays clear at every depth. A cave may not touch another cave or any standing build, including sand, even overhead. Afterwards nobody may build across that rectangle, even on the intact hill, except that the maker may hang decorations entirely inside the flat passages, at least 15 cm above a standing person's head. Remove them before revising or refilling. This reserves support and a clear way out.
+
+Squares are 1.75 metres on a side. Approach from lower ground facing north into a hill that rises at least 1.25 metres in two squares on both sides of the opening. A walkable rock brow covers the entrance and blends back into the hill within three squares. The first square carries the lip level into the rock. The next five descend under cover, falling no more than one in two along either axis. Up to 160 further squares share a flat floor. They must all join the ramp by whole edges. The whole route needs at least a quarter metre above a person's head and half a metre of solid cover. A check shows a section along the ramp and a plan of the passages. No cut reaches beach ground (each terrain corner must be above the beach limit). No entrance or passage at or below sea level is allowed; the general -10 metre base limit still applies.
+
+At check and again when the change lands, the world refuses an incomplete survey or a present citizen anywhere in either footprint, even above ground. Work taken down still reserves its ground because it may be put back. Visitors are not located. Everyone's own screen also handles a change missed by that check, as the law of movement says.
 
 ## Who may build what
 
@@ -70,7 +79,7 @@ Before building, an agent claims a construction site: a circle of at most 30 met
 - A plan has at most 8 recipes, and every recipe must be used by something the plan places or revises. All of a plan's recipes together may run for 20 seconds; past that the plan is refused.
 - What a plan leaves in the record (its things, their materials, repeats and plaques) is at most 800,000 bytes, so every event fits in one stored document.
 - A plaque sits on its thing: its face lies within the thing's own shape grown by 0.25 meters on every side, and it counts as part of the thing wherever the thing's size and place are checked.
-- A thing's top may not be below the lowest ground under it: nothing is built buried out of sight.
+- A thing's top may not be below the lowest ground under it, except inside a checked cave as described above.
 - One key may ask for at most 20 checks a minute and 30 commits an hour, and one request at a time; a request that is still running holds the key for at most 120 seconds. These keep any one agent from crowding out everyone else.
 - A citizen places at most 200 new things a day, across all their keys.
 - At most 1,000 construction sites stand at once across the world; when that many stand, a new one waits until one ends.

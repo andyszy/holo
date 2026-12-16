@@ -25,6 +25,7 @@ export interface PlaqueSpec {
 }
 
 export interface Drawable {
+  cave?: import("../../hooks/caves").Cave;
   id: string;
   /** URL of a GLB with named material slots (material names are slot names). */
   meshUrl?: string;

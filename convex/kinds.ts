@@ -104,6 +104,7 @@ export type Written = Doc<"events">;
 
 /** One object in a `build.committed` event, as it now stands. */
 export interface BuiltObject {
+  cave?: import("../src/hooks/caves").Cave;
   kind: "place" | "revise";
   object?: string;
   name: string;
@@ -821,6 +822,7 @@ export const KINDS: Record<string, KindRule> = {
       const id = typeof p.object === "string" ? ctx.db.normalizeId("objects", p.object) : null;
       const object = id ? await ctx.db.get("objects", id) : null;
       if (!object || object.reality !== draft.reality || object.hiddenBy) refuse("NO_SUCH_OBJECT", "There is no such object.");
+      if (object.carved) refuse("BAD_CAVE", "Only a checked cave call may change a cave.");
       // The first rule of property (SPEC, Building): a citizen changes only what they made.
       if (draft.author.kind === "citizen" && !sameAuthor(object.owner, draft.author)) {
         refuse("NOT_YOURS", "You may change only what you made.");
@@ -902,6 +904,7 @@ export const KINDS: Record<string, KindRule> = {
       for (const o of p.objects) {
         const fields = {
           name: o.name,
+          ...(o.cave ? { carved: true, data: o.cave } : {}),
           ...(o.mesh ? { mesh: o.mesh } : {}),
           ...(o.materials ? { materials: o.materials } : {}),
           rotation: o.rotation,

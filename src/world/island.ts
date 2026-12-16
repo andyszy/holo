@@ -32,6 +32,7 @@ import { MeshStandardNodeMaterial, type Node, PhysicalLightingModel } from "thre
 
 import { swashNode, wetting } from "./ocean/swashNode";
 import { Noise2D } from "./prng";
+import { key } from "../hooks/caves";
 
 /** Half the width of the terrain patch, in meters. */
 export const TERRAIN_HALF_SIZE = 140;
@@ -135,7 +136,7 @@ export class IslandShape {
 }
 
 /** Bake heights, normals, ambient occlusion and crease into one geometry. */
-function buildGeometry(shape: IslandShape, segments: number): BufferGeometry {
+function buildGeometry(shape: IslandShape, segments: number, holes?: Set<string>): BufferGeometry {
   const verts = segments + 1;
   const size = TERRAIN_HALF_SIZE * 2;
   const cell = size / segments;
@@ -183,6 +184,7 @@ function buildGeometry(shape: IslandShape, segments: number): BufferGeometry {
   for (let j = 0; j < segments; j++) {
     for (let i = 0; i < segments; i++) {
       const a = j * verts + i;
+      if (holes?.size && holes.has(key(i - segments / 2, j - segments / 2))) continue;
       const b = a + 1;
       const c = a + verts;
       const d = c + 1;
@@ -198,7 +200,7 @@ function buildGeometry(shape: IslandShape, segments: number): BufferGeometry {
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
   geometry.setAttribute("ao", new BufferAttribute(ao, 1));
   geometry.setAttribute("crease", new BufferAttribute(crease, 1));
-  geometry.setIndex(new BufferAttribute(indices, 1));
+  geometry.setIndex(new BufferAttribute(indices.subarray(0, n), 1));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
@@ -375,11 +377,11 @@ export class Island {
     this.mesh.receiveShadow = true;
   }
 
-  setSegments(segments: number): void {
-    if (segments === this.segments) return;
+  setSegments(segments: number, holes?: Set<string>): void {
+    if (!holes && segments === this.segments) return;
     this.segments = segments;
     const old = this.mesh.geometry;
-    this.mesh.geometry = buildGeometry(this.shape, segments);
+    this.mesh.geometry = buildGeometry(this.shape, segments, holes);
     old.dispose();
   }
 

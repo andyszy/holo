@@ -243,7 +243,7 @@ export class Grass {
       for (let i = 0; i < roots.count; i++) {
         const y = ground.sample(roots.getX(i), roots.getZ(i));
         roots.setY(i, y);
-        roots.setW(i, y < 0.8 || y > 11.6 || ground.normal.y < 0.77 ? 0 : sizes[i]!);
+        roots.setW(i, y < 0.8 || y > 11.6 || ground.normal.y < 0.77 || ground.cut(roots.getX(i), roots.getZ(i)) ? 0 : sizes[i]!);
       }
       roots.needsUpdate = true;
       bounds.setFromBufferAttribute(roots);

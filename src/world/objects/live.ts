@@ -84,12 +84,14 @@ function drawableOf(o: {
 }
 
 function fromWorld(o: WorldObject): Drawable | null {
+  if ("carved" in o && o.carved) return { id: o.id, cave: o.data, slots: {}, position: [o.position.x, o.position.y, o.position.z] };
   return drawableOf({ ...o, position: [o.position.x, o.position.y, o.position.z] as Vec3, rotation: o.rotation as V3 });
 }
 
 function fromDraft(draft: Draft): Drawable[] {
   const out: Drawable[] = [];
   draft.objects.forEach((o, i) => {
+    if (o.cave) return out.push({ id: `${draft.id}:${i}`, cave: o.cave, slots: {}, position: o.position });
     const d = drawableOf({ ...o, id: `${draft.id}:${i}`, materials: o.materials });
     if (d) out.push(d);
   });

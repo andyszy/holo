@@ -5,6 +5,7 @@
  * server and browser.
  */
 import type { BuildingLaw } from "../law/types";
+import { type CaveCall, caveShape } from "./caves";
 import { type MaterialGraph, starterGraph, validateGraph } from "./materials";
 
 export type Vec3 = [number, number, number];
@@ -34,6 +35,7 @@ export interface Plaque {
 }
 
 export type HookCall =
+  | CaveCall
   | { hook: "mesh.fromRecipe"; id: string; language: "sculta" | "js"; source: string }
   | { hook: "material.define"; id: string; graph: MaterialGraph }
   | { hook: "material.use"; id: string; starter: string; params?: Record<string, unknown> }
@@ -161,6 +163,11 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
     const hook = typeof call?.hook === "string" ? call.hook : null;
     const r = (code: string, message: string, lawRef?: string, details?: Record<string, unknown>) => refuse(i, hook, code, message, lawRef, details);
     switch (call?.hook) {
+      case "cave.carve":
+      case "cave.refill":
+        if (calls.length !== 1 || !caveShape(call)) r("BAD_CAVE", "Use one cave call alone: integer mouth and cells, floor and height, or refill by object id.");
+        if (jsonBytes(call) + 1024 > law.maxPlanPayloadBytes) r("PLAN_TOO_BIG", "The cave exceeds the record limit.");
+        return;
       case "mesh.fromRecipe": {
         if (typeof call.id !== "string" || !ID.test(call.id)) return r("BAD_ID", "A mesh id is lower-case letters, digits and hyphens, starting with a letter.");
         if (recipes.has(call.id)) return r("DUPLICATE_ID", `Mesh "${call.id}" is defined twice.`);
@@ -265,7 +272,7 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
         if (typeof call.object !== "string") r("BAD_REFERENCE", "object.remove needs the id of an object you made.");
         return;
       default:
-        r("UNKNOWN_HOOK", `There is no hook "${String(hook)}". Hooks: mesh.fromRecipe, material.define, material.use, object.place, object.revise, object.remove.`);
+        r("UNKNOWN_HOOK", `There is no hook "${String(hook)}". Hooks: mesh.fromRecipe, material.define, material.use, object.place, object.revise, object.remove, cave.carve, cave.refill.`);
     }
   });
   if (recipes.size > law.maxRecipesPerPlan) {

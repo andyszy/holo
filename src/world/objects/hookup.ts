@@ -10,6 +10,7 @@
  *                             draft in through window.__holoPreview.show(draft)
  */
 import { Box3, Vector3, type PerspectiveCamera } from "three";
+import { caveBounds } from "@/hooks/caves";
 
 import type { World } from "@/world/World";
 import { ObjectsLayer } from "./ObjectsLayer";
@@ -124,6 +125,10 @@ export function attachObjects(opts: {
   const fallback = params.get("bench") === "1" && params.get("live") !== "1" ? emptySource : liveSource;
   const source = fixtures.length ? fixtureSource({ names: fixtures, ground, now: opts.now }) : (opts.source ?? fallback);
   const subs: Unsubscribe[] = [];
+  const show = (list: Drawable[]) => {
+    world.setCaves(list.flatMap(d => d.cave ? [d.cave] : []));
+    layer.setObjects(list.filter(d => !d.cave));
+  };
 
   const draftId = params.get("draft");
   const preview = !!opts.preview && !!draftId;
@@ -137,11 +142,16 @@ export function attachObjects(opts: {
     // Draw one draft's objects, frame the camera on them, and resolve after two drawn frames.
     const draw = (id: string, draft: Drawable[] | null) => {
       // A draft is shown as already landed: no fade.
-      layer.setObjects((draft ?? []).map((d) => ({ ...d, landedAt: -Infinity })));
+      show((draft ?? []).map((d) => ({ ...d, landedAt: -Infinity })));
       if (!draft || draft.length === 0) return;
       void layer.whenLoaded().then(async () => {
         const box = new Box3();
         for (const d of draft) {
+          if (d.cave) {
+            const { min, max } = caveBounds(d.cave);
+            box.expandByPoint(new Vector3(...min)).expandByPoint(new Vector3(...max));
+            continue;
+          }
           const one = layer.bounds(d.id);
           if (one) box.union(one);
         }
@@ -162,7 +172,7 @@ export function attachObjects(opts: {
       subs.push(source.watchDraft(draftId, (draft) => draw(draftId, draft)));
     }
   } else {
-    subs.push(source.watchObjects((list) => layer.setObjects(list)));
+    subs.push(source.watchObjects(show));
     subs.push(source.watchSites((list) => layer.setSites(list)));
   }
 

@@ -653,6 +653,7 @@ export default defineSchema({
     kind: v.string(),
     /** Shapes, materials and the rest, as data. Clients never run code from here. */
     data: v.any(),
+    carved: v.optional(v.boolean()),
     position: vPoint,
     owner: vAuthor,
     visibility: vVisibility,
@@ -679,6 +680,7 @@ export default defineSchema({
   })
     .index("by_reality", ["reality"])
     .index("by_created_by", ["createdBy"])
+    .index("by_carved", ["reality", "carved", "removedBy"])
     .index("by_handle", ["handle"]),
 
   /** Agent keys. Only a keyed hash of the key is kept; the key is shown once. Not part of the log. */
