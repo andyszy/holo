@@ -5,7 +5,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import { estimateCostMicros, lineOf, spendLimitCents } from "../convex/builtin";
 import {
   CLOSING_AT_MOST, EARLIER_REASON, FINAL_READS, POLL_QUIET_AT_MOST, READ_EVERY, REASONS, RESTARTS_AT_MOST, SESSION_AT_MOST, STARTING_AT_MOST, STARTS_PER_DAY,
-  REBILL_EVERY, SEND_TRIES, TIDY_AFTER_MINUTES, TIDY_CHECK_AFTER, UNRECONCILED, WATCH_EVERY,
+  REBILL_EVERY, SEND_TRIES, SENDS_AT_MOST, TIDY_AFTER_MINUTES, TIDY_CHECK_AFTER, TURN_GRACE, UNRECONCILED, WATCH_EVERY,
 } from "../convex/builtinAgent";
 import { keyWorks } from "../convex/agents";
 import { reversalTerms } from "../convex/kinds";
@@ -165,6 +165,18 @@ const billed = async (t: World) => (await events(t)).filter((e) => e.kind === "a
 const costs = async (t: World) => (await billed(t)).map((e) => (e.payload as { costMicros: number }).costMicros);
 const lines = (t: World) => t.run((ctx) => ctx.db.query("builtinLines").collect());
 
+/**
+ * OpenAI answers the outstanding turn: a final answer is listed while the
+ * session reads idle, so the next poll frees the turn for another message.
+ */
+let answers = 0;
+async function answer(t: World) {
+  fake.items.push({ id: `answer_${++answers}`, type: "message", role: "assistant", status: "completed", phase: "final_answer", content: [{ type: "output_text", text: "Done." }] });
+  const row = (await sessionRow(t))!;
+  await t.action(internal.builtinAgent.pump, { session: row._id, gen: row.pumpGen });
+  expect((await sessionRow(t))!.turn).toBeUndefined();
+}
+
 async function opened() {
   const who = await citizen();
   await who.start();
@@ -292,7 +304,8 @@ test("relay passes finished lines beyond unfinished work, keeps its place at the
   expect((await lines(t)).slice(2)).toMatchObject([
     { role: "agent", text: "Building.", final: false },
     { role: "agent", text: "Done.", final: true },
-    { role: "work", text: "build\nholo_ak_••••", final: false },
+    // The command shows; its answer stays with the agent (review 8, S2).
+    { role: "work", text: "build", final: false },
   ]);
   expect(JSON.stringify(await state())).not.toContain("notARealKey");
 });
@@ -364,6 +377,7 @@ test("a rise the balance cannot pay draws what is there and records the rest as 
 
 test("send validates, uses the line id once, retires the old pump and explains a refused message", async () => {
   const { t, send, pump } = await opened();
+  await answer(t);
   await expect(send("   ")).rejects.toThrow(/EMPTY_MESSAGE/);
   await expect(send("hi\u0000there")).rejects.toThrow(/BAD_CHARACTERS/);
   await expect(send("a".repeat(4001))).rejects.toThrow(/MESSAGE_TOO_LONG/);
@@ -376,6 +390,7 @@ test("send validates, uses the line id once, retires the old pump and explains a
   await pump();
   expect(fake.requests).toHaveLength(calls);
   expect(person.delivery).toBe("delivered");
+  await answer(t);
   fake.failures.set(`POST ${remote}/events`, 400);
   await expect(send("Again.")).rejects.toThrow(/SEND_FAILED/);
   const notice = (await lines(t)).at(-1)!;
@@ -387,6 +402,7 @@ test("send validates, uses the line id once, retires the old pump and explains a
 
 test("review 6, blocker 4: a message whose answer says nothing is retried under the same key, then marked unconfirmed", async () => {
   const { t, send, state } = await opened();
+  await answer(t);
   fake.failures.set(`POST ${remote}/events`, 500);
   const before = fake.requests.length;
   const sending = send("Unsure.").catch((e: Error) => e);
@@ -397,7 +413,10 @@ test("review 6, blocker 4: a message whose answer says nothing is retried under 
   expect(tries.map((r) => r.headers["idempotency-key"])).toEqual(Array(SEND_TRIES).fill(line._id));
   expect(line.delivery).toBe("unknown");
   expect(await sessionRow(t)).toMatchObject({ inFlight: 0, unknownSendAt: expect.any(Number) });
-  expect(await state()).toMatchObject({ session: { working: false }, lines: expect.arrayContaining([expect.objectContaining({ text: "Unsure.", delivery: "unknown" })]) });
+  // OpenAI may have taken it, so it holds the turn (review 8, blocker 2) until the session reads stopped past the grace.
+  expect(await state()).toMatchObject({ session: { working: true, busy: true }, lines: expect.arrayContaining([expect.objectContaining({ text: "Unsure.", delivery: "unknown" })]) });
+  await later(t, TURN_GRACE + 8000);
+  expect(await state()).toMatchObject({ session: { working: false, busy: false } });
   // Closing soon after: a message OpenAI may still have is Holo's to absorb, marked for the operator.
   fake.failures.clear();
   await t.action(internal.builtinAgent.finish, { session: (await sessionRow(t))!._id, reason: "closed" });
@@ -407,6 +426,7 @@ test("review 6, blocker 4: a message whose answer says nothing is retried under 
 
 test("the session and chat are private to the citizen who started it", async () => {
   const { t, me, send } = await opened();
+  await answer(t);
   await send("A private plan.");
   expect(await t.query(api.builtinAgent.state, {})).toEqual({ enabled: true, citizen: false });
   const { code } = await me.mutation(api.invites.make, {});
@@ -536,6 +556,7 @@ test("a trial from the command line founds its own citizen and runs the same ses
   expect(before.balanceMicros).toBeGreaterThanOrEqual(starting);
 
   await t.action(internal.builtinAgent.trialStart, { name });
+  await answer(t);
   await t.action(internal.builtinAgent.trialSend, { name, text: "Build one small sandcastle." });
   await later(t, 0);
   const open = await t.query(internal.builtinAgent.trialRead, { name });
@@ -613,10 +634,11 @@ test("a close that dies after marking the session closing is closed by the watch
   // Closing begins, and nothing ever runs the close-out: no reading after this one, no deletion.
   expect(await t.mutation(internal.builtinAgent.stop, { session, reason: "closed" })).toBe(true);
   const requests = fake.requests.length;
-  // Closed in the watch's own mutation; the first deletion attempt then cancels, reads the count and deletes.
+  // Closed in the watch's own mutation; the first deletion attempt then cancels, reads the count, reads any
+  // finished answers once more (review 8, S3) and deletes.
   await later(t, CLOSING_AT_MOST + WATCH_EVERY);
   expect((await sessionRow(t))!.leftAtOpenAI).toBeUndefined();
-  expect(fake.requests.slice(requests).map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${remote}/events`, `GET ${remote}`, `DELETE ${remote}`, `DELETE ${vault}`]);
+  expect(fake.requests.slice(requests).map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${remote}/events`, `GET ${remote}`, `GET ${remote}/items`, `DELETE ${remote}`, `DELETE ${vault}`]);
   const drawn = price(200_000);
   expect(await sessionRow(t)).toMatchObject({ status: "closed", closingReason: "you closed it", billedMicros: drawn });
   expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
@@ -654,8 +676,11 @@ test("a citizen can start the agent only so many times a day", async () => {
       });
     }
   });
-  await expect(start()).rejects.toThrow(/SLOW_DOWN/);
-  vi.setSystemTime(Date.now() + 86_400_000 + 1000);
+  // Failed starts count, and the refusal says when the earliest leaves the 24 hours (review 8, S6).
+  await expect(start()).rejects.toThrow(/SLOW_DOWN.*counting starts that failed.*again in 24 hours/);
+  vi.setSystemTime(Date.now() + 86_400_000 - 30 * 60_000);
+  await expect(start()).rejects.toThrow(/again in 30 minutes/);
+  vi.setSystemTime(Date.now() + 30 * 60_000 + 1000);
   await start();
 });
 
@@ -1460,8 +1485,8 @@ test("review 4: an end notice is rebuilt from its numbers, and stored lines are 
 });
 
 test("review 4: only the Build line Holo sent is labelled as sent for the citizen, even once it has scrolled out of the newest lines", async () => {
-  const { t, state, pump, send } = await opened();
-  await pump();
+  const { t, state, send } = await opened();
+  await answer(t);
   await send("make it taller");
   const person = ((await state()) as { lines: { role: string; text: string; sentForYou: boolean }[] }).lines.filter((l) => l.role === "person");
   expect(person.map((l) => l.sentForYou)).toEqual([true, false]);
@@ -1693,6 +1718,7 @@ for (const later404 of ["no count", "a lower count", "gone"] as const) {
 
 test("review 7, blocker 2: a retry is admitted afresh, so a stop during its wait sends nothing more, and closing cancels at once", async () => {
   const { t, me, send, keys } = await opened();
+  await answer(t);
   const key = (await keys())[0]!;
   const posts = () => fake.requests.filter((r) => r.path === `${remote}/events` && r.body.includes("input.message"));
   const before = posts().length;
@@ -1717,6 +1743,7 @@ test("review 7, blocker 2: a retry is admitted afresh, so a stop during its wait
 
 test("review 7, blocker 2: once the session stops, a message taken before is not admitted, and is withheld rather than sent", async () => {
   const { t, session } = await opened();
+  await answer(t);
   // Taken while the session was open; the session stops before the action sends it.
   const taken = await t.mutation(internal.builtinAgent.outgoing, { citizen: (await sessionRow(t))!.citizen, session, text: "Late." });
   if ("ended" in taken) throw new Error("not taken");
@@ -1738,4 +1765,155 @@ test("review 7, S4: a change of books stops the session even when OpenAI's count
   await expect(send("Still there?")).rejects.toThrow(/SESSION_ENDED/);
   expect(await sessionRow(t)).toMatchObject({ status: "closing", closingReason: REASONS.books });
   await lacks(t, "otherBooks");
+});
+
+// Review 8.
+
+test("review 8, blocker 1: a mixed lookup page keeps its readable match, and a later stale zero takes nothing back or deletes", async () => {
+  const { t, start } = await citizen();
+  // The create reply is lost. The list holds this session with 20 cents counted, then an entry Holo cannot read.
+  fake.failures.set(`POST ${sessions}`, 503);
+  fake.found.push({ ...fake.session, spend_control: { consumed: 20 } }, { id: "sess_broken", status: "idle", metadata: { holo_session: "another" } });
+  await start();
+  expect(await costs(t)).toEqual([200_000]);
+  expect(await sessionRow(t)).toMatchObject({ status: "open", openaiSession: "sess_test", consumedCents: 20 });
+  // Later lookups and readings show the same session at zero, and idle: nothing is given back or deleted on that.
+  fake.found.length = 0;
+  fake.found.push({ ...fake.session, spend_control: { consumed: 0 } });
+  Object.assign(fake.session, { status: "idle", spend_control: { consumed: 0 } });
+  const session = (await sessionRow(t))!._id;
+  await t.action(internal.builtinAgent.finish, { session, reason: "closed" });
+  await later(t, FINAL_READS * READ_EVERY + TIDY_AFTER_MINUTES[0]! * 60_000 + 1000);
+  expect(await costs(t)).toEqual([200_000]);
+  await lacks(t, "finalAt");
+  expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === remote)).toEqual([]);
+});
+
+test("review 8, blocker 1: a lookup with two matches adopts neither, charges the higher count and marks the session", async () => {
+  const { t, start } = await citizen();
+  fake.failures.set(`POST ${sessions}`, 503);
+  fake.found.push({ ...fake.session, spend_control: { consumed: 20 } }, { ...fake.session, id: "sess_twin", spend_control: { consumed: 35 } });
+  await expect(start()).rejects.toThrow(/START_FAILED/);
+  await later(t, 0);
+  expect(await costs(t)).toEqual([350_000]);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed", unreconciled: UNRECONCILED.unclear, leftAtOpenAI: "vault_test" });
+  await lacks(t, "openaiSession");
+  // Cleanup finds the same two and still guesses at neither: nothing is deleted, the vault included.
+  await later(t, TIDY_AFTER_MINUTES.reduce((a, b) => a + b, 0) * 60_000 + TIDY_CHECK_AFTER);
+  expect(await costs(t)).toEqual([350_000]);
+  expect(fake.requests.filter((r) => r.method === "DELETE")).toEqual([]);
+});
+
+test("review 8, blocker 2: one turn at a time, from any tab, so no message waits in OpenAI's queue to start after a stop", async () => {
+  const { t, send, state, session } = await opened();
+  const posts = () => fake.requests.filter((r) => r.path === `${remote}/events` && r.body.includes("input.message"));
+  // The Build line's turn is outstanding: a second message, from this tab or another, is refused before anything is sent.
+  expect(await state()).toMatchObject({ session: { busy: true, working: true } });
+  const sent = posts().length;
+  const tabs = await Promise.allSettled([send("From one tab."), send("From another.")]);
+  expect(tabs.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+  expect(String((tabs[0] as PromiseRejectedResult).reason)).toMatch(/BUSY/);
+  expect(posts()).toHaveLength(sent);
+  expect((await lines(t)).filter((l) => l.role === "person")).toHaveLength(1);
+  // The floor stop then finds nothing queued behind the running turn: cancelling it ends all work.
+  await t.action(internal.builtinAgent.finish, { session, reason: "closed" });
+  await later(t, FINAL_READS * READ_EVERY);
+  expect(posts()).toHaveLength(sent);
+  expect(await sessionRow(t)).toMatchObject({ status: "closed" });
+  await lacks(t, "turn");
+});
+
+test("review 8, blocker 2: a turn is freed only on evidence it ended, and at once when OpenAI plainly did not take the message", async () => {
+  const { t, send, state } = await opened();
+  const row = () => sessionRow(t);
+  // Delivered, and the next reading says idle before any work shows: not yet evidence, since the turn may not have started.
+  const gen = (await row())!.pumpGen;
+  await t.action(internal.builtinAgent.pump, { session: (await row())!._id, gen });
+  expect((await row())!.turn).toMatchObject({ settledAt: expect.any(Number) });
+  expect((await state())).toMatchObject({ session: { busy: true } });
+  // OpenAI works on it, then reads idle: over.
+  fake.session.status = "in_progress";
+  await t.action(internal.builtinAgent.pump, { session: (await row())!._id, gen });
+  expect((await row())!.turn).toMatchObject({ seen: true });
+  fake.session.status = "idle";
+  await t.action(internal.builtinAgent.pump, { session: (await row())!._id, gen });
+  await lacks(t, "turn");
+  // A message OpenAI refuses frees the turn straight away.
+  fake.failures.set(`POST ${remote}/events`, 400);
+  await expect(send("Refused.")).rejects.toThrow(/SEND_FAILED/);
+  await lacks(t, "turn");
+});
+
+test("review 8, S1: a send whose action died is settled as unknown once, and a refused retry does not erase an earlier doubt", async () => {
+  const { t, session, send } = await opened();
+  await answer(t);
+  // A message is taken, and its sending action dies before it reports.
+  const taken = await t.mutation(internal.builtinAgent.outgoing, { citizen: (await sessionRow(t))!.citizen, session, text: "Lost sender." });
+  if ("ended" in taken) throw new Error("not taken");
+  expect(await sessionRow(t)).toMatchObject({ inFlight: 1 });
+  await later(t, SENDS_AT_MOST);
+  expect((await lines(t)).find((l) => l.text === "Lost sender.")).toMatchObject({ delivery: "unknown" });
+  expect(await sessionRow(t)).toMatchObject({ inFlight: 0, unknownSendAt: expect.any(Number) });
+  // A report arriving after that changes nothing more.
+  await t.mutation(internal.builtinAgent.sent, { session, line: taken.line, outcome: "delivered" });
+  expect(await sessionRow(t)).toMatchObject({ inFlight: 0 });
+
+  // The first attempt of the next message gets no clear answer, and the retry finds the session gone: still unknown.
+  await later(t, TURN_GRACE + 8000);
+  await lacks(t, "turn");
+  fake.failures.set(`POST ${remote}/events`, 500);
+  fake.before.set(`POST ${remote}/events`, async () => {
+    fake.before.set(`POST ${remote}/events`, async () => fake.failures.set(`POST ${remote}/events`, 404));
+  });
+  const sending = send("Maybe.").catch((e: Error) => e);
+  await later(t, SEND_TRIES * READ_EVERY);
+  expect(String(await sending)).toMatch(/SEND_UNCONFIRMED/);
+  expect((await lines(t)).find((l) => l.text === "Maybe.")).toMatchObject({ delivery: "unknown" });
+});
+
+test("review 8, S3: a paid answer still on its way when the session closes is read once more and kept before the session is deleted", async () => {
+  const { t, pump, finish } = await opened();
+  await pump();
+  // A finished answer and a reading arrive together; the session closes entirely before the poll's items return.
+  fake.items.push({ id: "late", type: "message", role: "assistant", status: "completed", phase: "final_answer", content: [{ type: "output_text", text: "Your bench is built." }] });
+  fake.session.spend_control.consumed = 21;
+  fake.before.set(`GET ${remote}/items`, async () => {
+    await finish();
+    expect(await sessionRow(t)).toMatchObject({ status: "closed" });
+  });
+  await pump();
+  // That poll's answer arrived after the close and was not written by it.
+  expect((await lines(t)).map((l) => l.text)).not.toContain("Your bench is built.");
+  await later(t, 0);
+  // Cleanup reads it once before it deletes, and writes it once.
+  const kept = (await lines(t)).filter((l) => l.text === "Your bench is built.");
+  expect(kept).toHaveLength(1);
+  expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === remote)).toHaveLength(1);
+  expect(await costs(t)).toEqual([200_000, 210_000]);
+});
+
+test("review 8, S4: a session's key works only in its own books, so a change of books admits no keyed check before any poll", async () => {
+  const { t, id } = await opened();
+  const works = () => t.run(async (ctx) => {
+    const row = (await ctx.db.query("builtinSessions").collect())[0]!;
+    return keyWorks(await ctx.db.get("agentKeys", row.key), id);
+  });
+  expect(await works()).toBe(true);
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_builtin_not_a_real_key");
+  expect(await works()).toBe(false);
+  vi.stubEnv("STRIPE_SECRET_KEY", undefined);
+  expect(await works()).toBe(false);
+});
+
+test("review 8, S5: a final count whose remote session cannot be deleted is marked as such, not as a missing count", async () => {
+  const { t, finish } = await opened();
+  fake.failures.set(`DELETE ${remote}`, 500);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await finish();
+    await later(t, TIDY_AFTER_MINUTES.reduce((a, b) => a + b, 0) * 60_000 + TIDY_CHECK_AFTER);
+    expect(await sessionRow(t)).toMatchObject({ status: "closed", finalAt: expect.any(Number), unreconciled: UNRECONCILED.notDeleted });
+  } finally {
+    warn.mockRestore();
+  }
 });

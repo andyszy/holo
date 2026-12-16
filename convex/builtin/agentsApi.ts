@@ -239,18 +239,26 @@ export function getSession(o: AgentsApiOptions, id: string) {
  * create reply was lost is found. OpenAI's list can lag a new session, so an
  * empty answer does not prove none was made.
  */
+/** What a lookup by metadata found: the matching sessions Holo could read, and how many more matched that it could not. */
+export type Lookup = { sessions: SessionView[]; unreadable: number };
+
+/**
+ * Sessions whose own metadata matches, whatever the list was filtered by.
+ * Each entry is checked on its own: one Holo cannot read neither hides a
+ * readable match nor is taken for one; a matching one is counted as unreadable.
+ */
 export function findSessions(o: AgentsApiOptions, metadata: Record<string, string>) {
   const query = new URLSearchParams({ limit: "20", order: "desc" });
   for (const [k, value] of Object.entries(metadata)) query.set(`metadata[${k}]`, value);
-  return request(o, "GET", `${SESSIONS}?${query}`, (raw, clean) => {
+  return request(o, "GET", `${SESSIONS}?${query}`, (raw, clean): Lookup | null => {
     if (!record(raw) || !Array.isArray(raw.data)) return null;
-    const found: SessionView[] = [];
+    const found: Lookup = { sessions: [], unreadable: 0 };
     for (const item of raw.data) {
-      const view = readSession(item, clean);
-      if (!view) return null;
-      // Only a session whose own metadata matches, whatever the list was filtered by.
       const own = record(item) && record(item.metadata) ? item.metadata : null;
-      if (own && Object.entries(metadata).every(([k, value]) => own[k] === value)) found.push(view);
+      if (!own || !Object.entries(metadata).every(([k, value]) => own[k] === value)) continue;
+      const view = readSession(item, clean);
+      if (view) found.sessions.push(view);
+      else found.unreadable++;
     }
     return found;
   });

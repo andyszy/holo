@@ -14,15 +14,22 @@ import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { endForKey } from "./builtinStop";
 import { citizenMutation } from "./functions";
+import type { MoneyMode } from "./ledgerKinds";
+import { currentMode } from "./stripe";
 import { LAW } from "./law";
 import { keyedHash, randomSecret } from "./secrets";
 import { publicTextProblem } from "../src/hooks/plan";
 
 const PURPOSE = "agent-key";
 
-/** A key works while it is the citizen's own, not revoked, and not past its expiry. Checked where a key is presented and again where its work is kept. */
+/**
+ * A key works while it is the citizen's own, not revoked, not past its
+ * expiry, and, for a key bound to books, while the deployment keeps them.
+ * Checked where a key is presented and again where its work is kept.
+ */
 export function keyWorks(key: Doc<"agentKeys"> | null, citizen: Id<"citizens">, now = Date.now()): key is Doc<"agentKeys"> {
-  return !!key && !key.revokedAt && key.citizen === citizen && (key.expiresAt === undefined || key.expiresAt > now);
+  return !!key && !key.revokedAt && key.citizen === citizen && (key.expiresAt === undefined || key.expiresAt > now)
+    && (key.books === undefined || key.books === currentMode());
 }
 
 /**
@@ -34,7 +41,7 @@ export async function requireLiveKey(ctx: QueryCtx, key: Id<"agentKeys"> | undef
   if (key && citizen && !keyWorks(await ctx.db.get("agentKeys", key), citizen)) refuse("BAD_KEY", "That key is unknown or has been revoked.");
 }
 
-export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string, expiresAt?: number): Promise<{ id: Id<"agentKeys">; key: string }> {
+export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string, expiresAt?: number, books?: MoneyMode): Promise<{ id: Id<"agentKeys">; key: string }> {
   const clean = name.trim();
   if (clean.length < 1 || clean.length > 60) refuse("BAD_NAME", "Name the key in 1 to 60 characters, e.g. \"Claude Code on my laptop\".");
   // A key's name is shown in the record of what it built, so it follows the plaque rules.
@@ -46,7 +53,9 @@ export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: 
   const key = randomSecret("holo_ak_");
   const hash = await keyedHash(PURPOSE, key);
   if (hash === null) throw new Error("Set HOLO_CLAIM_SECRET (16+ characters) on the deployment first.");
-  const id = await ctx.db.insert("agentKeys", { citizen: citizen._id, name: clean, hash, createdAt: Date.now(), ...(expiresAt !== undefined ? { expiresAt } : {}) });
+  const id = await ctx.db.insert("agentKeys", {
+    citizen: citizen._id, name: clean, hash, createdAt: Date.now(), ...(expiresAt !== undefined ? { expiresAt } : {}), ...(books ? { books } : {}),
+  });
   return { id, key };
 }
 

@@ -285,6 +285,18 @@ export default defineSchema({
     lastBilledEvent: v.optional(v.id("events")),
     /** Messages sent to OpenAI whose outcome is not known yet (the Build line included). Closing waits for them. */
     inFlight: v.optional(v.number()),
+    /**
+     * The one turn the session may have outstanding at OpenAI: its message's
+     * line, when it was taken, when its sending settled and whether OpenAI was
+     * seen working on it. No other message is taken while it is here, so no
+     * turn waits in OpenAI's queue to start after a stop.
+     */
+    turn: v.optional(v.object({
+      line: v.id("builtinLines"),
+      since: v.number(),
+      settledAt: v.optional(v.number()),
+      seen: v.optional(v.boolean()),
+    })),
     /** A message has gone to OpenAI: until then the session has done no work and needs no count. */
     inputSent: v.optional(v.boolean()),
     /** When a message's delivery was last left unknown. */
@@ -674,6 +686,8 @@ export default defineSchema({
     revokedAt: v.optional(v.number()),
     /** A key that stops working at this time whatever else happens: a built-in agent session's key, at the session's deadline. */
     expiresAt: v.optional(v.number()),
+    /** A key that works only while the deployment keeps these books: a built-in agent session's key, in its session's. */
+    books: v.optional(vMode),
     /** When the key last took a request slot (convex/limits.ts `begin`), so its citizen can tell a live key from a forgotten one. */
     lastUsedAt: v.optional(v.number()),
   })

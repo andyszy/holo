@@ -73,7 +73,8 @@ function Composer({ session }: { session: Session }) {
   const message = text.trim();
   const length = [...message].length;
   const over = length > MAX_CHARACTERS;
-  const canSend = !disabled && !sending && !!message && !over;
+  // One message at a time: the next waits here, in the field, until the agent answers the last.
+  const canSend = !disabled && !sending && !session.busy && !!message && !over;
 
   async function send() {
     if (!canSend) return;
@@ -148,6 +149,7 @@ function Composer({ session }: { session: Session }) {
         />
         <p aria-live="polite" style={{ ...small, ...tabular, marginTop: 6, color: over ? C.warn : C.muted }}>
           {length} of {MAX_CHARACTERS} characters
+          {session.busy && !sending ? " · You can send when the agent answers." : ""}
         </p>
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 10, flexWrap: "wrap" }}>
           <Button primary type="submit" disabled={!canSend}>{sending ? "Sending…" : "Send"}</Button>
@@ -202,7 +204,7 @@ function Talk({ state }: { state: CitizenState }) {
             Holo&apos;s own agent builds with you, using your key and your building balance. What its work uses is charged from your balance every few seconds as it
             goes, and checks of its plans are charged as for any agent. It starts when your balance holds at least {amount(state.floorMicros)} and stops if it falls below that.
             A session runs three hours at most and stops after 20 idle minutes, and a plan it left waiting for balance is dropped when it ends.
-            You can start ten sessions a day.
+            You can start it ten times in 24 hours, and it works on one message at a time.
           </p>
           <p style={{ ...body, ...tabular }}>Balance now: {exactAmount(state.balanceMicros)}</p>
           <Button primary disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : "Start"}</Button>

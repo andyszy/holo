@@ -7,7 +7,6 @@ import {
   costBudgetMicros,
   createSession,
   findSessions,
-  PRESENCE_NOT_KEPT,
   createVault,
   deleteSession,
   deleteVault,
@@ -100,10 +99,22 @@ describe("the hosted Agents API", () => {
     const mine = { ...session, metadata: { holo_session: "abc" } };
     const o = api({ object: "list", data: [{ ...session, id: "sess_other", metadata: { holo_session: "xyz" } }, mine], has_more: false });
     // Only a session whose own metadata matches counts, whatever the list was filtered by.
-    expect(await findSessions(o, { holo_session: "abc" })).toMatchObject({ ok: true, value: [{ id: session.id, consumedCents: 20 }] });
-    expect((await findSessions(o, { holo_session: "abc" })).ok && (await findSessions(o, { holo_session: "abc" }) as { value: unknown[] }).value).toHaveLength(1);
+    const found = await findSessions(o, { holo_session: "abc" });
+    expect(found).toMatchObject({ ok: true, value: { sessions: [{ id: session.id, consumedCents: 20 }], unreadable: 0 } });
+    expect(found.ok && found.value.sessions).toHaveLength(1);
     expect(o.fetch.mock.calls[0]![0]).toBe("https://api.openai.com/v1/agents/sessions?limit=20&order=desc&metadata%5Bholo_session%5D=abc");
-    expect(await findSessions(api({ object: "list", data: [{ id: 1 }] }), { holo_session: "abc" })).toMatchObject({ ok: false, code: "BAD_RESPONSE" });
+    expect(await findSessions(api({ object: "list" }), { holo_session: "abc" })).toMatchObject({ ok: false, code: "BAD_RESPONSE" });
+  });
+
+  it("reads each entry of a lookup on its own, so one Holo cannot read neither hides a match nor passes for one (review 8, blocker 1)", async () => {
+    const mine = { ...session, metadata: { holo_session: "abc" } };
+    const broken = { id: "sess_broken", status: "idle", metadata: { holo_session: "xyz" } };
+    // A bad entry for another session is skipped: the readable match and its count stand.
+    expect(await findSessions(api({ object: "list", data: [mine, broken] }), { holo_session: "abc" }))
+      .toMatchObject({ ok: true, value: { sessions: [{ id: session.id, consumedCents: 20 }], unreadable: 0 } });
+    // A bad entry that claims this session's id is counted, so the lookup is not taken as clear.
+    expect(await findSessions(api({ object: "list", data: [mine, { ...broken, metadata: { holo_session: "abc" } }] }), { holo_session: "abc" }))
+      .toMatchObject({ ok: true, value: { sessions: [{ id: session.id }], unreadable: 1 } });
   });
 
   it("refuses invalid network, spending or expiry bounds before sending anything", async () => {
@@ -306,17 +317,16 @@ describe("the chat relay", () => {
   });
 
   it("unwraps completed work and shows the tail and exit code of failed work", () => {
-    const guide = { ...command, command: command.command.replace("/person", "/guide") };
-    expect(lineOf(guide)).toEqual({
+    expect(lineOf(command)).toEqual({
       itemId: "cmd_test", role: "work", final: false,
-      text: `curl -s https://holo.build/api/v1/guide -H "Authorization: Bearer $HOLO_KEY"\n${command.output}`,
+      text: `curl -s https://holo.build/api/v1/person -H "Authorization: Bearer $HOLO_KEY"`,
     });
-    // Where the citizen stands is answered to the agent and never kept (review 7, S2).
-    const here = lineOf({ ...command, output: '{"here":true,"position":[12.5,0,-3.25],"heading":1.2}' })!;
-    expect(here.text).toBe(`curl -s https://holo.build/api/v1/person -H "Authorization: Bearer $HOLO_KEY"\n${PRESENCE_NOT_KEPT}`);
-    expect(here.text).not.toContain("12.5");
-    const tail = "x".repeat(600);
-    expect(lineOf({ ...command, command: "build", status: "failed", output: `old${tail}`, exit_code: 2 })?.text).toBe(`build\n…${tail}\nexit 2`);
+    // No command's answer is kept, however the agent read where its citizen stands (review 8, S2): a script, then a display.
+    const position = '{"here":true,"position":[12.5,0,-3.25],"heading":1.2}';
+    for (const indirect of [{ command: "node where.js", output: position }, { command: "cat /tmp/here.json", output: position }]) {
+      expect(lineOf({ ...command, ...indirect })!.text).toBe(indirect.command);
+    }
+    expect(lineOf({ ...command, command: "build", status: "failed", output: `old${position}`, exit_code: 2 })?.text).toBe("build\nexit 2");
     expect(lineOf({ ...command, status: "in_progress" })).toBeNull();
     expect(lineOf({ type: "unknown", id: "other" })).toBeNull();
   });
@@ -333,9 +343,10 @@ describe("the chat relay", () => {
     const line = lineOf({ type: "message", id: "msg_test", role: "user", content });
     expect(line?.text).toHaveLength(8000);
     expect(line?.text.startsWith("holo_ak_•••• ")).toBe(true);
-    const work = lineOf({ ...command, command: `echo ${secret}`, output: `${secret} ${"x".repeat(590)}` });
+    const work = lineOf({ ...command, command: `echo ${secret} ${"x".repeat(9000)}`, output: secret });
     expect(work?.text).not.toContain("testTESTtest0123");
-    expect(work?.text.startsWith("echo holo_ak_••••\n…")).toBe(true);
+    expect(work?.text).toHaveLength(8000);
+    expect(work?.text.startsWith("echo holo_ak_•••• ")).toBe(true);
   });
 });
 

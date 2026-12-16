@@ -27,9 +27,6 @@ function messageText(content: unknown): string {
     .join("");
 }
 
-/** Shown in place of the answer to a reading of where the citizen stands. */
-export const PRESENCE_NOT_KEPT = "(where you stand: read by the agent, not kept)";
-
 /**
  * Leave unfinished work for a later read. Redact, and mask the session's own
  * ids, before either cut, so a key can't lose its identifying prefix and no
@@ -51,10 +48,9 @@ export function lineOf(item: unknown, ids: string[] = []): ChatLine | null {
   }
   if (raw.type !== "command_execution" || !finished || typeof raw.command !== "string") return null;
   const command = raw.command.replace(/^\/bin\/bash -lc '(.*)'$/s, "$1");
-  // Where the citizen stands is answered to the agent and not kept (LAWS/civil/agents.md): the command shows, its answer does not.
-  const output = /\/person\b/.test(command) ? PRESENCE_NOT_KEPT : typeof raw.output === "string" ? clean(raw.output) : "";
+  // A command's answer stays with the agent and is never kept: it may hold where the citizen stands, however
+  // the agent read it (LAWS/civil/agents.md). The command shows, and how a failed one ended.
   const lines = [clean(command)];
-  if (output) lines.push(output.length > 600 ? `…${output.slice(-600)}` : output);
   if (typeof raw.exit_code === "number" && raw.exit_code !== 0) lines.push(`exit ${raw.exit_code}`);
   return { itemId: raw.id, role: "work", text: lines.join("\n").slice(0, 8000), final: false };
 }
