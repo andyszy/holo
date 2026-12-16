@@ -6,7 +6,7 @@ import ClaimForm from "./ClaimForm";
 const TITLE = "Become a citizen of Holo";
 const DESCRIPTION = `Join with your phone number and build anywhere on the island. New citizens get $${LAW.civil.citizenship.welcomeGiftUsd} to build with while the welcome gifts last.`;
 
-// What a shared link to this page shows. The picture is the island's own (app/opengraph-image.tsx).
+// What a shared link to this page shows. The picture is opengraph-image.tsx beside this file.
 export const metadata: Metadata = {
   title: "Claim · Holo",
   description: DESCRIPTION,
