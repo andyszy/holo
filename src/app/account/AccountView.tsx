@@ -27,7 +27,7 @@ export default function AccountView() {
   );
 
   return (
-    <div style={{ ...themeVars(LIGHT), colorScheme: "light", minHeight: "100dvh", background: C.paper, color: C.ink, font: `400 15px/1.55 ${FONT}` }}>
+    <div className="holo-page" style={{ ...themeVars(LIGHT), colorScheme: "light", background: C.paper, color: C.ink, font: `400 15px/1.55 ${FONT}` }}>
       <main style={{ maxWidth: 520, margin: "0 auto", padding: "8vh 24px 48px" }}>
         {me === undefined ? null : me === null ? (
           <>
