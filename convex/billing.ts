@@ -145,9 +145,7 @@ async function entryRow(ctx: QueryCtx, entry: Doc<"tokenEntries">, event: Doc<"e
     }
     case "giftBack":
       if (event.kind === "agent.settled" && typeof p.drawnMicros === "number") {
-        const reclaimed = typeof p.reclaimedMicros === "number" ? p.reclaimedMicros : 0;
-        const note = `used ${dollars(p.drawnMicros)}${reclaimed > 0 ? ` and ${dollars(reclaimed)} went to a refund` : ""}`;
-        return { ...base, kind: "giftBack", drawKind: event.kind, note };
+        return { ...base, kind: "giftBack", drawKind: event.kind, note: `used ${dollars(p.drawnMicros)}` };
       }
       return { ...base, kind: "giftBack" };
     case "reversal":

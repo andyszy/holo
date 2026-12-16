@@ -10,12 +10,12 @@ import { type CitizenState, type Line, type Session, activity, amount, meter } f
 
 const MAX_CHARACTERS = 4000;
 
-function ChatLine({ line, sentForYou }: { line: Line; sentForYou: boolean }) {
+function ChatLine({ line }: { line: Line }) {
   switch (line.role) {
     case "person":
       return (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", margin: "14px 0 8px" }}>
-          {sentForYou ? <p style={{ ...small, marginBottom: 3, fontWeight: 600 }}>Sent for you</p> : null}
+          {line.sentForYou ? <p style={{ ...small, marginBottom: 3, fontWeight: 600 }}>Sent for you</p> : null}
           <p
             style={{
               margin: 0,
@@ -163,7 +163,6 @@ function Talk({ state }: { state: CitizenState }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
-  const firstPerson = lines.findIndex((line) => line.role === "person");
   const last = lines.at(-1);
 
   useEffect(() => {
@@ -188,7 +187,7 @@ function Talk({ state }: { state: CitizenState }) {
         <ol aria-label="Your conversation with Astra" aria-live="polite" style={{ listStyle: "none", margin: 0, padding: 0, overflowWrap: "anywhere" }}>
           {lines.map((line, i) => (
             <li key={`${line.at}:${i}`} style={{ marginBottom: 12 }}>
-              <ChatLine line={line} sentForYou={i === firstPerson} />
+              <ChatLine line={line} />
             </li>
           ))}
         </ol>

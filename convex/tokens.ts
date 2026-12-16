@@ -14,6 +14,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
+import { settling } from "./held";
 import { LAW } from "./law";
 import { booksMode } from "./ledger";
 import type { MoneyMode, TokenEntryKind } from "./ledgerKinds";
@@ -64,6 +65,19 @@ export async function available(ctx: QueryCtx, citizenId: Id<"citizens">, mode: 
   return row?.micros ?? 0;
 }
 
+/**
+ * What a new spend may use now: the balance, or nothing while a Stripe
+ * reversal waits for the citizen's built-in agent session in these books
+ * (convex/held.ts). Plans wait meanwhile and run once it has settled.
+ */
+export async function spendable(ctx: QueryCtx, citizenId: Id<"citizens">, mode: MoneyMode | null = currentMode()): Promise<number> {
+  if (mode === null || (await settling(ctx, citizenId, mode))) return 0;
+  return await available(ctx, citizenId, mode);
+}
+
+/** While a reversal waits, only the session's settlement, a check that already ran, and the reversal itself lower the balance. */
+const WHILE_SETTLING = new Set(["agent.settled", "check.charged", "payment.reversed"]);
+
 async function write(ctx: MutationCtx, citizen: Id<"citizens">, mode: MoneyMode, event: Id<"events">, kind: TokenEntryKind, delta: number): Promise<number> {
   const logged = await ctx.db.get("events", event);
   if (!logged) refuse("NO_SUCH_EVENT", "A balance changes only with an event in the log.");
@@ -78,6 +92,9 @@ async function write(ctx: MutationCtx, citizen: Id<"citizens">, mode: MoneyMode,
     .unique();
   const after = (row?.micros ?? 0) + delta;
   if (after < 0) refuse("INSUFFICIENT_BALANCE", "A building balance cannot go below zero.");
+  if (delta < 0 && !WHILE_SETTLING.has(logged.kind) && (await settling(ctx, citizen, mode))) {
+    refuse("TRY_AGAIN_SOON", "Your balance is being settled with a payment Stripe took back. Try again in a few minutes.");
+  }
   if (row) await ctx.db.patch("tokenBalances", row._id, { micros: after, updatedBy: event });
   else await ctx.db.insert("tokenBalances", { citizen, mode, micros: after, updatedBy: event });
   await ctx.db.insert("tokenEntries", { citizen, mode, kind, micros: delta, balanceAfterMicros: after, at: logged.at, event });
@@ -97,13 +114,18 @@ export async function creditTokens(
   const logged = await ctx.db.get("events", args.event);
   if (!logged || CREDIT_KINDS[logged.kind as keyof typeof CREDIT_KINDS] !== args.kind) refuse("NOT_A_CREDIT", "Only a credit's own event raises a balance.");
   const after = await write(ctx, args.citizen, args.mode, args.event, args.kind, args.micros);
+  await wakeWaiting(ctx, args.citizen);
+  return after;
+}
+
+/** Runs the citizen's waiting plans, oldest first, if any wait (LAWS/civil/agents.md). The runner checks the balance itself. */
+export async function wakeWaiting(ctx: MutationCtx, citizen: Id<"citizens">): Promise<void> {
   const waiting = await ctx.db
     .query("waitingChecks")
-    .withIndex("by_citizen", (q) => q.eq("citizen", args.citizen))
+    .withIndex("by_citizen", (q) => q.eq("citizen", citizen))
     .filter((q) => q.eq(q.field("state"), "waiting"))
     .first();
-  if (waiting) await ctx.scheduler.runAfter(0, internal.buildNode.runWaiting, { citizen: args.citizen });
-  return after;
+  if (waiting) await ctx.scheduler.runAfter(0, internal.buildNode.runWaiting, { citizen });
 }
 
 /**
@@ -119,7 +141,10 @@ export async function settleReversal(
   const logged = await ctx.db.get("events", args.event);
   if (!logged || logged.kind !== "payment.reversed") refuse("NOT_A_REVERSAL", "Only a recorded reversal takes credit back.");
   if (!Number.isSafeInteger(args.micros)) refuse("BAD_AMOUNT", "A reversal changes a balance by a whole number of micro-dollars.");
-  return await write(ctx, args.citizen, args.mode, args.event, "reversal", args.micros);
+  const after = await write(ctx, args.citizen, args.mode, args.event, "reversal", args.micros);
+  // Change from part-emptied places can leave more balance than before.
+  if (args.micros > 0) await wakeWaiting(ctx, args.citizen);
+  return after;
 }
 
 /**

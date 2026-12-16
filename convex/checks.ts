@@ -25,7 +25,8 @@ import { LAW } from "./law";
 import { appendEvent } from "./log";
 import { currentMode } from "./stripe";
 import { takenDownBuildNames } from "./takedowns";
-import { available } from "./tokens";
+import { keyWorks } from "./agents";
+import { available, spendable, wakeWaiting } from "./tokens";
 
 /** What the longest check may cost, cost plus the surcharge, micro-dollars: the balance a check needs to start. */
 export function neededToStart(): number {
@@ -39,18 +40,18 @@ async function dropRow(ctx: MutationCtx, row: Doc<"waitingChecks">): Promise<voi
 }
 
 /**
- * Drops the plans a key left waiting, when a built-in agent session ends and
- * revokes it: no agent is left to ask for the result. Returns how many.
+ * Drops the plans a key left waiting, when it is revoked: no agent is left to
+ * ask for the result. Returns how many.
  */
-export async function dropWaitingFor(ctx: MutationCtx, citizen: Id<"citizens">, key: Id<"agentKeys">): Promise<number> {
-  const rows = await ctx.db.query("waitingChecks").withIndex("by_citizen", (q) => q.eq("citizen", citizen)).take(100);
-  let dropped = 0;
-  for (const r of rows) {
-    if (r.key !== key || r.state !== "waiting") continue;
-    await dropRow(ctx, r);
-    dropped++;
-  }
-  return dropped;
+export async function dropWaitingFor(ctx: MutationCtx, key: Id<"agentKeys">): Promise<number> {
+  const rows = await ctx.db.query("waitingChecks").withIndex("by_key_state", (q) => q.eq("key", key).eq("state", "waiting")).take(100);
+  for (const r of rows) await dropRow(ctx, r);
+  return rows.length;
+}
+
+/** A plan whose key was revoked or ran out is dropped rather than put back in the queue. */
+async function keyGone(ctx: MutationCtx, r: Doc<"waitingChecks">): Promise<boolean> {
+  return !keyWorks(await ctx.db.get("agentKeys", r.key), r.citizen);
 }
 
 /** Drops a citizen's waiting plans that ran out, and answers no one asks for any more. */
@@ -66,6 +67,8 @@ async function sweep(ctx: MutationCtx, citizen: Id<"citizens">): Promise<Doc<"wa
     // A run that died without finishing gives its plan back to the queue after the longest a check may run.
     const stuck = r.state === "running" && (r.startedAt ?? 0) + longestCheckMs() * 2 < now;
     if (gone) {
+      await dropRow(ctx, r);
+    } else if (stuck && (await keyGone(ctx, r))) {
       await dropRow(ctx, r);
     } else if (stuck) {
       await ctx.db.patch("waitingChecks", r._id, { state: "waiting" });
@@ -102,7 +105,7 @@ export const gate = internalMutation({
     const same = rows.find((r) => r.key === key && r.planHash === planHash);
     if (same?.state === "done" && same.result) return { go: "stored", result: same.result };
     if (same?.state === "running") return { go: "running" };
-    const balanceMicros = await available(ctx, citizen, mode);
+    const balanceMicros = await spendable(ctx, citizen, mode);
     const neededMicros = neededToStart();
     if (balanceMicros >= neededMicros) {
       // Balance is here now: the plan runs at once rather than waiting its turn.
@@ -122,8 +125,7 @@ export const gate = internalMutation({
 export const enqueue = internalMutation({
   args: { citizen: v.id("citizens"), key: v.id("agentKeys"), keyName: v.string(), planHash: v.string(), plan: v.id("_storage"), name: v.string() },
   handler: async (ctx, a): Promise<{ waiting: true; id: Id<"waitingChecks"> } | { waiting: false; full: number } | { waiting: false; revoked: true }> => {
-    const key = await ctx.db.get("agentKeys", a.key);
-    if (!key || key.revokedAt || key.citizen !== a.citizen) {
+    if (!keyWorks(await ctx.db.get("agentKeys", a.key), a.citizen)) {
       await ctx.storage.delete(a.plan);
       return { waiting: false, revoked: true };
     }
@@ -150,6 +152,8 @@ export const enqueue = internalMutation({
       expiresAt: now + LAW.civil.agents.waitingCheckLifetimeHours * 3_600_000,
       state: "waiting",
     });
+    // Balance may have arrived while the plan's file was stored, after anything that would have woken it.
+    if ((await spendable(ctx, a.citizen, currentMode())) >= neededToStart()) await wakeWaiting(ctx, a.citizen);
     return { waiting: true, id };
   },
 });
@@ -208,13 +212,12 @@ export const claimNext = internalMutation({
     const rows = await sweep(ctx, citizen);
     if (rows.some((r) => r.state === "running")) return null;
     for (const r of rows.filter((x) => x.state === "waiting").sort((a, b) => a.createdAt - b.createdAt)) {
-      const key = await ctx.db.get("agentKeys", r.key);
-      if (!key || key.revokedAt) {
+      if (await keyGone(ctx, r)) {
         // A revoked key's plan cannot be answered to anyone: drop it.
         await dropRow(ctx, r);
         continue;
       }
-      if ((await available(ctx, citizen, mode)) < neededToStart()) return null;
+      if ((await spendable(ctx, citizen, mode)) < neededToStart()) return null;
       const attempts = (r.attempts ?? 0) + 1;
       await ctx.db.patch("waitingChecks", r._id, { state: "running", startedAt: Date.now(), attempts });
       return { id: r._id, key: r.key, keyName: r.keyName, plan: r.plan, planHash: r.planHash, name: r.name, attempts };
@@ -239,7 +242,8 @@ export const fail = internalMutation({
     }
     if ((row.attempts ?? 0) < WAITING_TRIES) {
       await ctx.storage.delete(failed);
-      await ctx.db.patch("waitingChecks", id, { state: "waiting" });
+      if (await keyGone(ctx, row)) await dropRow(ctx, row);
+      else await ctx.db.patch("waitingChecks", id, { state: "waiting" });
       return null;
     }
     const until = Date.now() + LAW.natural.building.draftLifetimeMinutes * 60_000;

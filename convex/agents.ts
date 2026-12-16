@@ -9,6 +9,7 @@ import { v } from "convex/values";
 
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type MutationCtx, query } from "./_generated/server";
+import { dropWaitingFor } from "./checks";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
@@ -18,7 +19,12 @@ import { publicTextProblem } from "../src/hooks/plan";
 
 const PURPOSE = "agent-key";
 
-export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string): Promise<{ id: Id<"agentKeys">; key: string }> {
+/** A key works while it is the citizen's own, not revoked, and not past its expiry. Checked where a key is presented and again where its work is kept. */
+export function keyWorks(key: Doc<"agentKeys"> | null, citizen: Id<"citizens">, now = Date.now()): key is Doc<"agentKeys"> {
+  return !!key && !key.revokedAt && key.citizen === citizen && (key.expiresAt === undefined || key.expiresAt > now);
+}
+
+export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: string, expiresAt?: number): Promise<{ id: Id<"agentKeys">; key: string }> {
   const clean = name.trim();
   if (clean.length < 1 || clean.length > 60) refuse("BAD_NAME", "Name the key in 1 to 60 characters, e.g. \"Claude Code on my laptop\".");
   // A key's name is shown in the record of what it built, so it follows the plaque rules.
@@ -30,7 +36,7 @@ export async function mintKey(ctx: MutationCtx, citizen: Doc<"citizens">, name: 
   const key = randomSecret("holo_ak_");
   const hash = await keyedHash(PURPOSE, key);
   if (hash === null) throw new Error("Set HOLO_CLAIM_SECRET (16+ characters) on the deployment first.");
-  const id = await ctx.db.insert("agentKeys", { citizen: citizen._id, name: clean, hash, createdAt: Date.now() });
+  const id = await ctx.db.insert("agentKeys", { citizen: citizen._id, name: clean, hash, createdAt: Date.now(), ...(expiresAt !== undefined ? { expiresAt } : {}) });
   return { id, key };
 }
 
@@ -40,11 +46,16 @@ export const mint = citizenMutation({
   handler: async (ctx, { name }) => await mintKey(ctx, ctx.citizen, name),
 });
 
-/** The caller has checked whose key it is. Release its site even on a repeat revocation. */
-export async function revokeKeyRow(ctx: MutationCtx, row: Doc<"agentKeys">): Promise<void> {
+/**
+ * The caller has checked whose key it is. Release its site and drop the plans
+ * it left waiting (LAWS/civil/agents.md), even on a repeat revocation.
+ * Returns how many plans were dropped.
+ */
+export async function revokeKeyRow(ctx: MutationCtx, row: Doc<"agentKeys">): Promise<number> {
   if (!row.revokedAt) await ctx.db.patch("agentKeys", row._id, { revokedAt: Date.now() });
   const site = await ctx.db.query("sites").withIndex("by_key", (q) => q.eq("key", row._id)).first();
   if (site) await ctx.db.delete("sites", site._id);
+  return await dropWaitingFor(ctx, row._id);
 }
 
 /** Revoke one of your keys. It stops working at once. */
@@ -104,7 +115,7 @@ export const resolve = internalQuery({
     const hash = await keyedHash(PURPOSE, key);
     if (hash === null) return null;
     const row = await ctx.db.query("agentKeys").withIndex("by_hash", (q) => q.eq("hash", hash)).unique();
-    if (!row || row.revokedAt) return null;
+    if (!row || !keyWorks(row, row.citizen)) return null;
     const citizen = await ctx.db.get("citizens", row.citizen);
     if (!citizen) return null;
     return { keyId: row._id, keyName: row.name, citizen: citizen._id, citizenName: citizen.name };

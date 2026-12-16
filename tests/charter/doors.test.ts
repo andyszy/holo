@@ -522,6 +522,7 @@ describe("nothing in the record is deleted", () => {
         "phoneProofs", // one-time proofs of a number
         "presence", // where a citizen stands now (LAWS/natural/presence.md)
         "rulingTries", // the steward's failed tries at one petition, cleared when it is ruled or tried again
+        "heldReversals", // a Stripe reversal waiting for a built-in agent session to settle; applied, it is a payment.reversed event
         "sandBuilds", // sand washes away (LAWS/civil/sand.md)
         "sites", // construction sites end
         "stewardClaim", // the steward's desk while it rules on one petition; a ruling itself is an event

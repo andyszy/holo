@@ -284,10 +284,8 @@ export default defineSchema({
     lastPumpAt: v.optional(v.number()),
     /** When closing began: sandbox time stops counting here, and the watch takes over a close that never finished. */
     closingAt: v.optional(v.number()),
-    /** What Stripe reversals claimed from this hold: paid back to them from the unused hold at settlement. */
-    claimMicros: v.optional(v.number()),
-    /** The part of the claim the unused hold paid at settlement; returnedMicros less this came back to the balance. */
-    reclaimedMicros: v.optional(v.number()),
+    /** Plans its agent left waiting, dropped when its key was revoked (closing, or settling). */
+    droppedPlans: v.optional(v.number()),
     /** The watch moves an open session to closing here, and settles a close that has not finished soon after. Absent on rows from before it. */
     deadlineAt: v.optional(v.number()),
     /** Polling loops the watch restarted in a row with none of them writing. */
@@ -305,9 +303,11 @@ export default defineSchema({
     tidyTries: v.optional(v.number()),
     /** Which chain of deletion retries is current; a new chain (settling, or ids learned late) replaces the old one. */
     tidyGen: v.optional(v.number()),
+    /** The deadline's two timers are scheduled. Absent on rows from before they were (see watchUnfinished). */
+    timersSet: v.optional(v.boolean()),
   })
     .index("by_citizen_started", ["citizen", "startedAt"])
-    .index("by_status", ["status"]),
+    .index("by_status_timers", ["status", "timersSet"]),
 
   /** Private to the session's citizen. Only relayed lines have an OpenAI item id. */
   builtinLines: defineTable({
@@ -318,6 +318,8 @@ export default defineSchema({
     text: v.string(),
     final: v.boolean(),
     itemId: v.optional(v.string()),
+    /** The Build line Holo sent for the citizen to start the session; the page labels it "Sent for you". */
+    launch: v.optional(v.boolean()),
   })
     .index("by_session_at", ["session", "at"])
     .index("by_session_item", ["session", "itemId"]),
@@ -470,6 +472,7 @@ export default defineSchema({
   })
     .index("by_citizen", ["citizen", "createdAt"])
     .index("by_key_plan", ["key", "planHash"])
+    .index("by_key_state", ["key", "state"])
     .index("by_state", ["state", "createdAt"])
     .index("by_expires", ["expiresAt"]),
 
@@ -557,6 +560,25 @@ export default defineSchema({
    * and never reverse more than was paid. A view of `tokens.purchased` and
    * `dues.paid`, written only by their apply and `payment.reversed`'s in kinds.ts.
    */
+  /**
+   * A Stripe reversal of a balance payment that arrived while the citizen's
+   * built-in agent session in the same books was unfinished. It is applied, in
+   * the order it arrived, in the mutation that settles that session from its
+   * final reading (convex/reversals.ts). Until then the citizen's balance in
+   * those books is not spent and their places in them are not given.
+   */
+  heldReversals: defineTable({
+    citizen: v.id("citizens"),
+    mode: vMode,
+    session: v.id("builtinSessions"),
+    payment: v.id("stripePayments"),
+    reversedCents: v.number(),
+    reason: v.union(v.literal("refund"), v.literal("dispute")),
+    stripe: v.any(),
+  })
+    .index("by_citizen_mode", ["citizen", "mode"])
+    .index("by_payment", ["payment"]),
+
   stripePayments: defineTable({
     mode: vMode,
     citizen: v.id("citizens"),
@@ -649,6 +671,8 @@ export default defineSchema({
     hash: v.string(),
     createdAt: v.number(),
     revokedAt: v.optional(v.number()),
+    /** A key that stops working at this time whatever else happens: a built-in agent session's key, at the session's deadline. */
+    expiresAt: v.optional(v.number()),
     /** When the key last took a request slot (convex/limits.ts `begin`), so its citizen can tell a live key from a forgotten one. */
     lastUsedAt: v.optional(v.number()),
   })

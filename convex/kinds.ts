@@ -9,6 +9,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_CAPS, reviewOutcome, reviewProblem, SHA, STEP } from "./billKinds";
 import { settle } from "./builtin/meter";
 import { refuse } from "./errors";
+import { settling, unfinishedSession } from "./held";
 import { LAW, LAW_TEXTS } from "./law";
 import { petitionsFiledInLastDay } from "./limits";
 import { booksMode, postReserve, postTreasury, splitPayment } from "./ledger";
@@ -501,6 +502,10 @@ export const KINDS: Record<string, KindRule> = {
         refuse("BAD_PAYLOAD", "A gift is the invitation's own, from its maker, in these books.");
       }
       if (invite.gift.funding !== "sovereign" && invite.gift.heldMicros < invite.gift.micros) refuse("NOTHING_SET_ASIDE", "Nothing is set aside for that place.");
+      // A Stripe reversal waiting for the maker's built-in agent session may take this place: it is not given meanwhile.
+      if (invite.gift.funding !== "sovereign" && (await settling(ctx, invite.maker, invite.gift.mode))) {
+        refuse("TRY_AGAIN_SOON", "This invitation's gift cannot be given for a few minutes. Try again soon.");
+      }
     },
     async apply(ctx, event) {
       const p = event.payload as { invite: Id<"invites">; citizen: Id<"citizens">; micros: number; mode: MoneyMode };
@@ -1080,6 +1085,10 @@ export const KINDS: Record<string, KindRule> = {
       const payment = typeof p.payment === "string" ? ctx.db.normalizeId("stripePayments", p.payment) : null;
       const row = payment ? await ctx.db.get("stripePayments", payment) : null;
       if (!row) refuse("NO_SUCH_PAYMENT", "A reversal names a payment the books counted.");
+      // A session's hold is part of the balance until it settles; the reversal waits for that (LAWS/civil/money.md).
+      if (row.for !== "dues" && (await unfinishedSession(ctx, row.citizen, row.mode))) {
+        refuse("SESSION_UNSETTLED", "A reversal of balance waits until the citizen's built-in agent session in these books has settled.");
+      }
       const terms = await reversalTerms(ctx, row, p.reversedCents);
       if (
         p.citizen !== row.citizen ||
@@ -1220,12 +1229,8 @@ export const KINDS: Record<string, KindRule> = {
         refuse("BAD_PAYLOAD", "A cost is a whole number of micro-dollars, zero or more.");
       }
       const amounts = settle({ holdMicros: p.reservedMicros, costMicros: p.costMicros, surcharge: LAW.civil.money.tokenSurcharge });
-      exactKeys(p, ["citizen", "session", "reserveEvent", "reservedMicros", "costMicros", ...Object.keys(amounts), "claimMicros", "reclaimedMicros", "consumedCents", "usage", "model", "mode"], "A settlement");
+      exactKeys(p, ["citizen", "session", "reserveEvent", "reservedMicros", "costMicros", ...Object.keys(amounts), "consumedCents", "usage", "model", "mode"], "A settlement");
       if (Object.entries(amounts).some(([field, value]) => p[field] !== value)) refuse("BAD_PAYLOAD", "A settlement returns exactly the unused hold.");
-      const claim = session.claimMicros ?? 0;
-      if (p.claimMicros !== claim || p.reclaimedMicros !== Math.min(claim, amounts.returnedMicros)) {
-        refuse("BAD_PAYLOAD", "A settlement pays what Stripe reversals claimed from the hold before anything goes back to the balance.");
-      }
       const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
       if (p.consumedCents !== null && !count(p.consumedCents)) refuse("BAD_PAYLOAD", "Spending is reported in whole cents.");
       if (p.usage !== null) {
@@ -1235,10 +1240,8 @@ export const KINDS: Record<string, KindRule> = {
       }
     },
     async apply(ctx, event) {
-      // Settlements logged before reversals could claim a hold carry no reclaimedMicros.
-      const p = event.payload as { citizen: Id<"citizens">; session: Id<"builtinSessions">; mode: MoneyMode; returnedMicros: number; reclaimedMicros?: number };
-      const back = p.returnedMicros - (p.reclaimedMicros ?? 0);
-      if (back > 0) await creditTokens(ctx, { citizen: p.citizen, mode: p.mode, micros: back, event: event._id, kind: "giftBack" });
+      const p = event.payload as { citizen: Id<"citizens">; session: Id<"builtinSessions">; mode: MoneyMode; returnedMicros: number };
+      if (p.returnedMicros > 0) await creditTokens(ctx, { citizen: p.citizen, mode: p.mode, micros: p.returnedMicros, event: event._id, kind: "giftBack" });
       // Marks the row, however the event was written, so no second settlement passes the check.
       await ctx.db.patch("builtinSessions", p.session, { settleEvent: event._id });
       return null;
@@ -1842,7 +1845,6 @@ type DuesPayload = { citizen: string; mode: MoneyMode; stripeAt: number; stripe:
 export interface HoldTake {
   invite?: Id<"invites">;
   paid?: Id<"invitePayments">;
-  session?: Id<"builtinSessions">;
   /** Taken back for Stripe. */
   takenMicros: number;
   /** What was left of a place the take emptied part of: back to the maker's balance, so nothing vanishes. */
@@ -1959,21 +1961,18 @@ async function reversedBefore(ctx: QueryCtx, row: Doc<"stripePayments">): Promis
   let takenMicros = 0;
   let backMicros = 0;
   for (const e of earlier) {
-    const p = e.payload as { fromBalanceMicros?: number; fromHolds?: { session?: string; takenMicros?: number; backMicros?: number }[] };
+    const p = e.payload as { fromBalanceMicros?: number; fromHolds?: { backMicros?: number }[] };
     takenMicros += p.fromBalanceMicros ?? 0;
-    for (const h of p.fromHolds ?? []) {
-      backMicros += h.backMicros ?? 0;
-      // A claim on a session's hold is balance the citizen had set aside to spend: it counts as taken from the balance.
-      if (h.session) takenMicros += h.takenMicros ?? 0;
-    }
+    for (const h of p.fromHolds ?? []) backMicros += h.backMicros ?? 0;
   }
   return { takenMicros, backMicros };
 }
 
 /**
  * What reversing `reversedCents` more of a payment takes back, and from where.
- * A built-in agent session open for the citizen is settled before this is
- * worked out (payments.ts), so its hold is back in the balance or spent.
+ * A reversal waits while the citizen has a built-in agent session in these
+ * books (convex/held.ts), so a session's hold is spent or back in the balance
+ * by the time this is worked out.
  * Balance comes back in proportion to the cents reversed, counted on the
  * running total so a full reversal returns exactly what the payment is worth
  * now. Never more than was paid. Only what no rule can reach is shortfall.
@@ -2036,7 +2035,7 @@ export async function reversalTerms(ctx: QueryCtx, row: Doc<"stripePayments">, r
 /** Whether a payload's holds are exactly the ones the rule takes from, in order. */
 function sameHolds(a: unknown, b: HoldTake[]): boolean {
   if (!Array.isArray(a) || a.length !== b.length) return false;
-  const key = (h: Partial<HoldTake>) => [h.invite ?? null, h.paid ?? null, h.session ?? null, h.takenMicros, h.backMicros, h.usesAfter].join("|");
+  const key = (h: Partial<HoldTake>) => [h.invite ?? null, h.paid ?? null, h.takenMicros, h.backMicros, h.usesAfter].join("|");
   return b.every((h, i) => key(a[i] as Partial<HoldTake>) === key(h));
 }
 

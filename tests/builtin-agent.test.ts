@@ -7,7 +7,9 @@ import {
   CLOSING_AT_MOST, EARLIER_REASON, FINAL_READS, POLL_QUIET_AT_MOST, READ_EVERY, REASONS, RESTARTS_AT_MOST, SESSION_AT_MOST, STARTING_AT_MOST, STARTS_PER_DAY,
   TIDY_AFTER_MINUTES, WATCH_EVERY,
 } from "../convex/builtinAgent";
+import { keyWorks } from "../convex/agents";
 import { neededToStart } from "../convex/checks";
+import { reversalTerms } from "../convex/kinds";
 import { signWebhook } from "../convex/stripe";
 import { LAW } from "../convex/law";
 import { buildPrompt } from "../src/app/ui/chrome/buildPrompt";
@@ -34,6 +36,8 @@ function fakeAgents() {
   };
   const items: { id: string; type: string; status?: string; [key: string]: unknown }[] = [];
   const failures = new Map<string, number>();
+  // Routes whose DELETE answers 200 but says nothing was deleted.
+  const notDeleted = new Set<string>();
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
@@ -55,11 +59,11 @@ function fakeAgents() {
         return Response.json({ data, has_more: start + data.length < items.length, last_id: data.at(-1)?.id ?? null });
       }
       case `DELETE ${remote}`:
-      case `DELETE ${vault}`: return Response.json({ deleted: true });
+      case `DELETE ${vault}`: return Response.json({ deleted: !notDeleted.has(route) });
       default: return Response.json({ error: { message: "Unexpected route" } }, { status: 400 });
     }
   };
-  return { requests, session, items, failures, fetch };
+  return { requests, session, items, failures, notDeleted, fetch };
 }
 
 let fake: ReturnType<typeof fakeAgents>;
@@ -667,7 +671,7 @@ const books = async (t: World) => {
   });
 };
 
-test("a refund while the hold is out ends the session first: buy $5, start, refund ends where a refund with no session does", async () => {
+test("a refund while the hold is out waits for the session to end and settle: buy $5, start, refund ends where a refund with no session does", async () => {
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
   // With no session.
   const plain = await citizen(0);
@@ -675,17 +679,21 @@ test("a refund while the hold is out ends the session first: buy $5, start, refu
   await stripe(plain.t, refund(500));
   const noSession = await balanceOf(plain.t, plain.id);
   expect(noSession).toBe(0);
-  // With the hold out when the refund comes: the session settles first, in the refund's own mutation.
+  // With the hold out when the refund comes: the refund waits, the session ends the usual way, and its settlement applies the refund.
   const { t, id, me, state, keys } = await citizen(0);
   await stripe(t, buy(id, 5));
   const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
   await stripe(t, refund(500));
+  expect((await events(t)).some((e) => e.kind === "payment.reversed")).toBe(false);
+  expect(await t.run((ctx) => ctx.db.query("heldReversals").collect())).toHaveLength(1);
+  await later(t, 0);
+  expect(await t.run((ctx) => ctx.db.query("heldReversals").collect())).toEqual([]);
   const log = await events(t);
   const settledAt = log.findIndex((e) => e.kind === "agent.settled");
   const reversedAt = log.findIndex((e) => e.kind === "payment.reversed");
   expect(settledAt).toBeGreaterThan(-1);
   expect(settledAt).toBeLessThan(reversedAt);
-  expect(log[settledAt]!.payload).toMatchObject({ returnedMicros: hold, claimMicros: 0, reclaimedMicros: 0 });
+  expect(log[settledAt]!.payload).toMatchObject({ returnedMicros: hold });
   expect(log[reversedAt]!.payload).toMatchObject({ clawbackMicros: 5_000_000, fromBalanceMicros: 5_000_000, fromHolds: [], shortfallMicros: 0 });
   expect(await sessionRow(t)).toMatchObject({ status: "closed", closingReason: REASONS.reversal });
   expect(await keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
@@ -697,7 +705,7 @@ test("a refund while the hold is out ends the session first: buy $5, start, refu
   expect(replayed.problems).toEqual([]);
   expect(replayed.balances.get(id) ?? 0).toBe(noSession);
   expect((await lines(t)).at(-1)!.text).toContain(`Ended: ${REASONS.reversal}.`);
-  expect(await state()).toMatchObject({ session: { returnedMicros: hold, reclaimedMicros: 0 } });
+  expect(await state()).toMatchObject({ session: { returnedMicros: hold } });
   // Billing adds up to the balance, and the refund's row carries what Stripe took back.
   const billing = (await me.query(api.billing.transactions, {}))!.rows;
   expect(billing.map((r) => [r.kind, r.micros])).toEqual([["refund", -5_000_000], ["giftBack", hold], ["draw", -hold], ["pack", 5_000_000]]);
@@ -724,16 +732,16 @@ test("a refund while a session spends: what it used counts as spent, and Stripe'
   const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
   await t.mutation(internal.builtinAgent.attach, twentyCents(session));
   await stripe(t, refund(500));
+  await later(t, 0);
   const drawn = priceMicros(200_000, surcharge);
-  expect((await settledOnce(t))[0]!.payload).toMatchObject({ drawnMicros: drawn, returnedMicros: hold - drawn, reclaimedMicros: 0 });
+  expect((await settledOnce(t))[0]!.payload).toMatchObject({ drawnMicros: drawn, returnedMicros: hold - drawn });
   const reversal = (await events(t)).find((e) => e.kind === "payment.reversed")!.payload;
   expect(reversal).toMatchObject({ fromBalanceMicros: 5_000_000 - drawn, fromHolds: [], shortfallMicros: drawn });
   expect(await balanceOf(t, id)).toBe(0);
   const replayed = await books(t);
   expect(replayed.problems).toEqual([]);
   expect(replayed.balances.get(id) ?? 0).toBe(0);
-  // The remote session is cancelled and deleted at once.
-  await later(t, 0);
+  // The remote session was cancelled, read and deleted.
   expect(fake.requests.filter((r) => r.method === "DELETE").map((r) => r.path)).toEqual([remote, vault]);
 });
 
@@ -884,11 +892,11 @@ test("review 2, finding 2: polling loops that die before writing anything are re
 
 test("review 2, finding 2: a session from before the watch gets a deadline and a watch once, and ends on the usual terms", async () => {
   const { t, session } = await opened();
-  // As a row written before this change: no deadline and no watch.
+  // As a row written before this change: no deadline, no watch and no timers.
   await t.run(async (ctx) => {
-    await ctx.db.patch("builtinSessions", session, { deadlineAt: undefined });
+    await ctx.db.patch("builtinSessions", session, { deadlineAt: undefined, timersSet: undefined });
     for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
-      if (job.name.endsWith(":watch") && job.state.kind === "pending") await ctx.scheduler.cancel(job._id);
+      if ((job.name.endsWith(":watch") || job.name.endsWith(":expire")) && job.state.kind === "pending") await ctx.scheduler.cancel(job._id);
     }
   });
   vi.setSystemTime(Date.now() + SESSION_AT_MOST);
@@ -958,7 +966,7 @@ test("review 2, finding 5: a settlement written through the log marks its sessio
     reality: "main" as const, author: reserve.author, kind: "agent.settled", visibility: "private" as const,
     payload: {
       citizen: id, session, reserveEvent: reserve._id, reservedMicros: hold, costMicros: 200_000, ...amounts,
-      claimMicros: 0, reclaimedMicros: 0, consumedCents: 20, usage: null, model, mode: (reserve.payload as { mode: string }).mode,
+      consumedCents: 20, usage: null, model, mode: (reserve.payload as { mode: string }).mode,
     },
   };
   // Review 3, finding 5: a session still taking work cannot be settled this way.
@@ -1085,6 +1093,7 @@ test("review 3, finding 1: a pack reversed while a session that spent holds part
       await t.mutation(internal.builtinAgent.settleSession, { session });
     }
     await stripe(t, refund(500));
+    await later(t, 0);
     const result = await outcome(t, id, made.id);
     // Cancelling the code afterwards finds nothing left on it to give back.
     if (!result.cancelled && (result.uses ?? 0) > 0) await as.mutation(api.invites.cancel, { id: made.id });
@@ -1108,7 +1117,8 @@ test("review 3, finding 1: from $0, a paid place revealed, cancelled unused and 
     await as.mutation(api.invites.cancel, { id: made.id });
     if (withSession) await t.mutation(internal.builtinAgent.begin, { citizen: id });
     await stripe(t, refund(500, "pi_gift"));
-    if (withSession) expect((await settledOnce(t))[0]!.payload).toMatchObject({ drawnMicros: 0, returnedMicros: hold, reclaimedMicros: 0 });
+    await later(t, 0);
+    if (withSession) expect((await settledOnce(t))[0]!.payload).toMatchObject({ drawnMicros: 0, returnedMicros: hold });
     return await outcome(t, id, made.id);
   }
   const control = await history(false);
@@ -1124,6 +1134,7 @@ test("review 3, finding 1: from $0, a $10 pack with a $5 place, reversed by $4, 
     const made = await as.mutation(api.invites.make, { uses: 1 });
     if (withSession) await t.mutation(internal.builtinAgent.begin, { citizen: id });
     await stripe(t, refund(400));
+    await later(t, 0);
     return await outcome(t, id, made.id);
   }
   const control = await history(false);
@@ -1245,30 +1256,198 @@ test("review 3, finding 9: a tab still showing an ended session cannot close or 
   expect((await t.run((ctx) => ctx.db.query("builtinLines").collect())).map((l) => l.text)).not.toContain("Hello");
 });
 
-test("review 3, test notes: replay counts an earlier claim on a session's hold as taken from the gift's room, as the live rule did", () => {
-  // A log as it was written before reversals settled the session first: two paid places, one given away and the
-  // other cancelled; $5 reversed as $3 free and $2 claimed from a session's hold; the session settles; unrelated
-  // balance arrives; the given $5 is then reversed with nothing left in the gift's room.
-  const author = { kind: "citizen", id: "bea" };
-  const log = [
-    { _id: "f1", kind: "invite.funded", author, payload: { citizen: "bea", priceCents: 1000, giftMicros: 5_000_000, uses: 2 } },
-    { _id: "m1", kind: "invite.made", author, payload: { uses: 2, gift: { funding: "payment", micros: 5_000_000, payment: "ip1" } } },
-    { _id: "g1", kind: "invite.gift", author, payload: { invite: "code1", citizen: "cee", micros: 5_000_000 } },
-    { _id: "c1", kind: "invite.cancelled", author, payload: { invite: "code1", citizen: "bea", giftBackMicros: 5_000_000 } },
-    { _id: "r1", kind: "agent.reserved", author, payload: { citizen: "bea", session: "s1", reservedMicros: hold } },
-    { _id: "v1", kind: "payment.reversed", author: { kind: "system", name: "stripe" }, payload: {
-      citizen: "bea", for: "gifts", payment: "sp1", clawbackMicros: 5_000_000, fromBalanceMicros: 5_000_000 - hold,
-      fromHolds: [{ session: "s1", takenMicros: hold, backMicros: 0, usesAfter: 0 }], shortfallMicros: 0,
-    } },
-    { _id: "s1e", kind: "agent.settled", author, payload: { citizen: "bea", session: "s1", returnedMicros: hold, claimMicros: hold, reclaimedMicros: hold } },
-    { _id: "p1", kind: "tokens.purchased", author: { kind: "system", name: "stripe" }, payload: { citizen: "bea", creditMicros: 5_000_000 } },
-    { _id: "v2", kind: "payment.reversed", author: { kind: "system", name: "stripe" }, payload: {
-      citizen: "bea", for: "gifts", payment: "sp1", clawbackMicros: 5_000_000, fromBalanceMicros: 0, fromHolds: [], shortfallMicros: 5_000_000,
-    } },
-  ].map((e, seq) => ({ ...e, seq })) as never;
-  const replayed = replayBooks(log, {
-    inviteOfMade: new Map([["m1", "code1"]]), paidOfFunded: new Map([["f1", "ip1"]]), eventOfPayment: new Map([["sp1", "f1"]]),
+// Review 4.
+
+test("review 4, blocker 1: a refund waits for the session's final reading, so a count Holo has not read yet is charged, whichever comes first", async () => {
+  // From $0, buy $10, set aside one $5 place, hold $2. The launch saw nothing spent; OpenAI has since counted 20 cents.
+  async function history(order: "close, then refund" | "refund first" | "refund while closing reads") {
+    fake.session.status = "idle";
+    const { t, id, as } = await bea();
+    await drain(t, id);
+    await stripe(t, buy(id, 10));
+    const made = await as.mutation(api.invites.make, { uses: 1 });
+    const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
+    await t.mutation(internal.builtinAgent.attach, { ...twentyCents(session), view: { usage: null, consumedCents: 0, status: "in_progress" } });
+    expect((await sessionRow(t))!.consumedCents).toBe(0);
+    if (order === "close, then refund") {
+      await as.action(api.builtinAgent.close, { session });
+      await later(t, 0);
+      await stripe(t, refund(500));
+    } else if (order === "refund first") {
+      await stripe(t, refund(500));
+      await later(t, 0);
+    } else {
+      // Closing has read once while the turn was still finishing, and waits to read again when the refund commits.
+      fake.session.status = "in_progress";
+      await as.action(api.builtinAgent.close, { session });
+      await later(t, 0);
+      expect(await sessionRow(t)).toMatchObject({ status: "closing", consumedCents: 20 });
+      await stripe(t, refund(500));
+      expect((await events(t)).some((e) => e.kind === "payment.reversed")).toBe(false);
+      fake.session.status = "idle";
+      await later(t, READ_EVERY);
+    }
+    const result = await outcome(t, id, made.id);
+    const drawn = ((await settledOnce(t))[0]!.payload as { drawnMicros: number }).drawnMicros;
+    return { ...result, drawn };
+  }
+  const drawn = priceMicros(200_000, surcharge);
+  const control = await history("close, then refund");
+  expect(control).toMatchObject({ balance: 5_000_000 - drawn, heldMicros: 0, shortfallMicros: 0, drawn });
+  expect(await history("refund first")).toEqual(control);
+  expect(await history("refund while closing reads")).toEqual(control);
+});
+
+test("review 4, blocker 1: while a refund waits, the balance is not spent and no place is given; both resume once it is applied", async () => {
+  const { t, id, as } = await bea();
+  await drain(t, id);
+  await stripe(t, buy(id, 10));
+  const made = await as.mutation(api.invites.make, { uses: 1 });
+  await t.mutation(internal.builtinAgent.begin, { citizen: id });
+  const key = (await sessionRow(t))!.key;
+  await stripe(t, refund(400));
+  await expect(t.mutation(internal.tokens.draw, { name: "bea", modelCostMicros: 100, memo: "spent" })).rejects.toThrow(/TRY_AGAIN_SOON/);
+  await expect(t.mutation(api.claim.redeemInvite, { code: made.code, name: "cee" })).rejects.toThrow(/TRY_AGAIN_SOON/);
+  expect(await t.mutation(internal.checks.gate, { citizen: id, key, planHash: "h" })).toMatchObject({ go: "short", balanceMicros: 0 });
+  await later(t, 0);
+  // $5 free after the place, the $2 hold back, $4 taken: $1 free, and the place whole.
+  expect(await balanceOf(t, id)).toBe(1_000_000);
+  const joined = await t.mutation(api.claim.redeemInvite, { code: made.code, name: "cee" });
+  if (joined.status !== "complete") throw new Error("redeem failed");
+  expect(await balanceOf(t, joined.tokens.userId)).toBe(5_000_000);
+  await t.mutation(internal.tokens.draw, { name: "bea", modelCostMicros: 100, memo: "spent" });
+  expect((await books(t)).problems).toEqual([]);
+});
+
+test("review 4, blocker 2: a balance reversal written through the log is refused while the citizen's session in those books has not settled", async () => {
+  vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
+  const { t, id } = await citizen(0);
+  await stripe(t, buy(id, 5));
+  const { session } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
+  const draft = async () => {
+    const row = (await t.run((ctx) => ctx.db.query("stripePayments").first()))!;
+    const terms = await t.run((ctx) => reversalTerms(ctx, row, 500));
+    return {
+      reality: "main" as const, author: { kind: "system" as const, name: "stripe" as const }, kind: "payment.reversed", visibility: "private" as const,
+      payload: {
+        reason: "refund", stripe: { eventId: "evt_repair", chargeId: "ch_pi_builtin", paymentIntentId: "pi_builtin", refundId: null },
+        citizen: id, mode: row.mode, payment: row._id, for: row.for, paidCents: row.paidCents, reversedBeforeCents: row.reversedCents, reversedCents: 500, ...terms,
+      },
+    };
+  };
+  // With the hold out, the terms would take $3 and leave $2 short, and the hold would come back after.
+  await expect(t.mutation(internal.log.append, await draft())).rejects.toThrow(/SESSION_UNSETTLED/);
+  await t.action(internal.builtinAgent.finish, { session, reason: "closed" });
+  await t.mutation(internal.log.append, await draft());
+  expect(await balanceOf(t, id)).toBe(0);
+  expect((await books(t)).problems).toEqual([]);
+});
+
+test("review 4: the agent's key stops working when closing starts, and at the deadline even if nothing ends the session", async () => {
+  const { t, id } = await citizen();
+  const { key } = await t.mutation(internal.builtinAgent.begin, { citizen: id });
+  expect(await t.query(internal.agents.resolve, { key })).toMatchObject({ citizen: id });
+  // Nothing that would end the session runs. Past the deadline the key works neither where it is presented nor where its work is kept.
+  await cancelPending(t, "watch");
+  await cancelPending(t, "expire");
+  vi.setSystemTime(Date.now() + SESSION_AT_MOST + 1000);
+  expect(await t.query(internal.agents.resolve, { key })).toBeNull();
+  const row = (await sessionRow(t))!;
+  expect(row.status).toBe("starting");
+  expect(await t.run(async (ctx) => keyWorks(await ctx.db.get("agentKeys", row.key), id))).toBe(false);
+  // Closing revokes it in the mutation that decides to close, before anything settles.
+  const other = await opened();
+  await other.t.mutation(internal.builtinAgent.stop, { session: other.session, reason: "closed" });
+  expect(await sessionRow(other.t)).toMatchObject({ status: "closing" });
+  expect(await other.keys()).toMatchObject([{ revokedAt: expect.any(Number) }]);
+});
+
+test("review 4: revoking any key drops the plans it left waiting, and a plan whose key was revoked is not queued again", async () => {
+  const { t, id, me } = await citizen();
+  const { id: key } = await me.mutation(api.agents.mint, { name: "my laptop" });
+  const plan = (state: "waiting" | "running") => t.run(async (ctx) => ctx.db.insert("waitingChecks", {
+    citizen: id, key, keyName: "my laptop", planHash: state, plan: await ctx.storage.store(new Blob(["{}"])), name: "a wall",
+    createdAt: Date.now(), expiresAt: Date.now() + 86_400_000, state, attempts: 1, startedAt: Date.now(),
+  }));
+  await plan("waiting");
+  const running = await plan("running");
+  await me.mutation(api.agents.revoke, { id: key });
+  expect((await t.run((ctx) => ctx.db.query("waitingChecks").collect())).map((r) => r.state)).toEqual(["running"]);
+  // The running plan fails before its last try: it is dropped, not put back in the queue for a key that no longer works.
+  const failed = await t.run((ctx) => ctx.storage.store(new Blob(["failed"])));
+  await t.mutation(internal.checks.fail, { id: running, failed });
+  expect(await t.run((ctx) => ctx.db.query("waitingChecks").collect())).toEqual([]);
+});
+
+test("review 4: a plan queued when the balance can already pay for it is run at once", async () => {
+  const { t, id, me } = await citizen();
+  const { id: key } = await me.mutation(api.agents.mint, { name: "my laptop" });
+  // The check found the balance short and stored the plan; balance arrived meanwhile, waking nothing because nothing waited yet.
+  const plan = await t.run((ctx) => ctx.storage.store(new Blob(["{}"])));
+  expect(await t.mutation(internal.checks.enqueue, { citizen: id, key, keyName: "my laptop", planHash: "h", plan, name: "a wall" })).toMatchObject({ waiting: true });
+  expect(await scheduled(t, "runWaiting")).toHaveLength(1);
+});
+
+test("review 4: a deletion job an earlier version scheduled, naming no ids, starts the chain; a DELETE that deleted nothing is tried again", async () => {
+  const { t, session, pump, finish } = await opened();
+  await pump();
+  fake.notDeleted.add(`DELETE ${vault}`);
+  await finish();
+  expect((await sessionRow(t))!.leftAtOpenAI).toBe("vault_test");
+  // As a row an earlier version settled: no chain of its own, and its job names no ids.
+  await cancelPending(t, "tidyNext");
+  await t.run((ctx) => ctx.db.patch("builtinSessions", session, { tidyGen: undefined }));
+  fake.notDeleted.clear();
+  await t.action(internal.builtinAgent.tidy, { session });
+  await later(t, 0);
+  expect((await sessionRow(t))!.leftAtOpenAI).toBeUndefined();
+  expect(fake.requests.filter((r) => r.method === "DELETE" && r.path === vault)).toHaveLength(2);
+});
+
+test("review 4: a session that has a deadline and a watch but not the deadline's timers gets the timers, and no second watch", async () => {
+  const { t, session } = await opened();
+  await t.run((ctx) => ctx.db.patch("builtinSessions", session, { timersSet: undefined }));
+  await cancelPending(t, "expire");
+  const watches = (await scheduled(t, "watch")).length;
+  expect(await t.mutation(internal.builtinAgent.watchUnfinished, {})).toBe(1);
+  expect(await t.mutation(internal.builtinAgent.watchUnfinished, {})).toBe(0);
+  expect(await scheduled(t, "expire")).toHaveLength(2);
+  expect(await scheduled(t, "watch")).toHaveLength(watches);
+});
+
+test("review 4: an end notice is rebuilt from its numbers, and stored lines are masked again when read", async () => {
+  const { t, state, pump, finish } = await opened();
+  await pump();
+  await finish();
+  const row = (await sessionRow(t))!;
+  await t.run(async (ctx) => {
+    for (const line of await ctx.db.query("builtinLines").collect()) if (line.text.startsWith("Ended:")) {
+      await ctx.db.patch("builtinLines", line._id, { text: "Ended: Remote failed. It used container sess_test. It used $9.00" });
+    }
+    await ctx.db.insert("builtinLines", { session: row._id, citizen: row.citizen, at: Date.now(), role: "agent", text: "I ran in sess_test", final: true });
   });
-  expect(replayed.problems).toEqual([]);
-  expect(replayed.balances.get("bea")).toBe(5_000_000);
+  const shown = ((await state()) as { lines: { role: string; text: string; sentForYou: boolean }[] }).lines.map((l) => l.text);
+  expect(shown.join("\n")).not.toContain("sess_test");
+  const exact = (m: number) => `$${(m / 1_000_000).toFixed(m % 10_000 === 0 ? 2 : 4)}`;
+  expect(shown).toContain(`Ended: ${REASONS.closed}. It used ${exact(row.drawnMicros!)} of the $2.00 held; ${exact(row.returnedMicros!)} is back in your balance.`);
+  expect(shown.at(-1)).toBe("I ran in ••••");
+});
+
+test("review 4: only the Build line Holo sent is labelled as sent for the citizen, even once it has scrolled out of the newest lines", async () => {
+  const { t, state, pump, send } = await opened();
+  await pump();
+  await send("make it taller");
+  const person = ((await state()) as { lines: { role: string; text: string; sentForYou: boolean }[] }).lines.filter((l) => l.role === "person");
+  expect(person.map((l) => l.sentForYou)).toEqual([true, false]);
+  // The first line scrolls out of the newest 200: the citizen's own words are still theirs.
+  const row = (await sessionRow(t))!;
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 200; i++) await ctx.db.insert("builtinLines", { session: row._id, citizen: row.citizen, at: Date.now() + 1 + i, role: "agent", text: "…", final: false });
+  });
+  await t.run(async (ctx) => {
+    const mine = (await ctx.db.query("builtinLines").collect()).find((l) => l.text === "make it taller")!;
+    await ctx.db.patch("builtinLines", mine._id, { at: Date.now() + 500 });
+  });
+  const visible = ((await state()) as { lines: { role: string; text: string; sentForYou: boolean }[] }).lines.filter((l) => l.role === "person");
+  expect(visible.map((l) => [l.text, l.sentForYou])).toEqual([["make it taller", false]]);
 });

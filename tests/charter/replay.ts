@@ -66,11 +66,9 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
   let cameIn = 0;
   let spent = 0;
   let takenBack = 0;
-  // What earlier reversals of a payment (gifts) took from its maker's balance, claims on a session's hold
-  // included, and sent back from places they emptied in part, by stripePayments id: as the live rule counts them.
+  // What earlier reversals of a payment (gifts) took from its maker's balance and sent back from places they
+  // emptied in part, by stripePayments id: as the live rule counts them.
   const before = new Map<string, { taken: number; back: number }>();
-  // What reversals claimed from a built-in agent session's hold, paid at its settlement, by session id.
-  const claims = new Map<string, number>();
   const add = (citizen: unknown, micros: unknown) => {
     if (typeof citizen !== "string" || typeof micros !== "number" || micros === 0) return;
     balances.set(citizen, (balances.get(citizen) ?? 0) + micros);
@@ -82,14 +80,9 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
     const p = (e.payload ?? {}) as Payload;
     switch (e.kind) {
       case "agent.settled": {
-        // The whole hold counted as spent when it was drawn. What it did not use pays any reversal's claim first.
-        const claim = claims.get(p.session as string) ?? 0;
-        const reclaimed = (p.reclaimedMicros as number | undefined) ?? 0;
-        if (((p.claimMicros as number | undefined) ?? 0) !== claim) problems.push(`settlement ${e.seq} does not carry what reversals claimed from its hold`);
-        if (reclaimed !== Math.min(claim, p.returnedMicros as number)) problems.push(`settlement ${e.seq} pays the claim on its hold wrongly`);
-        add(p.citizen, (p.returnedMicros as number) - reclaimed);
+        // The whole hold counted as spent when it was drawn; what it did not use comes back.
+        add(p.citizen, p.returnedMicros);
         spent -= p.returnedMicros as number;
-        takenBack += reclaimed;
         continue;
       }
       case "tokens.purchased":
@@ -151,20 +144,11 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
         if (Array.isArray(p.fromHolds) && typeof p.fromBalanceMicros === "number") {
           add(citizen, -p.fromBalanceMicros);
           let taken = p.fromBalanceMicros;
-          let claimed = 0;
           const prev = before.get(p.payment as string);
           const earlier = { taken: prev?.taken ?? 0, back: prev?.back ?? 0 };
           earlier.taken += p.fromBalanceMicros;
-          for (const h of p.fromHolds as { invite?: string; paid?: string; session?: string; takenMicros: number; backMicros: number; usesAfter: number }[]) {
+          for (const h of p.fromHolds as { invite?: string; paid?: string; takenMicros: number; backMicros: number; usesAfter: number }[]) {
             earlier.back += h.backMicros;
-            if (h.session) {
-              earlier.taken += h.takenMicros;
-              // Still held for the session: taken back only when it settles.
-              claims.set(h.session, (claims.get(h.session) ?? 0) + h.takenMicros);
-              taken += h.takenMicros;
-              claimed += h.takenMicros;
-              continue;
-            }
             const id = h.invite ?? h.paid!;
             const hold = holds.get(id);
             if (!hold) {
@@ -177,7 +161,7 @@ export function replayBooks(events: readonly Doc<"events">[], links: Links): Boo
             taken += h.takenMicros;
           }
           if (taken + shortfall !== clawback) problems.push(`reversal ${e.seq}: what it took and its shortfall are not its clawback`);
-          takenBack += taken - claimed;
+          takenBack += taken;
           // Counted after this reversal's own shortfall check below, which reads what came before it.
           pending = p.for === "gifts" ? { payment: p.payment as string, counts: earlier } : null;
         } else if (p.for === "tokens") {

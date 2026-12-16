@@ -168,12 +168,18 @@ export function addEnvCredential(
   });
 }
 
-/** A second cleanup after a lost reply is harmless. A busy session (409) still needs another try. */
+/**
+ * Ok once the thing is gone: deleted now, or not found (a second cleanup after
+ * a lost reply). A busy session (409) still needs another try, and so does a
+ * success that says nothing was deleted: the next try finds it gone or deletes it.
+ */
 async function remove(o: AgentsApiOptions, path: string): Promise<ApiResult<{ deleted: boolean }>> {
   const result = await request(o, "DELETE", path, (raw) =>
     record(raw) && typeof raw.deleted === "boolean" ? { deleted: raw.deleted } : null,
   );
-  return !result.ok && result.status === 404 ? { ok: true, value: { deleted: false } } : result;
+  if (!result.ok && result.status === 404) return { ok: true, value: { deleted: false } };
+  if (result.ok && !result.value.deleted) return { ok: false, status: 200, code: "NOT_DELETED", message: "Nothing was deleted.", retryable: true };
+  return result;
 }
 
 export function deleteVault(o: AgentsApiOptions, vaultId: string) {

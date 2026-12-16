@@ -24,15 +24,16 @@ import {
 } from "./builtin";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
-import { dropWaitingFor, neededToStart } from "./checks";
+import { neededToStart } from "./checks";
 import { citizenAction } from "./functions";
 import { inviteForSovereign } from "./invites";
 import { requireBuiltinAgent } from "./kinds";
 import { LAW } from "./law";
 import { booksMode } from "./ledger";
 import { appendEvent } from "./log";
+import { applyHeld } from "./payments";
 import { dollars } from "./steward/prices";
-import { available } from "./tokens";
+import { available, wakeWaiting } from "./tokens";
 import { buildPrompt } from "../src/app/ui/chrome/buildPrompt";
 import { priceMicros } from "../src/law/money";
 
@@ -83,11 +84,28 @@ const KNOWN = new Set<string>(Object.values(REASONS));
 function shownReason(reason: string | undefined): string | null {
   return reason === undefined ? null : KNOWN.has(reason) ? reason : EARLIER_REASON;
 }
-/** An end notice written before the reasons were fixed, with its reason replaced the same way. */
-function shownNotice(text: string): string {
-  const ended = /^Ended: ([\s\S]*?)\. It used /.exec(text);
-  if (ended) return KNOWN.has(ended[1]!) ? text : `Ended: ${EARLIER_REASON}. It used ${text.slice(ended[0].length)}`;
-  return text.startsWith("Ended: ") ? `Ended: ${EARLIER_REASON}.` : text;
+/** Exact to the hundredth of a cent, so what a session used and what came back add up to the hold. */
+const exact = (micros: number) => `$${(micros / 1_000_000).toFixed(micros % 10_000 === 0 ? 2 : 4)}`;
+
+/**
+ * A settled session's end notice, made from its fixed reason and its numbers
+ * alone. The page is shown this, never the stored text, so a notice an earlier
+ * version wrote with OpenAI's words in it is shown in these words instead.
+ */
+function endNotice(row: Pick<Session, "closingReason" | "drawnMicros" | "returnedMicros" | "holdMicros" | "droppedPlans">): string {
+  const reason = `Ended: ${shownReason(row.closingReason) ?? EARLIER_REASON}.`;
+  if (row.drawnMicros === undefined || row.returnedMicros === undefined) return reason;
+  const dropped = row.droppedPlans ?? 0;
+  const plans = dropped === 0 ? ""
+    : ` ${dropped === 1 ? "A plan it left" : `${dropped} plans it left`} waiting for balance ${dropped === 1 ? "was" : "were"} dropped, since no agent is left to ask for the result.`;
+  return `${reason} It used ${exact(row.drawnMicros)} of the ${exact(row.holdMicros)} held; ${exact(row.returnedMicros)} is back in your balance.${plans}`;
+}
+
+/** Keys by pattern, this session's own remote ids by value. Applied when a line is written and again when it is read. */
+function masked(row: Pick<Session, "openaiSession" | "vault">, text: string): string {
+  let clean = redact(text);
+  for (const id of [row.openaiSession, row.vault]) if (id) clean = clean.replaceAll(id, "••••");
+  return clean;
 }
 const vReason = v.union(
   v.literal("closed"), v.literal("couldNotStart"), v.literal("gone"), v.literal("cap"), v.literal("failed"),
@@ -130,10 +148,8 @@ async function newest(ctx: QueryCtx, citizen: Id<"citizens">) {
 }
 
 /** Keys are masked by pattern; this session's own remote ids, which have no fixed pattern, by value. */
-async function writeLine(ctx: MutationCtx, row: Session, role: Doc<"builtinLines">["role"], text: string, final = false, itemId?: string) {
-  let clean = redact(text);
-  for (const id of [row.openaiSession, row.vault]) if (id) clean = clean.replaceAll(id, "••••");
-  return await ctx.db.insert("builtinLines", { session: row._id, citizen: row.citizen, at: Date.now(), role, text: clean, final, itemId });
+async function writeLine(ctx: MutationCtx, row: Session, role: Doc<"builtinLines">["role"], text: string, final = false, itemId?: string, launch?: true) {
+  return await ctx.db.insert("builtinLines", { session: row._id, citizen: row.citizen, at: Date.now(), role, text: masked(row, text), final, itemId, launch });
 }
 
 function cost(row: Pick<Session, "estimateMicros" | "consumedCents">) {
@@ -159,12 +175,15 @@ export const state = query({
         id: row._id, status: row.status, startedAt: row.startedAt, closedAt: row.closedAt ?? null,
         closingReason: shownReason(row.closingReason), holdMicros: row.holdMicros,
         spentMicros: row.drawnMicros ?? Math.min(row.holdMicros, priceMicros(cost(row), surcharge)),
-        // What came back to the balance, and what of the unused hold paid a Stripe reversal instead.
         drawnMicros: row.drawnMicros ?? null,
-        returnedMicros: row.returnedMicros === undefined ? null : row.returnedMicros - (row.reclaimedMicros ?? 0),
-        reclaimedMicros: row.reclaimedMicros ?? null,
+        returnedMicros: row.returnedMicros ?? null,
       },
-      lines: lines.reverse().map(({ at, role, text, final }) => ({ at, role, text: role === "notice" ? shownNotice(text) : text, final })),
+      lines: lines.reverse().map(({ at, role, text, final, launch }) => ({
+        at, role, final,
+        text: role === "notice" && text.startsWith("Ended:") ? endNotice(row) : masked(row, text),
+        // The Build line Holo sent to start the session, marked when it was written.
+        sentForYou: launch === true,
+      })),
     };
   },
 });
@@ -186,10 +205,11 @@ export const begin = internalMutation({
     if (have < hold + neededToStart()) {
       refuse("NEEDS_BALANCE", `The built-in agent holds ${dollars(hold)} of your balance while it works, and checking its plans needs a little more beside that. Your balance holds ${dollars(have)}. Add to it on the Billing page.`);
     }
-    const key = await mintKey(ctx, me, "Built-in agent");
+    // The key stops working at the deadline even if nothing that ends the session runs on time.
+    const key = await mintKey(ctx, me, "Built-in agent", now + SESSION_AT_MOST);
     const session = await ctx.db.insert("builtinSessions", {
       citizen, key: key.id, status: "starting", holdMicros: hold, model, estimateMicros: 0,
-      pumpGen: 0, pumpFailures: 0, startedAt: now, lastActivityAt: now, deadlineAt: now + SESSION_AT_MOST,
+      pumpGen: 0, pumpFailures: 0, startedAt: now, lastActivityAt: now, deadlineAt: now + SESSION_AT_MOST, timersSet: true,
     });
     await ctx.scheduler.runAfter(WATCH_EVERY, internal.builtinAgent.watch, { session });
     await scheduleExpiry(ctx, session, now + SESSION_AT_MOST);
@@ -267,7 +287,7 @@ export const attach = internalMutation({
     await ctx.db.patch("builtinSessions", session, {
       ...remote, ...metered({ ...row, ...remote }, view), status: "open", lastActivityAt: Date.now(), lastPumpAt: Date.now(),
     });
-    await writeLine(ctx, row, "person", input);
+    await writeLine(ctx, row, "person", input, false, undefined, true);
     await writeLine(ctx, row, "notice", `Started. ${dollars(row.holdMicros)} of your balance is held while it works; you pay what it uses and the rest comes back when it ends.`);
     await ctx.scheduler.runAfter(0, internal.builtinAgent.pump, { session, gen: row.pumpGen });
     return null;
@@ -528,7 +548,12 @@ export const pump = internalAction({
  * failing that, the watch settles it from what is kept (see CLOSING_AT_MOST).
  */
 async function startClosing(ctx: MutationCtx, row: Session, reason: Reason, closeOutNow = true): Promise<void> {
-  await ctx.db.patch("builtinSessions", row._id, { status: "closing", closingReason: REASONS[reason], closingAt: Date.now() });
+  // The agent stops here: its key no longer works and the plans it left waiting are dropped, whatever runs after.
+  const key = await ctx.db.get("agentKeys", row.key);
+  const dropped = key ? await revokeKeyRow(ctx, key) : 0;
+  await ctx.db.patch("builtinSessions", row._id, {
+    status: "closing", closingReason: REASONS[reason], closingAt: Date.now(), droppedPlans: (row.droppedPlans ?? 0) + dropped,
+  });
   if (closeOutNow) await ctx.scheduler.runAfter(0, internal.builtinAgent.closeOut, { session: row._id });
 }
 
@@ -651,19 +676,12 @@ export const finish = internalAction({
 });
 
 /**
- * Before a Stripe reversal takes back balance, the citizen's session in those
- * books ends and settles from what its row has kept, in the reversal's own
- * mutation, so the reversal finds its hold spent or back in the balance. The
- * remote session is cancelled and deleted at once. True if one was settled.
+ * A Stripe reversal is waiting for this session (convex/held.ts): it ends the
+ * usual way, cancelling the turn and reading OpenAI's final count, and the
+ * reversal is applied in the mutation that settles it.
  */
-export async function settleBeforeReversal(ctx: MutationCtx, citizen: Id<"citizens">, mode: string): Promise<boolean> {
-  const row = await newest(ctx, citizen);
-  if (!row || row.status === "closed" || !row.reserveEvent) return false;
-  const reserve = await ctx.db.get("events", row.reserveEvent);
-  if ((reserve?.payload as { mode?: unknown } | undefined)?.mode !== mode) return false;
-  if (row.status !== "closing") await startClosing(ctx, row, "reversal", false);
-  const closing = (await ctx.db.get("builtinSessions", row._id))!;
-  return await settleRow(ctx, closing, 0);
+export async function endForReversal(ctx: MutationCtx, row: Session): Promise<void> {
+  if (row.status === "starting" || row.status === "open") await startClosing(ctx, row, "reversal");
 }
 
 export const settleSession = internalMutation({
@@ -684,55 +702,53 @@ async function settleRow(ctx: MutationCtx, row: Session, tidyAfterMinutes = TIDY
   const session = row._id;
   const left = [row.openaiSession, row.vault].filter((id): id is string => Boolean(id));
   const leftAtOpenAI = left.length ? left.join(", ") : undefined;
+  // Closing revoked the key already; this covers rows that started closing before it did.
   const key = await ctx.db.get("agentKeys", row.key);
-  if (key) await revokeKeyRow(ctx, key);
-  const dropped = await dropWaitingFor(ctx, row.citizen, row.key);
+  const dropped = (row.droppedPlans ?? 0) + (key ? await revokeKeyRow(ctx, key) : 0);
   const tidyGen = leftAtOpenAI ? await tidyFromNow(ctx, row, tidyAfterMinutes) : row.tidyGen;
+  const reserve = row.reserveEvent && await ctx.db.get("events", row.reserveEvent);
+  if (!reserve || reserve.kind !== "agent.reserved") refuse("NO_HOLD", "The session has no recorded hold.");
+  const mode = (reserve.payload as { mode: string }).mode;
   if (row.settleEvent) {
     // A settlement written another way (a repair through the log) has credited the balance already: only record it.
     const done = await ctx.db.get("events", row.settleEvent);
-    const p = (done?.payload ?? {}) as { drawnMicros?: number; returnedMicros?: number; overrunMicros?: number; reclaimedMicros?: number };
+    const p = (done?.payload ?? {}) as { drawnMicros?: number; returnedMicros?: number; overrunMicros?: number };
     await ctx.db.patch("builtinSessions", session, {
-      status: "closed", closedAt: done?.at ?? Date.now(), leftAtOpenAI, tidyTries: 0, tidyGen,
-      drawnMicros: p.drawnMicros, returnedMicros: p.returnedMicros, overrunMicros: p.overrunMicros, reclaimedMicros: p.reclaimedMicros,
+      status: "closed", closedAt: done?.at ?? Date.now(), leftAtOpenAI, tidyTries: 0, tidyGen, droppedPlans: dropped,
+      drawnMicros: p.drawnMicros, returnedMicros: p.returnedMicros, overrunMicros: p.overrunMicros,
     });
+    await afterSettling(ctx, row.citizen, mode);
     return true;
   }
-  const reserve = row.reserveEvent && await ctx.db.get("events", row.reserveEvent);
-  if (!reserve || reserve.kind !== "agent.reserved") refuse("NO_HOLD", "The session has no recorded hold.");
   const costMicros = finalCostMicros({
     model: row.model, usage: row.usage ?? null, sandboxMinutes: sandboxMinutes(row), consumedCents: row.consumedCents ?? null,
     estimateMicros: row.estimateMicros, reconciled: row.reconciled === true,
   });
   const amounts = settle({ holdMicros: row.holdMicros, costMicros, surcharge });
-  // Before reversals settled the session first, one could claim its hold; the unused part pays that claim first.
-  const claimMicros = row.claimMicros ?? 0;
-  const reclaimedMicros = Math.min(claimMicros, amounts.returnedMicros);
   const event = await appendEvent(ctx, {
     reality: "main",
     author: { kind: "citizen", id: row.citizen },
     kind: "agent.settled",
     payload: {
       citizen: row.citizen, session, reserveEvent: reserve._id, reservedMicros: row.holdMicros, costMicros, ...amounts,
-      claimMicros, reclaimedMicros,
       consumedCents: row.consumedCents ?? null, usage: row.usage ?? null, model: row.model, mode: reserve.payload.mode,
     },
     visibility: "private",
   });
   const { drawnMicros, returnedMicros, overrunMicros } = amounts;
   await ctx.db.patch("builtinSessions", session, {
-    status: "closed", closedAt: event.at, settleEvent: event.id, drawnMicros, returnedMicros, overrunMicros, reclaimedMicros,
-    leftAtOpenAI, tidyTries: 0, tidyGen,
+    status: "closed", closedAt: event.at, settleEvent: event.id, drawnMicros, returnedMicros, overrunMicros,
+    leftAtOpenAI, tidyTries: 0, tidyGen, droppedPlans: dropped,
   });
-  // Exact to the hundredth of a cent, so what it used and what came back add up to the hold.
-  const exact = (micros: number) => `$${(micros / 1_000_000).toFixed(micros % 10_000 === 0 ? 2 : 4)}`;
-  const back = reclaimedMicros > 0
-    ? `${exact(reclaimedMicros)} went to a payment Stripe took back, and ${exact(returnedMicros - reclaimedMicros)} is back in your balance.`
-    : `${exact(returnedMicros)} is back in your balance.`;
-  const plans = dropped === 0 ? ""
-    : ` ${dropped === 1 ? "A plan it left" : `${dropped} plans it left`} waiting for balance ${dropped === 1 ? "was" : "were"} dropped, since no agent is left to ask for the result.`;
-  await writeLine(ctx, row, "notice", `Ended: ${shownReason(row.closingReason) ?? EARLIER_REASON}. It used ${exact(drawnMicros)} of the ${exact(row.holdMicros)} held; ${back}${plans}`);
+  await writeLine(ctx, row, "notice", endNotice({ ...row, drawnMicros, returnedMicros, droppedPlans: dropped }));
+  await afterSettling(ctx, row.citizen, mode);
   return true;
+}
+
+/** Applies the reversals that waited for this session, then wakes the citizen's waiting plans if the balance can run one. */
+async function afterSettling(ctx: MutationCtx, citizen: Id<"citizens">, mode: string): Promise<void> {
+  await applyHeld(ctx, citizen, mode);
+  await wakeWaiting(ctx, citizen);
 }
 
 type Remote = { openaiSession?: string; vault?: string };
@@ -814,10 +830,11 @@ export const expire = internalMutation({
 });
 
 /**
- * Sessions started before the watch existed have no watch and no deadline.
- * Run once after deploying: `npx convex run builtinAgent:watchUnfinished`.
- * Each unfinished one gets a deadline and a watch, which ends and settles it
- * on the usual terms; one already past its deadline ends at once.
+ * Sessions started before the deadline's own timers existed. Run once after
+ * deploying: `npx convex run builtinAgent:watchUnfinished`. Each unfinished
+ * one gets its deadline's two timers, and a deadline and a watch if it had
+ * none, and is marked, so the next page reads only rows still unmarked; one
+ * already past its deadline ends at once.
  */
 export const watchUnfinished = internalMutation({
   args: {},
@@ -825,13 +842,14 @@ export const watchUnfinished = internalMutation({
     let watched = 0;
     let more = false;
     for (const status of ["starting", "open", "closing"] as const) {
-      // Only rows still without a deadline, so each page is new work and a full page means there may be more.
-      const rows = await ctx.db.query("builtinSessions").withIndex("by_status", (q) => q.eq("status", status))
-        .filter((q) => q.eq(q.field("deadlineAt"), undefined)).take(UNWATCHED_PAGE);
+      // Only unmarked rows, read through the index, so a page never scans past marked ones.
+      const rows = await ctx.db.query("builtinSessions").withIndex("by_status_timers", (q) => q.eq("status", status).eq("timersSet", undefined))
+        .take(UNWATCHED_PAGE);
       for (const row of rows) {
-        const deadlineAt = row.startedAt + SESSION_AT_MOST;
-        await ctx.db.patch("builtinSessions", row._id, { deadlineAt });
-        await ctx.scheduler.runAfter(0, internal.builtinAgent.watch, { session: row._id });
+        const deadlineAt = row.deadlineAt ?? row.startedAt + SESSION_AT_MOST;
+        // A row with a deadline already has its watch (it was set with the deadline).
+        if (row.deadlineAt === undefined) await ctx.scheduler.runAfter(0, internal.builtinAgent.watch, { session: row._id });
+        await ctx.db.patch("builtinSessions", row._id, { deadlineAt, timersSet: true });
         await scheduleExpiry(ctx, row._id, deadlineAt);
         watched++;
       }
@@ -906,9 +924,24 @@ export const tidied = internalMutation({
   },
 });
 
+/** For a deletion job from before the chain: starts one if the row has deletions left and no chain of its own yet. */
+export const tidyEarlier = internalMutation({
+  args: { session: vSession },
+  handler: async (ctx, { session }): Promise<null> => {
+    const row = await ctx.db.get("builtinSessions", session);
+    if (row?.leftAtOpenAI && row.tidyGen === undefined) await tidyFromNow(ctx, row, 0);
+    return null;
+  },
+});
+
 export const tidy = internalAction({
   args: { session: vSession, openaiSession: v.optional(v.string()), vault: v.optional(v.string()) },
   handler: async (ctx, { session, ...job }): Promise<null> => {
+    // A job an earlier version scheduled names no ids: start a chain from what the row still has to delete.
+    if (!job.openaiSession && !job.vault) {
+      await ctx.runMutation(internal.builtinAgent.tidyEarlier, { session });
+      return null;
+    }
     const api = openai();
     if (api && job.openaiSession) await cancelTurn(api, job.openaiSession);
     await ctx.runMutation(internal.builtinAgent.tidied, { session, tried: remoteIds(job), left: await removeRemote(api, session, job) });
