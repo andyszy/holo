@@ -20,7 +20,7 @@ export default function AccountPanel({ place, onWaitlist }: { place: CSSProperti
   return (
     <div role="dialog" aria-label="Account" className="chrome-in" style={{ ...cornerPanel, ...place }}>
       <div style={{ font: `700 17px/1.3 ${FONT}` }}>You&rsquo;re visiting</div>
-      <div style={{ ...dim, margin: "4px 0 0", textWrap: "pretty" }}>Walk, swim and look at anything you like. Nobody sees a visitor. {INVITE_ONLY}</div>
+      <div style={{ ...dim, margin: "4px 0 0", textWrap: "pretty" }}>Walk, swim and look at anything you like. Nobody sees a visitor, and the number by the walker at the top says only how many are looking around. {INVITE_ONLY}</div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
         <button
           type="button"

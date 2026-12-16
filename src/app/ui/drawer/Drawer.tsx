@@ -17,8 +17,8 @@ import { type LawEntry, laws } from "./laws";
 import { StatusMark } from "../StatusMark";
 import { StewardFacts } from "../StatusFacts";
 import { stewardStatus } from "../status";
-import { BuildLabel, PersonIcon, TwinkleIcon } from "../chrome/icons";
-import { agentsInWords, citizensInWords } from "../counts";
+import { BuildLabel, PersonIcon, TwinkleIcon, VisitorIcon } from "../chrome/icons";
+import { agentsInWords, citizensInWords, visitorsInWords } from "../counts";
 import { useCounts, useStatusWorld } from "../useStatusWorld";
 import BillingPage from "./pages/BillingPage";
 import BuildPage from "./pages/BuildPage";
@@ -308,10 +308,10 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
   );
 }
 
-/** The Citizens row, with the pill's two counts: citizens and agents at work. */
+/** The Citizens row shows the pill's three counts. */
 function CitizensRow({ current, onClick }: { current: boolean; onClick(): void }) {
   const counts = useCounts();
-  const label = counts.citizens === null ? "Citizens" : `Citizens: ${citizensInWords(counts.citizens)}, ${agentsInWords(counts.agents)}`;
+  const label = counts.citizens === null ? "Citizens" : `Citizens: ${citizensInWords(counts.citizens)}, ${visitorsInWords(counts.visitors)}, ${agentsInWords(counts.agents)}`;
   return (
     <NavRow icon={peopleIcon} current={current} onClick={onClick} label={label}>
       <span style={rowText}>Citizens</span>
@@ -319,6 +319,10 @@ function CitizensRow({ current, onClick }: { current: boolean; onClick(): void }
         <span aria-hidden style={{ flex: "none", display: "flex", alignItems: "center", gap: "0.25em", font: `500 12.5px/1.3 ${FONT}`, color: C.muted, fontVariantNumeric: "tabular-nums" }}>
           <PersonIcon size={13} />
           {counts.citizens.toLocaleString("en-US")}
+          <span style={{ marginLeft: "0.5em", display: "flex" }}>
+            <VisitorIcon size={13} />
+          </span>
+          {counts.visitors.toLocaleString("en-US")}
           <span style={{ marginLeft: "0.5em", display: "flex" }}>
             <TwinkleIcon size={13} />
           </span>

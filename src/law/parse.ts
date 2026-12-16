@@ -120,6 +120,8 @@ export function lawFrom(files: LawFiles): Law {
   const presence = {
     speedTolerance: num(pr, "speed_tolerance", "natural/presence.md", true),
     presenceTimeoutSeconds: num(pr, "presence_timeout_seconds", "natural/presence.md", true),
+    visitorSeenSeconds: num(pr, "visitor_seen_seconds", "natural/presence.md", true),
+    visitorReportSeconds: num(pr, "visitor_report_seconds", "natural/presence.md", true),
   };
   if (presence.speedTolerance < 1) throw new Error('LAWS/natural/presence.md: "speed_tolerance" must be at least 1');
 

@@ -19,4 +19,7 @@ crons.daily("waiting plans' daily sweep", { hourUTC: 1, minuteUTC: 41 }, interna
 // Forget agents' twinkles no page shows any more (convex/beings.ts).
 crons.interval("agents seen at work, swept", { minutes: 5 }, internal.beings.sweep);
 
+// Drop rows for visitors whose pages went quiet (convex/visitors.ts).
+crons.interval("visitors' rows, swept", { minutes: 5 }, internal.visitors.sweep);
+
 export default crons;

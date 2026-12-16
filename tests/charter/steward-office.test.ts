@@ -650,6 +650,7 @@ function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: stri
     "presence.here": { reality: "main" },
     "sites.live": { reality: "main" },
     "takedowns.builds": {},
+    "visitors.count": { since: 0 },
     "world.objects": { reality: "main" },
     // One thing's record (the inspector's card), asked about the petition's filing.
     "world.record": { id: ids.petitionEvent },
