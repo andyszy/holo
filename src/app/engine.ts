@@ -490,6 +490,7 @@ export async function startHolo(
     if (!objects.preview) {
       walker.update(dt); // objects: preview owns the camera
       rig.update(dt);
+      world.flashlight.update(walker, dt, controller.tier);
     }
     const t = worldTime();
     // A held time of day still lets the sea, grass and clouds move, unless the

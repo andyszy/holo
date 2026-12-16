@@ -9,6 +9,7 @@ import { checkPlanShape } from "../src/hooks/plan";
 import { checkSandCalls } from "../src/hooks/sand";
 import { groundHeight, TERRAIN_SEED } from "../src/hooks/terrain";
 import { Island } from "../src/world/island";
+import { Flashlight } from "../src/world/flashlight";
 import { fixtureSource } from "../src/world/objects/source";
 import { Walker } from "../src/world/walker";
 import { world } from "./setup";
@@ -52,9 +53,10 @@ test("only checked, connected cuts under intact cover", () => {
     expect(checkPlanShape({ calls }, law).refusals[0]?.code).toBe("BAD_CAVE");
 });
 
+const wet: typeof call = { ...call, mouth: [-17, 10], floor: 0.25,
+  cells: [[-17, 3], [-17, 2], [-17, 1]], profile: [[-0.55, 3], [-1.4, 3.8], [-1.9, 4.2]] };
+
 test("a flooded route needs continuous air, gentle banks and a way out", () => {
-  const wet: typeof call = { ...call, mouth: [-17, 10], floor: 0.25,
-    cells: [[-17, 3], [-17, 2], [-17, 1]], profile: [[-0.55, 3], [-1.4, 3.8], [-1.9, 4.2]] };
   const check = (patch: Partial<Cave>) => checkPlacements({ ...input, site: { x: -29, z: 11, radius: 12 },
     calls: [{ ...wet, ...patch }] }).refusals;
   expect(check({})).toEqual([]);
@@ -118,6 +120,60 @@ test("a swimmer can reach dry ground and return through the rendered passage wit
   }
   rock.geometry.dispose();
   rock.material.dispose();
+});
+
+test("the flashlight rises only inside, stays up swimming and lowers in daylight", () => {
+  const camera = new PerspectiveCamera(65, 1.6, 0.5, 30000);
+  const map = new Map(tiles(wet).map(t => [key(t.i, t.j), t]));
+  const walker = new Walker(camera, LAW.natural.movement, groundHeight, map);
+  const torch = new Flashlight();
+  const frame = (tier: "high" | "medium" | "low" = "high") => {
+    walker.update(1 / 60);
+    torch.update(walker, 1 / 60, tier);
+    camera.updateMatrixWorld();
+    return torch.mesh.position.clone().project(camera);
+  };
+  const until = (done: () => boolean) => {
+    for (let i = 0; i < 900 && !done(); i++) frame();
+    expect(done()).toBe(true);
+  };
+  try {
+    const x = (wet.mouth[0] + 0.5) * CELL;
+    const lip = wet.mouth[1] * CELL;
+    walker.standAt(x, lip - 4 * CELL, x, 0);
+    frame();
+    expect(torch.mesh.visible).toBe(false);
+    walker.standAt(x, lip + CELL, x, 0);
+    walker.setPad(1, 0);
+    until(() => walker.inCave);
+    const entering = frame().y;
+    for (let i = 0; i < 18; i++) frame();
+    const raised = frame();
+    expect(raised.y).toBeGreaterThan(entering);
+    expect(raised.y).toBeGreaterThan(-1);
+    expect(raised.x).toBeGreaterThan(0);
+    expect(raised.x).toBeLessThan(1);
+    until(() => walker.swimming);
+    expect(torch.mesh.visible).toBe(true);
+    const high = torch.mesh.geometry.getAttribute("position").count;
+    walker.yaw += 0.4;
+    walker.pitch -= 0.3;
+    walker.setPad(0, 0);
+    for (const tier of ["medium", "low"] as const) {
+      expect(frame(tier).distanceTo(raised)).toBeLessThan(1e-5);
+      expect(torch.mesh.geometry.getAttribute("position").count).toBeLessThan(high);
+      expect(torch.mesh.visible).toBe(true);
+    }
+    walker.yaw -= 0.4;
+    walker.setPad(-1, 0);
+    until(() => !walker.inCave);
+    expect(torch.mesh.visible).toBe(true);
+    expect(frame().y).toBeLessThan(raised.y);
+    for (let i = 0; i < 18; i++) frame();
+    expect(torch.mesh.visible).toBe(false);
+  } finally {
+    torch.dispose();
+  }
 });
 
 test("only the maker's entire overhead decoration fits; even the surface above is reserved", () => {

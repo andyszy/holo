@@ -63,6 +63,7 @@ import { NODES, OUTPUTS, validateGraph, type MaterialGraph, type OutputName, typ
 import { shaderDaylight, shaderSunHeight } from "../shaderTime";
 import { bumpNormal } from "./plaque";
 import { windAt } from "./wind";
+import { torchLight } from "../flashlight";
 
 /** Mesh facts that change the shader. */
 export interface CompileEnv {
@@ -503,7 +504,7 @@ export function compileMaterial(graph: MaterialGraph, env: CompileEnv = {}): Mes
   if (base) material.colorNode = base as Node<"vec3">;
   if (env.covered) {
     material.lights = false;
-    material.colorNode = (base ? base as Node<"vec3"> : vec3(1)).mul(vec3(0.013, 0.024, 0.048));
+    material.colorNode = (base ? base as Node<"vec3"> : vec3(1)).mul(vec3(0.013, 0.024, 0.048).add(torchLight()));
   }
   const rough = clamp3(fragment.output("roughness"), 0.02, 1);
   material.roughnessNode = (rough ?? float(OUTPUTS.roughness.default as number)) as Node<"float">;

@@ -5,6 +5,7 @@
  */
 import { BufferGeometry, Float32BufferAttribute, Mesh, PCFShadowMap, Scene, Vector3, type PerspectiveCamera } from "three";
 import { caveMaterial } from "./caveMaterial";
+import { Flashlight } from "./flashlight";
 import { type Cave, type Tile, CELL, atCell, capHeight, capTiles, caveTriangles, key, tiles } from "../hooks/caves";
 import type { WebGPURenderer } from "three/webgpu";
 
@@ -36,6 +37,7 @@ export interface WorldOptions {
 
 export class World {
   readonly scene = new Scene();
+  readonly flashlight = new Flashlight();
   readonly island: Island;
   readonly grass: Grass;
   readonly scatter: Scatter;
@@ -104,7 +106,7 @@ export class World {
     shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
 
     this.scene.fogNode = this.immersion.fogNode;
-    this.scene.add(this.director.mesh, this.island.mesh, this.water.mesh);
+    this.scene.add(this.director.mesh, this.island.mesh, this.water.mesh, this.flashlight.mesh);
     this.scene.add(sunLight, sunLight.target, sky.moonLight, sky.moonLight.target, sky.ambient);
   }
 
@@ -307,6 +309,7 @@ export class World {
   }
 
   dispose(): void {
+    this.flashlight.dispose();
     this.rock?.geometry.dispose();
     this.rock?.material.dispose();
     this.grass.dispose();

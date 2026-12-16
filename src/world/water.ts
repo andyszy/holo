@@ -48,6 +48,7 @@ import { swashLevel } from "./ocean/swash";
 import { swashNode, wetting } from "./ocean/swashNode";
 import { fftSurface, gerstnerSurface, oceanGrid, rest, restUV, type Tier } from "./ocean/surface";
 import { mulberry32, Noise2D } from "./prng";
+import { torchLight } from "./flashlight";
 
 /** A tiling normal map of small waves, built from seeded noise. */
 function makeWaveNormals(seed: number, size = 256): DataTexture {
@@ -371,10 +372,12 @@ export class Water {
     const below = mix(internal, sky.mul(vec3(0.7, 1.06, 1.15)).add(internal.mul(0.25)), window);
     // The same water sheet extends under the island. Only excavations expose
     // this part; still at sea level, with ripples but no reflected sky.
-    const incidence = dot(normalize(vec3(ripples.x, 1, ripples.y)), view).abs();
-    const pool = mix(vec3(0.009, 0.095, 0.108), vec3(0.004, 0.014, 0.032), incidence.oneMinus().pow(5))
-      .add(vec3(0.09, 0.25, 0.31).mul(smoothstep(0.085, 0.21, ripples.length())));
-    material.colorNode = depth.lessThan(-1.5).select(pool, frontFacing.select(above, below));
+    const poolNormal = normalize(vec3(ripples.x, 0.62, ripples.y));
+    const incidence = dot(poolNormal, view).abs();
+    const pool = mix(vec3(0.004, 0.074, 0.09), vec3(0.002, 0.005, 0.014), incidence.oneMinus().pow(4))
+      .add(vec3(0.08, 0.23, 0.28).mul(smoothstep(0.073, 0.17, ripples.length())));
+    const gleam = incidence.pow(12).mul(1.8).add(incidence.mul(0.65)).add(0.08);
+    material.colorNode = depth.lessThan(-1.5).select(pool.add(torchLight().mul(gleam).mul(vec3(0.06, 0.41, 0.57))), frontFacing.select(above, below));
 
     const film = new NodeMaterial();
     film.transparent = true;
