@@ -87,7 +87,7 @@ export type RunResult =
       /** For a visitor: what citizenship is for. */
       beyondSand?: string;
       /** A check that did not run because of the balance (LAWS/civil/agents.md, "When the balance is short"). */
-      held?: { status: 402 | 409 | 429; code: "NEEDS_BALANCE" | "WAITING_FULL" | "CHECK_RUNNING"; message: string; details: Record<string, unknown> };
+      held?: { status: 401 | 402 | 409 | 429; code: "NEEDS_BALANCE" | "WAITING_FULL" | "CHECK_RUNNING" | "BAD_KEY"; message: string; details: Record<string, unknown> };
     };
 
 /** What a plan builds, in a few words, for the citizen's Billing page: its first object's name, and how many more. */
@@ -132,6 +132,14 @@ async function paidCheck(ctx: ActionCtx, actor: { citizen: Id<"citizens">; key: 
     if (!gate.waiting) {
       const stored = await ctx.storage.store(new Blob([JSON.stringify(plan)], { type: "application/json" }));
       const q = await ctx.runMutation(internal.checks.enqueue, { citizen: actor.citizen, key: actor.key, keyName: actor.keyName ?? "", planHash: hash, plan: stored, name: planName(plan) });
+      if (!q.waiting && "revoked" in q) {
+        return held({
+          status: 401,
+          code: "BAD_KEY",
+          message: "That key was revoked while the plan was being saved, so the plan was not kept.",
+          details: {},
+        });
+      }
       if (!q.waiting) {
         return held({
           status: 429,

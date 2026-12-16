@@ -115,12 +115,18 @@ export const gate = internalMutation({
 
 /**
  * Keeps a plan whose check the balance cannot pay for. The plan's file was
- * stored by the caller; if the same plan already waits, or the queue is full,
- * the file is dropped again. Returns whether the plan now waits.
+ * stored by the caller; if the same plan already waits, the queue is full, or
+ * the key was revoked while the file was stored (a built-in agent's session
+ * ending), the file is dropped again. Returns whether the plan now waits.
  */
 export const enqueue = internalMutation({
   args: { citizen: v.id("citizens"), key: v.id("agentKeys"), keyName: v.string(), planHash: v.string(), plan: v.id("_storage"), name: v.string() },
-  handler: async (ctx, a): Promise<{ waiting: true; id: Id<"waitingChecks"> } | { waiting: false; full: number }> => {
+  handler: async (ctx, a): Promise<{ waiting: true; id: Id<"waitingChecks"> } | { waiting: false; full: number } | { waiting: false; revoked: true }> => {
+    const key = await ctx.db.get("agentKeys", a.key);
+    if (!key || key.revokedAt || key.citizen !== a.citizen) {
+      await ctx.storage.delete(a.plan);
+      return { waiting: false, revoked: true };
+    }
     const rows = await sweep(ctx, a.citizen);
     const same = rows.find((r) => r.key === a.key && r.planHash === a.planHash && r.state === "waiting");
     if (same) {

@@ -952,16 +952,19 @@ test("review 3, finding 4: sessions from before the watch are given deadlines pa
 test("review 2, finding 5: a settlement written through the log marks its session, so the close-out credits nothing more", async () => {
   const { t, id, session, pump } = await opened();
   await pump();
-  await t.mutation(internal.builtinAgent.stop, { session, reason: "closed" });
   const reserve = (await events(t)).find((e) => e.kind === "agent.reserved")!;
   const amounts = settle({ holdMicros: hold, costMicros: 200_000, surcharge });
-  await t.mutation(internal.log.append, {
-    reality: "main", author: reserve.author, kind: "agent.settled", visibility: "private",
+  const repair = {
+    reality: "main" as const, author: reserve.author, kind: "agent.settled", visibility: "private" as const,
     payload: {
       citizen: id, session, reserveEvent: reserve._id, reservedMicros: hold, costMicros: 200_000, ...amounts,
       claimMicros: 0, reclaimedMicros: 0, consumedCents: 20, usage: null, model, mode: (reserve.payload as { mode: string }).mode,
     },
-  });
+  };
+  // Review 3, finding 5: a session still taking work cannot be settled this way.
+  await expect(t.mutation(internal.log.append, repair)).rejects.toThrow(/NOT_CLOSING/);
+  await t.mutation(internal.builtinAgent.stop, { session, reason: "closed" });
+  await t.mutation(internal.log.append, repair);
   expect((await sessionRow(t))!.settleEvent).toBeDefined();
   await t.action(internal.builtinAgent.closeOut, { session });
   expect(await settledOnce(t)).toHaveLength(1);
@@ -987,6 +990,18 @@ test("review 2, finding 6: plans the agent left waiting for balance are dropped 
   await finish();
   expect(await t.run((ctx) => ctx.db.query("waitingChecks").collect())).toEqual([]);
   expect((await lines(t)).at(-1)!.text).toContain("A plan it left waiting for balance was dropped, since no agent is left to ask for the result.");
+});
+
+test("review 3, finding 6: a plan stored while its session ended is not kept for the revoked key", async () => {
+  const { t, id, finish } = await opened();
+  const row = (await sessionRow(t))!;
+  // The check found the balance short and stored the plan; the session then ended before it was queued.
+  const plan = await t.run((ctx) => ctx.storage.store(new Blob(["{}"])));
+  await finish();
+  const queued = await t.mutation(internal.checks.enqueue, { citizen: id, key: row.key, keyName: "Built-in agent", planHash: "h", plan, name: "a wall" });
+  expect(queued).toEqual({ waiting: false, revoked: true });
+  expect(await t.run((ctx) => ctx.db.query("waitingChecks").collect())).toEqual([]);
+  expect(await t.run((ctx) => ctx.storage.get(plan))).toBeNull();
 });
 
 test("review 2, finding 9: an error OpenAI writes never reaches the page, and the session's remote ids are masked in relayed lines", async () => {

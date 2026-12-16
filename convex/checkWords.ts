@@ -29,7 +29,8 @@ export function needsBalanceMessage(balanceMicros: number, neededMicros: number)
   const [needed, holds] = usdPair(neededMicros, balanceMicros);
   return (
     `Your plan is saved and waiting. Checking it needs ${needed} in your building balance, and the balance holds ${holds}. ` +
-    "Add to it on the Billing page in Holo. The plan is then checked by itself, and sending it again returns the result."
+    "Add to it on the Billing page in Holo. The plan is then checked by itself, and sending it again returns the result. " +
+    "If your key is revoked first, the plan is dropped."
   );
 }
 
