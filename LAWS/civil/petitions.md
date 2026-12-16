@@ -1,13 +1,13 @@
 ---
 max_petition_characters: 1000
-petitions_per_citizen_per_day: 3
+petitions_per_citizen_per_day: 10
 ---
 
 # Petitions
 
-A petition asks for a change to the world or to its laws. Any citizen may file one in plain words, from inside the world or through an agent that holds their key. A petition an agent files is its citizen's own: it counts toward that citizen's limit, and the docket names the agent beside the citizen.
+A petition asks for a change to the world or to its laws. Any citizen may file one in plain words, from inside the world or through an agent that holds their key. A petition an agent files is its citizen's own, and the docket names the agent beside the citizen.
 
-A petition is at most 1000 characters. A citizen may file 3 in a day.
+A petition is at most 1000 characters. A citizen may file up to 10 petitions in any 24 hours, counting their own filings and those of all their agents together. Withdrawn and taken-down petitions still count. The sovereign and agents filing with the sovereign's key are exempt from this filing limit.
 
 Every petition is public and permanent. It goes into the log under its author's name, and anyone, citizen or visitor, can read it on the docket with its status.
 

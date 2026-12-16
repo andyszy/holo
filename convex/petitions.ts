@@ -4,7 +4,7 @@
  * `petition.filed` event, so it is permanent; the `petitions` table is its
  * view, with the status the later events gave it, and the steward's ruling
  * once it comes (convex/rulings.ts). The ruling is copied onto the row by its
- * event's apply, so the docket reads one row per petition.
+ * event's apply. Live progress is separate from the permanent status.
  */
 import { type PaginationOptions, paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
@@ -16,11 +16,32 @@ import { requireLiveKey } from "./agents";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { appendEvent } from "./log";
+import { stewardInOffice } from "./office";
 import { wakeSteward } from "./rulings";
 import { noticeFor } from "./takedowns";
 
+async function rulingDesk(ctx: QueryCtx) {
+  if (!(await stewardInOffice())) return "offline" as const;
+  return ctx.db.query("stewardClaim").first();
+}
+
+type Desk = Awaited<ReturnType<typeof rulingDesk>>;
+
+async function progress(ctx: QueryCtx, row: Doc<"petitions">, desk: Desk) {
+  if (row.status !== "filed") return null;
+  if (row.takenDown !== undefined) return { state: "paused" } as const;
+  if (desk === "offline") return { state: "offline" } as const;
+  if (desk?.paused) return { state: "paused" } as const;
+  const now = Date.now();
+  if (desk?.number === row.number && desk.expiresAt > now) return { state: "active", expiresAt: desk.expiresAt } as const;
+  const tries = await ctx.db.query("rulingTries").withIndex("by_number", (q) => q.eq("number", row.number)).unique();
+  if (tries?.gaveUpAt !== undefined) return { state: "paused" } as const;
+  if (tries && tries.nextTryAt > now) return { state: "retry", nextTryAt: tries.nextTryAt } as const;
+  return { state: "waiting" } as const;
+}
+
 /** A petition as the docket shows it. One that was taken down keeps its number, author, date and status, and shows no text. */
-async function shown(ctx: QueryCtx, row: Doc<"petitions">) {
+async function shown(ctx: QueryCtx, row: Doc<"petitions">, desk: Desk) {
   const notice = row.takenDown === undefined ? null : await noticeFor(ctx, row.event);
   return {
     number: row.number,
@@ -31,6 +52,7 @@ async function shown(ctx: QueryCtx, row: Doc<"petitions">) {
     text: notice ? "" : row.text,
     filedAt: row.filedAt,
     status: row.status,
+    progress: await progress(ctx, row, desk),
     takenDown: notice ? { reason: notice.reason, at: notice.at, by: notice.by } : null,
     /** The steward's ruling, which a takedown of the petition leaves readable. */
     ruling: row.ruling
@@ -70,8 +92,8 @@ async function pageOf(ctx: QueryCtx, paginationOpts: PaginationOptions) {
 export const docket = query({
   args: { paginationOpts: paginationOptsValidator },
   handler: async (ctx, { paginationOpts }) => {
-    const result = await pageOf(ctx, paginationOpts);
-    return { ...result, page: await Promise.all(result.page.map((row) => shown(ctx, row))) };
+    const [result, desk] = await Promise.all([pageOf(ctx, paginationOpts), rulingDesk(ctx)]);
+    return { ...result, page: await Promise.all(result.page.map((row) => shown(ctx, row, desk))) };
   },
 });
 
@@ -81,17 +103,17 @@ export const one = query({
   handler: async (ctx, { number }) => {
     const row = await byNumber(ctx, number);
     if (!row) return null;
-    return { ...(await shown(ctx, row)), history: row.history.map((h) => ({ status: h.status, at: h.at })) };
+    return { ...(await shown(ctx, row, await rulingDesk(ctx))), history: row.history.map((h) => ({ status: h.status, at: h.at })) };
   },
 });
 
 /** Read the bill's progress with the petition, so the two agree even as a bill moves. */
-async function shownForAgent(ctx: QueryCtx, row: Doc<"petitions">) {
+async function shownForAgent(ctx: QueryCtx, row: Doc<"petitions">, desk: Desk) {
   const bills = row.ruling?.decision === "accepted"
     ? await ctx.db.query("bills").withIndex("by_reality_petition", (q) => q.eq("reality", row.reality).eq("petition", row.number)).take(50)
     : [];
   return {
-    ...(await shown(ctx, row)),
+    ...(await shown(ctx, row, desk)),
     bills: bills.map((b) => ({
       pr: b.pr,
       url: b.url,
@@ -106,8 +128,8 @@ async function shownForAgent(ctx: QueryCtx, row: Doc<"petitions">) {
 export const docketForAgent = internalQuery({
   args: { paginationOpts: paginationOptsValidator },
   handler: async (ctx, { paginationOpts }) => {
-    const { page, isDone, continueCursor } = await pageOf(ctx, paginationOpts);
-    return { petitions: await Promise.all(page.map((row) => shownForAgent(ctx, row))), isDone, continueCursor };
+    const [{ page, isDone, continueCursor }, desk] = await Promise.all([pageOf(ctx, paginationOpts), rulingDesk(ctx)]);
+    return { petitions: await Promise.all(page.map((row) => shownForAgent(ctx, row, desk))), isDone, continueCursor };
   },
 });
 
@@ -115,7 +137,7 @@ export const oneForAgent = internalQuery({
   args: { number: v.number() },
   handler: async (ctx, { number }) => {
     const row = await byNumber(ctx, number);
-    return row ? await shownForAgent(ctx, row) : null;
+    return row ? await shownForAgent(ctx, row, await rulingDesk(ctx)) : null;
   },
 });
 

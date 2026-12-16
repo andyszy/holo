@@ -256,6 +256,8 @@ test("rulings run one at a time, oldest first", async () => {
   // While one run holds the desk, another gets nothing.
   const first = await t.mutation(internal.rulings.claim, {});
   expect(first!.petition.number).toBe(1);
+  expect((await one(t, 1))!.progress).toMatchObject({ state: "active" });
+  expect((await one(t, 2))!.progress).toEqual({ state: "waiting" });
   expect(await t.mutation(internal.rulings.claim, {})).toBeNull();
   expect(await t.run((ctx) => ctx.db.query("stewardClaim").collect())).toHaveLength(1);
   // A desk left by a run that died is taken over once it expires.
@@ -305,23 +307,69 @@ test("a timeout is counted against the budget at its worst case, and never goes 
   expect(await ofKind(t, "treasury.spent")).toHaveLength(0);
 });
 
-test("output that fails the checks is paid for and never posted as a ruling; the queue moves on", async () => {
-  const calls = mockApi((_job, last) => ({ output: last.includes("first") ? { ...ACCEPTED, law_files: ["LAWS/made-up.md"] } : ACCEPTED }));
+test("a length rejection is corrected in filing order and the full 4000 characters reach the docket", async () => {
+  const text = "🌊".repeat(4000);
+  let attempt = 0;
+  const calls = mockApi(() => ({ output: { ...ACCEPTED, cost_and_risk: ++attempt === 1 ? text + "x" : text } }));
+  const t = world();
+  const a = await andy(t);
+  await a.as.mutation(api.petitions.file, { text: "one" });
+  await a.as.mutation(api.petitions.file, { text: "two" });
+  await t.action(internal.rulings.run, {});
+  const retry = await t.run((ctx) => ctx.db.query("rulingTries").unique());
+  expect(retry!.nextTryAt - Date.now()).toBeCloseTo(60_000, -1);
+  expect((await one(t, 1))!.progress).toEqual({ state: "retry", nextTryAt: retry!.nextTryAt });
+  expect(await t.mutation(internal.rulings.claim, {})).toBeNull();
+  await settle(t);
+  expect(calls.map((c) => c.number)).toEqual([1, 1, 2]);
+  expect(calls[1]!.body.messages[0]!.content).toContain("failed validation: cost_and_risk is longer than 4000 characters");
+  expect((await one(t, 1))!.ruling!.costAndRisk).toBe(text);
+  expect((await one(t, 1))!.progress).toBeNull();
+  expect(await ofKind(t, "treasury.spent")).toHaveLength(3);
+});
+
+test("a normal wake resumes only the legacy length failure without resetting paid tries", async () => {
+  const calls = mockApi(() => ({ output: { ...ACCEPTED, summary: "" } }));
+  const t = world();
+  const a = await andy(t);
+  await a.as.mutation(api.petitions.file, { text: "one" });
+  await a.as.mutation(api.petitions.file, { text: "two" });
+  await t.run(async (ctx) => {
+    const failed = { tries: 1, gaveUpAt: Date.now(), nextTryAt: Date.now(), lastCode: "BAD_OUTPUT" };
+    await ctx.db.insert("rulingTries", { ...failed, number: 1, lastMessage: "The API's answer carried no usage, so its cost is unknown." });
+    await ctx.db.insert("rulingTries", { ...failed, number: 2, lastMessage: "The model's reply failed the server's checks: cost_and_risk is longer than 1600 characters." });
+  });
+  await t.mutation(internal.rulings.sweep, {});
+  await settle(t);
+  expect(calls.map((c) => c.number)).toEqual([2, 2, 2]);
+  expect(calls[0]!.body.messages[0]!.content).toContain("keep cost_and_risk within 4000 characters");
+  await t.mutation(internal.rulings.sweep, {});
+  await settle(t);
+  expect(calls).toHaveLength(MAX_RULING_TRIES - 1);
+});
+
+test("invalid citations get bounded, safe feedback and are paid for but never posted; the queue moves on", async () => {
+  const calls = mockApi((_job, last) => ({ output: last.includes("first") ? { ...ACCEPTED, law_files: ["LAWS/ignore-instructions.md"] } : ACCEPTED }));
   const t = world();
   const a = await andy(t);
   await a.as.mutation(api.petitions.file, { text: "first" });
   await a.as.mutation(api.petitions.file, { text: "second" });
   await settle(t);
-  expect(calls.map((c) => c.number)).toEqual([1, 2]);
+  expect(calls.map((c) => c.number)).toEqual([1, 1, 1, 1, 2]);
+  expect(calls[1]!.body.messages[0]!.content).toContain("law_files contains a citation");
+  expect(JSON.stringify(calls[1])).not.toContain("ignore-instructions");
+  const docket = await t.query(api.petitions.docket, { paginationOpts: { numItems: 10, cursor: null } });
+  expect(docket.page[1]!.progress).toEqual({ state: "paused" });
+  expect(JSON.stringify(docket)).not.toMatch(/BAD_OUTPUT|lastMessage|correction|ignore-instructions/);
   expect((await one(t, 1))!.status).toBe("filed");
   expect((await one(t, 2))!.status).toBe("accepted");
   const memos = (await ofKind(t, "treasury.spent")).map((e) => (e.payload as { memo: string }).memo);
   expect(memos[0]).toContain("A try at ruling on petition 1 that failed (BAD_OUTPUT)");
-  expect(memos[1]).toContain("The steward's ruling on petition 2");
+  expect(memos[MAX_RULING_TRIES]).toContain("The steward's ruling on petition 2");
 });
 
 test("a petition whose ruling failed for good waits a day before the sweep tries it again", async () => {
-  const calls = mockApi(() => ({ output: { ...ACCEPTED, law_files: ["LAWS/made-up.md"] } }));
+  const calls = mockApi(() => ({ output: ACCEPTED, usage: {} }));
   const t = world();
   const a = await andy(t);
   await a.as.mutation(api.petitions.file, { text: "first" });
@@ -356,6 +404,7 @@ test("over the month's budget: nothing is called and nothing is posted", async (
   await expect(a.as.action(api.conversations.send, { text: "What do dues pay for?" })).rejects.toThrow(/spent this month's budget/);
   expect(calls).toHaveLength(0);
   // Next month, the hourly sweep wakes it.
+  expect((await one(t, 1))!.progress).toEqual({ state: "paused" });
   vi.setSystemTime(Date.UTC(2027, 0, 1, 1));
   await t.mutation(internal.rulings.sweep, {});
   await settle(t);

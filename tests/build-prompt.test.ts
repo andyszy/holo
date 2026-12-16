@@ -70,7 +70,8 @@ describe("the full guide at /build/full", () => {
       expect(guide).toContain("POST /api/v1/steward");
       expect(guide).toContain(`${LAW.civil.steward.stewardMessagesPerCitizenPerDay} messages a day`);
       expect(guide).toContain("file them only after they say yes (`POST /api/v1/petitions`)");
-      expect(guide).toContain(`Your person may file ${LAW.civil.petitions.petitionsPerCitizenPerDay} a day.`);
+      expect(guide).toContain(`Your person and their agents share a limit of ${LAW.civil.petitions.petitionsPerCitizenPerDay} petitions in any 24 hours.`);
+      expect(guide).toContain("The limit does not apply to the sovereign or agents filing with the sovereign's key.");
       expect(guide).toContain("GET /api/v1/petitions/{number}");
     }
   });

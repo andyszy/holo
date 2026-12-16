@@ -9,8 +9,9 @@
  */
 import { type FormEvent, useEffect, useId, useState } from "react";
 
+import { LAW } from "../../../../../convex/law";
 import { dollars } from "../../../../../convex/steward/prices";
-import { type DocketPetition, filePetition, type Me, type Petition, type PetitionBills, type PetitionStatus, watchBills, watchDocket, watchOffice, watchPetition, withdrawPetition } from "@/net";
+import { type DocketPetition, filePetition, type Me, type Petition, type PetitionBills, watchBills, watchDocket, watchPetition, withdrawPetition } from "@/net";
 import { FONT, clockTime, plainError, shortDate } from "../../kit";
 import { historyWords, statusWords } from "../billWords";
 import Citations from "../Citations";
@@ -28,9 +29,24 @@ function firstLine(text: string): string {
   return text.split("\n").find((l) => l.trim().length > 0) ?? "";
 }
 
-function StatusTag({ status, act = null, stalled = false }: { status: PetitionStatus; act?: number | null; stalled?: boolean }) {
+function rulingWords(progress: DocketPetition["progress"], now: number) {
+  if (progress?.state === "active" && progress.expiresAt > now) {
+    return { label: "Under review", detail: "The steward is reading this petition." };
+  }
+  if (progress?.state === "retry" && progress.nextTryAt > now) {
+    return { label: "Retry scheduled", detail: `The steward will try again no earlier than ${clockTime(progress.nextTryAt)}.` };
+  }
+  if (progress?.state === "paused") return { label: "Ruling paused", detail: "Work on this ruling is paused. The petition remains on the docket." };
+  if (progress?.state === "offline") return { label: "Waiting for the steward", detail: "This petition will wait on the docket until the steward is in office." };
+  return { label: "Waiting for the steward", detail: "This petition is waiting for the steward to reach it in filing order." };
+}
+
+function StatusTag({ p, now, act = null, stalled = false }: { p: DocketPetition; now: number; act?: number | null; stalled?: boolean }) {
+  const { status } = p;
   return (
-    <span style={{ flex: "none", font: `600 12.5px/1.4 ${FONT}`, color: status === "filed" ? C.accent : C.muted }}>{statusWords(status, act, stalled)}</span>
+    <span style={{ flex: "none", font: `600 12.5px/1.4 ${FONT}`, color: status === "filed" ? C.accent : C.muted }}>
+      {status === "filed" ? rulingWords(p.progress, now).label : statusWords(status, act, stalled)}
+    </span>
   );
 }
 
@@ -41,12 +57,12 @@ function billFacts(bills: PetitionBills | null): { act: number | null; stalled: 
 }
 
 /** A docket row's status. Only a merged or enacted petition reads its bills, to name its act or say it stalled. */
-function RowStatus({ p }: { p: DocketPetition }) {
+function RowStatus({ p, now }: { p: DocketPetition; now: number }) {
   const needs = p.status === "merged" || p.status === "enacted";
   const [bills, setBills] = useState<PetitionBills | null>(null);
   useEffect(() => (needs ? watchBills(p.number, setBills) : undefined), [p.number, needs]);
   const facts = billFacts(needs ? bills : null);
-  return <StatusTag status={p.status} act={facts.act} stalled={facts.stalled} />;
+  return <StatusTag p={p} now={now} act={facts.act} stalled={facts.stalled} />;
 }
 
 function FileForm({ me, draft, onFiled }: { me: NonNullable<Me>; draft?: string; onFiled(number: number): void }) {
@@ -102,6 +118,11 @@ function FileForm({ me, draft, onFiled }: { me: NonNullable<Me>; draft?: string;
         {length} of {max} characters
       </p>
       <p style={{ ...small, marginTop: 4, color: C.ink }}>It will be public and permanent, under your name, {me.name}.</p>
+      <p style={{ ...small, marginTop: 4 }}>
+        {me.role === "sovereign"
+          ? "As sovereign, you and your authorized agents have no daily petition limit."
+          : `You and your agents can file up to ${LAW.civil.petitions.petitionsPerCitizenPerDay} petitions in any 24 hours, including petitions later withdrawn or taken down.`}
+      </p>
       <div style={{ marginTop: 12 }}>
         <Button primary type="submit" disabled={busy || !text.trim() || over}>
           {busy ? "Filing…" : "File the petition"}
@@ -121,7 +142,7 @@ function VisitorLine() {
   );
 }
 
-function Row({ p, onOpen }: { p: DocketPetition; onOpen(): void }) {
+function Row({ p, now, onOpen }: { p: DocketPetition; now: number; onOpen(): void }) {
   return (
     <li style={{ borderTop: `1px solid ${C.rule}` }}>
       <button
@@ -132,7 +153,7 @@ function Row({ p, onOpen }: { p: DocketPetition; onOpen(): void }) {
       >
         <span style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
           <span style={{ flex: 1, font: `700 14px/1.4 ${FONT}`, color: C.ink }}>Petition {p.number}</span>
-          <RowStatus p={p} />
+          <RowStatus p={p} now={now} />
         </span>
         <span
           style={{
@@ -156,6 +177,7 @@ function Row({ p, onOpen }: { p: DocketPetition; onOpen(): void }) {
 }
 
 export default function DocketPage({ me, draft, onNavigate }: { me: Me; draft?: string; onNavigate(page: DrawerPage): void }) {
+  const now = useNow(60_000);
   const [count, setCount] = useState(PAGE);
   const [docket, setDocket] = useState<{ petitions: DocketPetition[]; more: boolean } | undefined>(undefined);
   useEffect(() => watchDocket(count, setDocket), [count]);
@@ -172,7 +194,7 @@ export default function DocketPage({ me, draft, onNavigate }: { me: Me; draft?: 
         <>
           <ol aria-label="Petitions, newest first" style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {docket.petitions.map((p) => (
-              <Row key={p.number} p={p} onOpen={() => onNavigate({ kind: "petition", number: p.number })} />
+              <Row key={p.number} p={p} now={now} onOpen={() => onNavigate({ kind: "petition", number: p.number })} />
             ))}
           </ol>
           {docket.more ? (
@@ -260,11 +282,9 @@ function RulingView({ ruling, onNavigate }: { ruling: NonNullable<Petition["ruli
 export function PetitionPage({ number, me, onNavigate }: { number: number; me: Me; onNavigate?(page: DrawerPage): void }) {
   const now = useNow(60_000);
   const [petition, setPetition] = useState<Petition | null | undefined>(undefined);
-  const [inOffice, setInOffice] = useState(false);
   const [bills, setBills] = useState<PetitionBills | null>(null);
   useEffect(() => watchPetition(number, setPetition), [number]);
   useEffect(() => watchBills(number, setBills), [number]);
-  useEffect(() => watchOffice(setInOffice), []);
 
   if (petition === undefined) return <PageHead kicker="Petition · public · permanent" title={`Petition ${number}`} />;
   if (petition === null) {
@@ -281,7 +301,7 @@ export function PetitionPage({ number, me, onNavigate }: { number: number; me: M
     <>
       <PageHead kicker="Petition · public · permanent" title={`Petition ${petition.number}`} />
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 8px", margin: "-6px 0 14px" }}>
-        <StatusTag status={petition.status} act={act} stalled={stalled} />
+        <StatusTag p={petition} now={now} act={act} stalled={stalled} />
         <span style={{ font: `500 13.5px/1.4 ${FONT}`, color: C.muted, overflowWrap: "anywhere" }}>
           · {petition.agent ? `${petition.by} · filed by ${petition.agent}` : `Filed by ${petition.by}`} on {shortDate(petition.filedAt)}
         </span>
@@ -297,9 +317,7 @@ export function PetitionPage({ number, me, onNavigate }: { number: number; me: M
         <RulingView ruling={petition.ruling} onNavigate={onNavigate} />
       ) : petition.status === "filed" ? (
         <Panel role="status" style={{ marginTop: 6 }}>
-          {inOffice
-            ? "The steward is reading this petition. A ruling usually arrives within a minute, and this page shows it as soon as it does."
-            : "The steward takes office later. Until then this petition waits on the docket, in the order it was filed."}
+          {rulingWords(petition.progress, now).detail}
         </Panel>
       ) : null}
 

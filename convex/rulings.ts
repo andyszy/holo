@@ -28,7 +28,7 @@ import { balance } from "./ledger";
 import { appendEvent } from "./log";
 import type { RuledPayload } from "./kinds";
 import { stewardInOffice } from "./office";
-import { JOBS, rule, type PetitionInput, type Ruling, type StewardResult, type WorldSnapshot } from "./steward";
+import { CAPS, JOBS, rule, type PetitionInput, type Ruling, type StewardResult, type WorldSnapshot } from "./steward";
 import { dayOf, postRulingLine, recordSpend, rulingLineWords, spentThisMonth } from "./stewardBooks";
 import { currentMode } from "./stripe";
 import { CHARTER_TEXT } from "../src/law/library";
@@ -73,10 +73,15 @@ export async function wakeSteward(ctx: MutationCtx): Promise<void> {
   const now = Date.now();
   for (const row of await ctx.db.query("rulingTries").take(100)) {
     if (row.gaveUpAt === undefined) continue;
-    // Giving up before the last try means trying again could not help (the model's
-    // answer failed the checks, or it refused). Such a petition waits a day, so one
-    // petition the steward cannot rule on does not spend the month's budget by the hour.
-    const hard = row.tries < MAX_RULING_TRIES;
+    // Resume only the old length rejection, retaining the attempts already paid for.
+    if (row.tries < MAX_RULING_TRIES && row.lastCode === "BAD_OUTPUT" &&
+        row.lastMessage === "The model's reply failed the server's checks: cost_and_risk is longer than 1600 characters.") {
+      await ctx.db.patch("rulingTries", row._id, {
+        gaveUpAt: undefined, nextTryAt: now, correction: `keep cost_and_risk within ${CAPS.costAndRisk} characters`,
+      });
+      continue;
+    }
+    const hard = row.cooldown ?? (row.tries < MAX_RULING_TRIES);
     if (hard && now - row.gaveUpAt < HARD_FAILURE_WAIT_MS) continue;
     await ctx.db.delete("rulingTries", row._id);
   }
@@ -101,6 +106,7 @@ export const claim = internalMutation({
     const held = await ctx.db.query("stewardClaim").first();
     if (held && held.expiresAt > now) return null;
     let next: Doc<"petitions"> | null = null;
+    let correction: string | undefined;
     for (const row of await ctx.db
       .query("petitions")
       .withIndex("by_reality_status_number", (q) => q.eq("reality", "main").eq("status", "filed"))
@@ -114,6 +120,7 @@ export const claim = internalMutation({
       if (tries?.gaveUpAt !== undefined) continue;
       // The oldest is waiting out its delay: keep the order and let its retry wake the runner.
       if (tries && tries.nextTryAt > now) return null;
+      correction = tries?.correction;
       next = row;
       break;
     }
@@ -121,7 +128,7 @@ export const claim = internalMutation({
     if (held) await ctx.db.delete("stewardClaim", held._id);
     const desk = await ctx.db.insert("stewardClaim", { number: next.number, claimedAt: now, expiresAt: now + CLAIM_MS });
     const petition: PetitionInput = { number: next.number, authorName: next.by, text: next.text, filedAt: next.filedAt };
-    return { desk, petition, state: await snapshot(ctx, now), spentThisMonthMicros: await spentThisMonth(ctx, now) };
+    return { desk, petition, correction: correction ?? null, state: await snapshot(ctx, now), spentThisMonthMicros: await spentThisMonth(ctx, now) };
   },
 });
 
@@ -140,6 +147,7 @@ export const run = internalAction({
         limits: { maxPetitionCharacters: LAW.civil.petitions.maxPetitionCharacters, maxMessageCharacters: LAW.civil.steward.maxStewardMessageCharacters },
       },
       { budget: { spentThisMonthMicros: job.spentThisMonthMicros, budgetUsdPerMonth: LAW.civil.steward.stewardBudgetUsdPerMonth } },
+      job.correction ?? undefined,
     );
     await ctx.runMutation(internal.rulings.finish, { desk: job.desk, number: job.petition.number, result });
     return null;
@@ -206,22 +214,30 @@ export const finish = internalMutation({
 
     // Give back the desk, if it is still ours.
     const desk = await ctx.db.get("stewardClaim", args.desk);
+    if (!result.ok && stopsTheQueue(result)) {
+      if (desk) await ctx.db.patch("stewardClaim", desk._id, { expiresAt: now, paused: true });
+      return null;
+    }
     if (desk) await ctx.db.delete("stewardClaim", desk._id);
 
     const tries = await ctx.db
       .query("rulingTries")
       .withIndex("by_number", (q) => q.eq("number", row.number))
       .unique();
-    if (result.ok) {
+    if (result.ok || row.status !== "filed") {
       if (tries) await ctx.db.delete("rulingTries", tries._id);
       await ctx.scheduler.runAfter(0, internal.rulings.run, {});
       return null;
     }
-    if (stopsTheQueue(result)) return null;
     const count = (tries?.tries ?? 0) + 1;
     const giveUp = !result.retryable || count >= MAX_RULING_TRIES;
     const delay = RETRY_FIRST_MS * 4 ** (count - 1);
-    const fields = { tries: count, nextTryAt: giveUp ? now : now + delay, lastCode: result.code, lastMessage: result.message.slice(0, 500), ...(giveUp ? { gaveUpAt: now } : {}) };
+    const correction = result.correction ?? tries?.correction;
+    const fields = {
+      tries: count, nextTryAt: giveUp ? now : now + delay, lastCode: result.code, lastMessage: result.message.slice(0, 500),
+      ...(correction ? { correction } : {}),
+      ...(giveUp ? { gaveUpAt: now, cooldown: !result.retryable || correction !== undefined } : {}),
+    };
     if (tries) await ctx.db.patch("rulingTries", tries._id, fields);
     else await ctx.db.insert("rulingTries", { number: row.number, ...fields });
     await ctx.scheduler.runAfter(giveUp ? 0 : delay, internal.rulings.run, {});

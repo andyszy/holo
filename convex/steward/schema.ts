@@ -13,7 +13,7 @@ export const CHANGE_KINDS: readonly ChangeKind[] = ["world", "natural_law", "civ
 export const CAPS = {
   summary: 200,
   reasons: 2400,
-  costAndRisk: 1600,
+  costAndRisk: 4000,
   reply: 3000,
   citations: 12,
 } as const;
@@ -25,7 +25,9 @@ export function citableLawFiles(laws: Record<string, string>): string[] {
     .map((f) => `LAWS/${f}`);
 }
 
-const stringArrayOf = (values: string[]) => ({ type: "array", items: { type: "string", enum: values } });
+// The provider doesn't enforce arbitrary length limits. Describe them here and enforce them below.
+const rulingText = (cap: number) => ({ type: "string", description: `Nonblank text, at most ${cap} characters. Stay comfortably below this limit.` });
+const stringArrayOf = (values: string[]) => ({ type: "array", description: `At most ${CAPS.citations} citations.`, items: { type: "string", enum: values } });
 
 /** JSON schema of a ruling, for output_config.format. Built only from the charter and the law, so it is stable between calls. */
 export function rulingSchema(clauseIds: string[], lawFiles: string[]) {
@@ -36,9 +38,9 @@ export function rulingSchema(clauseIds: string[], lawFiles: string[]) {
     properties: {
       decision: { type: "string", enum: [...DECISIONS] },
       change_kind: { anyOf: [{ type: "string", enum: [...CHANGE_KINDS] }, { type: "null" }] },
-      summary: { type: "string" },
-      reasons: { type: "string" },
-      cost_and_risk: { type: "string" },
+      summary: rulingText(CAPS.summary),
+      reasons: rulingText(CAPS.reasons),
+      cost_and_risk: rulingText(CAPS.costAndRisk),
       charter_clauses: stringArrayOf(clauseIds),
       law_files: stringArrayOf(lawFiles),
     },
@@ -60,6 +62,7 @@ export function answerSchema(clauseIds: string[], lawFiles: string[]) {
   };
 }
 
+/** Ruling problems become retry instructions: use only server-owned words, never rejected values or keys. */
 export type Checked<T> = { ok: true; value: T } | { ok: false; problem: string };
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -68,7 +71,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 function exactKeys(o: Record<string, unknown>, keys: readonly string[]): string | null {
   const extra = Object.keys(o).filter((k) => !keys.includes(k));
-  if (extra.length) return `unexpected field ${JSON.stringify(extra[0])}`;
+  if (extra.length) return "unexpected field; use only the fields in the schema";
   const missing = keys.filter((k) => !Object.prototype.hasOwnProperty.call(o, k));
   if (missing.length) return `missing field ${JSON.stringify(missing[0])}`;
   return null;
@@ -91,7 +94,7 @@ function checkCitations(v: unknown, name: string, allowed: readonly string[]): C
   if (v.length > CAPS.citations) return { ok: false, problem: `${name} cites more than ${CAPS.citations}` };
   const out: string[] = [];
   for (const item of v) {
-    if (typeof item !== "string" || !allowed.includes(item)) return { ok: false, problem: `${name} cites ${JSON.stringify(item)}, which does not exist` };
+    if (typeof item !== "string" || !allowed.includes(item)) return { ok: false, problem: `${name} contains a citation that does not exist; use only listed values` };
     if (!out.includes(item)) out.push(item);
   }
   return { ok: true, value: out };
@@ -103,7 +106,7 @@ export function checkRuling(raw: unknown, clauseIds: readonly string[], lawFiles
   const keys = exactKeys(raw, ["decision", "change_kind", "summary", "reasons", "cost_and_risk", "charter_clauses", "law_files"]);
   if (keys) return { ok: false, problem: keys };
   if (typeof raw.decision !== "string" || !(DECISIONS as readonly string[]).includes(raw.decision)) {
-    return { ok: false, problem: `decision is ${JSON.stringify(raw.decision)}, not "declined" or "accepted"` };
+    return { ok: false, problem: 'decision must be "declined" or "accepted"' };
   }
   const decision = raw.decision as Decision;
   let changeKind: ChangeKind | null;
