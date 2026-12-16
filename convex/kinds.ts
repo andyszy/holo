@@ -4,6 +4,8 @@
  * Only convex/log.ts calls these, inside `appendEvent`, so a view can never
  * disagree with the log. A kind not listed here cannot be written.
  */
+import { compareValues, type Value } from "convex/values";
+
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_CAPS, reviewOutcome, reviewProblem, SHA, STEP } from "./billKinds";
@@ -111,6 +113,8 @@ export interface BuiltObject {
 }
 
 export interface BuildPayload {
+  /** A visitor's sand build kept on joining. The visitor key never enters the log. */
+  keptSand?: Id<"sandBuilds">;
   /** How the plan arrived: an agent key (by its name), or the server itself. */
   via: { kind: "agent"; key: string } | { kind: "server" };
   site: { x: number; z: number; radius: number; title: string } | null;
@@ -119,6 +123,33 @@ export interface BuildPayload {
   renderedTriangles: number;
   /** The agent's word (LAWS/civil/agents.md): the model it named, normalised, and its harness. Absent on older events. */
   agent?: { model: string; harness?: string };
+}
+
+/** Keep the checked files and placement exactly as they stood. The agent has no citizen key yet. */
+export function keptSandPayload(sand: Doc<"sandBuilds">) {
+  const { x, y, z } = sand.position;
+  return {
+    keptSand: sand._id,
+    via: { kind: "server" },
+    site: null,
+    objects: [
+      {
+        kind: "place",
+        name: sand.name,
+        handle: null,
+        mesh: sand.mesh,
+        materials: sand.materials,
+        position: [x, y, z],
+        rotation: sand.rotation,
+        scale: sand.scale,
+        instances: null,
+        plaque: null,
+      },
+    ],
+    removals: [],
+    renderedTriangles: sand.mesh.triangles,
+    ...(sand.model ? { agent: { model: sand.model } } : {}),
+  } satisfies BuildPayload;
 }
 
 interface KindRule {
@@ -815,6 +846,19 @@ export const KINDS: Record<string, KindRule> = {
     async check(ctx, draft) {
       const p = obj(draft.payload) as unknown as BuildPayload;
       if (!Array.isArray(p.objects) || !Array.isArray(p.removals)) refuse("BAD_PAYLOAD", "A build lists objects and removals.");
+      if (p.keptSand !== undefined) {
+        const id = typeof p.keptSand === "string" ? ctx.db.normalizeId("sandBuilds", p.keptSand) : null;
+        const sand = id ? await ctx.db.get("sandBuilds", id) : null;
+        const author = draft.author;
+        if (author.kind !== "citizen" || !sand || sand.reality !== draft.reality || sand.expiresAt <= Date.now()) {
+          refuse("NO_SUCH_OBJECT", "Only a sand build still standing can be kept.");
+        }
+        const key = await ctx.db.query("visitorKeys").withIndex("by_joined_by", (q) => q.eq("joinedBy", author.id)).unique();
+        if (!key || key.expiresAt <= Date.now() || (key.built !== sand._id && !key.earlier?.includes(sand._id))) {
+          refuse("NOT_YOURS", "Only the person who joined through this build's link can keep it.");
+        }
+        if (compareValues(draft.payload as Value, keptSandPayload(sand)) !== 0) refuse("BAD_PAYLOAD", "A sand build stays exactly as it stood.");
+      }
       if (p.objects.length + p.removals.length === 0) refuse("BAD_PAYLOAD", "A build changes something.");
       if (p.agent !== undefined && (typeof p.agent !== "object" || p.agent === null || typeof p.agent.model !== "string" || p.agent.model.length > LAW.civil.agents.maxModelNameCharacters)) {
         refuse("BAD_PAYLOAD", "A build's agent names its model as text.");
@@ -880,6 +924,8 @@ export const KINDS: Record<string, KindRule> = {
         const id = ctx.db.normalizeId("objects", raw) as Id<"objects">;
         await ctx.db.patch("objects", id, { removedBy: event._id, updatedBy: event._id });
       }
+      // The permanent object now owns the files. The tide will find no row to wash away.
+      if (p.keptSand) await ctx.db.delete("sandBuilds", p.keptSand);
       return first;
     },
   },

@@ -693,7 +693,7 @@ export default defineSchema({
 
   /**
    * Visitor keys (LAWS/civil/sand.md): random, kept only as a keyed hash,
-   * expiring. No identity, no address, nothing about who asked.
+   * expiring. Only someone who joins through the key's link names a citizen.
    */
   visitorKeys: defineTable({
     hash: v.string(),
@@ -711,12 +711,20 @@ export default defineSchema({
      * this key's site or sand build. Gone with the key.
      */
     watch: v.optional(v.string()),
+    /** The join link works once. Its agent can then pick up the citizen's key once. */
+    joinHash: v.optional(v.string()),
+    joinedBy: v.optional(v.id("citizens")),
+    joinPollAt: v.optional(v.number()),
     /** The sand build this key last landed, while the key lasts, so its watch link can stand beside it. */
     built: v.optional(v.id("sandBuilds")),
+    /** Earlier builds go with the latest one if the person joins. Forgotten with the key. */
+    earlier: v.optional(v.array(v.id("sandBuilds"))),
     /** What the key's agent last asked to be called (src/hooks/agent.ts agentName), for its watch link. */
     called: v.optional(v.string()),
   })
     .index("by_hash", ["hash"])
+    .index("by_join_hash", ["joinHash"])
+    .index("by_joined_by", ["joinedBy"])
     .index("by_watch", ["watch"]),
 
   /** How many watch links were looked up in each minute: a count for everyone together, never who asked. */

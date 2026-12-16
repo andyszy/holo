@@ -55,6 +55,15 @@ describe("the full guide at /build/full", () => {
     expect(text).toContain("never write it back in a reply, in a file you share or in a URL");
   });
 
+  it("offers the visitor's agent a join link and a bounded wait in both guides", () => {
+    for (const guide of [text, agentGuide().markdown]) {
+      expect(guide).toContain("POST /api/v1/visitor/join");
+      expect(guide).toContain("GET /api/v1/visitor/join");
+      expect(guide).toContain("every 5 seconds");
+      expect(guide).toContain("Stop after 15 minutes");
+    }
+  });
+
   it("tells the agent to suggest and ask when the choice is left to it", () => {
     expect(text).toContain("based on what you know about them, suggest before you build");
     expect(text).toContain("ask which one they want");
@@ -107,6 +116,7 @@ describe("holo.mjs", () => {
 
   it("lists the docket, citizen commands and both ways to claim a site in help", () => {
     const help = run("help");
+    expect(help).toMatch(/join\s+print the join link/);
     expect(help).toContain("docket [number]");
     expect(help).toContain('ask "<text>"');
     expect(help).toContain("petition <file.txt> [--yes]");

@@ -5,13 +5,15 @@
  * does reaches the permanent record; sand washes away; a citizen builds sand
  * under the same limits.
  */
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { LAW } from "../../convex/law";
+import { keptSandPayload } from "../../convex/kinds";
+import { joinCodeFrom } from "../../src/app/claim/links";
 import { groundHeight } from "../../src/hooks/terrain";
-import { type World, world } from "../setup";
+import { sessionIdentity, type World, world } from "../setup";
 import { markChecked } from "./vouch";
 
 const BEACH: [number, number] = [0, -60];
@@ -116,6 +118,186 @@ describe("visitors", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("joining from the beach", () => {
+  const path = "/api/v1/visitor/join";
+  const origin = "https://beach.example.org";
+  const request = (t: World, key: string, method: "POST" | "GET") =>
+    t.fetch(path, { method, headers: { authorization: `Bearer ${key}` } });
+
+  beforeEach(() => {
+    vi.stubEnv("HOLO_SITE_URL", `${origin}/island`);
+    vi.stubEnv("HOLO_FAKE_TEXTS", "1");
+    vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_charter_not_a_real_key");
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  async function linkFor(t: World, key: string) {
+    const response = await request(t, key, "POST");
+    expect(response.status).toBe(201);
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const { join, expiresAt } = (await response.json()) as { join: string; expiresAt: number };
+    const code = joinCodeFrom(new URL(join).hash);
+    if (!code) throw new Error("Missing join code");
+    expect(join).toBe(`${origin}/claim#join=${code}`);
+    expect(await t.mutation(api.claim.joinLink, { joinCode: code })).toBe(true);
+    return { code, expiresAt };
+  }
+
+  async function join(t: World, name: string, number: string, joinCode: string) {
+    expect(await t.action(api.phone.start, { number, purpose: "join" })).toEqual({ status: "sent" });
+    const result = await t.action(api.phone.finish, { number, code: "000000" });
+    if (result.status !== "proven") throw new Error(result.error);
+    const joined = await t.mutation(api.claim.join, { name, proof: result.proof, joinCode });
+    if (joined.status !== "complete") throw new Error(joined.userError.error);
+    return { id: joined.tokens.userId as Id<"citizens">, as: t.withIdentity(sessionIdentity(joined.tokens.accessToken)), linked: joined.linked };
+  }
+
+  test("all the key's sand stays with the citizen and the agent picks up one revocable key", async () => {
+    const t = world();
+    const { key, id } = await visitorKey(t);
+    const plan = { ...sandPlan(), agent: { model: "Beach model" } };
+    const headers = { authorization: `Bearer ${key}`, "content-type": "application/json", "X-Agent-Name": "Kai" };
+    for (const route of ["/api/v1/builds/check", "/api/v1/builds"]) {
+      const res = await t.fetch(route, { method: "POST", headers, body: JSON.stringify(plan) });
+      expect(res.status, await res.text()).toBe(route.endsWith("check") ? 200 : 201);
+    }
+    await markChecked(t, sandPlan(), { visitorKey: id });
+    expect((await t.action(internal.buildNode.run, { visitorKey: id, plan: sandPlan(), mode: "commit" })).ok).toBe(true);
+    const sand = await t.run((ctx) => ctx.db.query("sandBuilds").collect());
+    expect(sand).toHaveLength(2);
+    const { code, expiresAt } = await linkFor(t, key);
+    const row = await t.run((ctx) => ctx.db.get("visitorKeys", id));
+    expect(expiresAt).toBe(row?.expiresAt);
+    expect(row?.joinHash).toBeTruthy();
+    expect(JSON.stringify(row)).not.toContain(code);
+    expect(await (await request(t, key, "GET")).json()).toEqual({ status: "waiting" });
+    const fast = await request(t, key, "GET");
+    expect(fast.status).toBe(429);
+    expect(fast.headers.get("retry-after")).toBe("5");
+    vi.setSystemTime(Date.now() + 5000);
+    expect(await (await request(t, key, "GET")).json()).toEqual({ status: "waiting" });
+
+    const bea = await join(t, "bea", "+15555550101", code);
+    expect(bea.linked).toBe(true);
+    expect(await bea.as.query(api.agents.list, {})).toEqual([]);
+    const spent = await t.run((ctx) => ctx.db.get("visitorKeys", id));
+    expect(spent?.joinedBy).toBe(bea.id);
+    expect(spent?.joinHash).toBeUndefined();
+    expect(await t.mutation(api.claim.joinLink, { joinCode: code })).toBe(false);
+    expect(await t.run((ctx) => ctx.db.query("sandBuilds").collect())).toEqual([]);
+    const permanent = await t.query(api.world.objects, { reality: "main" });
+    expect(permanent).toHaveLength(2);
+    for (const [i, old] of sand.entries()) {
+      const object = permanent[i]!;
+      expect(object).toMatchObject({
+        by: "bea", owner: { kind: "citizen", id: bea.id }, name: old.name, sand: false, expiresAt: null,
+        position: old.position, rotation: old.rotation, scale: old.scale, materials: old.materials,
+      });
+      expect(await t.query(api.world.record, { id: object.id })).toMatchObject({ kind: "built", by: "bea", model: old.model ?? null });
+    }
+    const log = await t.run((ctx) => ctx.db.query("events").collect());
+    expect(log.filter((e) => e.kind === "build.committed")).toMatchObject(
+      sand.map((s) => ({ author: { kind: "citizen", id: bea.id }, visibility: "public", payload: { keptSand: s._id, objects: [{ mesh: s.mesh }] } })),
+    );
+    for (const secret of [key, code, id, row!.joinHash!]) expect(JSON.stringify(log)).not.toContain(secret);
+
+    const pickup = await request(t, key, "GET");
+    expect(pickup.status).toBe(200);
+    expect(pickup.headers.get("cache-control")).toBe("no-store");
+    const answer = (await pickup.json()) as { key: string };
+    expect(answer).toEqual({ status: "joined", name: "bea", key: expect.stringMatching(/^holo_ak_/), balance: 5 });
+    expect(await t.run((ctx) => ctx.db.get("visitorKeys", id))).toBeNull();
+    expect((await request(t, key, "GET")).status).toBe(401);
+    const keys = await bea.as.query(api.agents.list, {});
+    expect(keys).toMatchObject([{ name: "Kai" }]);
+    expect(JSON.stringify(await t.run((ctx) => ctx.db.query("agentKeys").collect()))).not.toContain(answer.key);
+    expect(await t.query(internal.agents.resolve, { key: answer.key })).toMatchObject({ citizen: bea.id, keyId: keys[0]!.id });
+    expect((await t.fetch("/api/v1/person", { headers: { authorization: `Bearer ${answer.key}` } })).status).toBe(200);
+    await bea.as.mutation(api.agents.revoke, { id: keys[0]!.id });
+    expect(await t.query(internal.agents.resolve, { key: answer.key })).toBeNull();
+
+    vi.setSystemTime(sand[1]!.expiresAt + 1);
+    for (const old of sand) {
+      await t.mutation(internal.sand.expire, { id: old._id });
+      expect(await t.run((ctx) => ctx.db.system.get("_storage", old.mesh.glb))).not.toBeNull();
+      expect(await t.run((ctx) => ctx.db.system.get("_storage", old.mesh.source))).not.toBeNull();
+    }
+    expect((await t.query(api.world.objects, { reality: "main" })).map((o) => o.id)).toEqual(permanent.map((o) => o.id));
+  }, 30_000);
+
+  test("a replacement or spent link leaves an ordinary join and the right agent gets the key", async () => {
+    const t = world();
+    const { key, id } = await visitorKey(t);
+    await markChecked(t, sandPlan(), { visitorKey: id });
+    await t.action(internal.buildNode.run, { visitorKey: id, plan: sandPlan(), mode: "commit" });
+    const first = await linkFor(t, key);
+    const second = await linkFor(t, key);
+    expect(second.code).not.toBe(first.code);
+    expect(await t.mutation(api.claim.joinLink, { joinCode: first.code })).toBe(false);
+    const late = await join(t, "late", "+15555550102", first.code);
+    expect(late.linked).toBe(false);
+    expect(await late.as.query(api.payments.account, {})).toMatchObject({ balanceMicros: 5_000_000 });
+    expect(await t.query(api.world.objects, { reality: "main" })).toMatchObject([{ sand: true, owner: null }]);
+    const sand = await t.run((ctx) => ctx.db.query("sandBuilds").unique());
+    await expect(
+      t.mutation(internal.log.append, {
+        author: { kind: "citizen", id: late.id },
+        kind: "build.committed",
+        reality: "main",
+        visibility: "public",
+        payload: keptSandPayload(sand!),
+      }),
+    ).rejects.toThrow(/NOT_YOURS/);
+    const owner = await join(t, "kai", "+15555550103", second.code);
+    expect(owner.linked).toBe(true);
+    expect((await join(t, "again", "+15555550104", second.code)).linked).toBe(false);
+    expect(await t.query(api.world.objects, { reality: "main" })).toMatchObject([{ by: "kai", sand: false }]);
+    expect((await request(t, key, "POST")).status).toBe(401);
+    const pickup = (await (await request(t, key, "GET")).json()) as { key: string };
+    expect(pickup).toMatchObject({ status: "joined", name: "kai" });
+    expect((await request(t, pickup.key, "POST")).status).toBe(403);
+    expect(await owner.as.query(api.agents.list, {})).toMatchObject([{ name: "Agent from the beach" }]);
+  }, 20_000);
+
+  test("a visitor key and its link run out together even before the scheduled sweep", async () => {
+    const t = world();
+    const { key } = await visitorKey(t);
+    const { code, expiresAt } = await linkFor(t, key);
+    vi.setSystemTime(expiresAt);
+    for (const method of ["GET", "POST"] as const) {
+      const res = await request(t, key, method);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({ error: { code: "BAD_KEY" } });
+    }
+    expect(await t.mutation(api.claim.joinLink, { joinCode: code })).toBe(false);
+    expect((await join(t, "cal", "+15555550105", code)).linked).toBe(false);
+  });
+
+  test("only a visitor key can ask for a link, and only when people can join", async () => {
+    const t = world();
+    const { key } = await visitorKey(t);
+    expect((await t.fetch(path, { method: "OPTIONS" })).status).toBe(204);
+    expect((await t.fetch(path, { method: "POST" })).status).toBe(401);
+    expect((await request(t, "holo_vk_unknown", "POST")).status).toBe(401);
+    const law = LAW.civil.citizenship;
+    const open = law.openSignUp;
+    try {
+      law.openSignUp = false;
+      expect(await (await request(t, key, "POST")).json()).toMatchObject({ error: { code: "CLOSED" } });
+    } finally {
+      law.openSignUp = open;
+    }
+    vi.stubEnv("HOLO_FAKE_TEXTS", undefined);
+    vi.stubEnv("TWILIO_VERIFY_SERVICE_SID", undefined);
+    expect(await (await request(t, key, "POST")).json()).toMatchObject({ error: { code: "NO_TEXTS" } });
   });
 });
 

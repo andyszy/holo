@@ -1,11 +1,18 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { SIGN_IN_HASH, SIGN_IN_HREF, opensAtSignIn } from "../src/app/claim/links";
+import { SIGN_IN_HASH, SIGN_IN_HREF, joinCodeFrom, opensAtSignIn } from "../src/app/claim/links";
 
 describe("signing in from the visitor's panel", () => {
   it("links to the claim page's phone step", () => {
     expect(SIGN_IN_HREF).toBe("/claim#sign-in");
+  });
+
+  it("takes an agent's code only from a join fragment", () => {
+    expect(joinCodeFrom("#join=holo_join_example")).toBe("holo_join_example");
+    expect(joinCodeFrom("?join=holo_join_example")).toBeNull();
+    expect(joinCodeFrom(SIGN_IN_HASH)).toBeNull();
+    expect(joinCodeFrom("#ABCD-EFGH")).toBeNull();
   });
 
   it("opens the phone step only when asked and when this world can text", () => {

@@ -213,7 +213,7 @@ describe("the watch page", () => {
   });
 });
 
-test("the full guide starts with no key and keeps all seven steps", () => {
+test("the full guide starts with no key and ends the sand steps with a join link", () => {
   const guide = quickStart("https://holo.build");
   const start = "## If your person sent you here with no key";
   expect(guide).toContain(start);
@@ -229,6 +229,7 @@ test("the full guide starts with no key and keeps all seven steps", () => {
     "5. Download the pictures",
     "6. If it is refused",
     "7. Commit the same plan",
+    "8. With the same visitor key, `POST /api/v1/visitor/join`",
   ]) expect(guide).toContain(`\n${step}`);
   const steps = guide.slice(guide.indexOf("## Build a sandcastle with no account"), guide.indexOf("## What sand allows"));
   expect(steps).toMatch(/"auto": true[\s\S]+409 NO_FREE_BEACH[\s\S]+3\. Send your person the `watch` link now[\s\S]+4\. Write the plan/);

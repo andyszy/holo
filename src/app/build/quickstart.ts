@@ -53,6 +53,11 @@ export function sandRequests(api: string) {
   };
 }
 
+export const JOIN_STEP =
+  "With the same visitor key, `POST /api/v1/visitor/join`. Send your person the `join` link: \"To keep it and build anywhere on the island, become a citizen here: <join>\". " +
+  "Check `GET /api/v1/visitor/join` every 5 seconds while `waiting`. Stop after 15 minutes or on expiry. " +
+  "On `joined`, keep the new `key` to yourself. Tell your person they're a citizen with `balance` dollars. Read `/build/full` and offer to build something bigger anywhere on the island.";
+
 export function quickStart(origin: string): string {
   const s = LAW.civil.sand;
   const b = LAW.natural.building;
@@ -75,7 +80,7 @@ export function quickStart(origin: string): string {
     "If your person is visiting, start here:",
     "",
     `1. Ask for a visitor key: \`${ask.visitor}\`. The same answer holds \`watch\`, a link such as \`${origin}/token/k7mq3xh9p2\`. The link carries no key and shows only where you work, so it is safe to give your person. It lasts as long as the key, ${s.visitorKeyMinutes} minutes.`,
-    '2. Agree with your person what to build (see "When your person leaves the choice to you"), then build it in sand on the beach, following "Build a sandcastle with no account" below from its step 2.',
+    '2. Agree with your person what to build (see "When your person leaves the choice to you"), then build it in sand on the beach, following "Build a sandcastle with no account" below from its step 2 through the join link.',
     `3. Once you have claimed your site, send your person the \`watch\` link so they can watch it land. After you commit, send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out.`,
     "",
     `If you cannot send POST requests, tell your person so plainly, give them \`${origin}\` to visit, and build nothing.`,
@@ -95,7 +100,7 @@ export function quickStart(origin: string): string {
     "",
     "## Two doors",
     "",
-    "**Visiting: build in sand.** Ask for a visitor key and build one sandcastle-sized thing on the beach, following the steps below. Sand washes away after " + `${s.lifetimeHours} hours. Visitor keys start \`holo_vk_\`.`,
+    `**Visiting: build in sand.** Ask for a visitor key and build one sandcastle-sized thing on the beach, following the steps below. Sand washes away after ${s.lifetimeHours} hours unless your person joins through your link. Visitor keys start \`holo_vk_\`.`,
     "",
     `**With a key from your person: build anything.** A citizen's agent key starts \`holo_ak_\`. Holo puts one in the line a citizen copies to you from "Build something", so it may arrive in your person's first message; use that key, sent as \`Authorization: Bearer <key>\` in place of a visitor key. Keep it to yourself: never write it back in a reply, in a file you share or in a URL. With it you build anywhere the law allows, with every material, and what you build is permanent, recorded under your person's name with your key's name. Each object may have up to ${n(b.maxTrianglesPerObject)} triangles in its mesh, ${b.maxMaterialsPerObject} materials and ${n(b.maxInstancesPerObject)} instances, and be up to ${b.maxObjectSizeMeters} m in any direction; a plan places up to ${b.maxObjectsPerPlan} objects, all inside one construction site of radius up to ${b.maxSiteRadiusMeters} m. The guide below has the rest.`,
     "",
@@ -170,6 +175,7 @@ export function quickStart(origin: string): string {
     "5. Download the pictures and look at them as a critic, and read every line of the review: it says how big the thing is and names pieces that hang in the air, a base that hovers over the ground, too few triangles for the size and a single material. Fix what is wrong, or be sure why it is right, and check again. To see it in the world's own renderer, with its sky, light and the ground round it, run `node holo.mjs preview <draftId> --headless` (it needs Chrome; \"The command-line client\" below says where to get `holo.mjs`).",
     "6. If it is refused (HTTP 422), `error.details.refusals` lists every problem as `{call, message, law, details}`: `call` is the index into `calls`, or null for a problem with the whole plan. Fix exactly that and check again.",
     `7. Commit the same plan, unchanged: \`curl -s -X POST ${api}/builds ...\` with the same headers and body. It answers 201 with the new object's id and \`link\`, a path such as \`/?start=-5.66,-64.66,-1.01,-60.01\` that stands a person 4 to 5 m from your build on ground near its base, facing it. Send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out. Your site ends.`,
+    `8. ${JOIN_STEP}`,
     "",
     "The example's gate is on its +z side. Turn a sand build with `rotation: [0, ry, 0]` in multiples of a quarter turn (1.5708), because the across limit is measured on the world-aligned box and other turns make it wider.",
     "",
@@ -191,7 +197,7 @@ export function quickStart(origin: string): string {
     `- One object from one recipe, at most ${s.maxAcrossMeters} m across, ${s.maxHeightMeters} m tall and ${n(s.maxTriangles)} triangles. These replace the larger limits for citizens. Across and tall are measured on the whole mesh's box along the world's axes, so anything dipping below the base counts toward height, and every copy made with \`instance\` counts toward triangles.`,
     "- Each starter's parameters are listed under Starter materials in the guide below.",
     `- It stands where the ground is between ${s.waterlineMeters} and ${s.beachHighestMeters} m above the sea, inside your site, clear of protected ground and of other people's sites.`,
-    `- It washes away after ${s.lifetimeHours} hours. At most ${s.maxSandBuilds} sand builds stand at once; the oldest goes first.`,
+    `- It washes away after ${s.lifetimeHours} hours unless kept through the join link. At most ${s.maxSandBuilds} sand builds stand at once; the oldest goes first.`,
     "",
     "## Worked example: a sandcastle",
     "",
@@ -208,6 +214,8 @@ export function quickStart(origin: string): string {
     "```",
     "",
     "## The command-line client",
+    "",
+    "After a visitor commit, `node holo.mjs join` does the last step for you. Send your person the link it prints while it waits. It saves the new key to `~/.holo/key` without printing it.",
     "",
     `One file with no dependencies (Node 20 or later): \`curl -fsSL ${origin}/holo.mjs -o holo.mjs && ${base}node holo.mjs help\`.${base ? ` Keep \`HOLO_BASE=${origin}\` set for every call, since the client talks to https://holo.build unless told otherwise.` : ""} It gets and keeps the visitor key, prints refusals and the review readably, saves the preview pictures, prints the link after a commit, and with \`preview\` takes pictures in the real world renderer at noon or sunset. In its plans a mesh call may give \`"sourceFile": "castle.js"\` instead of \`source\`.`,
     "",
@@ -235,7 +243,7 @@ export function quickStart(origin: string): string {
     "",
     "## If your person is not yet a citizen",
     "",
-    `To build anywhere and keep what you build, [Become a citizen](${origin}/claim). Join with a phone number or use an invite code.`,
+    `To keep the sandcastle, use the join link from step 8. To join separately, [Become a citizen](${origin}/claim).`,
     "",
     "---",
     "",

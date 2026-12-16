@@ -64,21 +64,30 @@ export async function checkCode(number: string, code: string): Promise<{ proof: 
   return result.status === "proven" ? { proof: result.proof } : { error: result.error };
 }
 
+/** Check the fragment in a request body. Only the completed join can spend it. */
+export async function checkJoinLink(joinCode: string): Promise<boolean> {
+  const conn = connect();
+  if (!conn) throw new Error("This copy of Holo isn't connected to a server.");
+  await conn.ready;
+  return await conn.client.mutation(api.claim.joinLink, { joinCode });
+}
+
 /** Spend a proof to join under a new name or to sign in again. */
-async function spendProof(proof: string, name?: string): Promise<"ok" | PhoneError> {
+async function spendProof(proof: string, joining?: { name: string; joinCode?: string }) {
   const conn = connect();
   if (!conn) return "NO_SERVER";
   await conn.ready;
-  const result = name === undefined ? await conn.client.mutation(api.claim.signInWithPhone, { proof }) : await conn.client.mutation(api.claim.join, { name, proof });
+  const result = joining ? await conn.client.mutation(api.claim.join, { ...joining, proof }) : await conn.client.mutation(api.claim.signInWithPhone, { proof });
   if (result.status === "error") return result.userError.error;
   await conn.auth.setSession(result.tokens);
   // Hand the new session to the live connection, so "who am I" updates without a reload.
   conn.client.setAuth(conn.auth.fetchAccessToken);
+  if (joining?.joinCode !== undefined && "linked" in result) return result.linked ? "linked" : "expired";
   return "ok";
 }
 
-export function joinWithPhone(name: string, proof: string) {
-  return spendProof(proof, name);
+export function joinWithPhone(name: string, proof: string, joinCode?: string) {
+  return spendProof(proof, { name, joinCode });
 }
 
 export function signInWithPhone(proof: string) {

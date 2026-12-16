@@ -11,7 +11,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx, query } from "./_generated/server";
 import { currentCitizen } from "./citizens";
-import type { BuildPayload, BuiltObject } from "./kinds";
+import { type BuildPayload, type BuiltObject, keptSandPayload } from "./kinds";
 import { LAW } from "./law";
 import { record, usedSince } from "./limits";
 import { appendEvent } from "./log";
@@ -195,6 +195,26 @@ export const land = internalMutation({
     return { ok: true, event: appended.id, seq: appended.seq, objects: made.map((o) => o._id) };
   },
 });
+
+/** One public build per sandcastle, so each keeps its own model and record. */
+export async function keepSand(ctx: MutationCtx, citizen: Id<"citizens">, visitor: Doc<"visitorKeys">) {
+  if (!visitor.built) return;
+  let kept = 0;
+  for (const id of [...(visitor.earlier ?? []), visitor.built]) {
+    const sand = await ctx.db.get("sandBuilds", id);
+    if (!sand || sand.expiresAt <= Date.now()) continue;
+    await appendEvent(ctx, {
+      reality: "main",
+      author: { kind: "citizen", id: citizen },
+      kind: "build.committed",
+      law: "LAWS/civil/sand.md",
+      payload: keptSandPayload(sand),
+      visibility: "public",
+    });
+    kept++;
+  }
+  if (kept) await record(ctx, citizen, "objects", kept, 86_400_000);
+}
 
 /** Keep a checked plan for its maker to look at, for a law-set time. */
 export const saveDraft = internalMutation({

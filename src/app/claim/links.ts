@@ -9,3 +9,10 @@ export const SIGN_IN_HREF = `/claim${SIGN_IN_HASH}`;
 export function opensAtSignIn(hash: string, textsOn: boolean): boolean {
   return textsOn && hash === SIGN_IN_HASH;
 }
+
+/** Null for an ordinary visit. A malformed join link gets the same answer as a spent one. */
+export function joinCodeFrom(hash: string): string | null {
+  if (!hash.startsWith("#join=")) return null;
+  const code = hash.slice("#join=".length);
+  return code.length <= 100 ? code : "";
+}

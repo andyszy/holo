@@ -37,6 +37,7 @@ import { inviteState, inviteUses, nameProblem } from "./kinds";
 import { LAW } from "./law";
 import { record, usedSince } from "./limits";
 import { phoneHolder, proofRow, recordPhone } from "./phone";
+import { joinFromBeach, visitorForJoin } from "./sand";
 import { keyedHash } from "./secrets";
 import { textsOn } from "./texts";
 
@@ -300,17 +301,24 @@ const { authMutation: joinMutation } = (auth as unknown as AuthCoreWithMethods<"
   >,
 });
 
+/** Check a link before asking for a number. The join itself checks it again before spending it. */
+export const joinLink = mutation({
+  args: { joinCode: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, { joinCode }) => (await visitorForJoin(ctx, joinCode)) !== null,
+});
+
 /** Join without an invite. A refused name leaves the proof good for another try. */
 export const join = joinMutation({
-  args: { name: v.string(), proof: v.string() },
+  args: { name: v.string(), proof: v.string(), joinCode: v.optional(v.string()) },
   returns: v.union(
-    v.object({ status: v.literal("complete"), tokens: vTokens }),
+    v.object({ status: v.literal("complete"), tokens: vTokens, linked: v.boolean() }),
     v.object({
       status: v.literal("error"),
       userError: v.object({ error: v.union(vJoinError, v.literal("SLOW_DOWN"), v.literal("CLOSED"), v.literal("NO_TEXTS")) }),
     }),
   ),
-  handler: async (ctx, { name: typed, proof }) => {
+  handler: async (ctx, { name: typed, proof, joinCode }) => {
     const fail = (error: NameError | "SLOW_DOWN" | "CLOSED" | "NO_TEXTS" | "PHONE_UNPROVEN" | "NUMBER_TAKEN") => ({ status: "error" as const, userError: { error } });
     if (!LAW.civil.citizenship.openSignUp) return fail("CLOSED");
     if (!textsOn()) return fail("NO_TEXTS");
@@ -322,8 +330,10 @@ export const join = joinMutation({
     const problem = await tryName(db, proven.phone, name);
     if (problem) return fail(problem);
     const tokens = await ctx.convexAuth.completeSignUp({ profile: { name }, authenticatedBy: components.authClaim });
-    await recordPhone(db, tokens.userId as Id<"citizens">, proven);
-    return { status: "complete" as const, tokens };
+    const citizen = tokens.userId as Id<"citizens">;
+    await recordPhone(db, citizen, proven);
+    const linked = joinCode !== undefined && (await joinFromBeach(db, citizen, joinCode));
+    return { status: "complete" as const, tokens, linked };
   },
 });
 

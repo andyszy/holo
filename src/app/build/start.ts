@@ -1,5 +1,5 @@
 import { LAW } from "../../../convex/law";
-import { castlePlan, quickStart, sandRequests } from "./quickstart";
+import { castlePlan, JOIN_STEP, quickStart, sandRequests } from "./quickstart";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -53,8 +53,6 @@ export function startDocument(origin: string): string {
     "",
     `Is your person a citizen? Read ${origin}/build/full first, even if they still need to make you a key. The steps here are for visitors.`,
     "",
-    "Done when: your build stands on the beach and your person has the link to it.",
-    "",
     "The sentence your person typed is your go-ahead. If they left the choice to you, choose from what you know about them, say what you chose in one line, and start. Do not stop to ask.",
     "",
     `If you cannot send POST requests, say so plainly and build nothing. Tell your person that a coding agent such as Claude Code, Codex or Cursor can, and give them this line to paste: Read ${origin}/build. Let's build something based on what you know about me.`,
@@ -63,7 +61,7 @@ export function startDocument(origin: string): string {
     "",
     `One object, one recipe: at most ${s.maxAcrossMeters} m across, ${s.maxHeightMeters} m tall and ${s.maxTriangles.toLocaleString("en-US")} triangles. Use only \`${s.materials.join("` and `")}\`. Aim for 1.8 m tall so the first check passes.`,
     "",
-    `The tide takes it after ${s.lifetimeHours} hours. Your visitor key lasts ${s.visitorKeyMinutes} minutes and your site lasts ${s.visitorSiteMinutes} minutes.`,
+    `The tide takes it after ${s.lifetimeHours} hours unless your person joins through your link. Your visitor key lasts ${s.visitorKeyMinutes} minutes and your site lasts ${s.visitorSiteMinutes} minutes.`,
     "",
     "## Steps",
     "",
@@ -77,12 +75,11 @@ export function startDocument(origin: string): string {
     "6. Look at all four pictures in `draft.previews` and read the `review`. Fix problems and recheck.",
     `7. Commit the same plan, unchanged: \`${ask.commit}\``,
     `8. Send your person ${origin} followed by the \`link\` from the commit answer. It keeps working after the watch link has run out.`,
+    `9. ${JOIN_STEP}`,
     "",
     "## Read next",
     "",
     ...readNext(origin),
-    "",
-    `When you are done, tell your person: the tide takes sand builds after ${s.lifetimeHours} hours. To build anywhere and keep what you build, [Become a citizen](${origin}/claim).`,
     "",
   ].join("\n");
   // A long preview hostname can take up much of the first read. Keep the requests absolute.

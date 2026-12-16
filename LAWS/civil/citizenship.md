@@ -22,6 +22,8 @@ The world opens with one citizen, the sovereign, named `andy`. He takes his plac
 
 Anyone may become a citizen by proving their phone number and choosing a name. One number makes one citizen. A person may also join with an invite code, which carries its own gift.
 
+A join link from a visitor's agent opens the same phone sign-up and lets the new citizen keep what that agent built on the beach.
+
 A citizen's name is permanent. Once taken it belongs to that citizen for good: it never changes and never passes to anyone else. A name is two to twenty-four characters: lowercase letters, digits and hyphens, starting with a letter.
 
 A few names are kept back and belong to no citizen; they are `reserved_names` above.

@@ -88,6 +88,7 @@ test("static: a client can reach only the expected public functions", async () =
       "claim.claim",
       "claim.identify",
       "claim.join",
+      "claim.joinLink",
       "claim.redeemInvite",
       "claim.signInWithPhone",
       "phone.available",

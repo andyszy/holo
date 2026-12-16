@@ -455,7 +455,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     });
     if (!landed.ok && "stale" in landed) return await runPlan(ctx, actor, plan, mode, { reuse: false });
     if (!landed.ok) {
-      return { ok: false, mode, refusals: [{ call: o.call, hook: "object.place", code: "IN_SITE", message: landed.message, law: "LAWS/civil/sand.md" }], meshes };
+      return { ok: false, mode, refusals: [{ call: o.call, hook: "object.place", code: landed.code, message: landed.message, law: "LAWS/civil/sand.md" }], meshes };
     }
     kept = true;
     return { ok: true, mode, meshes, objects: objectsSummary, ...(link ? { link } : {}), renderedTriangles: placed.renderedTriangles, sand: { id: landed.id, expiresAt: landed.expiresAt } };

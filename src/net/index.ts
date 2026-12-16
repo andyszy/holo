@@ -12,7 +12,7 @@ export { proclamationsIn, watchBills, watchProclamations } from "./bills";
 export type { Bill, BillReview, PetitionBills, Proclamation } from "./bills";
 export { filePetition, watchDocket, watchPetition, withdrawPetition } from "./petitions";
 export type { DocketPetition, Petition, PetitionStatus } from "./petitions";
-export { checkCode, joinWithPhone, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTextsOn } from "./phone";
+export { checkCode, checkJoinLink, joinWithPhone, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTextsOn } from "./phone";
 export type { MyPhone, PhoneError, PhonePurpose } from "./phone";
 export { putBack, takeDown, watchRecord } from "./takedowns";
 export type { Notice, RecordBuild } from "./takedowns";
