@@ -750,6 +750,16 @@ export default defineSchema({
     .index("by_holder", ["holder"])
     .index("by_at", ["at"]),
 
+  /** Operator-only daily counts of observed agent endpoints and steward results; no personal or request data. Kept for 90 days. */
+  agentDiagnostics: defineTable({
+    day: v.number(),
+    stage: v.union(v.literal("check"), v.literal("commit"), v.literal("steward"), v.literal("petition")),
+    signal: v.string(),
+    count: v.number(),
+  })
+    .index("by_day_stage_signal", ["day", "stage", "signal"])
+    .index("by_day", ["day"]),
+
   /**
    * How much each key (or citizen) has asked for lately, for the per-key limits
    * in LAWS/natural/building.md and LAWS/civil/sand.md. Bookkeeping, not the

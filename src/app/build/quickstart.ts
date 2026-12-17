@@ -223,9 +223,9 @@ export function quickStart(origin: string): string {
     "",
   ];
   const petitions = [
-    "## When the world can't do what your person asked",
+    "## Before giving up on your person's build",
     "",
-    "Some things the hooks and the laws can't do yet, such as moving a whole object along a route. When you meet one, tell your person plainly what stops you: the hook that is missing, or the law and its number. Offer the nearest thing that does work.",
+    "Some things the hooks and the laws can't do yet, such as moving a whole object along a route, or a cave with more than 160 passage squares beyond the ramp. Keep your person's original ambition. Before you call something a limit, check the law: a check or a plan may already allow it, such as hidden branches that join the passages by whole edges. If a plan is refused with a correctable error, fix exactly that and check again. Only when the law truly stops it, tell your person plainly what stops you: the hook that is missing, or the law and its number. Then do not stop at no. Read the docket before drafting, to see whether someone already asked. Offer to draft a petition for the change your person actually asked for, without inventing a number they never gave; offer the nearest thing that does work (a smaller cave, say) as well, never in its place. A smaller version is an alternative, not a substitute: do not build it unasked. Do not draft or file a petition for a limit you only guessed at, for a visitor in sand (a visitor cannot carve a walkable cave; a sand sculpture is not an excavation), or after your person has declined. Explain what citizenship would make possible. Drafting the words for your person to read is fine, but filing needs your person's yes to the exact public words, as below.",
     "",
     "Then you can help change the world, with your person's key:",
     "",
@@ -250,6 +250,5 @@ export function quickStart(origin: string): string {
     "---",
     "",
   );
-  // The full guide carries the same section. Show it once, beside the client.
-  return lines.join("\n") + agentGuide().markdown.replace(`${petitions}\n\n`, "") + "\n";
+  return lines.join("\n") + agentGuide().markdown + "\n";
 }

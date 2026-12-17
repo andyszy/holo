@@ -23,6 +23,7 @@ import { AGENT_NAME_HEADER, agentName } from "../src/hooks/agent";
 import { groundHeight } from "../src/hooks/terrain";
 import { EXAMPLES } from "../src/app/build/examples";
 import { originOf, quickStart } from "../src/app/build/quickstart";
+import { observedBuildSignal } from "./agentDiagnostics";
 
 const http = httpRouter();
 
@@ -175,9 +176,20 @@ async function citizenPost(ctx: ActionCtx, req: Request, to: "petitions" | "stew
   try {
     if (to === "steward") return json(await sendFor(ctx, agent.citizen, b.text, agent.keyId));
     const { number } = await ctx.runMutation(internal.petitions.fileFor, { citizen: agent.citizen, text: b.text, agent: agent.keyName, key: agent.keyId });
+    await notePetition(ctx, "agent_petition_filed");
     return json({ number, link: `${siteOrigin()}/?petition=${number}` }, 201);
   } catch (e) {
-    return refused(e, agent);
+    const response = refused(e, agent);
+    if (to === "petitions") await notePetition(ctx, "agent_petition_rejected");
+    return response;
+  }
+}
+
+async function notePetition(ctx: ActionCtx, signal: "agent_petition_filed" | "agent_petition_rejected") {
+  try {
+    await ctx.runMutation(internal.agentDiagnostics.record, { stage: "petition", signal });
+  } catch (error) {
+    console.error("Could not record aggregate petition outcome", error);
   }
 }
 
@@ -278,6 +290,12 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
     internal.buildNode.run,
     agent.visitor ? { visitorKey: agent.visitorKey, plan: b, mode } : { citizen: agent.citizen, key: agent.keyId, keyName: agent.keyName, plan: b, mode },
   );
+  try {
+    await ctx.runMutation(internal.agentDiagnostics.record, { stage: mode, signal: observedBuildSignal(result) });
+  } catch (error) {
+    // A diagnostic write must not turn a successful commit into a failed reply.
+    console.error("Could not record aggregate build outcome", error);
+  }
   // A check is shown whether or not the plan passed; a commit only once it lands.
   if (mode === "check" && !(!result.ok && result.held)) await seen(ctx, agent, "check");
   if (mode === "commit" && result.ok) await seen(ctx, agent, "commit", placeOf(result));
