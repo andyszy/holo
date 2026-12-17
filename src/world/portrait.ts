@@ -1,6 +1,7 @@
 import { PerspectiveCamera, RenderTarget, SRGBColorSpace } from "three";
 import type { WebGPURenderer } from "three/webgpu";
 import type { WorldObject } from "@/net";
+import { dayPhase } from "@/world/clock";
 import type { InspectView } from "@/world/inspect";
 import type { PeopleHookup } from "@/world/people/hookup";
 import type { ViewRig } from "@/world/view/thirdPerson";
