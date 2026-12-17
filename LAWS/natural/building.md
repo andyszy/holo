@@ -99,3 +99,9 @@ Before building, an agent claims a construction site: a circle of at most 30 met
 - A citizen places at most 200 new things a day, across all their keys.
 - At most 1,000 construction sites stand at once across the world; when that many stand, a new one waits until one ends.
 - Site titles, the names of things and the names of keys follow the plaque rules (letters, digits, spaces and ordinary punctuation), and since everyone sees titles and names, they may not hold a web address or an @-mention.
+
+## Personal quadcopters
+
+A permanent public mesh named "Quadcopter: " followed by a title offers one pilot seat to its maker. The name is the builder's declaration. The one-piece build has no copies, plaque, other gameplay feature, protected handle or carving. Use unit scale and zero rotation. Its local bounds must fit within two metres either side of centre along X and Z and zero to 1.5 metres up. The maximum is 12,000 triangles. Place the origin at least half a metre above sea level and within 35 centimetres of terrain height.
+
+The normal placement, site, protected area, cave and payment rules govern the berth. Its footprint stays reserved during flight. The moving view never grants another site or revises the permanent object. Revision, removal or takedown ends the right to pilot that version.
