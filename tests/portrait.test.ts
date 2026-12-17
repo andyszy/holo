@@ -1,0 +1,66 @@
+import { describe, expect, it, vi } from "vitest";
+import { PerspectiveCamera, Scene, Vector3 } from "three";
+import { boothTitle, framePortrait, type Booth } from "@/world/portrait";
+
+import { createPeople } from "@/world/people/People";
+import { PuppetDrawer } from "@/world/people/puppet";
+
+const position = { x: 0, y: 0, z: 0 };
+const booth: Booth = { id: "test" as Booth["id"], position, visibility: "public", sand: false, name: "Photo booth: Tideframe" };
+
+describe("private portraits", () => {
+  it("requires an explicit title on a permanent public object", () => {
+    expect(boothTitle(booth)).toBe("Tideframe");
+    for (const change of [{ sand: true }, { visibility: "private" as const }, { visibility: "citizens" as const }, { name: "Tideframe" }, { name: null }, { name: "Photo booth:  " }]) {
+      expect(boothTitle({ ...booth, ...change })).toBe("");
+    }
+  });
+  it("checks the standing position at the shutter", () => {
+    for (const z of [0, 1.99, 8.01, NaN]) {
+      expect(() => framePortrait(position, { ...position, z }, 1.75, 1)).toThrow();
+    }
+  });
+  it("faces the lens and keeps the figure in the frame on phones and desktops", () => {
+    for (const aspect of [0.48, 1.8]) for (const x of [-8, -2, 2, 8]) {
+      const { camera, heading } = framePortrait(position, { ...position, x }, 1.75, aspect);
+      expect(Math.sin(heading)).toBeCloseTo(Math.sign(x));
+      for (const y of [0, 1.75]) {
+        const point = new Vector3(x, y, 0).project(camera);
+        expect(Math.abs(point.y)).toBeLessThan(1);
+        expect(Math.abs(point.z)).toBeLessThan(1);
+      }
+    }
+  });
+});
+
+
+
+// Only the canvas atlas needs a browser. Exercise the real avatar batching path.
+vi.mock("@/world/people/labels", () => ({
+  NameLabels: class {
+    begin() {}
+    end() {}
+    add() {}
+    setDaylight() {}
+    dispose() {}
+  },
+}));
+
+it("excludes bystanders from the portrait and restores them on the next frame", () => {
+  const draw = vi.spyOn(PuppetDrawer.prototype, "draw");
+  const people = createPeople(new Scene(), { groundHeight: () => 0, serverNowMs: () => 10000 });
+  const camera = new PerspectiveCamera();
+  people.setOwn({ name: "subject", x: 1, y: 0, z: 0, visible: 1, heading: 0 });
+  people.set([{ citizen: "other", name: "bystander", at: 10000, heading: 0, position }]);
+  people.update(0.1, camera, 640, 1);
+  expect(people.drawn).toBe(1);
+  draw.mockClear();
+  people.update(0, camera, 640, 1, true);
+  expect(people.drawn).toBe(0);
+  expect(people.heads()).toHaveLength(0);
+  expect(draw.mock.calls.map(([, frame]) => frame.x)).toEqual([1]);
+  draw.mockRestore();
+  people.update(0.1, camera, 640, 1);
+  expect(people.drawn).toBe(1);
+  people.dispose();
+});
