@@ -7,6 +7,9 @@
 import { describe, expect, test, vi } from "vitest";
 
 import { leaveOverHttp } from "@/net/leave";
+import { leavePresence, leavePresenceConfirmed } from "@/net/presence";
+
+vi.mock("@/net/connection", () => ({ connect: () => null }));
 
 const URL_ = "https://happy-animal-123.convex.cloud";
 const TOKEN = "header.payload.signature";
@@ -34,6 +37,27 @@ describe("leaving over HTTP", () => {
     const fetchMock = vi.fn(async () => ok());
     await leaveOverHttp(URL_, null, fetchMock);
     expect(fetchMock).not.toHaveBeenCalled();
+    await expect(leaveOverHttp(URL_, null, fetchMock, { requireRequest: true }))
+      .rejects.toThrow(/without an access token/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("ordinary leave remains best effort offline, but confirmed leave rejects without a connection", async () => {
+    await expect(leavePresence()).resolves.toBeUndefined();
+    await expect(leavePresenceConfirmed()).rejects.toThrow(/without a connection/);
+  });
+
+  test("a required leave resolves only after its server acknowledgement", async () => {
+    let acknowledge!: (response: Response) => void;
+    const fetchMock = vi.fn<typeof fetch>(() => new Promise(resolve => { acknowledge = resolve; }));
+    let confirmed = false;
+    const done = leaveOverHttp(URL_, TOKEN, fetchMock, { requireRequest: true }).then(() => { confirmed = true; });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    expect(confirmed).toBe(false);
+    acknowledge(ok());
+    await done;
+    expect(confirmed).toBe(true);
   });
 
   test("a refusal rejects, so the sender can stay quiet about it", async () => {
