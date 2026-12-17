@@ -43,6 +43,33 @@ export function underfoot(faces: Surface[], x: number, y: number, z: number) {
   return false;
 }
 
+/** Individual valid triangles can still fold over one another or float above
+ * the approach. Another object may supply the landing, so this is advice. */
+export function reviewAccess(faces: Surface[], ground: (x: number, z: number) => number) {
+  if (!faces.length) return "This clears foot support. Do not commit a survey with walkable: [] unless removal is intentional.";
+  const edges = new Map<string, number>();
+  for (const { a, b, c, face } of faces) {
+    for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
+      const key = `${p}:${q}`;
+      const other = edges.get(key);
+      if (other !== undefined) return `Walkable faces ${other} and ${face} share an edge on the same side. Check for a folded turn or missing landing; test both sides of the path in both directions.`;
+      edges.set(key, face);
+    }
+  }
+  if (faces.some(f => f.edge !== undefined)) return;
+  let lowest = Infinity;
+  for (const { a, b, c, face } of faces) {
+    for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
+      if (edges.has(`${q}:${p}`)) continue;
+      const left = p[1] - ground(p[0], p[2]), right = q[1] - ground(q[0], q[2]);
+      lowest = Math.min(lowest, left, right);
+      if (Math.min(left, right) <= 0 && Math.max(left, right) > 0.001)
+        return `Face ${face} has an outside edge partly above and partly in sampled terrain. If this is an entrance, extend the ramp into the ground across its full width; test both sides.`;
+    }
+  }
+  if (Number.isFinite(lowest) && lowest > 0.001) return `Marked boundary vertices sit at least ${lowest.toFixed(3)} m above sampled terrain. Verify a connecting surface or extend a marked ramp into the ground. Walking underneath cannot lift feet onto a floor.`;
+}
+
 function edgeFrame({ a, b }: Surface) {
   const length = Math.hypot(b[0] - a[0], b[2] - a[2]);
   const dx = (b[0] - a[0]) / length, dz = (b[2] - a[2]) / length;

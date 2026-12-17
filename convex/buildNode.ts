@@ -34,7 +34,8 @@ import { groundHeight } from "../src/hooks/terrain";
 import { CELL, footprint, overlaps } from "../src/hooks/caves";
 import { caveSection } from "../src/server/caveSection";
 import { meshRequest, type MeshFeature } from "../src/hooks/gameplay";
-import { inspectFeature } from "../src/server/meshFeature";
+import { inspectFeature, reviewUnmarked } from "../src/server/meshFeature";
+import { reviewAccess } from "../src/hooks/walkable";
 import { changesGeometry } from "../src/server/meshChanges";
 import { planAgent } from "../src/hooks/agent";
 import { type LoosePieces, loosePieces, reviewObject, standLink } from "../src/hooks/review";
@@ -467,6 +468,12 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       instances: o.instances?.length ?? 1,
       others: placed.objects.filter((_, j) => j !== k).map((p) => p.bounds),
     });
+    if (mode === "check" && !sand && !o.cave && !context.caveContext?.caves.some(c => overlaps(o.bounds, footprint(c.cave)))) {
+      const marks = inspected.get(o.call)?.feature.faces;
+      const mesh = o.mesh && evaluated.get(o.mesh)?.mesh;
+      const advice = marks ? reviewAccess(marks, groundHeight) : mesh && reviewUnmarked(mesh, o, law);
+      if (advice) review.push(advice);
+    }
     return {
       call: o.call,
       name: o.name,
