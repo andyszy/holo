@@ -1,7 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
+import { requireVacantAircraft } from "../convex/flightSafety";
 import { LAW } from "../convex/law";
-import { advance, aircraft, distance, still } from "../src/hooks/flight";
+import { advance, aircraft, distance, exitPoint, still } from "../src/hooks/flight";
 import { groundHeight } from "../src/hooks/terrain";
 import { world, sessionIdentity } from "./setup";
 
@@ -33,6 +34,44 @@ test("rejects protected, replicated, oversized or private craft",()=>{
   expect(aircraft(craft)).toBe(true);
   for(const patch of [{visibility:"private"},{handle:"tree"},{instances:[{}]},{scale:2},{feature:{}},{name:"Boat"},{mesh:{...craft.mesh,triangles:12001}}])
     expect(aircraft({...craft,...patch})).toBe(false);
+});
+test("chooses dry ground outside rotors, or safe water when no dry exit exists",()=>{
+  const berth={x:10,y:1,z:10};
+  const dry=exitPoint(berth,(x,z)=>x>12 && z>12 ? 0.6 : -1);
+  expect(dry.y).toBe(0.6);
+  expect(Math.hypot(dry.x-berth.x,dry.z-berth.z)).toBeGreaterThanOrEqual(2.1-1e-10);
+  const edge={x:399,y:1,z:0};
+  const water=exitPoint(edge,()=>-5);
+  expect(water.y).toBe(0);
+  expect(Math.hypot(water.x-edge.x,water.z-edge.z)).toBeGreaterThanOrEqual(2.1-1e-10);
+  expect(Math.hypot(water.x,water.z)).toBeLessThanOrEqual(400);
+  const land=exitPoint(edge,()=>1);
+  expect(land.y).toBe(1);
+  expect(Math.hypot(land.x,land.z)).toBeLessThanOrEqual(400);
+  expect(()=>exitPoint(berth,()=>NaN)).toThrow(/No safe exit/);
+});
+test("an active pilot occupies a single aircraft seat, but a stale pilot does not",async()=>{
+  const t=world();
+  const {code}=await t.mutation(internal.claim.mint,{});
+  const result=await t.mutation(api.claim.claim,{code});
+  if(result.status!=="complete") throw Error("claim");
+  const {id,occupant}=await t.run(async ctx=>{
+    const owner=(await ctx.db.query("citizens").first())!;
+    const event=(await ctx.db.query("events").first())!;
+    const glb=await ctx.storage.store(new Blob(["fixture"]));
+    const id=await ctx.db.insert("objects",{reality:"main",kind:"built",data:null,name:"Quadcopter: Kestrel",position:home,
+      mesh:{glb,source:glb,language:"js",triangles:100,bytes:1,min:[-1,0,-1],max:[1,1,1],slots:["body"]},
+      owner:{kind:"citizen",id:owner._id},visibility:"public",createdBy:event._id,updatedBy:event._id});
+    const second=await ctx.db.insert("citizens",{name:"fixture pilot",role:"citizen",foundedAt:Date.now()});
+    const occupant=await ctx.db.insert("presence",{reality:"main",citizen:second,position:home,heading:0,at:Date.now(),aircraft:id});
+    return {id,occupant};
+  });
+  const cutoff=Date.now()-LAW.natural.presence.presenceTimeoutSeconds*1000;
+  await expect(t.run(ctx=>requireVacantAircraft(ctx.db,id,cutoff))).rejects.toThrow(/already has a pilot/);
+  await t.run(ctx=>ctx.db.patch("presence",occupant,{at:cutoff}));
+  await expect(t.run(ctx=>requireVacantAircraft(ctx.db,id,cutoff))).resolves.toBeNull();
+  await t.run(ctx=>ctx.db.delete("presence",occupant));
+  await expect(t.run(ctx=>requireVacantAircraft(ctx.db,id,cutoff))).resolves.toBeNull();
 });
 test("flight commands cannot board, move, dock or exit before flight becomes law",async()=>{
   expect(LAW.natural.movement.flying).toBe(false);
