@@ -50,6 +50,45 @@ afterEach(() => {
   delete process.env.STRIPE_SECRET_KEY;
 });
 
+function handoff(t: World, cursor: string | null = null, numItems = 8) {
+  return t.query(api.petitions.docket, { awaitingBill: true, paginationOpts: { cursor, numItems } });
+}
+
+describe("bill handoff", () => {
+  test("reads earlier and new law acceptances in filing order without changing the record", async () => {
+    const { t, andy } = await withCitizen();
+    await ruled(t, andy, "Move a tree.", "accepted", "world");
+    await ruled(t, andy, "Allow bridges.", "accepted", "natural_law");
+    await ruled(t, andy, "No change.", "declined", null);
+    const first = await handoff(t, null, 1);
+    expect(first.page).toEqual([]);
+    expect(first.isDone).toBe(false);
+    expect((await handoff(t, first.continueCursor)).page.map((p) => p.number)).toEqual([2]);
+    await ruled(t, andy, "Change invitations.", "accepted", "civil_law");
+    expect((await handoff(t)).page.map((p) => p.number)).toEqual([2, 4]);
+    const petition = await t.query(api.petitions.one, { number: 2 });
+    expect(petition).toMatchObject({ status: "accepted", awaitingBill: true });
+    expect(petition!.history.map((h) => h.status)).toEqual(["filed", "accepted"]);
+    await t.mutation(internal.takedowns.takeDownFor, { target: petition!.id, reason: "Removed." });
+    expect((await handoff(t)).page.map((p) => p.number)).toEqual([4]);
+    await t.mutation(internal.takedowns.putBackFor, { target: petition!.id, reason: "Restored." });
+    expect((await handoff(t)).page.map((p) => p.number)).toEqual([2, 4]);
+  });
+
+  test("closing one of two bills does not request another draft until both close", async () => {
+    const { t, andy } = await withCitizen();
+    await ruled(t, andy, "Allow bridges.", "accepted", "natural_law");
+    await t.mutation(internal.bills.pullRequest, pr("opened"));
+    await t.mutation(internal.bills.pullRequest, pr("opened", { pr: 8 }));
+    await t.mutation(internal.bills.pullRequest, pr("closed"));
+    expect(await status(t)).toBe("accepted");
+    expect((await handoff(t)).page).toEqual([]);
+    expect((await t.query(api.petitions.one, { number: 1 }))?.awaitingBill).toBe(false);
+    await t.mutation(internal.bills.pullRequest, pr("closed", { pr: 8 }));
+    expect((await handoff(t)).page.map((p) => p.number)).toEqual([1]);
+  });
+});
+
 describe("a bill's trail", () => {
   test("drafting, under test, reviewed, merged and enacted, each step on the trail and in the petition's history", async () => {
     const { t, andy } = await withCitizen();
@@ -115,12 +154,14 @@ describe("a bill's trail", () => {
     expect(await status(t)).toBe("accepted");
     let bill = (await t.query(api.bills.forPetition, { number: 1 }))!.bills[0]!;
     expect(bill.state).toBe("refused");
+    expect((await handoff(t)).page.map((p) => p.number)).toEqual([1]);
     expect(bill.reviews[0]).toMatchObject({ verdict: "fail", grounds: ["beyond_the_petition"], description: "It also moves the harbour." });
 
     expect(await t.mutation(internal.bills.review, review({}, 2))).toBe("bill.reviewed");
     expect(await status(t)).toBe("under_test");
     bill = (await t.query(api.bills.forPetition, { number: 1 }))!.bills[0]!;
     expect(bill.state).toBe("passed");
+    expect((await handoff(t)).page).toEqual([]);
     expect(bill.trail.map((s) => s.step)).toEqual(["opened", "reviewed", "reviewed"]);
     const history = (await t.query(api.petitions.one, { number: 1 }))!.history.map((h) => h.status);
     expect(history).toEqual(["filed", "accepted", "under_test", "accepted", "under_test"]);

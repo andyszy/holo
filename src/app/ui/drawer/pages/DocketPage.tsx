@@ -321,6 +321,15 @@ export function PetitionPage({ number, me, onNavigate }: { number: number; me: M
         </Panel>
       ) : null}
 
+      {me?.role === "sovereign" && petition.awaitingBill ? (
+        <Panel role="note" style={{ marginTop: 14 }}>
+          <strong>Bill handoff.</strong> Check GitHub and any refusals below. Revise an existing PR rather than opening a duplicate.
+          Leave protected changes for the sovereign. If a new draft is needed, use a <code>bill/</code> branch in this repository
+          against the default branch. Start the PR body with this line:
+          <div><code>Petition: {petition.number}</code></div>
+          The bill still needs tests and the steward&apos;s review.
+        </Panel>
+      ) : null}
       {bills ? <Bills bills={bills.bills} onNavigate={onNavigate} /> : null}
 
       <Section>History</Section>

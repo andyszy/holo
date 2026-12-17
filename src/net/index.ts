@@ -12,8 +12,8 @@ export { cancelInvite, identifyCode, makeInvite, redeemInvite, revealInvite, sta
 export type { Citizen, CodeKind, Invite, Invites, MyGift, RedeemError } from "./invites";
 export { proclamationsIn, watchBills, watchProclamations } from "./bills";
 export type { Bill, BillReview, PetitionBills, Proclamation } from "./bills";
-export { filePetition, watchDocket, watchPetition, withdrawPetition } from "./petitions";
-export type { DocketPetition, Petition, PetitionStatus } from "./petitions";
+export { filePetition, watchBillHandoff, watchDocket, watchPetition, withdrawPetition } from "./petitions";
+export type { Docket, DocketPetition, Petition, PetitionStatus } from "./petitions";
 export { checkCode, checkJoinLink, joinWithPhone, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTextsOn } from "./phone";
 export type { MyPhone, PhoneError, PhonePurpose } from "./phone";
 export { putBack, takeDown, watchRecord } from "./takedowns";

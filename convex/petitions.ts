@@ -88,10 +88,30 @@ async function pageOf(ctx: QueryCtx, paginationOpts: PaginationOptions) {
     .paginate({ ...paginationOpts, numItems });
 }
 
-/** The docket, newest first, a page at a time. Anyone may read it. */
+/** A later refusal or close can put a petition back at accepted while another bill is still live. */
+async function needsBill(ctx: QueryCtx, row: Doc<"petitions">) {
+  const ruling = row.ruling;
+  if (row.status !== "accepted" || row.takenDown !== undefined || ruling?.decision !== "accepted" ||
+      (ruling.changeKind !== "natural_law" && ruling.changeKind !== "civil_law")) return false;
+  const live = await ctx.db.query("bills")
+    .withIndex("by_reality_petition", (q) => q.eq("reality", row.reality).eq("petition", row.number))
+    .filter((q) => q.and(q.neq(q.field("state"), "closed"), q.neq(q.field("state"), "refused")))
+    .first();
+  return live === null;
+}
+
+/** The public docket, newest first, or the bill handoff in filing order. */
 export const docket = query({
-  args: { paginationOpts: paginationOptsValidator },
-  handler: async (ctx, { paginationOpts }) => {
+  args: { paginationOpts: paginationOptsValidator, awaitingBill: v.optional(v.boolean()) },
+  handler: async (ctx, { paginationOpts, awaitingBill }) => {
+    if (awaitingBill) {
+      const result = await ctx.db.query("petitions")
+        .withIndex("by_reality_status_number", (q) => q.eq("reality", "main").eq("status", "accepted"))
+        .paginate({ ...paginationOpts, numItems: Math.min(25, Math.max(1, Math.floor(paginationOpts.numItems))) });
+      const eligible = await Promise.all(result.page.map((row) => needsBill(ctx, row)));
+      const rows = result.page.filter((_, i) => eligible[i]);
+      return { ...result, page: await Promise.all(rows.map((row) => shown(ctx, row, null))) };
+    }
     const [result, desk] = await Promise.all([pageOf(ctx, paginationOpts), rulingDesk(ctx)]);
     return { ...result, page: await Promise.all(result.page.map((row) => shown(ctx, row, desk))) };
   },
@@ -103,7 +123,8 @@ export const one = query({
   handler: async (ctx, { number }) => {
     const row = await byNumber(ctx, number);
     if (!row) return null;
-    return { ...(await shown(ctx, row, await rulingDesk(ctx))), history: row.history.map((h) => ({ status: h.status, at: h.at })) };
+    const [desk, awaitingBill] = await Promise.all([rulingDesk(ctx), needsBill(ctx, row)]);
+    return { ...(await shown(ctx, row, desk)), awaitingBill, history: row.history.map((h) => ({ status: h.status, at: h.at })) };
   },
 });
 

@@ -4,6 +4,14 @@ This is the list of settings that `bill.yml` and `enact.yml` expect, for the rep
 
 I have not checked any button or menu name below against GitHub's, Vercel's or Convex's pages as they are today. Every one in **bold** is how I expect it to read; if a page says something else, look for the nearest match.
 
+## Who picks up accepted petitions
+
+The sovereign checks **Petitions → Bill handoff** in Holo's drawer and coordinates one drafter per petition. This is a live, read-only worklist, not an agent dispatch or a claim. It includes earlier and new acceptances for natural and civil law in filing order. Check subsequent pages even if a page has no outstanding work. Taken-down petitions and world changes do not belong here.
+
+Open the petition for its ruling, scope and earlier bills. Check GitHub for an existing PR (including drafts and missed webhook deliveries) before starting work. A refusal may need a revision on the same PR; a protected-path refusal needs the sovereign's decision. Otherwise open a draft from `bill/...` in this repository against its default branch, with exactly `Petition: N` on the first line of the body, substituting the number. Confirm the webhook recorded it. A live bill removes the item; a refusal or unmerged close brings it back if no other bill is live.
+
+Acceptance alone never starts a model or opens a PR. The steward retains the pen; the usual Checks, steward review and proclamation still apply.
+
 ## The names the workflows use
 
 Two environments, each open only to the branch `main`:
