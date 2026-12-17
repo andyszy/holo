@@ -53,6 +53,27 @@ test("only checked, connected cuts under intact cover", () => {
     expect(checkPlanShape({ calls }, law).refusals[0]?.code).toBe("BAD_CAVE");
 });
 
+test("a cave past the 160-cell law reports the real limit before placement", () => {
+  const cells: Cave["cells"] = Array.from({ length: 161 }, (_, i) => [i % 70, -1 - Math.floor(i / 70)]);
+  const atLimit = checkPlanShape({ calls: [{ ...call, cells: cells.slice(0, 160) }] }, law);
+  expect(atLimit.refusals).toEqual([]);
+  const beyond = checkPlanShape({ calls: [{ ...call, cells }] }, law);
+  expect(beyond.refusals).toMatchObject([{
+    hook: "cave.carve", code: "TOO_MANY_CAVE_CELLS", law: "LAWS/natural/building.md",
+    details: { cells: 161, limit: 160 },
+  }]);
+  expect(beyond.refusals[0]?.message).toMatch(/larger one needs a change to the law/);
+});
+
+test("covered secret branches are legal when edge-connected, not when joined only diagonally", () => {
+  expect(checkPlacements(input).refusals).toEqual([]);
+  const diagonal = checkPlacements({ ...input, calls: [{
+    ...call, cells: [[-14, 1], [-14, 0], [-15, -1]] as Cave["cells"],
+  }] });
+  expect(diagonal.refusals[0]).toMatchObject({ hook: "cave.carve", code: "BAD_CAVE" });
+  expect(diagonal.refusals[0]?.message).toContain("edge-connected");
+});
+
 const wet: typeof call = { ...call, mouth: [-17, 10], floor: 0.25,
   cells: [[-17, 3], [-17, 2], [-17, 1]], profile: [[-0.55, 3], [-1.4, 3.8], [-1.9, 4.2]] };
 

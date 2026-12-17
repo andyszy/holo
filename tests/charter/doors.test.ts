@@ -244,6 +244,8 @@ describe("internal functions", () => {
         "acts.stall",
         "agents.mintFor",
         "agents.revokeFor",
+        // Aggregate build results for deployment operators; not exposed to a visitor or citizen.
+        "agentDiagnostics.recent",
         // Ends one built-in agent session now and charges its count as usual, for an operator or a trial (convex/builtinAgent.ts).
         "builtinAgent.finish",
         // A built-in agent trial on a world nobody can sign in to: found a citizen by the sovereign's invite, then start, send, read and close as that citizen. All refuse unless HOLO_BUILTIN_AGENT=1 (convex/builtinAgent.ts).
@@ -316,6 +318,7 @@ describe("internal functions", () => {
       "waiting plans' daily sweep": { fn: "checks:sweepExpired", schedule: { type: "daily", hourUTC: 1, minuteUTC: 41 } },
       // Forgets agents' twinkles no page shows any more (LAWS/civil/agents.md, "Seen at work").
       "agents seen at work, swept": { fn: "beings:sweep", schedule: { type: "interval", minutes: 5 } },
+      "agent diagnostics' daily sweep": { fn: "agentDiagnostics:sweep", schedule: { type: "daily", hourUTC: 2, minuteUTC: 19 } },
       // Deletes rows of visitors' pages that went quiet; each holds only a time (LAWS/natural/presence.md).
       "visitors' rows, swept": { fn: "visitors:sweep", schedule: { type: "interval", minutes: 5 } },
     });
@@ -524,6 +527,7 @@ describe("nothing in the record is deleted", () => {
       [
         // Ephemeral by law or by design: none is part of the permanent record.
         "agentActs", // an agent's last act, for its twinkle; the world keeps no record of twinkles (LAWS/civil/agents.md)
+        "agentDiagnostics", // daily aggregates of observed server responses, kept for 90 days
         "drafts", // a checked plan, kept for a law-set time
         "inviteHolds", // a half-hour hold while a citizen is on Stripe's page for an invitation's gifts
         "keyUse", // rate-limit counters
