@@ -89,15 +89,18 @@ async function pageOf(ctx: QueryCtx, paginationOpts: PaginationOptions) {
 }
 
 /** A later refusal or close can put a petition back at accepted while another bill is still live. */
-async function needsBill(ctx: QueryCtx, row: Doc<"petitions">) {
+async function billHandoff(ctx: QueryCtx, row: Doc<"petitions">): Promise<"first" | "follow_up" | null> {
   const ruling = row.ruling;
   if (row.status !== "accepted" || row.takenDown !== undefined || ruling?.decision !== "accepted" ||
-      (ruling.changeKind !== "natural_law" && ruling.changeKind !== "civil_law")) return false;
-  const live = await ctx.db.query("bills")
-    .withIndex("by_reality_petition", (q) => q.eq("reality", row.reality).eq("petition", row.number))
-    .filter((q) => q.and(q.neq(q.field("state"), "closed"), q.neq(q.field("state"), "refused")))
-    .first();
-  return live === null;
+      (ruling.changeKind !== "natural_law" && ruling.changeKind !== "civil_law")) return null;
+  const bills = ctx.db.query("bills")
+    .withIndex("by_reality_petition", (q) => q.eq("reality", row.reality).eq("petition", row.number));
+  let previous = false;
+  for await (const bill of bills) {
+    if (bill.state !== "closed" && bill.state !== "refused") return null;
+    previous = true;
+  }
+  return previous ? "follow_up" : "first";
 }
 
 /** The public docket, newest first, or the bill handoff in filing order. */
@@ -108,9 +111,11 @@ export const docket = query({
       const result = await ctx.db.query("petitions")
         .withIndex("by_reality_status_number", (q) => q.eq("reality", "main").eq("status", "accepted"))
         .paginate({ ...paginationOpts, numItems: Math.min(25, Math.max(1, Math.floor(paginationOpts.numItems))) });
-      const eligible = await Promise.all(result.page.map((row) => needsBill(ctx, row)));
-      const rows = result.page.filter((_, i) => eligible[i]);
-      return { ...result, page: await Promise.all(rows.map((row) => shown(ctx, row, null))) };
+      const rows = await Promise.all(result.page.map(async (row) => {
+        const handoff = await billHandoff(ctx, row);
+        return handoff ? { ...(await shown(ctx, row, null)), handoff } : null;
+      }));
+      return { ...result, page: rows.filter((row) => row !== null) };
     }
     const [result, desk] = await Promise.all([pageOf(ctx, paginationOpts), rulingDesk(ctx)]);
     return { ...result, page: await Promise.all(result.page.map((row) => shown(ctx, row, desk))) };
@@ -123,8 +128,8 @@ export const one = query({
   handler: async (ctx, { number }) => {
     const row = await byNumber(ctx, number);
     if (!row) return null;
-    const [desk, awaitingBill] = await Promise.all([rulingDesk(ctx), needsBill(ctx, row)]);
-    return { ...(await shown(ctx, row, desk)), awaitingBill, history: row.history.map((h) => ({ status: h.status, at: h.at })) };
+    const [desk, handoff] = await Promise.all([rulingDesk(ctx), billHandoff(ctx, row)]);
+    return { ...(await shown(ctx, row, desk)), handoff, history: row.history.map((h) => ({ status: h.status, at: h.at })) };
   },
 });
 

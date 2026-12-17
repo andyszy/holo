@@ -321,10 +321,12 @@ export function PetitionPage({ number, me, onNavigate }: { number: number; me: M
         </Panel>
       ) : null}
 
-      {me?.role === "sovereign" && petition.awaitingBill ? (
+      {me?.role === "sovereign" && petition.handoff ? (
         <Panel role="note" style={{ marginTop: 14 }}>
-          <strong>Bill handoff.</strong> Check GitHub and any refusals below. Revise an existing PR rather than opening a duplicate.
-          Leave protected changes for the sovereign. If a new draft is needed, use a <code>bill/</code> branch in this repository
+          <strong>{petition.handoff === "first" ? "No bill recorded yet." : "A bill was refused or closed."}</strong>{" "}
+          Check dispatch runs and GitHub before intervening. If a PR is missing from the docket, check webhook delivery.
+          {petition.handoff === "follow_up" ? " Read the previous bills below. Revise an open PR rather than duplicating it. Protected changes need the sovereign’s decision." : null}
+          {" "}If dispatch has stopped and a new draft is needed, use a <code>bill/</code> branch in this repository
           against the default branch. Start the PR body with this line:
           <div><code>Petition: {petition.number}</code></div>
           The bill still needs tests and the steward&apos;s review.

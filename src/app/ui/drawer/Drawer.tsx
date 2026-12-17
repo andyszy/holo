@@ -323,10 +323,11 @@ function BillHandoff({ onNavigate }: { onNavigate(page: DrawerPage): void }) {
       <strong>Bill handoff</strong>
       {result === "error" ? <div role="alert">Could not load petitions.</div> : !result ? <div>Loading…</div> : (
         <>
-          {result.page.length ? <div>Check existing PRs and refusals before arranging a draft.</div> : <div>None on this page.</div>}
-          {result.page.map(({ number }) => (
-            <div key={number}>
-              <TextButton onClick={() => onNavigate({ kind: "petition", number })}>Petition {number}</TextButton>
+          {result.page.length ? <div>Drafting may already be in progress. Check dispatch before intervening.</div> : <div>None on this page.</div>}
+          {result.page.map((p) => (
+            <div key={p.number}>
+              <TextButton onClick={() => onNavigate({ kind: "petition", number: p.number })}>Petition {p.number}</TextButton>
+              {" · "}{("handoff" in p && p.handoff === "follow_up") ? "Follow-up" : "No bill yet"}
             </div>
           ))}
           {!result.isDone ? <div><TextButton onClick={() => move(result.continueCursor)}>Next page</TextButton></div> : null}
