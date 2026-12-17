@@ -10,9 +10,11 @@
 
 import type * as acts from "../acts.js";
 import type * as agents from "../agents.js";
+import type * as agentDiagnostics from "../agentDiagnostics.js";
 import type * as auth from "../auth.js";
 import type * as beach from "../beach.js";
 import type * as beings from "../beings.js";
+import type * as billDrafts from "../billDrafts.js";
 import type * as billKinds from "../billKinds.js";
 import type * as billing from "../billing.js";
 import type * as bills from "../bills.js";
@@ -80,9 +82,11 @@ import type {
 declare const fullApi: ApiFromModules<{
   acts: typeof acts;
   agents: typeof agents;
+  agentDiagnostics: typeof agentDiagnostics;
   auth: typeof auth;
   beach: typeof beach;
   beings: typeof beings;
+  billDrafts: typeof billDrafts;
   billKinds: typeof billKinds;
   billing: typeof billing;
   bills: typeof bills;

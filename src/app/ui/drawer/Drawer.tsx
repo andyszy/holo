@@ -426,7 +426,7 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
     case "build":
       return <BuildPage siteId={page.siteId} sites={props.sites} view={props.view} onClose={props.onClose} />;
     case "steward":
-      return <StewardPage me={props.me} onNavigate={props.onNavigate} />;
+      return null;
     case "agent":
       return <AgentPage />;
     case "laws":
@@ -498,6 +498,8 @@ function OpenDrawer(props: DrawerProps) {
         <section aria-label="Page" className="drawer-page" style={{ width: PAGE_WIDTH, display: "flex", flexDirection: "column", minHeight: 0, background: C.paper }}>
           {page.kind === "channel" ? (
             <ChannelPage key="channel" me={props.me} back={back} />
+          ) : page.kind === "steward" ? (
+            <StewardPage key="steward" me={props.me} onNavigate={props.onNavigate} back={back} />
           ) : (
             <div key={pageKey(page)} className="drawer-scroll" style={{ flex: "1 1 auto", minHeight: 0, padding: "22px 28px 32px" }}>
               {back}

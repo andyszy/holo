@@ -179,6 +179,13 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
     switch (call?.hook) {
       case "cave.carve":
       case "cave.refill":
+        if (call.hook === "cave.carve" && Array.isArray(call.cells) && call.cells.length > 160) {
+          r("TOO_MANY_CAVE_CELLS", `The cave has ${call.cells.length} covered squares; the building law allows 160. A smaller cave is possible, but a larger one needs a change to the law.`, BUILDING_LAW, {
+            cells: call.cells.length,
+            limit: 160,
+          });
+          return;
+        }
         if (calls.length !== 1 || !caveShape(call)) r("BAD_CAVE", "Use one cave call alone: integer mouth and cells, floor and height, or refill by object id.");
         if (jsonBytes(call) + 1024 > law.maxPlanPayloadBytes) r("PLAN_TOO_BIG", "The cave exceeds the record limit.");
         return;

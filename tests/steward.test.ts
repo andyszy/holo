@@ -408,6 +408,23 @@ describe("API failures", () => {
 describe("a conversation", () => {
   const stewardSaid: Answer = { reply: "Dues are $1 a month.", draftPetition: null, charterClauses: [], lawFiles: ["LAWS/civil/money.md"] };
 
+  it("passes a higher cave cap request to the steward without inventing a target", async () => {
+    const text = "Please help me ask for a higher cave passage limit; I haven't chosen a number.";
+    const draft = "Please raise the 160-square limit on cave passages so I can make a larger walkable cave.";
+    const api = mockApi({
+      reply: "The current limit is 160 covered squares (LAWS/natural/building.md). Check the docket before filing.",
+      draft_petition: draft, charter_clauses: [], law_files: ["LAWS/natural/building.md"],
+    });
+    const r = await answer({ citizenName: "andy", history: [], message: text }, context(), opts(api.fetch));
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.draftPetition).toBe(draft);
+    const body = api.calls[0]!.body as { system: { text: string }[]; messages: { content: string }[] };
+    expect(body.system[0]!.text).toContain("do not invent a target like 300");
+    expect(body.system[0]!.text).toContain("You do not see the docket's contents");
+    expect(body.messages.at(-1)!.content).toContain(text);
+    expect(body.system[0]!.text).not.toContain(text);
+  });
+
   it("replays the conversation, marks the end of it for the cache, and puts the new message last", async () => {
     const api = mockApi({ ...ANSWER, draft_petition: "Lower dues to 50 cents a month." });
     const history: ConversationTurn[] = [
