@@ -33,6 +33,7 @@ import type * as citizens from "../citizens.js";
 import type * as claim from "../claim.js";
 import type * as clock from "../clock.js";
 import type * as conversations from "../conversations.js";
+import type * as contributions from "../contributions.js";
 import type * as crons from "../crons.js";
 import type * as errors from "../errors.js";
 import type * as functions from "../functions.js";
@@ -105,6 +106,7 @@ declare const fullApi: ApiFromModules<{
   claim: typeof claim;
   clock: typeof clock;
   conversations: typeof conversations;
+  contributions: typeof contributions;
   crons: typeof crons;
   errors: typeof errors;
   functions: typeof functions;

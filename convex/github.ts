@@ -17,10 +17,10 @@
  *   text is the review document (below) for the same head commit. Recorded by
  *   bills.review, with its cost on the books.
  *
- * Everything else is answered 200 and ignored. Each delivery is recorded once,
- * by GitHub's delivery id. The answer is a few plain words; it never repeats
- * the body, the secret or the signature, and nothing here is logged. Convex
- * holds no GitHub credential: it only listens.
+ * A signed fork PR naming an accepted petition can separately wake the private
+ * contribution worker. That request does not put a bill on the docket.
+ * Everything else is answered 200 and ignored. Each recorded delivery counts
+ * once. The answer never repeats the body, the secret or the signature.
  */
 import { internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
@@ -179,14 +179,34 @@ export const githubWebhook = httpAction(async (ctx, request) => {
 
   if (event === "pull_request") {
     const pull = objOf(payload.pull_request);
+    const head = objOf(pull?.head);
+    const base = objOf(pull?.base);
+    const headRepository = objOf(head?.repo);
+    const baseRepository = objOf(base?.repo);
+    const pr = pull?.number;
+    const headSha = head?.sha;
+    if (pull && repository && baseRepository && headRepository &&
+        ["opened", "reopened", "synchronize", "edited", "ready_for_review"].includes(String(payload.action)) &&
+        Number.isSafeInteger(repository.id) && Number.isSafeInteger(baseRepository.id) && Number.isSafeInteger(headRepository.id) &&
+        (repository.id as number) > 0 && (headRepository.id as number) > 0 &&
+        repository.id === baseRepository.id && headRepository.id !== repository.id &&
+        baseRepository.full_name === repository.full_name && base?.ref === repository.default_branch &&
+        typeof headRepository.full_name === "string" && headRepository.full_name.toLowerCase() !== repo.toLowerCase() &&
+        Number.isSafeInteger(pr) && (pr as number) > 0 && payload.number === pr &&
+        typeof headSha === "string" && SHA.test(headSha)) {
+      const petition = petitionLine(pull.body);
+      if (petition !== null) {
+        if (!process.env.HOLO_DRAFT_DISPATCH_TOKEN?.trim()) return answer(503, "Contributor intake is not set up on this deployment.");
+        const outcome = await ctx.runMutation(internal.contributions.receive, {
+          delivery, repository: repo, pr: pr as number, petition, headSha,
+        });
+        return answer(200, outcome);
+      }
+    }
     const action = pullRequestAction(payload.action, pull?.merged);
     if (!pull || !action) return answer(200, "Ignored: not a step the docket follows.");
-    const head = objOf(pull.head);
-    const base = objOf(pull.base);
     const branch = typeof head?.ref === "string" ? head.ref : "";
-    const headRepo = objOf(head?.repo)?.full_name;
-    const pr = pull.number;
-    const headSha = head?.sha;
+    const headRepo = headRepository?.full_name;
     if (!/^bill\/[A-Za-z0-9._/-]{1,120}$/.test(branch)) return answer(200, "Ignored: not a bill branch.");
     if (typeof headRepo !== "string" || headRepo.toLowerCase() !== repo.toLowerCase()) return answer(200, "Ignored: a bill comes from the bills repository itself.");
     if (typeof base?.ref !== "string" || base.ref !== repository?.default_branch) return answer(200, "Ignored: a bill is made against the default branch.");
