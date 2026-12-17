@@ -9,7 +9,7 @@ import { attachFlight } from "../src/world/flight";
 import { world, sessionIdentity } from "./setup";
 
 const flightNet = vi.hoisted(() => ({ pilot: vi.fn(), leave: vi.fn(), presence: vi.fn() }));
-vi.mock("../src/net/world", () => ({ pilot: flightNet.pilot }));
+vi.mock("../src/world/gameplay", () => ({ pilot: flightNet.pilot }));
 vi.mock("../src/net/presence", () => ({ leavePresence: flightNet.leave }));
 vi.mock("../src/net", () => ({
   watchMe: (cb: (me: {id:string}) => void) => { cb({id:"pilot"}); return () => {}; },
