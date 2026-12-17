@@ -18,20 +18,32 @@ export interface VisitorCounter {
   dispose(): void;
 }
 
-/** An anonymous page cannot report presence until its public identity was disclosed. */
-export function createVisitorEntry(setActive: (active: boolean) => void) {
+/** Preserve invisible visits until the avatar act; visible visits wait for disclosure. */
+export function createVisitorEntry(setReporting: (active: boolean, avatar: boolean) => void) {
   let visitor = false;
   let disclosed = false;
+  let avatarAct: boolean | null = null;
+  const update = () => {
+    const avatar = visitor && avatarAct === true && disclosed;
+    setReporting(visitor && (avatarAct === false || avatar), avatar);
+  };
   return {
     setVisitor(next: boolean) {
       visitor = next;
       if (!next) disclosed = false;
-      setActive(visitor && disclosed);
+      update();
+    },
+    setAvatarAct(next: boolean | null) {
+      if (avatarAct === next) return;
+      setReporting(false, false);
+      avatarAct = next;
+      disclosed = false;
+      update();
     },
     disclose() {
-      if (!visitor || disclosed) return;
+      if (!visitor || avatarAct !== true || disclosed) return;
       disclosed = true;
-      setActive(true);
+      update();
     },
   };
 }

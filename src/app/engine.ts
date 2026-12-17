@@ -115,6 +115,8 @@ export interface HoloView {
   visitorName: string | null;
   /** Begin reporting only after the account control has disclosed this visit. */
   beginVisitorPresence(): void;
+  /** null until the in-force avatar act has been checked; false preserves invisible-visit reporting. */
+  setVisitorAvatarAct(active: boolean | null): void;
 }
 
 export interface HoloHandle {
@@ -326,12 +328,13 @@ export async function startHolo(
   // stands (src/world/people/visitorReport.ts). It runs after the walker moves.
   const visitorReport = objects.preview || bench ? null : createVisitorReporter({ document, window });
   let guestSender: ReturnType<typeof createPresenceSender> | null = null;
+  let avatarEnabled = false;
   const counter = visitorReport ? createVisitorCounter({
     document, window,
     publicId: visitorId ?? undefined,
     onRow(row) {
       guestSender?.dispose();
-      guestSender = row ? createPresenceSender({
+      guestSender = row && avatarEnabled ? createPresenceSender({
         document, window,
         send: (position, heading) => moveVisitor(row, position, heading),
         leave: () => clearVisitor(row),
@@ -340,7 +343,8 @@ export async function startHolo(
       guestSender?.setCitizen(true);
     },
   }) : null;
-  const visitorEntry = visitorReport && counter ? createVisitorEntry((active) => {
+  const visitorEntry = visitorReport && counter ? createVisitorEntry((active, avatar) => {
+    avatarEnabled = avatar;
     visitorReport.setVisitor(active);
     counter.setVisitor(active);
   }) : null;
@@ -606,6 +610,9 @@ export async function startHolo(
         visitorName: visitorId ? guestName(visitorId) : null,
         beginVisitorPresence() {
           visitorEntry?.disclose();
+        },
+        setVisitorAvatarAct(active) {
+          visitorEntry?.setAvatarAct(active);
         },
         setViewMode(mode) {
           rig.setMode(mode);

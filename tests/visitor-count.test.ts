@@ -30,6 +30,7 @@ test("the public visit waits for disclosure and stops immediately on sign-in", a
   const { counter, report, leave } = page();
   const entry = createVisitorEntry((active) => counter.setVisitor(active));
   counter.started();
+  entry.setAvatarAct(true);
   entry.setVisitor(true);
   await vi.advanceTimersByTimeAsync(interval * 2);
   expect(report).not.toHaveBeenCalled();
@@ -52,6 +53,7 @@ test("disclosure never makes a signed-in page report as a visitor", async () => 
   const { counter, report } = page();
   const entry = createVisitorEntry((active) => counter.setVisitor(active));
   counter.started();
+  entry.setAvatarAct(true);
   entry.setVisitor(false);
   entry.disclose();
   await vi.advanceTimersByTimeAsync(interval);
@@ -61,6 +63,32 @@ test("disclosure never makes a signed-in page report as a visitor", async () => 
   expect(report).not.toHaveBeenCalled();
   entry.disclose();
   expect(report).toHaveBeenCalledOnce();
+  counter.dispose();
+});
+
+test("the pending enactment does not report, while old-law visits still count without an avatar", async () => {
+  const { counter, report, leave } = page();
+  const states: boolean[] = [];
+  const entry = createVisitorEntry((active, avatar) => {
+    states.push(avatar);
+    counter.setVisitor(active);
+  });
+  counter.started();
+  entry.setVisitor(true);
+  entry.disclose();
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).not.toHaveBeenCalled();
+  entry.setAvatarAct(false);
+  expect(report).toHaveBeenCalledOnce();
+  expect(states.at(-1)).toBe(false);
+  await vi.advanceTimersByTimeAsync(0);
+  entry.setAvatarAct(true);
+  expect(leave).toHaveBeenCalledWith(row);
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).toHaveBeenCalledOnce();
+  entry.disclose();
+  expect(report).toHaveBeenCalledTimes(2);
+  expect(states.at(-1)).toBe(true);
   counter.dispose();
 });
 
