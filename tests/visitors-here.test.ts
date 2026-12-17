@@ -30,7 +30,7 @@ async function proclaim(t: World) {
   });
 }
 
-async function arrive(t: World, enacted = true) {
+async function arrive(t: World, enacted = false) {
   if (enacted) await proclaim(t);
   const row = await t.mutation(api.visitors.report, { publicId: crypto.randomUUID() });
   if (row === null) throw new Error("The visitor got no row.");
@@ -69,7 +69,7 @@ test("a second report moves the time on the same row and a second page counts se
   const row = await arrive(t);
   const events = await t.run((ctx) => ctx.db.query("events").collect());
   expect(await count(t)).toBe(1);
-  expect(await t.run((ctx) => ctx.db.get("visitorsHere", row))).toEqual({ _id: row, _creationTime: expect.any(Number), at: Date.now(), publicId: expect.any(String) });
+  expect(await t.run((ctx) => ctx.db.get("visitorsHere", row))).toEqual({ _id: row, _creationTime: expect.any(Number), at: Date.now() });
   vi.advanceTimersByTime(LAW.natural.presence.visitorReportSeconds * 1000);
   expect(await t.mutation(api.visitors.report, { row })).toBe(row);
   expect(await count(t)).toBe(1);
@@ -138,8 +138,8 @@ test("a sweep with a full batch runs again until every quiet row is gone", async
 
 test("two anonymous pages see each other's current pose, never a private row id or a history event", async () => {
   const t = world();
-  const a = await arrive(t);
-  const b = await arrive(t);
+  const a = await arrive(t, true);
+  const b = await arrive(t, true);
   const events = await t.run((ctx) => ctx.db.query("events").collect());
   const [aVisit, bVisit] = await t.run(async (ctx) => [await ctx.db.get("visitorsHere", a), await ctx.db.get("visitorsHere", b)]);
   expect(aVisit?.publicId).not.toBe(bVisit?.publicId);
@@ -175,19 +175,19 @@ test("a visit counted before proclamation remains invisible afterward", async ()
   await proclaim(t);
   expect(await t.mutation(api.visitors.report, { row: old })).toBe(old);
   expect(await here(t)).toEqual([]);
-  const fresh = await arrive(t);
+  const fresh = await arrive(t, true);
   await t.mutation(api.visitors.move, { row: fresh, position: { x: 0, y: 1, z: 0 }, heading: 0 });
   expect(await here(t)).toHaveLength(1);
 });
 
 test("leaving, signing in, a stale report and expiry cannot keep a visitor pose visible", async () => {
   const t = world();
-  const a = await arrive(t);
+  const a = await arrive(t, true);
   await t.mutation(api.visitors.move, { row: a, position: { x: 0, y: 1, z: 0 }, heading: 0 });
   await t.mutation(api.visitors.leave, { row: a });
   expect(await here(t)).toEqual([]);
   await expect(t.mutation(api.visitors.move, { row: a, position: { x: 0, y: 1, z: 0 }, heading: 0 })).rejects.toThrow("ended");
-  const b = await arrive(t);
+  const b = await arrive(t, true);
   await t.mutation(api.visitors.move, { row: b, position: { x: 0, y: 1, z: 0 }, heading: 0 });
   const { code } = await t.mutation(internal.claim.mint, {});
   const claim = await t.mutation(api.claim.claim, { code });
@@ -196,7 +196,7 @@ test("leaving, signing in, a stale report and expiry cannot keep a visitor pose 
   expect(await citizen.mutation(api.visitors.report, { row: b })).toBeNull();
   expect(await here(t)).toEqual([]);
   await expect(citizen.mutation(api.visitors.move, { row: b, position: { x: 0, y: 1, z: 0 }, heading: 0 })).rejects.toThrow("Citizens");
-  const c = await arrive(t);
+  const c = await arrive(t, true);
   await t.mutation(api.visitors.move, { row: c, position: { x: 0, y: 1, z: 0 }, heading: 0 });
   vi.advanceTimersByTime(LAW.natural.presence.presenceTimeoutSeconds * 1000 + 1);
   expect(await here(t)).toEqual([]);
@@ -207,7 +207,7 @@ test("leaving, signing in, a stale report and expiry cannot keep a visitor pose 
 
 test("visitor moves obey bounds and running speed, and clearing a jump removes the old pose", async () => {
   const t = world();
-  const row = await arrive(t);
+  const row = await arrive(t, true);
   await t.mutation(api.visitors.move, { row, position: { x: 0, y: 1, z: 0 }, heading: 0 });
   await expect(t.mutation(api.visitors.move, { row, position: { x: 100, y: 1, z: 0 }, heading: 0 })).rejects.toThrow("too fast");
   await expect(t.mutation(api.visitors.move, { row, position: { x: 0, y: 1, z: 0 }, heading: Number.NaN })).rejects.toThrow();
