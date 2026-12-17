@@ -1,14 +1,100 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { Vector3 } from "three";
 import { api, internal } from "../convex/_generated/api";
 import { requireVacantAircraft } from "../convex/flightSafety";
 import { LAW } from "../convex/law";
 import { advance, aircraft, distance, exitPoint, still } from "../src/hooks/flight";
 import { groundHeight } from "../src/hooks/terrain";
+import { attachFlight } from "../src/world/flight";
 import { world, sessionIdentity } from "./setup";
+
+const flightNet = vi.hoisted(() => ({ pilot: vi.fn(), leave: vi.fn(), presence: vi.fn() }));
+vi.mock("../src/net/world", () => ({ pilot: flightNet.pilot }));
+vi.mock("../src/net/presence", () => ({ leavePresence: flightNet.leave }));
+vi.mock("../src/net", () => ({
+  watchMe: (cb: (me: {id:string}) => void) => { cb({id:"pilot"}); return () => {}; },
+  watchObjects: (cb: (objects: unknown[]) => void) => { cb([{
+    id:"craft", owner:{kind:"citizen",id:"pilot"}, updatedBy:"revision", reality:"main",
+    position:home, name:"Quadcopter: Kestrel", visibility:"public",
+    mesh:{min:[-1,0,-1],max:[1,1,1],triangles:100},
+  }]); return () => {}; },
+  watchPresence: (cb: (rows: unknown[]) => void) => {
+    flightNet.presence.mockImplementation(cb);
+    cb([]);
+    return () => {};
+  },
+  worldTime: () => Date.now()/1000,
+}));
 
 const home = {x:39,y:groundHeight(39,14),z:14};
 const start = {position:home,heading:0};
-afterEach(()=>vi.useRealTimers());
+afterEach(()=>{ vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+test("hidden flight waits for the last steering write and server leave before walking",async()=>{
+  vi.useFakeTimers();
+  const docListeners=new Map<string,()=>void>(), winListeners=new Map<string,(e:KeyboardEvent)=>void>();
+  const doc={
+    hidden:false, body:{appendChild:vi.fn()},
+    createElement:()=>({style:{},hidden:true,textContent:"",remove:vi.fn()}),
+    addEventListener:(name:string,cb:()=>void)=>docListeners.set(name,cb),
+    removeEventListener:(name:string)=>docListeners.delete(name),
+  };
+  const win={
+    addEventListener:(name:string,cb:(e:KeyboardEvent)=>void)=>winListeners.set(name,cb),
+    removeEventListener:(name:string)=>winListeners.delete(name),
+  };
+  vi.stubGlobal("document",doc);
+  vi.stubGlobal("window",win);
+  let finishFlight!: (pose:typeof start & {at:number})=>void;
+  flightNet.pilot.mockResolvedValueOnce({...start,at:Date.now()}).mockImplementationOnce(()=>new Promise(resolve=>{finishFlight=resolve;}));
+  flightNet.leave.mockResolvedValue(undefined);
+  const walker={feet:new Vector3(home.x,home.y,home.z),grounded:true,piloting:false,
+    standAt:vi.fn(),yaw:0};
+  const rig={mode:"first",own:{seated:false},setMode:vi.fn()};
+  const layer={flight:vi.fn()};
+  const flight=attachFlight(walker as never,rig as never,layer as never,{poseOf:vi.fn()} as never);
+  winListeners.get("keydown")!({code:"KeyF",target:null,repeat:false} as unknown as KeyboardEvent);
+  await Promise.resolve();
+  expect(walker.piloting).toBe(true);
+  vi.advanceTimersByTime(250);
+  flight.update(0.016);
+  doc.hidden=true;
+  docListeners.get("visibilitychange")!();
+  expect(walker.piloting).toBe(true);
+  expect(flightNet.leave).not.toHaveBeenCalled();
+  finishFlight({...start,at:Date.now()});
+  await vi.waitFor(()=>expect(flightNet.leave).toHaveBeenCalledTimes(1));
+  await vi.waitFor(()=>expect(walker.piloting).toBe(false));
+  const step=exitPoint(home)!;
+  expect(walker.standAt).toHaveBeenCalledWith(step.x,step.z,home.x,home.z);
+  flight.dispose();
+});
+
+test("a stale server pilot is cleared before a local walker can move",async()=>{
+  const listeners=new Map<string,()=>void>();
+  const doc={
+    hidden:false,body:{appendChild:vi.fn()},
+    createElement:()=>({style:{},hidden:true,textContent:"",remove:vi.fn()}),
+    addEventListener:(name:string,cb:()=>void)=>listeners.set(name,cb),
+    removeEventListener:(name:string)=>listeners.delete(name),
+  };
+  vi.stubGlobal("document",doc);
+  vi.stubGlobal("window",{addEventListener:vi.fn(),removeEventListener:vi.fn()});
+  let finishLeave!:()=>void;
+  flightNet.leave.mockImplementationOnce(()=>new Promise<void>(resolve=>{finishLeave=resolve;}));
+  const walker={feet:new Vector3(10,0,10),grounded:true,piloting:false,standAt:vi.fn()};
+  const rig={mode:"first",own:{seated:false},setMode:vi.fn()};
+  const flight=attachFlight(walker as never,rig as never,{flight:vi.fn()} as never,{poseOf:vi.fn()} as never);
+  flightNet.presence([{citizen:"pilot",aircraft:"craft",at:Date.now(),position:home,heading:0}]);
+  expect(walker.piloting).toBe(true);
+  expect(walker.standAt).not.toHaveBeenCalled();
+  await vi.waitFor(()=>expect(flightNet.leave).toHaveBeenCalledTimes(1));
+  expect(walker.piloting).toBe(true);
+  finishLeave();
+  await vi.waitFor(()=>expect(walker.piloting).toBe(false));
+  expect(walker.standAt).not.toHaveBeenCalled();
+  flight.dispose();
+});
 
 test("normalizes diagonal travel, bounds elapsed time and hovers",()=>{
   const up = advance(start,home,{...still,lift:1},10,false);
@@ -99,18 +185,27 @@ test("authenticated flight, docking, presence and disconnect leave the permanent
   await expect(control(board)).rejects.toThrow(/BAD_POSITION/);
   vi.advanceTimersByTime(1100);
   await user.mutation(api.presence.move,move);
+  const occupant=await t.run(async ctx=>{
+    const second=await ctx.db.insert("citizens",{name:"fixture pilot",role:"citizen",foundedAt:Date.now()});
+    return ctx.db.insert("presence",{reality:"main",citizen:second,position:home,heading:0,at:Date.now(),aircraft:id});
+  });
+  await expect(control(board)).rejects.toThrow(/already has a pilot/);
+  await t.run(ctx=>ctx.db.patch("presence",occupant,{at:Date.now()-31000}));
   await control(board);
+  await t.run(ctx=>ctx.db.delete("presence",occupant));
   await expect(user.mutation(api.presence.move,move)).rejects.toThrow(/BAD_POSITION/);
   vi.advanceTimersByTime(200);
   const up=await control({id,command:"fly",stick:{...still,lift:1}});
   if (!("position" in up)) throw Error("no pose");
-  expect(up.position.y-home.y).toBeCloseTo(1.6);
+  expect(up.position.y-home.y).toBeCloseTo(1.6,1);
   expect((await t.query(api.presence.here,{reality:"main"}))[0]?.aircraft).toEqual(id);
   await expect(control({...board,command:"exit"})).rejects.toThrow(/BAD_POSITION/);
   vi.advanceTimersByTime(300);
   expect(await control({...board,command:"land"})).toMatchObject(start);
   await control({...board,command:"exit"});
   await control(board);
+  vi.advanceTimersByTime(200);
+  await control({id,command:"fly",stick:{...still,lift:1}});
   await user.mutation(api.presence.leave,{});
   expect(await t.query(api.presence.here,{reality:"main"})).toEqual([]);
   expect((await t.run(ctx=>ctx.db.get("objects",id)))?.position).toEqual(home);

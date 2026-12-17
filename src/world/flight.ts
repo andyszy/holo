@@ -1,6 +1,7 @@
-import { aircraft, distance, still, type Pose } from "@/hooks/flight";
+import { aircraft, distance, interruptedPoint, still, type Pose } from "@/hooks/flight";
 import { watchMe, watchObjects, watchPresence, worldTime, type WorldObject, type Presence } from "@/net";
 import { pilot } from "./gameplay";
+import { leavePresence } from "@/net/presence";
 import type { ObjectsLayer } from "./objects/ObjectsLayer";
 import type { PeopleHookup } from "./people/hookup";
 import type { Walker } from "./walker";
@@ -17,6 +18,9 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
   let mounted: WorldObject | undefined;
   let target: Pose | undefined;
   let pending = false, next = 0, epoch = 0;
+  let inFlight: Promise<void> | null = null;
+  let interrupted = false, clearing: Promise<void> | null = null, retryAt = 0;
+  let interruptedCitizen: string | undefined, interruptedAt = 0, lastPilotAt = 0, clearedAt = 0;
   let oldMode = rig.mode;
   let notice = "", until = 0;
   let command: "fly" | "land" | "exit" = "fly";
@@ -30,23 +34,38 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
     if (mounted) {
       const p = mounted.position;
       layer.flight(mounted.id);
-      w.standAt(p.x,p.z,p.x,p.z-1);
+      const step = interruptedPoint(p);
+      w.standAt(step.x,step.z,p.x,p.z);
       rig.setMode(oldMode,true);
     }
     w.piloting = false;
     rig.own.seated = false;
     mounted = undefined;
     target = undefined;
+    interrupted = false;
     command = "fly";
     hud.hidden = true;
   }
   const stops = [
-    watchMe(user => { if (me !== user?.id) reset(); me = user?.id; }),
+    watchMe(user => {
+      if (me !== user?.id) {
+        if (mounted || pending) interrupt();
+        else if (!interrupted) reset();
+      }
+      me = user?.id;
+    }),
     watchObjects(rows => {
       craft = rows.filter(o => !o.sand && aircraft(o));
-      if (mounted && !craft.some(o => o.id === mounted?.id && o.updatedBy === mounted.updatedBy)) reset();
+      if (mounted && !craft.some(o => o.id === mounted?.id && o.updatedBy === mounted.updatedBy)) interrupt();
     }),
-    watchPresence(rows => { pilots = rows.filter(r=>r.aircraft); }),
+    watchPresence(rows => {
+      pilots = rows.filter(r=>r.aircraft);
+      const stale = pilots.find(r=>r.citizen===me && r.at>clearedAt && worldTime()*1000-r.at<30000);
+      if (stale) {
+        lastPilotAt = Math.max(lastPilotAt, stale.at);
+        if (!mounted && !pending) interrupt(true);
+      }
+    }),
   ];
   function nearby() {
     if (!me || w.support || w.inCave || !w.grounded) return;
@@ -54,6 +73,45 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
       .sort((a,b)=>distance(w.feet,a.position)-distance(w.feet,b.position))[0];
   }
   const axis = (a:string,b:string) => Number(keys.has(a))-Number(keys.has(b));
+  function interrupt(stalePilot = false) {
+    if (interrupted || (!stalePilot && !mounted && !pending)) return;
+    interrupted = true;
+    interruptedCitizen = me;
+    interruptedAt = worldTime()*1000;
+    epoch++;
+    keys.clear();
+    w.piloting = true;
+    void clearFlight();
+  }
+  function clearFlight() {
+    if (clearing) return clearing;
+    clearing = (async () => {
+      try {
+        // A steering request may finish after the sender's own visibility leave.
+        // Our final leave must follow it before walking resumes.
+        if (inFlight) await inFlight;
+        else await Promise.resolve();
+        if (interruptedCitizen !== me) {
+          if (worldTime()*1000-Math.max(lastPilotAt, interruptedAt)>=30000) reset();
+          else throw new Error("Wait for the previous pilot's presence to expire.");
+          return;
+        }
+        await leavePresence();
+        clearedAt = Math.max(clearedAt, lastPilotAt, worldTime()*1000);
+        reset();
+      } catch {
+        retryAt = performance.now()+2000;
+      } finally {
+        clearing = null;
+      }
+    })();
+    return clearing;
+  }
+  function dispatch(o: WorldObject, action: "board" | "fly" | "land" | "exit") {
+    const flight = send(o,action);
+    inFlight = flight;
+    void flight.finally(() => { if (inFlight === flight) inFlight = null; });
+  }
   async function send(o: WorldObject, action: "board" | "fly" | "land" | "exit") {
     const mine = epoch;
     pending = true;
@@ -63,8 +121,9 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
         forward:axis("KeyW","KeyS"), right:axis("KeyD","KeyA"),
         lift:axis("Space","ShiftLeft"), turn:axis("KeyQ","KeyE"),
       });
+      lastPilotAt = Math.max(lastPilotAt, pose.at);
       if (mine !== epoch) return;
-      if (action === "exit") { reset(); w.standAt(pose.position.x,pose.position.z,o.position.x,o.position.z); return; }
+      if (action === "exit") { clearedAt = Math.max(clearedAt, pose.at); reset(); w.standAt(pose.position.x,pose.position.z,o.position.x,o.position.z); return; }
       if (action === "board") {
         mounted = o;
         oldMode = rig.mode;
@@ -77,17 +136,21 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
       if (action === "land" && distance(pose.position,o.position)<0.001) command = "fly";
     } catch (err) {
       if (mine !== epoch) return;
-      reset();
-      notice = err instanceof Error && err.message.includes("four flight") ? "All four seats are in use." : "Flight unavailable. Stand beside your craft and try again.";
+      if (mounted) interrupt();
+      else reset();
+      notice = err instanceof Error && err.message.includes("four flight") ? "All four seats are in use."
+        : err instanceof Error && err.message.includes("already has a pilot") ? "This craft already has a pilot."
+        : "Flight unavailable. Stand beside your craft and try again.";
       until = performance.now()+3500;
     } finally { if (mine === epoch) pending = false; }
   }
   function down(e: KeyboardEvent) {
+    if (interrupted) return;
     if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.closest?.("input,textarea,select,[contenteditable=true]")) return;
     if (!mounted) {
       if (!pending && !e.repeat && e.code==="KeyF") {
         const o=nearby();
-        if (o) void send(o,"board");
+        if (o) dispatch(o,"board");
       }
       return;
     }
@@ -98,8 +161,10 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
   }
   const up = (e: KeyboardEvent) => keys.delete(e.code);
   const blur = () => keys.clear();
-  const hidden = () => { if (document.hidden) reset(); };
+  const hidden = () => { if (document.hidden) interrupt(); };
+  const pagehide = () => interrupt();
   document.addEventListener("visibilitychange",hidden);
+  window.addEventListener("pagehide",pagehide);
   window.addEventListener("keydown",down);
   window.addEventListener("keyup",up);
   window.addEventListener("blur",blur);
@@ -107,6 +172,12 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
   return {
     update(dt:number) {
       const now = performance.now();
+      if (interrupted) {
+        if (!clearing && !document.hidden && now>=retryAt) void clearFlight();
+        hud.hidden = false;
+        hud.textContent = "Flight interrupted. Waiting for presence to clear.";
+        return;
+      }
       if (!mounted || !target) {
         const o=nearby();
         const text=now<until ? notice : o ? "F  ·  Board "+o.name?.slice(12).trim() : "";
@@ -114,7 +185,7 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
         if (text && hud.textContent!==text) hud.textContent=text;
         return;
       }
-      if (!pending && now>=next) void send(mounted,command);
+      if (!pending && now>=next) dispatch(mounted,command);
       const k=1-Math.exp(-dt*13);
       w.feet.lerp(target.position,k);
       w.yaw+=Math.atan2(Math.sin(target.heading-w.yaw),Math.cos(target.heading-w.yaw))*k;
@@ -146,9 +217,11 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
       for (const id of active) shown.add(id);
     },
     dispose() {
+      interrupt();
       reset();
       stops.forEach(stop=>stop());
       document.removeEventListener("visibilitychange",hidden);
+      window.removeEventListener("pagehide",pagehide);
       window.removeEventListener("keydown",down);
       window.removeEventListener("keyup",up);
       window.removeEventListener("blur",blur);

@@ -15,7 +15,9 @@ export { sendPosition } from "@/world/gameplay";
 export async function leavePresence(): Promise<void> {
   const conn = connect();
   if (!conn) return;
-  await leaveOverHttp(conn.url, conn.auth.getAccessToken());
+  const token = conn.auth.getAccessToken();
+  if (!token) throw new Error("No session to leave presence with.");
+  await leaveOverHttp(conn.url, token);
 }
 
 /** Unlike page unload, a flight exit must wait for a real server acknowledgement. */
