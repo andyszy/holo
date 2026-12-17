@@ -58,15 +58,27 @@ export function advance(from: Pose, home: Point, input: Stick, elapsed: number, 
   return {position:{x,y:clear(x,z)?y:p.y,z},heading};
 }
 
-export function exitPoint(home: Point): Point {
-  // Prefer dry ground just outside the rotor envelope, closest in elevation.
-  let best = home, cost = Infinity;
-  for (const [dx,dz] of [[0,2.1],[2.1,0],[0,-2.1],[-2.1,0]] as const) {
-    const x=home.x+dx,z=home.z+dz,y=groundHeight(x,z);
-    if (y>=0 && Math.abs(y-home.y)<cost) {
-      best={x,y,z};
-      cost=Math.abs(y-home.y);
+export function exitPoint(home: Point, height: (x: number, z: number) => number = groundHeight): Point {
+  let dry: Point | undefined, water: Point | undefined, cost = Infinity;
+  for (const radius of [2.1,3,4,5,6]) {
+    for (let i=0;i<16;i++) {
+      const angle=i*Math.PI/8;
+      const x=home.x+radius*Math.sin(angle), z=home.z+radius*Math.cos(angle);
+      if (Math.hypot(x,z)>400) continue;
+      const y=height(x,z);
+      if (!Number.isFinite(y)) continue;
+      if (y<0) {
+        water ??= {x,y:0,z};
+      } else {
+        const score=Math.abs(y-home.y)+radius*0.1;
+        if (score<cost) {
+          dry={x,y,z};
+          cost=score;
+        }
+      }
     }
   }
-  return best;
+  if (dry) return dry;
+  if (water) return water;
+  throw new Error("No safe exit outside the rotor and within the world.");
 }

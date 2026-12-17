@@ -11,6 +11,7 @@ import { groundHeight } from "../src/hooks/terrain";
 import { advance, aircraft, distance, exitPoint, seats } from "../src/hooks/flight";
 import { query } from "./_generated/server";
 import { refuse } from "./errors";
+import { requireVacantAircraft } from "./flightSafety";
 import { citizenMutation } from "./functions";
 import { checkInBounds } from "./kinds";
 import { LAW } from "./law";
@@ -137,6 +138,7 @@ async function pilot(ctx: MutationCtx & {citizen:Doc<"citizens">}, {id,command,s
   const home = o.position;
   if (command === "board") {
     if (row.aircraft || distance(row.position,home)>3 || Math.abs(row.position.y-groundHeight(row.position.x,row.position.z))>0.4) refuse("BAD_POSITION","Approach within three metres on foot.");
+    await requireVacantAircraft(ctx.db, id, cutoff);
     const busy = await ctx.db.query("presence").withIndex("by_aircraft",q=>q.gt("aircraft",undefined))
       .filter(q=>q.gt(q.field("at"),cutoff)).take(seats);
     if (busy.length >= seats) refuse("BAD_POSITION","All four flight slots are occupied.");
