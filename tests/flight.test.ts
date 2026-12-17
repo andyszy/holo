@@ -8,11 +8,11 @@ import { groundHeight } from "../src/hooks/terrain";
 import { attachFlight } from "../src/world/flight";
 import { world, sessionIdentity } from "./setup";
 
-const flightNet = vi.hoisted(() => ({ pilot: vi.fn(), leave: vi.fn(), presence: vi.fn() }));
+const flightNet = vi.hoisted(() => ({ pilot: vi.fn(), leave: vi.fn(), presence: vi.fn(), me: vi.fn() }));
 vi.mock("../src/world/gameplay", () => ({ pilot: flightNet.pilot }));
-vi.mock("../src/net/presence", () => ({ leavePresence: flightNet.leave }));
+vi.mock("../src/net/presence", () => ({ leavePresenceConfirmed: flightNet.leave }));
 vi.mock("../src/net", () => ({
-  watchMe: (cb: (me: {id:string}) => void) => { cb({id:"pilot"}); return () => {}; },
+  watchMe: (cb: (me: {id:string}|null) => void) => { flightNet.me.mockImplementation(cb); cb({id:"pilot"}); return () => {}; },
   watchObjects: (cb: (objects: unknown[]) => void) => { cb([{
     id:"craft", owner:{kind:"citizen",id:"pilot"}, updatedBy:"revision", reality:"main",
     position:home, name:"Quadcopter: Kestrel", visibility:"public",
@@ -28,7 +28,7 @@ vi.mock("../src/net", () => ({
 
 const home = {x:39,y:groundHeight(39,14),z:14};
 const start = {position:home,heading:0};
-afterEach(()=>{ vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(()=>{ vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.resetAllMocks(); });
 
 test("hidden flight waits for the last steering write and server leave before walking",async()=>{
   vi.useFakeTimers();
@@ -94,6 +94,150 @@ test("a stale server pilot is cleared before a local walker can move",async()=>{
   await vi.waitFor(()=>expect(walker.piloting).toBe(false));
   expect(walker.standAt).not.toHaveBeenCalled();
   flight.dispose();
+});
+
+function flightClient() {
+  vi.useFakeTimers({toFake:["Date"]});
+  let now=100;
+  vi.spyOn(performance,"now").mockImplementation(()=>now);
+  const listeners=new Map<string,(event?: KeyboardEvent)=>void>();
+  const doc={
+    hidden:false,body:{appendChild:vi.fn()},
+    createElement:()=>({style:{},hidden:true,textContent:"",remove:vi.fn()}),
+    addEventListener:(name:string,cb:()=>void)=>listeners.set(name,cb),
+    removeEventListener:vi.fn(),
+  };
+  vi.stubGlobal("document",doc);
+  vi.stubGlobal("window",{
+    addEventListener:(name:string,cb:(event?:KeyboardEvent)=>void)=>listeners.set(name,cb),
+    removeEventListener:vi.fn(),
+  });
+  const walker={feet:new Vector3(home.x,home.y,home.z),grounded:true,piloting:false,standAt:vi.fn(),yaw:0};
+  const rig={mode:"first",own:{seated:false},setMode:vi.fn()};
+  const layer={flight:vi.fn()};
+  const flight=attachFlight(walker as never,rig as never,layer as never,{poseOf:vi.fn()} as never);
+  const key=(code:string)=>listeners.get("keydown")!({code,target:null,repeat:false} as KeyboardEvent);
+  const advance=(ms:number)=>{
+    now+=ms;
+    vi.setSystemTime(Date.now()+ms);
+    flight.update(0.016);
+  };
+  return {walker,rig,layer,flight,key,advance,
+    pagehide:()=>listeners.get("pagehide")!(),
+    changeUser:(id:string)=>flightNet.me({id}),
+  };
+}
+
+test("missing-token leave holds the pilot until expiry and steps outside the rotors",async()=>{
+  const client=flightClient();
+  flightNet.pilot.mockResolvedValueOnce({...start,at:Date.now()});
+  client.key("KeyF");
+  await vi.waitFor(()=>expect(client.walker.piloting).toBe(true));
+  flightNet.leave.mockRejectedValue(new Error("Cannot confirm leave without an access token."));
+  client.pagehide();
+  await vi.waitFor(()=>expect(flightNet.leave).toHaveBeenCalledTimes(1));
+  client.advance(29000);
+  expect(client.walker.piloting).toBe(true);
+  expect(client.walker.standAt).not.toHaveBeenCalled();
+  client.advance(1000);
+  await vi.waitFor(()=>expect(client.walker.piloting).toBe(false));
+  const step=exitPoint(home);
+  expect(client.walker.standAt).toHaveBeenCalledWith(step.x,step.z,home.x,home.z);
+  client.flight.dispose();
+});
+
+test("account change never retries leave using the new account",async()=>{
+  const client=flightClient();
+  flightNet.pilot.mockResolvedValueOnce({...start,at:Date.now()});
+  client.key("KeyF");
+  await vi.waitFor(()=>expect(client.walker.piloting).toBe(true));
+  let rejectLeave!:(error:Error)=>void;
+  flightNet.leave.mockImplementationOnce(()=>new Promise((_,reject)=>{rejectLeave=reject;}));
+  client.pagehide();
+  client.changeUser("someone-else");
+  rejectLeave(new Error("Token expired"));
+  await Promise.resolve();
+  client.advance(5000);
+  expect(flightNet.leave).toHaveBeenCalledTimes(1);
+  expect(client.walker.piloting).toBe(true);
+  client.advance(25000);
+  expect(client.walker.piloting).toBe(false);
+  expect(flightNet.leave).toHaveBeenCalledTimes(1);
+  client.flight.dispose();
+});
+
+test("switching accounts while mounted never sends a leave with the new identity",async()=>{
+  const client=flightClient();
+  flightNet.pilot.mockResolvedValueOnce({...start,at:Date.now()});
+  client.key("KeyF");
+  await vi.waitFor(()=>expect(client.walker.piloting).toBe(true));
+  client.changeUser("someone-else");
+  client.advance(2000);
+  expect(flightNet.leave).not.toHaveBeenCalled();
+  expect(client.walker.piloting).toBe(true);
+  client.advance(28000);
+  expect(client.walker.piloting).toBe(false);
+  expect(flightNet.leave).not.toHaveBeenCalled();
+  client.flight.dispose();
+});
+
+test("switching accounts during boarding never sends a leave using the new identity",async()=>{
+  const client=flightClient();
+  let finishBoard!:(pose:typeof start & {at:number})=>void;
+  flightNet.pilot.mockImplementationOnce(()=>new Promise(resolve=>{finishBoard=resolve;}));
+  client.key("KeyF");
+  client.changeUser("someone-else");
+  client.advance(5000);
+  expect(flightNet.leave).not.toHaveBeenCalled();
+  expect(client.walker.piloting).toBe(true);
+  finishBoard({...start,at:Date.now()});
+  await Promise.resolve();
+  client.advance(29000);
+  expect(client.walker.piloting).toBe(true);
+  client.advance(1000);
+  expect(client.walker.piloting).toBe(false);
+  expect(flightNet.leave).not.toHaveBeenCalled();
+  const step=exitPoint(home);
+  expect(client.walker.standAt).toHaveBeenCalledWith(step.x,step.z,home.x,home.z);
+  client.flight.dispose();
+});
+
+test("unanswered boarding is bounded by an acknowledged leave, without teleporting on refusal",async()=>{
+  const client=flightClient();
+  flightNet.pilot.mockImplementationOnce(()=>new Promise(()=>{}));
+  flightNet.leave.mockResolvedValue(undefined);
+  client.key("KeyF");
+  client.pagehide();
+  client.advance(4999);
+  expect(flightNet.leave).not.toHaveBeenCalled();
+  expect(client.walker.piloting).toBe(true);
+  client.advance(1);
+  await vi.waitFor(()=>expect(flightNet.leave).toHaveBeenCalledTimes(1));
+  await vi.waitFor(()=>expect(client.walker.piloting).toBe(false));
+  expect(client.walker.standAt).not.toHaveBeenCalled();
+  client.flight.dispose();
+
+  const refused=flightClient();
+  flightNet.pilot.mockRejectedValueOnce(new Error("BAD_POSITION"));
+  refused.key("KeyF");
+  await vi.waitFor(()=>expect(refused.walker.piloting).toBe(false));
+  expect(refused.walker.standAt).not.toHaveBeenCalled();
+  expect(flightNet.leave).toHaveBeenCalledTimes(1);
+  refused.flight.dispose();
+});
+
+test("a server refusal while mounted does not move the pilot or send a leave",async()=>{
+  const client=flightClient();
+  flightNet.pilot.mockResolvedValueOnce({...start,at:Date.now()});
+  client.key("KeyF");
+  await vi.waitFor(()=>expect(client.walker.piloting).toBe(true));
+  flightNet.pilot.mockRejectedValueOnce(new Error("BAD_POSITION"));
+  client.advance(200);
+  await vi.waitFor(()=>expect(flightNet.pilot).toHaveBeenCalledTimes(2));
+  expect(client.walker.standAt).not.toHaveBeenCalled();
+  expect(client.walker.piloting).toBe(true);
+  expect(flightNet.leave).not.toHaveBeenCalled();
+  client.flight.dispose();
 });
 
 test("normalizes diagonal travel, bounds elapsed time and hovers",()=>{

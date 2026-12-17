@@ -1,13 +1,15 @@
 import { aircraft, distance, exitPoint, still, type Pose } from "@/hooks/flight";
 import { watchMe, watchObjects, watchPresence, worldTime, type WorldObject, type Presence } from "@/net";
 import { pilot } from "./gameplay";
-import { leavePresence } from "@/net/presence";
+import { leavePresenceConfirmed } from "@/net/presence";
+import { PRESENCE_TIMEOUT_MS } from "./people/rates";
 import type { ObjectsLayer } from "./objects/ObjectsLayer";
 import type { PeopleHookup } from "./people/hookup";
 import type { Walker } from "./walker";
 import type { ViewRig } from "./view/thirdPerson";
 
 export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, people: PeopleHookup) {
+  const REQUEST_WAIT_MS = 5000;
   const keys = new Set<string>();
   const hud = document.createElement("div");
   hud.style.cssText = "position:fixed;bottom:14%;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:14px;background:#102331ea;color:white;font:14px/1.55 system-ui;text-align:center;pointer-events:none;z-index:9;white-space:pre-line";
@@ -17,7 +19,7 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
   let craft: WorldObject[] = [], pilots: Presence[] = [];
   let mounted: WorldObject | undefined;
   let target: Pose | undefined;
-  let pending = false, next = 0, epoch = 0;
+  let pending = false, pendingSince = 0, next = 0, epoch = 0;
   let inFlight: Promise<void> | null = null;
   let interrupted = false, clearing: Promise<void> | null = null, retryAt = 0;
   let interruptedCitizen: string | undefined, interruptedAt = 0, lastPilotAt = 0, clearedAt = 0;
@@ -27,15 +29,15 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
   const shown = new Set<string>();
   const other = {x:0,y:0,z:0,heading:0};
 
-  function reset() {
+  function reset(position?: { x: number; y: number; z: number }) {
+    const berth = mounted?.position;
+    const step = berth && (position ?? exitPoint(berth));
     epoch++;
     keys.clear();
     pending = false;
-    if (mounted) {
-      const p = mounted.position;
+    if (mounted && berth && step) {
       layer.flight(mounted.id);
-      const step = exitPoint(p);
-      w.standAt(step.x,step.z,p.x,p.z);
+      w.standAt(step.x,step.z,berth.x,berth.z);
       rig.setMode(oldMode,true);
     }
     w.piloting = false;
@@ -48,11 +50,12 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
   }
   const stops = [
     watchMe(user => {
-      if (me !== user?.id) {
-        if (mounted || pending) interrupt();
+      const previous = me;
+      me = user?.id;
+      if (previous !== me) {
+        if (mounted || pending) interrupt(false, previous);
         else if (!interrupted) reset();
       }
-      me = user?.id;
     }),
     watchObjects(rows => {
       craft = rows.filter(o => !o.sand && aircraft(o));
@@ -73,34 +76,37 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
       .sort((a,b)=>distance(w.feet,a.position)-distance(w.feet,b.position))[0];
   }
   const axis = (a:string,b:string) => Number(keys.has(a))-Number(keys.has(b));
-  function interrupt(stalePilot = false) {
+  function interrupt(stalePilot = false, citizen = me) {
     if (interrupted || (!stalePilot && !mounted && !pending)) return;
     interrupted = true;
-    interruptedCitizen = me;
+    interruptedCitizen = citizen;
     interruptedAt = worldTime()*1000;
-    epoch++;
     keys.clear();
     w.piloting = true;
     void clearFlight();
   }
   function clearFlight() {
-    if (clearing) return clearing;
+    if (!interrupted || clearing || performance.now() < retryAt) return clearing;
+    const elapsed = worldTime()*1000-Math.max(lastPilotAt, interruptedAt);
+    if (interruptedCitizen !== me || !interruptedCitizen) {
+      if (elapsed >= PRESENCE_TIMEOUT_MS && (!inFlight || performance.now()-pendingSince >= PRESENCE_TIMEOUT_MS)) {
+        try { reset(); } catch (error) { notice = String(error); }
+      }
+      return null;
+    }
+    if (inFlight && performance.now()-pendingSince < REQUEST_WAIT_MS) return null;
     clearing = (async () => {
       try {
-        // A steering request may finish after the sender's own visibility leave.
-        // Our final leave must follow it before walking resumes.
-        if (inFlight) await inFlight;
-        else await Promise.resolve();
-        if (interruptedCitizen !== me) {
-          if (worldTime()*1000-Math.max(lastPilotAt, interruptedAt)>=30000) reset();
-          else throw new Error("Wait for the previous pilot's presence to expire.");
-          return;
-        }
-        await leavePresence();
+        await leavePresenceConfirmed();
         clearedAt = Math.max(clearedAt, lastPilotAt, worldTime()*1000);
         reset();
-      } catch {
+      } catch (error) {
+        notice = String(error);
         retryAt = performance.now()+2000;
+        if (worldTime()*1000-Math.max(lastPilotAt, interruptedAt) >= PRESENCE_TIMEOUT_MS &&
+            (!inFlight || performance.now()-pendingSince >= PRESENCE_TIMEOUT_MS)) {
+          try { reset(); } catch (exitError) { notice = String(exitError); }
+        }
       } finally {
         clearing = null;
       }
@@ -108,9 +114,13 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
     return clearing;
   }
   function dispatch(o: WorldObject, action: "board" | "fly" | "land" | "exit") {
+    pendingSince = performance.now();
     const flight = send(o,action);
     inFlight = flight;
-    void flight.finally(() => { if (inFlight === flight) inFlight = null; });
+    void flight.finally(() => {
+      if (inFlight === flight) inFlight = null;
+      if (interrupted) void clearFlight();
+    });
   }
   async function send(o: WorldObject, action: "board" | "fly" | "land" | "exit") {
     const mine = epoch;
@@ -123,7 +133,14 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
       });
       lastPilotAt = Math.max(lastPilotAt, pose.at);
       if (mine !== epoch) return;
-      if (action === "exit") { clearedAt = Math.max(clearedAt, pose.at); reset(); w.standAt(pose.position.x,pose.position.z,o.position.x,o.position.z); return; }
+      if (action === "exit") { clearedAt = Math.max(clearedAt, pose.at); reset(pose.position); return; }
+      if (interrupted) {
+        if (action === "board") {
+          mounted = o;
+          oldMode = rig.mode;
+        }
+        return;
+      }
       if (action === "board") {
         mounted = o;
         oldMode = rig.mode;
@@ -136,12 +153,18 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
       if (action === "land" && distance(pose.position,o.position)<0.001) command = "fly";
     } catch (err) {
       if (mine !== epoch) return;
-      if (mounted) interrupt();
-      else reset();
+      const refusal = err instanceof Error && /BAD_POSITION|already has a pilot|four flight/.test(err.message);
+      if (mounted && !refusal) interrupt();
+      else if (!mounted && !refusal) {
+        mounted = o;
+        oldMode = rig.mode;
+        interrupt();
+      } else if (!mounted) reset();
       notice = err instanceof Error && err.message.includes("four flight") ? "All four seats are in use."
         : err instanceof Error && err.message.includes("already has a pilot") ? "This craft already has a pilot."
         : "Flight unavailable. Stand beside your craft and try again.";
       until = performance.now()+3500;
+      if (mounted && refusal) next = until;
     } finally { if (mine === epoch) pending = false; }
   }
   function down(e: KeyboardEvent) {
@@ -175,7 +198,7 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
       if (interrupted) {
         if (!clearing && !document.hidden && now>=retryAt) void clearFlight();
         hud.hidden = false;
-        hud.textContent = "Flight interrupted. Waiting for presence to clear.";
+        hud.textContent = notice || "Flight interrupted. Waiting for presence to clear.";
         return;
       }
       if (!mounted || !target) {
@@ -196,7 +219,7 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
       const angle=Math.atan2(-dx,-dz)-w.yaw;
       const arrow=["↑","↖","←","↙","↓","↘","→","↗"][(Math.round(angle*4/Math.PI)%8+8)%8];
       const cue=d<0.001 ? "F  Exit" : d<=2 ? "L  Land" : "Home "+arrow+" "+Math.hypot(dx,dz).toFixed(1)+" m";
-      const text="Altitude "+w.feet.y.toFixed(1)+" m    ·    "+cue+"    ·    Pad "+p.y.toFixed(1)+" m\nWASD  Move    Q/E  Turn    Space  Climb    Left Shift  Descend    Release to hover";
+      const text=(now<until ? notice+"\n" : "")+"Altitude "+w.feet.y.toFixed(1)+" m    ·    "+cue+"    ·    Pad "+p.y.toFixed(1)+" m\nWASD  Move    Q/E  Turn    Space  Climb    Left Shift  Descend    Release to hover";
       hud.hidden=false;
       if (hud.textContent!==text) hud.textContent=text;
     },
@@ -218,7 +241,6 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
     },
     dispose() {
       interrupt();
-      reset();
       stops.forEach(stop=>stop());
       document.removeEventListener("visibilitychange",hidden);
       window.removeEventListener("pagehide",pagehide);
