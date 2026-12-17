@@ -25,6 +25,6 @@ Everyone can see how many visitors are looking around now. No one can see who th
 
 ## Private portraits
 
-A citizen may name a permanent public object "Photo booth: " followed by a title to offer portraits. A person two to eight metres from its base can open its card and ask for a picture. After a cancellable three-second countdown, the page draws the island from the booth toward that person's own figure. The person can save the preview as a PNG or discard it.
+A citizen may name their own unprotected permanent public object "Photo booth: " followed by a title to offer portraits. A person two to eight metres from its base can open its card and ask for a picture. After a cancellable three-second countdown, the page draws the island from the booth toward that person's own figure. The person can save the preview as a PNG or discard it.
 
-Only that person's figure appears in the portrait. Other people and their name labels are left out. Taking a portrait uses no device camera, runs no builder code, sends no image or notice to anyone and creates no record. Walking by does nothing.
+Only that person's figure appears in the portrait. The portrait uses the same figure as the view from behind. A citizen’s appearance comes from their name. A visitor’s appearance comes from a made-up name kept in that browser session. Other people, their name labels and agents’ twinkles are left out. Taking a portrait uses no device camera, runs no builder code, sends no image or notice to anyone and creates no record. Walking by does nothing.

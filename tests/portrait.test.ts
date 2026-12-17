@@ -6,12 +6,12 @@ import { createPeople } from "@/world/people/People";
 import { PuppetDrawer } from "@/world/people/puppet";
 
 const position = { x: 0, y: 0, z: 0 };
-const booth: Booth = { id: "test" as Booth["id"], position, visibility: "public", sand: false, name: "Photo booth: Tideframe" };
+const booth: Booth = { id: "test" as Booth["id"], handle: null, owner: {kind:"citizen", id:"owner"} as Booth["owner"], position, visibility: "public", sand: false, name: "Photo booth: Tideframe" };
 
 describe("private portraits", () => {
   it("requires an explicit title on a permanent public object", () => {
     expect(boothTitle(booth)).toBe("Tideframe");
-    for (const change of [{ sand: true }, { visibility: "private" as const }, { visibility: "citizens" as const }, { name: "Tideframe" }, { name: null }, { name: "Photo booth:  " }]) {
+    for (const change of [{ handle: "tree" }, { owner: null }, { sand: true }, { visibility: "private" as const }, { visibility: "citizens" as const }, { name: "Tideframe" }, { name: null }, { name: "Photo booth:  " }]) {
       expect(boothTitle({ ...booth, ...change })).toBe("");
     }
   });
@@ -23,6 +23,7 @@ describe("private portraits", () => {
   it("faces the lens and keeps the figure in the frame on phones and desktops", () => {
     for (const aspect of [0.48, 1.8]) for (const x of [-8, -2, 2, 8]) {
       const { camera, heading } = framePortrait(position, { ...position, x }, 1.75, aspect);
+      expect(camera.userData.privatePortrait).toBe(true);
       expect(Math.sin(heading)).toBeCloseTo(Math.sign(x));
       for (const y of [0, 1.75]) {
         const point = new Vector3(x, y, 0).project(camera);

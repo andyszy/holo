@@ -28,7 +28,7 @@ export type PortraitCapture = (row: Booth) => Promise<Blob>;
 export const createPortraitCapture: (context: PortraitContext) => PortraitCapture | undefined = () => undefined;
 
 export function boothTitle(row: Booth) {
-  return !row.sand && row.visibility === "public" && row.name?.startsWith("Photo booth: ")
+  return !row.handle && row.owner?.kind === "citizen" && !row.sand && row.visibility === "public" && row.name?.startsWith("Photo booth: ")
     ? row.name.slice(13).trim() : "";
 }
 
@@ -43,6 +43,7 @@ export function framePortrait(base: Point, feet: Point, stature: number, aspect:
   const height = stature * Math.max(1.45, 0.9 / aspect);
   const fov = 360 / Math.PI * Math.atan(height / (2 * (distance - 0.6)));
   const camera = new PerspectiveCamera(fov, aspect, 0.1, 30000);
+  camera.userData.privatePortrait = true;
   camera.position.set(base.x + 0.6 * dx / distance, base.y + 1.25, base.z + 0.6 * dz / distance);
   camera.lookAt(feet.x, feet.y + stature * 0.53, feet.z);
   camera.updateMatrixWorld();

@@ -606,6 +606,11 @@ export function attachBeings(opts: {
     } else if (demo) runDemo(now);
     const daylight = world.director.seaLight.daylight;
     drawer.begin(camera, opts.viewHeight(), now, daylight, opts.exposure());
+    // Clear the previous frame's agent markers and trails for the shutter.
+    if (camera.userData.privatePortrait) {
+      drawer.end();
+      return;
+    }
     for (const [id, b] of beings) {
       b.bright += Math.sign(b.want - b.bright) * Math.min(Math.abs(b.want - b.bright), dt / (b.want > b.bright ? APPEAR_SECONDS : FADE_SECONDS));
       if (b.want === 0 && b.bright <= 0) {
