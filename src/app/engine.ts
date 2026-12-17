@@ -30,6 +30,7 @@ import { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
 import { startClockSync, watchMe, worldTime as serverWorldTime } from "@/net";
+import { boothTitle, framePortrait, postcard, type Booth } from "@/world/portrait";
 import { dayPhase } from "@/world/clock";
 import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } from "@/world/sound";
 
@@ -85,6 +86,7 @@ export interface HoloView {
   onWorldGesture(callback: (g: WorldGesture) => void): () => void;
   /** The inspector's picking and marking (src/world/inspect.ts). */
   inspect: InspectView;
+  portrait?(row: Booth): HTMLCanvasElement;
   /**
    * People, agents' twinkles and the steward's moon (src/world/beings/hookup.ts):
    * hear each click or tap on one (the world's own click does not follow), keep
@@ -552,6 +554,26 @@ export async function startHolo(
           return () => gestureListeners.delete(callback);
         },
         inspect,
+        portrait(row) {
+          const title = boothTitle(row);
+          if (!people || !title || stopped || document.hidden) throw new Error("Booth unavailable.");
+          const feet = walker.feet;
+          const frame = framePortrait(row.position, feet, people.figure.stature, camera.aspect);
+          const glass = world.glass.isEnabled;
+          const body = { name: rig.own.name, x: feet.x, y: feet.y, z: feet.z, heading: frame.heading, visible: 1 };
+          inspect.highlight(null);
+          try {
+            world.glass.setEnabled(false);
+            return people.portrait(body, () => {
+              world.render(frame.camera);
+              return postcard(renderer.domElement, title, dayPhase(worldTime(), law.time.dayLengthSeconds));
+            });
+          } finally {
+            world.glass.setEnabled(glass);
+            inspect.highlight(row.id);
+            world.render(camera);
+          }
+        },
         beings: {
           onPick(callback) {
             pickListeners.add(callback);

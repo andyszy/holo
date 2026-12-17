@@ -38,6 +38,7 @@ import { MOVING_INTERVAL_MS } from "./rates";
 import { createPresenceSender } from "./sender";
 
 export interface PeopleHookup {
+  portrait<T>(body: OwnBody, draw: () => T): T;
   /** The look's typical stature and swimmers' lift (People.ts figure), for the view from behind. */
   readonly figure: { stature: number; swimLift: number };
   /** Where a citizen's figure is drawn now, and how visible (People.poseOf). */
@@ -162,7 +163,15 @@ export function attachPeople(opts: {
   }
 
   let last: number | null = null;
+  let portrait: OwnBody | null = null;
+  let isolated = false;
   const hook = (camera: PerspectiveCamera) => {
+    if (portrait) {
+      people.setOwn(portrait);
+      people.update(0, camera, opts.viewHeight(), world.director.seaLight.daylight, true);
+      isolated = true;
+      return;
+    }
     const now = performance.now();
     const dt = pinnedMs !== null ? pinnedDt : last === null ? 1 / 60 : Math.min(0.25, (now - last) / 1000);
     last = now;
@@ -174,6 +183,18 @@ export function attachPeople(opts: {
   world.beforeRender.push(hook);
 
   return {
+    portrait(body, draw) {
+      portrait = body;
+      isolated = false;
+      try {
+        const result = draw();
+        if (!isolated) throw new Error("Portrait view unavailable.");
+        return result;
+      } finally {
+        portrait = null;
+        people.setOwn(own ?? null);
+      }
+    },
     figure: people.figure,
     poseOf: (citizen, out) => people.poseOf(citizen, out),
     heads: () => people.heads(),
