@@ -5,6 +5,7 @@
  * server and browser.
  */
 import type { BuildingLaw } from "../law/types";
+import type { Mark } from "./walkable";
 import { type CaveCall, caveShape } from "./caves";
 import { type MaterialGraph, starterGraph, validateGraph } from "./materials";
 
@@ -51,6 +52,7 @@ export type HookCall =
       /** Copies of the mesh. Omit for one copy at the origin. */
       instances?: Instance[];
       plaque?: Plaque;
+      walkable?: Mark[];
       /** Only for a protected thing, placed by its keeper. */
       handle?: string;
     }
@@ -66,6 +68,7 @@ export type HookCall =
       scale?: number;
       instances?: Instance[];
       plaque?: Plaque | null;
+      walkable?: Mark[];
     }
   | { hook: "object.remove"; object: string };
 
@@ -162,6 +165,17 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
     const call = raw as HookCall;
     const hook = typeof call?.hook === "string" ? call.hook : null;
     const r = (code: string, message: string, lawRef?: string, details?: Record<string, unknown>) => refuse(i, hook, code, message, lawRef, details);
+    if (call && typeof call === "object" && "walkable" in call) {
+      const marks = call.walkable;
+      if ((call.hook !== "object.place" && call.hook !== "object.revise") ||
+          !Array.isArray(marks) || marks.length > law.maxWalkableFaces ||
+          marks.some(m => !m || !Number.isSafeInteger(m.face) || m.face < 0 ||
+            Object.keys(m).some(k => k !== "face" && k !== "board") ||
+            (m.board !== undefined && ![0, 1, 2].includes(m.board))) ||
+          new Set(marks.map(m => m.face)).size !== marks.length || marks.filter(m => m.board !== undefined).length > 1) {
+        r("BAD_WALKABLE", `Mark up to ${law.maxWalkableFaces} distinct {face} triangles on a placement or revision, with one optional board edge (0, 1 or 2).`, lawKey("max_walkable_faces"));
+      }
+    }
     switch (call?.hook) {
       case "cave.carve":
       case "cave.refill":
@@ -232,7 +246,7 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
           }
           if (call.mesh !== undefined && call.materials === undefined) r("BAD_MATERIALS", "A revision with a new mesh needs its materials too.");
         }
-        if (call.mesh !== undefined && typeof call.mesh === "string" && !recipes.has(call.mesh)) {
+        if (call.mesh !== undefined && (typeof call.mesh !== "string" || !recipes.has(call.mesh))) {
           r("BAD_REFERENCE", `There is no mesh "${call.mesh}" earlier in the plan.`);
         }
         if (call.materials && typeof call.materials === "object") {
@@ -292,7 +306,7 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
   let payload = 0;
   for (const c of calls as HookCall[]) {
     if (c?.hook !== "object.place" && c?.hook !== "object.revise") continue;
-    payload += 1024 + jsonBytes(c.instances) + jsonBytes(c.plaque) + jsonBytes(c.name);
+    payload += 1024 + jsonBytes(c.instances) + jsonBytes(c.plaque) + jsonBytes(c.name) + (Array.isArray(c.walkable) ? c.walkable.length * 320 : 0);
     if (c.materials && typeof c.materials === "object") for (const id of Object.values(c.materials)) payload += jsonBytes(materials.get(id as string)?.graph) + 64;
   }
   if (payload > law.maxPlanPayloadBytes) {

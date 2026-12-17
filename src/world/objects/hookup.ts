@@ -132,6 +132,7 @@ export function attachObjects(opts: {
   const source = fixtures.length ? fixtureSource({ names: fixtures, ground, now: opts.now }) : (opts.source ?? fallback);
   const subs: Unsubscribe[] = [];
   const show = (list: Drawable[]) => {
+    world.surfaces.set(list);
     world.setCaves(list.flatMap(d => d.cave ? [d.cave] : []));
     layer.setObjects(list.filter(d => !d.cave));
   };

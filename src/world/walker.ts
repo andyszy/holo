@@ -15,6 +15,8 @@
 import { Euler, Vector3, type PerspectiveCamera } from "three";
 
 import type { MovementLaw } from "@/law/types";
+import { boarding, footHeight, heightAt, SWIM_EYE } from "../hooks/walkable";
+import type { Surfaces } from "./surfaces";
 import { type Tile, atCell, CELL, CLEAR, clearsBend, tileHeight } from "../hooks/caves";
 import { MONKEYPOD_SITE } from "./island";
 import { mulberry32 } from "./prng";
@@ -38,13 +40,11 @@ type Key = (typeof KEYS)[number];
 const TURN = 1.9;
 /** Physics sub-step, in seconds. */
 const STEP = 1 / 120;
-/** Eyes sit this far above the water when swimming, in metres. */
-const SWIM_EYE = 0.14;
 /** Height of the gentle swell bob while swimming, in metres. */
 const BOB = 0.06;
 
-export function createWalker(camera: PerspectiveCamera, law: MovementLaw, world: Pick<import("./World").World, "groundHeight" | "passages">) {
-  return new Walker(camera, law, (x, z) => world.groundHeight(x, z), world.passages);
+export function createWalker(camera: PerspectiveCamera, law: MovementLaw, world: Pick<import("./World").World, "groundHeight" | "passages" | "surfaces">) {
+  return new Walker(camera, law, (x, z) => world.groundHeight(x, z), world.passages, world.surfaces);
 }
 
 export class Walker {
@@ -73,6 +73,10 @@ export class Walker {
   private readonly move = new Vector3();
   private detach: (() => void) | null = null;
   private passage?: Tile;
+  support?: string;
+  private fromDeck = false;
+  private boardUntil = -Infinity;
+  private boarded = false;
   private surfaceNear?: number;
   get inCave() {
     return !!this.passage;
@@ -83,7 +87,14 @@ export class Walker {
     private readonly law: MovementLaw,
     private readonly groundHeight: (x: number, z: number) => number,
     private readonly passages?: ReadonlyMap<string, Tile>,
+    private readonly surfaces?: Surfaces,
   ) {}
+
+  private resetSupport() {
+    this.support = undefined;
+    this.fromDeck = this.boarded = false;
+    this.boardUntil = -Infinity;
+  }
 
   /**
    * Stand on the beach facing the island with the sea behind: walk in from the
@@ -94,6 +105,7 @@ export class Walker {
    * on its seaward side, facing the sea.
    */
   standAtArrival(seed: number): void {
+    this.resetSupport();
     this.passage = undefined;
     const rand = mulberry32(seed ^ 0xa771fe);
     const site = MONKEYPOD_SITE;
@@ -115,6 +127,7 @@ export class Walker {
 
   /** Stand on the ground at (x, z), facing the point (faceX, faceZ). Used by links to a place ("go to the site"). */
   standAt(x: number, z: number, faceX: number, faceZ: number): void {
+    this.resetSupport();
     this.passage = undefined;
     this.feet.set(x, Math.max(this.groundHeight(x, z), 0), z);
     this.vy = 0;
@@ -128,6 +141,7 @@ export class Walker {
   }
 
   standOnBeach(bearing: number): void {
+    this.resetSupport();
     this.passage = undefined;
     const cx = Math.cos(bearing);
     const cz = Math.sin(bearing);
@@ -264,6 +278,7 @@ export class Walker {
 
   private step(dt: number): void {
     const law = this.law;
+    const { x: oldX, z: oldZ } = this.feet;
     if (this.passage || this.passages?.size) {
       const { x, z } = this.feet;
       const here = this.passages?.get(atCell(x, z));
@@ -318,12 +333,44 @@ export class Walker {
       this.feet.z *= maxR / r;
     }
 
-    const ground = this.passage ? tileHeight(this.passage, this.feet.x, this.feet.z) : this.groundHeight(this.feet.x, this.feet.z);
-    const depth = -ground; // sea level is 0
-    const jump = h.has("Space") || this.jumpQueued;
+    const { x, y, z } = this.feet;
+    let ground = this.passage ? tileHeight(this.passage, x, z) : this.groundHeight(x, z);
+    if (!h.has("Space")) this.boarded = false;
+    const jump = (h.has("Space") && !this.boarded) || this.jumpQueued;
     this.jumpQueued = false;
-    if (depth > law.swimDepthMeters) {
+    if (this.swimming && jump) this.boardUntil = this.clock + 0.3;
+    const seam = this.support && (x !== oldX || z !== oldZ) ? 0.001 : 1e-8;
+    this.support = undefined;
+    let ceiling = Infinity;
+    if (!this.passage && this.surfaces) {
+      for (const face of this.surfaces.at(x, z)) {
+        if (this.swimming && (face.edge === undefined || this.clock > this.boardUntil)) continue;
+        const top = this.swimming ? heightAt(face, x, z) : footHeight(face, x, z);
+        if (top <= ground || top < -law.swimDepthMeters) continue;
+        if (this.swimming) {
+          if (-ground <= law.swimDepthMeters ||
+              !boarding(face, oldX, oldZ, x, z, law.boardingReachMeters)) continue;
+          this.feet.y = top;
+          this.support = face.id;
+          this.fromDeck = this.onGround = this.boarded = true;
+          this.swimming = false;
+          this.boardUntil = -Infinity;
+          return;
+        }
+        // A rising ramp can pass the feet during this horizontal step. Never
+        // catch feet already below its plane, including a newly published deck.
+        if (top > y + 1e-8 && heightAt(face, oldX, oldZ, true) > y + seam) {
+          ceiling = Math.min(ceiling, top);
+          continue;
+        }
+        if (this.vy > 0) continue;
+        ground = top;
+        this.support = face.id;
+      }
+    }
+    if (-ground > law.swimDepthMeters && (!this.fromDeck || y <= -law.swimDepthMeters)) {
       // Swimming: float with the eyes just above the water.
+      this.fromDeck = false;
       this.swimming = true;
       this.vy = 0;
       this.onGround = false;
@@ -336,11 +383,16 @@ export class Walker {
       this.feet.y = Math.max(this.feet.y, ground);
     }
     if (this.onGround && jump) {
+      if (this.support) this.fromDeck = true;
       this.vy = Math.sqrt(2 * law.gravityMetersPerSecondSquared * law.jumpHeightMeters);
       this.onGround = false;
     }
     this.vy -= law.gravityMetersPerSecondSquared * dt;
     this.feet.y += this.vy * dt;
+    if (this.vy > 0 && this.feet.y >= ceiling) {
+      this.feet.y = y;
+      this.vy = 0;
+    }
     if (this.passage) {
       const limit = ground + 0.15;
       if (this.feet.y > limit) {
@@ -359,6 +411,8 @@ export class Walker {
     } else {
       this.onGround = false;
     }
+    if (!this.onGround) this.support = undefined;
+    else this.fromDeck = !!this.support;
   }
 
   /** Put the camera at the eye. */

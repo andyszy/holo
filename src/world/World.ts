@@ -6,6 +6,7 @@
 import { BufferGeometry, Float32BufferAttribute, Mesh, PCFShadowMap, Scene, Vector3, type PerspectiveCamera } from "three";
 import { caveMaterial } from "./caveMaterial";
 import { Flashlight } from "./flashlight";
+import { Surfaces } from "./surfaces";
 import { type Cave, type Tile, CELL, atCell, capHeight, capTiles, caveTriangles, key, tiles } from "../hooks/caves";
 import type { WebGPURenderer } from "three/webgpu";
 
@@ -43,6 +44,7 @@ export class World {
   readonly scatter: Scatter;
   private readonly ground: Ground;
   readonly passages = new Map<string, Tile>();
+  readonly surfaces = new Surfaces();
   private cuts = "[]";
   private rock?: Mesh<BufferGeometry, ReturnType<typeof caveMaterial>>;
   readonly water: Water;

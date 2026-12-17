@@ -61,6 +61,7 @@ function plaqueOf(row: unknown): PlaqueSpec | undefined {
 }
 
 function drawableOf(o: {
+  feature?: import("../../hooks/gameplay").MeshFeature;
   id: string;
   meshUrl: string | null;
   materials: unknown;
@@ -73,6 +74,7 @@ function drawableOf(o: {
   if (!o.meshUrl) return null;
   return {
     id: o.id,
+    walkable: o.feature?.kind === "walkable" ? o.feature.faces : undefined,
     meshUrl: o.meshUrl,
     slots: (o.materials ?? {}) as Record<string, MaterialGraph>,
     position: o.position,
