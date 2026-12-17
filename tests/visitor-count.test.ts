@@ -8,7 +8,10 @@ import type { leaveHere, reportHere } from "@/net/visitorsHere";
 import { createVisitorCounter, createVisitorEntry } from "@/world/people/visitorCount";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const interval = LAW.natural.presence.visitorReportSeconds * 1000;
 const row = "first" as Id<"visitorsHere">;
@@ -107,12 +110,15 @@ test("a visitor reports on the first frame and sends back the same row every rep
 });
 
 test("hiding the tab leaves at once and coming back starts with no row", async () => {
+  const beacon = vi.fn().mockReturnValue(true);
+  vi.stubGlobal("navigator", { sendBeacon: beacon });
   const { counter, report, leave, visibility, win } = page();
   counter.started();
   counter.setVisitor(true);
   await vi.advanceTimersByTimeAsync(0);
   visibility("hidden");
   expect(leave.mock.calls).toEqual([[row]]);
+  expect(beacon).toHaveBeenCalledWith("/api/visitor-leave", JSON.stringify({ row }));
   await vi.advanceTimersByTimeAsync(interval * 2);
   expect(report).toHaveBeenCalledTimes(1);
   visibility("visible");
@@ -120,20 +126,47 @@ test("hiding the tab leaves at once and coming back starts with no row", async (
   await vi.advanceTimersByTimeAsync(0);
   win.dispatchEvent(new Event("pagehide"));
   expect(leave.mock.calls).toEqual([[row], [row]]);
+  expect(beacon).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(interval);
   expect(report).toHaveBeenCalledTimes(2);
   counter.dispose();
 });
 
 test("signing in leaves the row and stops reports", async () => {
+  const beacon = vi.fn().mockReturnValue(true);
+  vi.stubGlobal("navigator", { sendBeacon: beacon });
   const { counter, report, leave } = page();
   counter.setVisitor(true);
   counter.started();
   await vi.advanceTimersByTimeAsync(0);
   counter.setVisitor(false);
   expect(leave.mock.calls).toEqual([[row]]);
+  expect(beacon).toHaveBeenCalledWith("/api/visitor-leave", JSON.stringify({ row }));
   await vi.advanceTimersByTimeAsync(interval);
   expect(report).toHaveBeenCalledTimes(1);
+  counter.dispose();
+});
+
+test("a failed exit beacon cannot prevent the HTTP leave or clearing the active row", async () => {
+  const error = new Error("beacon blocked");
+  vi.stubGlobal("navigator", { sendBeacon: () => { throw error; } });
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const onRow = vi.fn();
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
+  const leave = vi.fn<typeof leaveHere>().mockResolvedValue(undefined);
+  const counter = createVisitorCounter({
+    document: doc, window: new EventTarget(),
+    report: vi.fn<typeof reportHere>().mockResolvedValue(row), leave, onRow,
+  });
+  counter.setVisitor(true);
+  counter.started();
+  await vi.advanceTimersByTimeAsync(0);
+  doc.visibilityState = "hidden";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  expect(warning).toHaveBeenCalledWith("Visitor exit beacon failed; trying the HTTP leave.", error);
+  expect(leave).toHaveBeenCalledWith(row);
+  expect(onRow).toHaveBeenLastCalledWith(null);
+  warning.mockRestore();
   counter.dispose();
 });
 

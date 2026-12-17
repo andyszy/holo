@@ -11,6 +11,7 @@
 import type { Id } from "../../../convex/_generated/dataModel";
 import { LAW } from "../../../convex/law";
 import { leaveHere, reportHere } from "@/net/visitorsHere";
+import { beaconLeaveHere } from "@/net/visitorExitBeacon";
 
 export interface VisitorCounter {
   setVisitor(visitor: boolean): void;
@@ -70,6 +71,7 @@ export function createVisitorCounter(options: {
   let epoch = 0;
 
   const drop = (id: Id<"visitorsHere">) => {
+    beaconLeaveHere(id);
     // If the page cannot reach the server, the row will time out.
     void leave(id).catch(() => {});
   };
