@@ -24,6 +24,15 @@ export function harnessTexts(texts: Record<string, string>): Record<string, stri
   return out;
 }
 
+/** Keep patches local to edited lines. Splitting only on LF preserves CRs and trailing empty lines. */
+function renderTexts(texts: Record<string, string>): string {
+  const entries = Object.keys(texts).sort().map((key) => {
+    const lines = texts[key]!.split("\n").map((line) => `    ${JSON.stringify(line)},`);
+    return [`  ${JSON.stringify(key)}: [`, ...lines, '  ].join("\\n"),'].join("\n");
+  });
+  return ["{", ...entries, "}"].join("\n");
+}
+
 export function renderLawModule(texts: Record<string, string>): string {
   const files = parseLawFiles(texts);
   const law = lawFrom(files);
@@ -39,10 +48,10 @@ export function renderLawModule(texts: Record<string, string>): string {
     `export const LAW: Law = ${JSON.stringify(law, null, 2)};`,
     "",
     "/** The full text of every law file, keyed by path under LAWS/ (for GET /api/v1/laws). */",
-    `export const LAW_TEXTS: Record<string, string> = ${JSON.stringify(Object.fromEntries(Object.keys(texts).sort().map((k) => [k, texts[k]])), null, 2)};`,
+    `export const LAW_TEXTS: Record<string, string> = ${renderTexts(texts)};`,
     "",
     "/** The construction harness (LAWS/natural/harness/*.md): what a building agent is shown, word for word, without front matter. */",
-    `export const HARNESS: Record<string, string> = ${JSON.stringify(harnessTexts(texts), null, 2)};`,
+    `export const HARNESS: Record<string, string> = ${renderTexts(harnessTexts(texts))};`,
     "",
   ].join("\n");
 }
