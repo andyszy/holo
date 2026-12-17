@@ -8,7 +8,7 @@ import type { MutationCtx } from "./_generated/server";
 import { type Infer, v } from "convex/values";
 
 import { groundHeight } from "../src/hooks/terrain";
-import { advance, aircraft, distance, interruptedPoint, seats } from "../src/hooks/flight";
+import { advance, aircraft, distance, exitPoint, seats } from "../src/hooks/flight";
 import { query } from "./_generated/server";
 import { refuse } from "./errors";
 import { requireVacantAircraft } from "./flightSafety";
@@ -148,7 +148,7 @@ async function pilot(ctx: MutationCtx & {citizen:Doc<"citizens">}, {id,command,s
   if (row.aircraft !== id || row.revision !== o.updatedBy) refuse("BAD_POSITION","Board the current aircraft first.");
   if (command === "exit") {
     if (distance(row.position,home)>0.001) refuse("BAD_POSITION","Land at home before exiting.");
-    const position = interruptedPoint(home);
+    const position = exitPoint(home);
     await ctx.db.patch("presence",row._id,{aircraft:undefined,revision:undefined,position,heading:0,at:now});
     return {at:now,position,heading:0};
   }

@@ -1,4 +1,4 @@
-import { aircraft, distance, interruptedPoint, still, type Pose } from "@/hooks/flight";
+import { aircraft, distance, exitPoint, still, type Pose } from "@/hooks/flight";
 import { watchMe, watchObjects, watchPresence, worldTime, type WorldObject, type Presence } from "@/net";
 import { pilot } from "./gameplay";
 import { leavePresence } from "@/net/presence";
@@ -34,7 +34,7 @@ export function attachFlight(w: Walker, rig: ViewRig, layer: ObjectsLayer, peopl
     if (mounted) {
       const p = mounted.position;
       layer.flight(mounted.id);
-      const step = interruptedPoint(p);
+      const step = exitPoint(p);
       w.standAt(step.x,step.z,p.x,p.z);
       rig.setMode(oldMode,true);
     }

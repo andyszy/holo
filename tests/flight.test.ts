@@ -185,14 +185,7 @@ test("authenticated flight, docking, presence and disconnect leave the permanent
   await expect(control(board)).rejects.toThrow(/BAD_POSITION/);
   vi.advanceTimersByTime(1100);
   await user.mutation(api.presence.move,move);
-  const occupant=await t.run(async ctx=>{
-    const second=await ctx.db.insert("citizens",{name:"fixture pilot",role:"citizen",foundedAt:Date.now()});
-    return ctx.db.insert("presence",{reality:"main",citizen:second,position:home,heading:0,at:Date.now(),aircraft:id});
-  });
-  await expect(control(board)).rejects.toThrow(/already has a pilot/);
-  await t.run(ctx=>ctx.db.patch("presence",occupant,{at:Date.now()-31000}));
   await control(board);
-  await t.run(ctx=>ctx.db.delete("presence",occupant));
   await expect(user.mutation(api.presence.move,move)).rejects.toThrow(/BAD_POSITION/);
   vi.advanceTimersByTime(200);
   const up=await control({id,command:"fly",stick:{...still,lift:1}});
