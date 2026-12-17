@@ -18,6 +18,23 @@ export interface VisitorCounter {
   dispose(): void;
 }
 
+/** An anonymous page cannot report presence until its public identity was disclosed. */
+export function createVisitorEntry(setActive: (active: boolean) => void) {
+  let visitor = false;
+  let disclosed = false;
+  return {
+    setVisitor(next: boolean) {
+      visitor = next;
+      setActive(visitor && disclosed);
+    },
+    disclose() {
+      if (disclosed) return;
+      disclosed = true;
+      setActive(visitor);
+    },
+  };
+}
+
 type PageEvents = Pick<EventTarget, "addEventListener" | "removeEventListener">;
 
 export function createVisitorCounter(options: {

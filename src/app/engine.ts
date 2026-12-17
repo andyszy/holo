@@ -41,7 +41,7 @@ import { attachTouch, type WorldGesture } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
-import { createVisitorCounter } from "@/world/people/visitorCount";
+import { createVisitorCounter, createVisitorEntry } from "@/world/people/visitorCount";
 import { guestName } from "@/world/people/guest";
 import { createVisitorReporter } from "@/world/people/visitorReport";
 import { clearVisitor, moveVisitor } from "@/net/visitorsHere";
@@ -113,6 +113,8 @@ export interface HoloView {
   setViewMode(mode: ViewMode): void;
   /** This page's anonymous visitor name; null in previews. */
   visitorName: string | null;
+  /** Begin reporting only after the account control has disclosed this visit. */
+  beginVisitorPresence(): void;
 }
 
 export interface HoloHandle {
@@ -338,11 +340,12 @@ export async function startHolo(
       guestSender?.setCitizen(true);
     },
   }) : null;
-  const stopVisitorWatch = visitorReport && counter
-    ? watchMe((me) => {
-        visitorReport.setVisitor(me === null);
-        counter.setVisitor(me === null);
-      })
+  const visitorEntry = visitorReport && counter ? createVisitorEntry((active) => {
+    visitorReport.setVisitor(active);
+    counter.setVisitor(active);
+  }) : null;
+  const stopVisitorWatch = visitorEntry
+    ? watchMe((me) => visitorEntry.setVisitor(me === null))
     : () => {};
   // The heading is your figure's facing, as the citizen sender sends: never the orbiting camera's.
   if (visitorReport) world.beforeRender.push(() => {
@@ -601,6 +604,9 @@ export async function startHolo(
         },
         viewMode: () => rig.mode,
         visitorName: visitorId ? guestName(visitorId) : null,
+        beginVisitorPresence() {
+          visitorEntry?.disclose();
+        },
         setViewMode(mode) {
           rig.setMode(mode);
           saveView(storage("localStorage"), mode);

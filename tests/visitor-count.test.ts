@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Id } from "../convex/_generated/dataModel";
 import { LAW } from "../convex/law";
 import type { leaveHere, reportHere } from "@/net/visitorsHere";
-import { createVisitorCounter } from "@/world/people/visitorCount";
+import { createVisitorCounter, createVisitorEntry } from "@/world/people/visitorCount";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -25,6 +25,34 @@ function page() {
   };
   return { counter, report, leave, visibility, win };
 }
+
+test("the public visit waits for disclosure and stops immediately on sign-in", async () => {
+  const { counter, report, leave } = page();
+  const entry = createVisitorEntry((active) => counter.setVisitor(active));
+  counter.started();
+  entry.setVisitor(true);
+  await vi.advanceTimersByTimeAsync(interval * 2);
+  expect(report).not.toHaveBeenCalled();
+  entry.disclose();
+  expect(report).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(0);
+  entry.setVisitor(false);
+  expect(leave).toHaveBeenCalledWith(row);
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).toHaveBeenCalledOnce();
+  counter.dispose();
+});
+
+test("disclosure never makes a signed-in page report as a visitor", async () => {
+  const { counter, report } = page();
+  const entry = createVisitorEntry((active) => counter.setVisitor(active));
+  counter.started();
+  entry.setVisitor(false);
+  entry.disclose();
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).not.toHaveBeenCalled();
+  counter.dispose();
+});
 
 test("a visitor reports on the first frame and sends back the same row every report interval", async () => {
   const { counter, report } = page();
