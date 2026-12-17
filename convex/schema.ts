@@ -190,6 +190,19 @@ export default defineSchema({
     paused: v.optional(v.boolean()),
   }),
 
+  /** Coalesce acceptances while a wake for the head of the queue is outstanding. */
+  billWake: defineTable({ number: v.number(), nextAt: v.number() }),
+
+  /** One attempt per petition, including lost workers. Never used as evidence of a bill. */
+  billDrafts: defineTable({
+    number: v.number(),
+    runId: v.string(),
+    spend: v.id("stewardSpend"),
+    state: v.union(v.literal("active"), v.literal("expired"), v.literal("opened"), v.literal("failed"), v.literal("skipped")),
+    pr: v.optional(v.number()),
+    costMicros: v.optional(v.union(v.number(), v.null())),
+  }).index("by_number", ["number"]).index("by_run", ["runId"]).index("by_state", ["state"]),
+
   /** Failed tries at ruling on one petition, until it is ruled or given up on. */
   rulingTries: defineTable({
     number: v.number(),
@@ -217,7 +230,7 @@ export default defineSchema({
     month: v.string(),
     /** "2026-12-14", UTC. */
     day: v.string(),
-    job: v.union(v.literal("rule"), v.literal("answer"), v.literal("review")),
+    job: v.union(v.literal("rule"), v.literal("answer"), v.literal("review"), v.literal("draft")),
     /** The petition, for rulings and reviews of its bill. */
     petition: v.optional(v.number()),
     micros: v.number(),
@@ -749,6 +762,16 @@ export default defineSchema({
   })
     .index("by_holder", ["holder"])
     .index("by_at", ["at"]),
+
+  /** Operator-only daily counts of observed agent endpoints and steward results; no personal or request data. Kept for 90 days. */
+  agentDiagnostics: defineTable({
+    day: v.number(),
+    stage: v.union(v.literal("check"), v.literal("commit"), v.literal("steward"), v.literal("petition")),
+    signal: v.string(),
+    count: v.number(),
+  })
+    .index("by_day_stage_signal", ["day", "stage", "signal"])
+    .index("by_day", ["day"]),
 
   /**
    * How much each key (or citizen) has asked for lately, for the per-key limits

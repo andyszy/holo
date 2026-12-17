@@ -12,17 +12,20 @@ import { ConvexError } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, httpAction } from "./_generated/server";
+import { DRAFT_MAX_MICROS, DRAFT_MODEL } from "./billDrafts";
 import { sendFor } from "./conversations";
 import { HARNESS, LAW, LAW_TEXTS } from "./law";
 import { githubWebhook } from "./github";
 import { agentGuide } from "./guide";
 import { stripeWebhook } from "./payments";
 import { personAnswer, VISITOR_AWAY_MESSAGE } from "./person";
+import { constantTimeEqual } from "./stripe";
 import { siteOrigin, watchLink } from "./watch";
 import { AGENT_NAME_HEADER, agentName } from "../src/hooks/agent";
 import { groundHeight } from "../src/hooks/terrain";
 import { EXAMPLES } from "../src/app/build/examples";
 import { originOf, quickStart } from "../src/app/build/quickstart";
+import { observedBuildSignal } from "./agentDiagnostics";
 
 const http = httpRouter();
 
@@ -133,6 +136,36 @@ function refused(e: unknown, agent?: Agent): Response {
 const route = (path: string, method: "GET" | "POST" | "PUT" | "DELETE" | "OPTIONS", handler: (ctx: ActionCtx, req: Request) => Promise<Response>) =>
   http.route({ path, method, handler: httpAction(handler) });
 
+async function workerBody(req: Request) {
+  const token = process.env.HOLO_DRAFT_TOKEN?.trim();
+  if (!token || !constantTimeEqual(req.headers.get("authorization") ?? "", `Bearer ${token}`)) {
+    return fail(401, "UNAUTHORIZED", "A drafting worker token is required.");
+  }
+  return body(req);
+}
+
+route("/api/v1/bills/claim", "POST", async (ctx, req) => {
+  const b = await workerBody(req);
+  if (b instanceof Response) return b;
+  if (typeof b.runId !== "string" || !/^[1-9]\d{0,19}$/.test(b.runId) || b.model !== DRAFT_MODEL || b.maxMicros !== DRAFT_MAX_MICROS) {
+    return fail(400, "BAD_CLAIM", "Invalid run, model or draft limit.");
+  }
+  return json({ claim: await ctx.runMutation(internal.billDrafts.claim, { runId: b.runId }) });
+});
+
+route("/api/v1/bills/finish", "POST", async (ctx, req) => {
+  const b = await workerBody(req);
+  if (b instanceof Response) return b;
+  const { id, outcome, costMicros, pr } = b;
+  if (typeof id !== "string" || (outcome !== "opened" && outcome !== "failed" && outcome !== "skipped") ||
+      (costMicros !== null && (typeof costMicros !== "number" || !Number.isSafeInteger(costMicros) || costMicros < 0 || costMicros > DRAFT_MAX_MICROS)) ||
+      (pr !== undefined && (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0))) {
+    return fail(400, "BAD_FINISH", "Invalid claim, outcome, cost or pull request.");
+  }
+  const ok = await ctx.runMutation(internal.billDrafts.finish, { id, outcome, costMicros, pr });
+  return ok ? json({ ok }) : fail(409, "CLAIM_CONFLICT", "Unknown claim or conflicting settlement.");
+});
+
 route("/api/v1/guide", "GET", async (_ctx, req) => {
   const guide = agentGuide();
   if (new URL(req.url).searchParams.get("format") === "md") return new Response(guide.markdown, { headers: { "content-type": "text/markdown; charset=utf-8" } });
@@ -175,9 +208,20 @@ async function citizenPost(ctx: ActionCtx, req: Request, to: "petitions" | "stew
   try {
     if (to === "steward") return json(await sendFor(ctx, agent.citizen, b.text, agent.keyId));
     const { number } = await ctx.runMutation(internal.petitions.fileFor, { citizen: agent.citizen, text: b.text, agent: agent.keyName, key: agent.keyId });
+    await notePetition(ctx, "agent_petition_filed");
     return json({ number, link: `${siteOrigin()}/?petition=${number}` }, 201);
   } catch (e) {
-    return refused(e, agent);
+    const response = refused(e, agent);
+    if (to === "petitions") await notePetition(ctx, "agent_petition_rejected");
+    return response;
+  }
+}
+
+async function notePetition(ctx: ActionCtx, signal: "agent_petition_filed" | "agent_petition_rejected") {
+  try {
+    await ctx.runMutation(internal.agentDiagnostics.record, { stage: "petition", signal });
+  } catch (error) {
+    console.error("Could not record aggregate petition outcome", error);
   }
 }
 
@@ -278,6 +322,12 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
     internal.buildNode.run,
     agent.visitor ? { visitorKey: agent.visitorKey, plan: b, mode } : { citizen: agent.citizen, key: agent.keyId, keyName: agent.keyName, plan: b, mode },
   );
+  try {
+    await ctx.runMutation(internal.agentDiagnostics.record, { stage: mode, signal: observedBuildSignal(result) });
+  } catch (error) {
+    // A diagnostic write must not turn a successful commit into a failed reply.
+    console.error("Could not record aggregate build outcome", error);
+  }
   // A check is shown whether or not the plan passed; a commit only once it lands.
   if (mode === "check" && !(!result.ok && result.held)) await seen(ctx, agent, "check");
   if (mode === "commit" && result.ok) await seen(ctx, agent, "commit", placeOf(result));

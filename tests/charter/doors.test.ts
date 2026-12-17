@@ -244,6 +244,8 @@ describe("internal functions", () => {
         "acts.stall",
         "agents.mintFor",
         "agents.revokeFor",
+        // Aggregate build results for deployment operators; not exposed to a visitor or citizen.
+        "agentDiagnostics.recent",
         // Ends one built-in agent session now and charges its count as usual, for an operator or a trial (convex/builtinAgent.ts).
         "builtinAgent.finish",
         // A built-in agent trial on a world nobody can sign in to: found a citizen by the sovereign's invite, then start, send, read and close as that citizen. All refuse unless HOLO_BUILTIN_AGENT=1 (convex/builtinAgent.ts).
@@ -275,12 +277,17 @@ describe("internal functions", () => {
 
   test("the steward's internal functions are reached only from its own files and the crons", async () => {
     const fns = await registered();
-    const steward = [...fns].filter(([n, f]) => f.isInternal && /^(rulings|stewardBooks|conversations|office)\./.test(n)).map(([n]) => n);
+    const steward = [...fns].filter(([n, f]) => f.isInternal && /^(rulings|stewardBooks|conversations|office|billDrafts)\./.test(n)).map(([n]) => n);
     expect(steward.sort()).toEqual(
       [
         // A citizen's message from the browser or an agent key, through conversations.sendFor.
         "conversations.begin",
         "conversations.finish",
+        "billDrafts.wake",
+        "billDrafts.dispatch",
+        "billDrafts.claim",
+        "billDrafts.finish",
+        "billDrafts.expire",
         // Rulings: the runner takes the desk and the oldest waiting petition, rules, and records the outcome.
         "rulings.claim",
         "rulings.finish",
@@ -297,6 +304,11 @@ describe("internal functions", () => {
         .sort();
     expect(callers("conversations.begin")).toEqual(["conversations.ts"]);
     expect(callers("conversations.finish")).toEqual(["conversations.ts"]);
+    expect(callers("billDrafts.wake")).toEqual(["billDrafts.ts", "kinds.ts"]);
+    expect(callers("billDrafts.dispatch")).toEqual(["billDrafts.ts"]);
+    expect(callers("billDrafts.claim")).toEqual(["http.ts"]);
+    expect(callers("billDrafts.finish")).toEqual(["http.ts"]);
+    expect(callers("billDrafts.expire")).toEqual(["billDrafts.ts"]);
     expect(callers("rulings.claim")).toEqual(["rulings.ts"]);
     expect(callers("rulings.finish")).toEqual(["rulings.ts"]);
     expect(callers("rulings.run")).toEqual(["rulings.ts"]);
@@ -316,6 +328,7 @@ describe("internal functions", () => {
       "waiting plans' daily sweep": { fn: "checks:sweepExpired", schedule: { type: "daily", hourUTC: 1, minuteUTC: 41 } },
       // Forgets agents' twinkles no page shows any more (LAWS/civil/agents.md, "Seen at work").
       "agents seen at work, swept": { fn: "beings:sweep", schedule: { type: "interval", minutes: 5 } },
+      "agent diagnostics' daily sweep": { fn: "agentDiagnostics:sweep", schedule: { type: "daily", hourUTC: 2, minuteUTC: 19 } },
       // Deletes rows of visitors' pages that went quiet; each holds only a time (LAWS/natural/presence.md).
       "visitors' rows, swept": { fn: "visitors:sweep", schedule: { type: "interval", minutes: 5 } },
     });
@@ -479,6 +492,9 @@ describe("the HTTP routes", () => {
         "GET /api/v1/petitions",
         "GET /api/v1/petitions/*",
         "POST /api/v1/petitions",
+        // Private worker only: no authority to record a bill, review or act.
+        "POST /api/v1/bills/claim",
+        "POST /api/v1/bills/finish",
         "POST /api/v1/steward",
         "POST /api/v1/sites",
         "DELETE /api/v1/sites/*",
@@ -524,6 +540,7 @@ describe("nothing in the record is deleted", () => {
       [
         // Ephemeral by law or by design: none is part of the permanent record.
         "agentActs", // an agent's last act, for its twinkle; the world keeps no record of twinkles (LAWS/civil/agents.md)
+        "agentDiagnostics", // daily aggregates of observed server responses, kept for 90 days
         "drafts", // a checked plan, kept for a law-set time
         "inviteHolds", // a half-hour hold while a citizen is on Stripe's page for an invitation's gifts
         "keyUse", // rate-limit counters
