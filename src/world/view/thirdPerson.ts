@@ -196,7 +196,7 @@ export class ViewRig {
     const teleported = step > TELEPORT_METRES;
     this.swim = ease(this.swim, w.swimming ? 1 : 0, dt, 4);
 
-    if (this.mode === "first") {
+    if (w.piloting || this.mode === "first") {
       this.heading = w.yaw;
     } else if (teleported) {
       // Set down somewhere new, facing the way the walker was turned.

@@ -31,8 +31,8 @@ test.each(["welcome_gift_usd", "welcome_gifts", "join_texts_per_hour"])("the law
   expect(() => lawFrom(files)).toThrow(key);
 });
 
-test("nobody flies, and the world ends 400 m out", () => {
-  expect(LAW.natural.movement.flying).toBe(false);
+test("personal flight is enabled, and the world ends 400 m out", () => {
+  expect(LAW.natural.movement.flying).toBe(true);
   expect(LAW.natural.movement.worldRadiusMeters).toBe(400);
   expect(LAW.natural.movement.runSpeedMetersPerSecond).toBeGreaterThanOrEqual(LAW.natural.movement.walkSpeedMetersPerSecond);
 });

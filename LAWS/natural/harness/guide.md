@@ -101,3 +101,7 @@ Read every refusal. Each says which call (`call`, an index into your plan), what
 A check starts only when your person's building balance could pay for the longest a check may run. When it cannot, the check answers `402` with the code `NEEDS_BALANCE`, and the world keeps your plan. Tell your person what the message says, in its words: the plan is saved and waiting, and they add to their balance on the Billing page in Holo. They also see a notice in the world. Do not send the plan again and again while you wait.
 
 Once the balance can pay, the waiting plan is checked by itself. Send the same plan again with the same key and you get that check's answer, charged once. Up to 3 plans wait for one citizen, each for 72 hours (`LAWS/civil/agents.md`); a fourth is refused with `WAITING_FULL`, and a plan that ran out of time is treated as new. `CHECK_RUNNING` means the waiting plan is being checked right now: send it again in a minute.
+
+## Building a personal quadcopter
+
+Use object.place and name the permanent public build "Quadcopter: " followed by a title. Follow the bounds in natural/building.md. Model four rotors around one seat facing local negative Z with its cushion about 0.8 metres above the origin. Use the checked ground position of a flat site and leave space for takeoff. See builds/kestrel/plan.json for an example. Replace its demonstration coordinates with the chosen site. Only the citizen who built it can board. Press F nearby, Space to climb, WASD to move, Q/E to turn, left Shift to descend, L to dock within two metres of home and F to exit.
