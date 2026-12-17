@@ -15,16 +15,17 @@ const VK = "holo_vk_0123456789abcdefWXYZ";
 
 describe("the visitor's line", () => {
   test("carries the page's visitor key, whole when copied and masked on screen", () => {
-    expect(buildPrompt("holo.build", VK, "visitor")).toBe(
+    expect(buildPrompt("holo.build", VK, "visitor")).toContain(
       `Read holo.build/build. My visitor key is ${VK}. Let's build something in sand based on what you know about me.`,
     );
     expect(maskKey(VK)).toBe("holo_vk_••••WXYZ");
     expect(buildPrompt("holo.build", maskKey(VK), "visitor")).not.toContain("0123456789abcdef");
   });
 
-  test("without a key it is the old sand line, and the citizen's line is unchanged", () => {
-    expect(buildPrompt("holo.build", null)).toBe("Read holo.build/build. Let's build something in sand based on what you know about me.");
-    expect(buildPrompt("holo.build", "holo_ak_x")).toBe("Read holo.build/build. My Holo key is holo_ak_x. Let's build something based on what you know about me.");
+  test("without a key it stays in sand; a citizen's key still asks for a full build", () => {
+    expect(buildPrompt("holo.build", null)).toContain("Read holo.build/build. Let's build something in sand based on what you know about me.");
+    expect(buildPrompt("holo.build", null)).toContain("not carve a walkable cave");
+    expect(buildPrompt("holo.build", "holo_ak_x")).toContain("Read holo.build/build. My Holo key is holo_ak_x. Let's build something based on what you know about me.");
   });
 });
 

@@ -21,33 +21,58 @@ import { quickStart } from "../src/app/build/quickstart";
 const KEY = "holo_ak_0123456789abcdefWXYZ";
 
 describe("the build prompt", () => {
+  // The copied line is the request, then a standing instruction about limits; compare the request alone.
+  const request = (line: string) => line.split(/\s+(?=Check what is already legal)/)[0];
+
   it("puts the whole key in the citizen's line", () => {
-    expect(buildPrompt("holo.build", KEY)).toBe(`Read holo.build/build. My Holo key is ${KEY}. Let's build something based on what you know about me.`);
+    expect(request(buildPrompt("holo.build", KEY))).toBe(`Read holo.build/build. My Holo key is ${KEY}. Let's build something based on what you know about me.`);
   });
 
   it("puts a citizen's idea on one line, keeping the same idea in the masked preview", () => {
     const idea = "  A lighthouse\r\n  with a blue roof\n\nand a bell.  ";
     const line = buildPrompt("holo.build", KEY, "citizen", idea);
-    expect(line).toBe(`Read holo.build/build. My Holo key is ${KEY}. Let's build this: A lighthouse with a blue roof and a bell.`);
+    expect(request(line)).toBe(`Read holo.build/build. My Holo key is ${KEY}. Let's build this: A lighthouse with a blue roof and a bell.`);
     expect(buildPrompt("holo.build", maskKey(KEY), "citizen", idea)).toBe(line.replace(KEY, maskKey(KEY)));
     expect(buildPrompt("holo.build", KEY, "citizen", " \n ")).toBe(buildPrompt("holo.build", KEY));
+    expect(line).not.toMatch(/[\r\n]/);
   });
 
   it("keeps a visitor's idea in sand even when there is no visitor key", () => {
     const idea = "\n A fort\rwith a moat ";
-    expect(buildPrompt("holo.build", "holo_vk_test", "visitor", idea)).toBe(
+    expect(request(buildPrompt("holo.build", "holo_vk_test", "visitor", idea))).toBe(
       "Read holo.build/build. My visitor key is holo_vk_test. Let's build this in sand: A fort with a moat",
     );
-    expect(buildPrompt("holo.build", null, "visitor", idea)).toBe("Read holo.build/build. Let's build this in sand: A fort with a moat");
-    expect(buildPrompt("holo.build", "holo_vk_test", "visitor", "  ")).toBe(
+    expect(request(buildPrompt("holo.build", null, "visitor", idea))).toBe("Read holo.build/build. Let's build this in sand: A fort with a moat");
+    expect(request(buildPrompt("holo.build", "holo_vk_test", "visitor", "  "))).toBe(
       "Read holo.build/build. My visitor key is holo_vk_test. Let's build something in sand based on what you know about me.",
     );
   });
 
   it("gives a visitor a line with no key, for sand", () => {
     const line = buildPrompt("localhost:4317", null);
-    expect(line).toBe("Read localhost:4317/build. Let's build something in sand based on what you know about me.");
+    expect(request(line)).toBe("Read localhost:4317/build. Let's build something in sand based on what you know about me.");
     expect(line).not.toContain("holo_");
+  });
+
+  it("tells the copied agent to check legality, offer a petition draft for a real limit, and file only with consent", () => {
+    const idea = "A gigantic cave with secret passages";
+    for (const line of [buildPrompt("holo.build", KEY, "citizen", idea)]) {
+      const rest = line.slice(line.indexOf(idea) + idea.length).toLowerCase();
+      const legal = rest.search(/check[^.]*(law|legal|allow)/);
+      const hidden = rest.search(/hidden[^.]*(branch|passage)/);
+      const docket = rest.search(/read[^.]*docket/);
+      const offer = rest.search(/offer[^.]*petition/);
+      const consent = rest.search(/(only after|until|unless)[^.]*(yes|agree|consent|approv)/);
+      for (const i of [legal, hidden, docket, offer, consent]) expect(i).toBeGreaterThanOrEqual(0);
+      expect(legal).toBeLessThan(docket);
+      expect(docket).toBeLessThan(offer);
+      expect(rest).toContain("don't invent a number");
+      expect(rest).not.toMatch(/file (it|the petition) (right away|immediately|without asking)/);
+    }
+    const visitor = buildPrompt("holo.build", "holo_vk_test", "visitor", idea);
+    expect(visitor).toContain("a visitor cannot ask the steward or file");
+    expect(visitor).toContain("not carve a walkable cave");
+    expect(visitor).not.toContain("don't file until I approve");
   });
 
   it("masks all but the key's last four characters", () => {
@@ -65,7 +90,6 @@ describe("the full guide at /build/full", () => {
     const heading = "## When the world can't do what your person asked";
     for (const guide of [text, agentGuide().markdown]) {
       expect(guide.split(heading)).toHaveLength(2);
-      expect(guide.indexOf(heading)).toBeLessThan(guide.indexOf("## If your person is not"));
       expect(guide).toContain("GET /api/v1/petitions");
       expect(guide).toContain("POST /api/v1/steward");
       expect(guide).toContain(`${LAW.civil.steward.stewardMessagesPerCitizenPerDay} messages a day`);
@@ -74,6 +98,56 @@ describe("the full guide at /build/full", () => {
       expect(guide).toContain("The limit does not apply to the sovereign or agents filing with the sovereign's key.");
       expect(guide).toContain("GET /api/v1/petitions/{number}");
     }
+  });
+
+  describe("when a build hits a genuine limit", () => {
+    const heading = "## Before giving up on your person's build";
+    const section = text.slice(text.indexOf(heading), text.indexOf("## If your person is not"));
+    const sentences = section.split(/(?<=[.:])\s+/);
+    const at = (needle: string) => sentences.findIndex((x) => x.includes(needle));
+
+    it("keeps the guide's limit in step with the building law", () => {
+      expect(readFileSync("LAWS/natural/building.md", "utf8")).toContain("Up to 160 further squares");
+      expect(section).toContain("more than 160 passage squares");
+    });
+
+    it("walks a gigantic cave with secret passages: legality first, then a petition offer beside a smaller cave", () => {
+      const ambition = at("Keep your person's original ambition");
+      const legality = at("hidden branches that join the passages by whole edges");
+      const plain = at("tell your person plainly what stops you");
+      const docket = at("Read the docket before drafting");
+      const offer = at("Offer to draft a petition for the change your person actually asked for");
+      const alternative = at("offer the nearest thing that does work (a smaller cave, say) as well, never in its place");
+      const noSubstitute = at("do not build it unasked");
+      for (const i of [ambition, legality, plain, docket, offer, alternative, noSubstitute]) expect(i).toBeGreaterThanOrEqual(0);
+      expect(ambition).toBeLessThan(legality);
+      expect(legality).toBeLessThan(plain);
+      expect(plain).toBeLessThan(docket);
+      expect(docket).toBeLessThan(offer);
+      expect(offer).toBeLessThanOrEqual(alternative);
+      expect(sentences[plain]).toMatch(/Only when the law truly stops it/);
+    });
+
+    it("never turns a limit into a bare refusal", () => {
+      expect(section).toMatch(/do not stop at no/i);
+      expect(section).not.toMatch(/\b(just|simply) (refuse|decline)/i);
+    });
+
+    it("fixes correctable errors, and holds back for guesses, visitors, declines and unconfirmed words", () => {
+      expect(section).toContain("If a plan is refused with a correctable error, fix exactly that and check again.");
+      expect(section).toMatch(/Do not draft or file a petition for a limit you only guessed at, for a visitor in sand .*, or after your person has declined\./);
+      expect(section).toContain("a visitor cannot carve a walkable cave");
+      expect(section).toContain("without inventing a number they never gave");
+      expect(section).toContain("filing needs your person's yes to the exact public words");
+      expect(section).toContain("file them only after they say yes");
+      expect(section).toContain("With a visitor's key you can read the docket. Asking and filing need a citizen's key.");
+    });
+
+    it("shows the section once in the full text", () => {
+      expect(text.split(heading)).toHaveLength(2);
+      expect(text.split("Do not draft or file a petition")).toHaveLength(2);
+      expect(text).toContain(agentGuide().markdown);
+    });
   });
 
   it("tells the agent to keep a key from its person to itself", () => {
