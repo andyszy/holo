@@ -7,11 +7,12 @@
  */
 import { useLayoutEffect, useRef, useState } from "react";
 
+import Portrait from "./Portrait";
 import { FONT, Icon, unfocus } from "../kit";
 import { type CardFacts, placeCard } from "./inspectFacts";
 import { EDGE, panel, Z_PANEL } from "./style";
 
-export default function InspectCard({ facts, x, y, onClose, onOpenRecord }: { facts: CardFacts; x: number; y: number; onClose(): void; onOpenRecord(event: string): void }) {
+export default function InspectCard({ portrait, facts, x, y, onClose, onOpenRecord }: { portrait?: () => HTMLCanvasElement; facts: CardFacts; x: number; y: number; onClose(): void; onOpenRecord(event: string): void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
 
@@ -19,7 +20,11 @@ export default function InspectCard({ facts, x, y, onClose, onOpenRecord }: { fa
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setPlace(placeCard(x, y, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight));
+    const fit = () => setPlace(placeCard(x, y, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight));
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [x, y, facts]);
 
   // Once placed (a hidden element cannot take focus), the keyboard comes to the card, so Tab reaches its buttons.
@@ -43,6 +48,8 @@ export default function InspectCard({ facts, x, y, onClose, onOpenRecord }: { fa
         top: place?.top ?? 0,
         visibility: place ? "visible" : "hidden",
         width: `min(300px, calc(100vw - ${2 * EDGE}px))`,
+        maxHeight: "calc(100dvh - 40px)",
+        overflowY: "auto",
         padding: "14px 16px 12px",
         zIndex: Z_PANEL,
         outline: "none",
@@ -76,6 +83,7 @@ export default function InspectCard({ facts, x, y, onClose, onOpenRecord }: { fa
         </dl>
       ) : null}
       {facts.note ? <p style={{ margin: "8px 0 0", fontSize: 13, color: "rgba(255,255,255,0.72)" }}>{facts.note}</p> : null}
+      {portrait && <Portrait capture={portrait} />}
       {facts.record ? (
         <button
           type="button"

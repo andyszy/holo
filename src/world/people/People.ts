@@ -87,7 +87,7 @@ export interface People {
   setSelf(id: string | null): void;
   /** Your own figure, drawn from this record each frame (own.ts); null draws none. */
   setOwn(own: OwnBody | null): void;
-  update(dt: number, camera: PerspectiveCamera, viewHeightPx: number, daylight: number): void;
+  update(dt: number, camera: PerspectiveCamera, viewHeightPx: number, daylight: number, onlySelf?: boolean): void;
   /** How many others are being drawn now (arriving and leaving included). */
   readonly drawn: number;
   /** The look's typical stature (metres, feet to crown) and how far a swimmer's body is lifted: what the view from behind frames. */
@@ -378,7 +378,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     }
   };
 
-  const update: People["update"] = (dt, camera, viewHeightPx, daylight) => {
+  const update: People["update"] = (dt, camera, viewHeightPx, daylight, onlySelf = false) => {
     if (disposed) return;
     const now = options.serverNowMs();
     countClock += dt;
@@ -409,6 +409,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     for (let k = list.length - 1; k >= 0; k--) {
       const p = list[k]!;
       const mine = p === ownP;
+      if (onlySelf && !mine) continue;
       if (mine) {
         p.fade = own!.visible;
       } else {
