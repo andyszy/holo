@@ -22,3 +22,9 @@ A citizen's own agent may also ask where they stand, as the law of agents says (
 A visitor is seen by no one. When a visitor copies a line for their own agent, the page tells that agent alone where the visitor stands, for as long as the visitor's key lasts. Nothing else about a visitor is kept.
 
 Everyone can see how many visitors are looking around now. No one can see who they are or where they stand. A visitor's page that has drawn the world and is in view tells the world every 20 seconds that it is still there. For each such page the world keeps one row holding only the time it last did so, with no name, key, address or place, and nothing about it enters the permanent record. A page that is hidden, closed or signed in drops its row at once. A visitor counts while their page has spoken in the last 60 seconds, and the world deletes a row it has not heard from in that time within five minutes. A citizen who is signed in is never counted as a visitor.
+
+## Pilots
+
+Everyone can see the current position and heading of an occupied aircraft and who is seated. Flight uses the pilot's existing temporary presence row, including the craft and its revision. No route, boarding, landing or flight event enters the permanent record. The normal 30 second presence timeout applies.
+
+The server accepts steering input rather than a destination. Each update advances at most the elapsed time since the last sample, capped at 0.4 seconds. Walking updates cannot move a seated pilot. An empty aircraft is shown at its original position.

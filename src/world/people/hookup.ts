@@ -168,7 +168,7 @@ export function attachPeople(opts: {
     last = now;
     dialogue?.update(walker, world.currentTime);
     world.flashlight.update(walker, dt, world.qualityName);
-    sender?.tick(now, walker.feet, heading(), walker.support);
+    if (!walker.piloting) sender?.tick(now, walker.feet, heading(), walker.support);
     people.update(dt, camera, opts.viewHeight(), world.director.seaLight.daylight);
   };
   world.beforeRender.push(hook);
