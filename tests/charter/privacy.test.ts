@@ -23,7 +23,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { signWebhook } from "../../convex/stripe";
 import { groundHeight } from "../../src/hooks/terrain";
 import { sessionIdentity, type World, world } from "../setup";
-import { serverSources } from "./source";
+import { serverSources, visitorAvatarsInLaw } from "./source";
 
 const WEBHOOK_SECRET = "whsec_test_charter_privacy_0123456789";
 
@@ -71,6 +71,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "takedowns.builds": () => ({}),
   // Only a number: how many visitors' pages spoke since then (LAWS/natural/presence.md).
   "visitors.count": () => ({ since: 0 }),
+  ...(visitorAvatarsInLaw() ? { "visitors.here": () => ({ since: 0 }) } : {}),
   "world.objects": () => ({ reality: "main" }),
   "world.record": ({ draft, things }) => [draft, ...things].map((id) => ({ id })),
 };
@@ -317,6 +318,19 @@ async function everything(as: Reader, agentKey: string | null): Promise<string> 
         (v) => v,
         (e: unknown) => `error: ${String(e)}`,
       );
+      if (name === "visitors.here") {
+        expect(Array.isArray(answer), "visitor presence must be a public-only array").toBe(true);
+        for (const row of answer as unknown[]) {
+          expect(row).toMatchObject({
+            publicId: expect.any(String),
+            position: { x: expect.any(Number), y: expect.any(Number), z: expect.any(Number) },
+            heading: expect.any(Number),
+            at: expect.any(Number),
+          });
+          expect(Object.keys(row as object).sort()).toEqual(["at", "heading", "position", "publicId"]);
+          expect(Object.keys((row as { position: object }).position).sort()).toEqual(["x", "y", "z"]);
+        }
+      }
       parts.push(`${name}(${JSON.stringify(one)}): ${JSON.stringify(answer)}`);
     }
   }

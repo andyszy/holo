@@ -30,7 +30,7 @@ import { KINDS } from "../../convex/kinds";
 import { SYSTEM_ACTORS } from "../../convex/model";
 import { applyStripeEvent } from "../../convex/payments";
 import { world } from "../setup";
-import { serverSources, tableCalls } from "./source";
+import { serverSources, tableCalls, visitorAvatarsInLaw } from "./source";
 
 type Registered = { isPublic?: boolean; isInternal?: boolean; isQuery?: boolean; isMutation?: boolean; isAction?: boolean; exportArgs?: () => string };
 
@@ -469,6 +469,11 @@ describe("the public functions", () => {
       "visitors.count": anyone,
       "visitors.leave": WHO.mutation,
       "visitors.report": WHO.mutation,
+      ...(visitorAvatarsInLaw() ? {
+        "visitors.here": anyone,
+        "visitors.move": WHO.mutation,
+        "visitors.clearPosition": WHO.mutation,
+      } : {}),
       "world.objects": anyone,
       // One thing's record for the inspector's card: only what the world view already lets the caller see.
       "world.record": anyone,
@@ -553,7 +558,8 @@ describe("nothing in the record is deleted", () => {
         "takedowns", // which takedowns stand now; both events stay in the log
         "visitorKeyMinutes", // visitor-key counters
         "visitorKeys", // a visitor key expires
-        "visitorsHere", // a visitor's page in view, holding only the time it last spoke (LAWS/natural/presence.md)
+        "visitorsHere", // a visitor's page in view, holding only the time it last spoke under current law (LAWS/natural/presence.md)
+        ...(visitorAvatarsInLaw() ? ["visitorPresence"] : []), // a visitor's temporary avatar, never a log event
         "waitingChecks", // a plan waiting for balance, for at most the law's hours; its charge stays in the log
         "waitlist", // deleted when its owner asks (LAWS/civil/citizenship.md)
         "watchMinutes", // watch-link lookup counters

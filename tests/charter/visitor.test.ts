@@ -1,21 +1,24 @@
 /**
- * Visitors can read and write nothing; ghosts leave no trace. Every public
- * mutation outside sign-in and the visitor count goes through `citizenMutation`,
- * which refuses visitors. The visitor count keeps one row per page in view,
- * holding only a time (LAWS/natural/presence.md).
+ * Visitors cannot change the world while the operative law keeps them
+ * invisible. Every public mutation outside sign-in and the visitor count
+ * goes through `citizenMutation`, which refuses visitors. A later law may
+ * open only the temporary, anonymous visitor-presence doors below.
  */
+import { readFileSync } from "node:fs";
+
 import { expect, test } from "vitest";
 
 import { api, internal } from "../../convex/_generated/api";
+import schema from "../../convex/schema";
 import { world } from "../setup";
-import { serverSources } from "./source";
+import { serverSources, VISITOR_VISIBILITY_RULE, visitorAvatarsInLaw } from "./source";
 
 /** Public mutations that sign in or out, and so must accept visitors. */
 const SIGN_IN_FILES = new Set(["auth.ts", "claim.ts"]);
 
 /**
- * The visitor count's one row per page in view, holding only a time
- * (LAWS/natural/presence.md). Visitors must reach it; it changes nothing in the world.
+ * The visitor count's ephemeral row per page in view (LAWS/natural/presence.md).
+ * Visitors must reach it; it changes nothing in the world.
  */
 const VISITOR_COUNT_FILE = "visitors.ts";
 
@@ -116,6 +119,7 @@ test("static: a client can reach only the expected public functions", async () =
       "visitors.count",
       "visitors.leave",
       "visitors.report",
+      ...(visitorAvatarsInLaw() ? ["visitors.here", "visitors.move", "visitors.clearPosition"] : []),
       "world.objects",
       "world.record",
       // Bills on the docket, and what the review program asks first: both read-only (LAWS/civil/bills.md).
@@ -128,6 +132,33 @@ test("static: a client can reach only the expected public functions", async () =
       "builtinAgent.close",
     ].sort(),
   );
+});
+
+test("visitor presence is only a temporary public avatar under the operative law", () => {
+  const law = readFileSync("LAWS/natural/presence.md", "utf8");
+  expect(visitorAvatarsInLaw(VISITOR_VISIBILITY_RULE)).toBe(true);
+  expect(visitorAvatarsInLaw(`${VISITOR_VISIBILITY_RULE} A visitor is seen by no one.`)).toBe(false);
+  if (law.includes(VISITOR_VISIBILITY_RULE)) {
+    expect(law).not.toContain("A visitor is seen by no one.");
+    expect(law).not.toContain("No one can see who they are or where they stand.");
+  } else {
+    expect(law).toContain("A visitor is seen by no one.");
+  }
+  const tables = schema.tables as Record<string, { validator: { fields: Record<string, unknown> } }>;
+  expect(Object.keys(tables.visitorsHere!.validator.fields).sort()).toEqual(
+    (visitorAvatarsInLaw() ? ["at", "publicId"] : ["at"]).sort(),
+  );
+  expect("visitorPresence" in tables).toBe(visitorAvatarsInLaw());
+  if (!visitorAvatarsInLaw()) return;
+
+  const fields = Object.keys(tables.visitorPresence!.validator.fields);
+  expect(fields).not.toContain("citizen");
+  expect(fields).not.toContain("session");
+  expect(fields).not.toContain("key");
+  expect(fields).not.toContain("visitorKey");
+  expect(fields).not.toContain("history");
+  const source = serverSources().find(({ file }) => file === "visitors.ts")!.code;
+  expect(source).not.toMatch(/appendEvent|internal\.log\.append|db\.insert\(\s*["'`]events["'`]/);
 });
 
 test("a visitor reads the world and the clock, and every write is refused", async () => {
