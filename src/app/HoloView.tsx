@@ -637,11 +637,6 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   return (
     <>
       <div ref={ref} className="holo-root" />
-      {!ready && !error && (
-        <p role="status" style={{ position: "fixed", zIndex: Z_CHROME, top: safe.top(EDGE), left: safe.left(EDGE), right: safe.right(EDGE), maxWidth: 430, margin: 0, padding: "12px 16px", borderRadius: 12, background: "#1d2731", color: "white" }}>
-          Visitors appear to others under a random name and avatar while in the world. Your current position and facing are visible; no signup is needed, and your visitor presence ends when you leave.
-        </p>
-      )}
       <Veil on={veil} />
       {tip && <WorldTip key={tip.id} at={tip} onDone={tipDone} />}
       {ready && view && <SiteLabels sites={liveSites} view={view} />}
