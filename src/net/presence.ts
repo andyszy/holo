@@ -1,12 +1,12 @@
 /**
- * The signed-in citizen's presence: say where you stand (`sendPosition`, in
- * world.ts), or leave. With no server configured both do nothing. A refusal
+ * The signed-in citizen's presence: say where you stand (`sendPosition`),
+ * or leave. With no server configured both do nothing. A refusal
  * from the server rejects.
  */
 import { connect } from "./connection";
 import { leaveOverHttp } from "./leave";
 
-export { sendPosition } from "./world";
+export { sendPosition } from "@/world/gameplay";
 
 /**
  * Stop being shown as present. It goes over HTTP with keepalive (leave.ts), so
