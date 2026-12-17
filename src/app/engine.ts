@@ -25,7 +25,7 @@
  * Sound starts with the first click or key press, because browsers allow none
  * before that. The bench and build previews stay silent.
  */
-import { PerspectiveCamera, Vector2, Vector3 } from "three";
+import { PerspectiveCamera, RenderTarget, SRGBColorSpace, Vector2, Vector3 } from "three";
 import { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";

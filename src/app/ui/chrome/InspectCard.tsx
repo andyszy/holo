@@ -12,7 +12,7 @@ import { FONT, Icon, unfocus } from "../kit";
 import { type CardFacts, placeCard } from "./inspectFacts";
 import { EDGE, panel, Z_PANEL } from "./style";
 
-export default function InspectCard({ portrait, facts, x, y, onClose, onOpenRecord }: { portrait?: () => HTMLCanvasElement; facts: CardFacts; x: number; y: number; onClose(): void; onOpenRecord(event: string): void }) {
+export default function InspectCard({ portrait, nearby, facts, x, y, onClose, onOpenRecord }: { portrait?: () => Promise<Blob>; nearby?: () => boolean; facts: CardFacts; x: number; y: number; onClose(): void; onOpenRecord(event: string): void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
 
@@ -83,7 +83,7 @@ export default function InspectCard({ portrait, facts, x, y, onClose, onOpenReco
         </dl>
       ) : null}
       {facts.note ? <p style={{ margin: "8px 0 0", fontSize: 13, color: "rgba(255,255,255,0.72)" }}>{facts.note}</p> : null}
-      {portrait && <Portrait capture={portrait} />}
+      {portrait && nearby && <Portrait capture={portrait} nearby={nearby} />}
       {facts.record ? (
         <button
           type="button"

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PerspectiveCamera, Scene, Vector3 } from "three";
-import { boothTitle, framePortrait, type Booth } from "@/world/portrait";
+import { boothTitle, framePortrait, portraitRange, postcard, type Booth } from "@/world/portrait";
 
 import { createPeople } from "@/world/people/People";
 import { PuppetDrawer } from "@/world/people/puppet";
@@ -18,7 +18,14 @@ describe("private portraits", () => {
   it("checks the standing position at the shutter", () => {
     for (const z of [0, 1.99, 8.01, NaN]) {
       expect(() => framePortrait(position, { ...position, z }, 1.75, 1)).toThrow();
+      expect(portraitRange(position, { ...position, z })).toBe(false);
     }
+    expect(portraitRange(position, { ...position, z: 2 })).toBe(true);
+    expect(portraitRange(position, { ...position, z: 8 })).toBe(true);
+    expect(() => framePortrait(position, { ...position, z: 4 }, 1.75, Infinity)).toThrow();
+  });
+  it("refuses an incomplete GPU readback instead of producing a success-shaped picture", () => {
+    expect(() => postcard(new Uint8Array(3), 960, 640, "Tideframe", 0.5, new Date())).toThrow("Picture unavailable.");
   });
   it("faces the lens and keeps the figure in the frame on phones and desktops", () => {
     for (const aspect of [0.48, 1.8]) for (const x of [-8, -2, 2, 8]) {
