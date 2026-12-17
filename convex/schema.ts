@@ -915,8 +915,8 @@ export default defineSchema({
     .index("by_reality_at", ["reality", "at"]),
 
   /**
-   * Each visitor's page has one ephemeral row. Its public id is a fresh random
-   * value for this visit, not an account, key or address.
+   * Each visitor's page has one ephemeral row holding only the time it last
+   * spoke. It never enters the permanent record (LAWS/natural/presence.md).
    */
   visitorsHere: defineTable({
     at: v.number(),
