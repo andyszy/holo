@@ -25,12 +25,13 @@ export function createVisitorEntry(setActive: (active: boolean) => void) {
   return {
     setVisitor(next: boolean) {
       visitor = next;
+      if (!next) disclosed = false;
       setActive(visitor && disclosed);
     },
     disclose() {
-      if (disclosed) return;
+      if (!visitor || disclosed) return;
       disclosed = true;
-      setActive(visitor);
+      setActive(true);
     },
   };
 }

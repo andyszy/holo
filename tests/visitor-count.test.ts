@@ -40,6 +40,11 @@ test("the public visit waits for disclosure and stops immediately on sign-in", a
   expect(leave).toHaveBeenCalledWith(row);
   await vi.advanceTimersByTimeAsync(interval);
   expect(report).toHaveBeenCalledOnce();
+  entry.setVisitor(true);
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).toHaveBeenCalledOnce();
+  entry.disclose();
+  expect(report).toHaveBeenCalledTimes(2);
   counter.dispose();
 });
 
@@ -51,6 +56,11 @@ test("disclosure never makes a signed-in page report as a visitor", async () => 
   entry.disclose();
   await vi.advanceTimersByTimeAsync(interval);
   expect(report).not.toHaveBeenCalled();
+  entry.setVisitor(true);
+  await vi.advanceTimersByTimeAsync(interval);
+  expect(report).not.toHaveBeenCalled();
+  entry.disclose();
+  expect(report).toHaveBeenCalledOnce();
   counter.dispose();
 });
 
