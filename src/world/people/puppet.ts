@@ -662,6 +662,7 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
 
 /** Everything one frame needs about a person, from People.ts. */
 export interface FigureFrame {
+  seated?: boolean;
   x: number;
   y: number;
   z: number;
@@ -871,6 +872,7 @@ export class PuppetDrawer {
       let legAngle = pose.angle - lean * (1 - f.swim);
       legAngle += f.swim * 0.35 * Math.sin(f.now * 0.009 + lr * Math.PI);
       legAngle += st.air * (lr === 0 ? 0.45 : -0.2);
+      if (f.seated) legAngle = 1.4;
       this.m.copy(this.root);
       if (twist !== 0) this.m.multiply(this.r.makeRotationY(twist * 0.5));
       this.m.multiply(this.r.makeTranslation(hipX * sign, L.hip[1], L.hip[2]));
@@ -882,7 +884,7 @@ export class PuppetDrawer {
         bend += st.air * (lr === 0 ? 0.9 : 0.5) + Math.max(0, -st.squash) * 1.6;
         bend += f.swim * (0.35 + 0.3 * Math.sin(f.now * 0.009 + lr * Math.PI + 1));
         this.m.multiply(this.r.makeTranslation(L.knee[0], L.knee[1], L.knee[2]));
-        this.m.multiply(this.r.makeRotationX(-bend));
+        this.m.multiply(this.r.makeRotationX(f.seated ? -1.4 : -bend));
         this.shins.set(n * 2 + lr, this.m, st, fade, 1);
         if (probing && L.probe) {
           const points = st.probe.sole[lr]!;
@@ -894,6 +896,7 @@ export class PuppetDrawer {
       armAngle += 0.04 * Math.sin(t * 1.3 + lr) * still;
       // Paddling: arms reach forward and pull round in turn.
       armAngle += f.swim * (1.1 + 0.7 * Math.sin(f.now * 0.006 + lr * Math.PI));
+      if (f.seated) armAngle = 0.8;
       const splay = M.armSplay + M.armsUp * st.air + 0.25 * run * f.gait + 0.15 * f.swim;
       this.m.copy(this.chest).multiply(this.r.makeTranslation(shoulderX * sign, L.shoulder[1] * breathe, L.shoulder[2]));
       this.m.multiply(this.r.makeRotationZ(splay * sign));

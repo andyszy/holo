@@ -58,6 +58,7 @@ import { Track, type Pose } from "./track";
 
 /** One row of `presence.here`, as the server sends it. */
 export interface PersonRow {
+  aircraft?: string;
   citizen: string;
   name: string;
   position: { x: number; y: number; z: number };
@@ -245,6 +246,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
   let selfId: string | null = null;
   let hiddenNames: readonly string[] = [];
   const heads: PersonHead[] = [];
+  const seated = new Set<string>();
   let own: OwnBody | null = null;
   /** Your own figure's moving state, in `list` while it shows. */
   let ownP: Person | null = null;
@@ -309,7 +311,9 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     const now = options.serverNowMs();
     for (const p of list) p.goneFor = p.here ? -1 : p.goneFor; // -1: not seen in this list yet
     selfAt = -Infinity;
+    seated.clear();
     for (const r of rows) {
+      if (r.aircraft) seated.add(r.citizen);
       if (r.citizen === selfId) {
         selfAt = r.at;
         continue;
@@ -468,7 +472,8 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
         if (legs) poseLimbs(look, legs, n, p, look.hip, false, look.legSwing, s, running, now);
         if (arms) poseLimbs(look, arms, n, p, look.shoulder, true, look.armSwing, s, running, now);
       } else if (puppets && p.puppet) {
-        puppets.draw(p.puppet, { x: pose.x, y, z: pose.z, heading: pose.heading, air, phase: p.phase, gait: p.gait, running, swim: p.swim, visible, far, dt, now, sea: seaHere });
+        const sitting = mine ? own?.seated : seated.has(p.id);
+        puppets.draw(p.puppet, { seated:sitting, x: pose.x, y, z: pose.z, heading: pose.heading, air:sitting?0:air, phase: p.phase, gait: sitting?0:p.gait, running:sitting?0:running, swim: p.swim, visible, far, dt, now, sea: seaHere });
       }
 
       // Contact shadow on dry ground, fainter and wider as they leave it.
