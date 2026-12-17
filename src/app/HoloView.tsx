@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import type { NaturalLaw } from "@/law/types";
 import { type Account, type Me, type Site, type WorldObject, watchAccount, watchMe, watchSites } from "@/net";
+import { watchVisitorAvatarAct } from "@/net/visitorsHere";
 import { lookUpWatch, WATCH_POLL_FOR_MS, WATCH_POLL_MS, type WatchAnswer, watchCodeFrom } from "@/net/watch";
 import { AGENT_INTRO } from "./about";
 import type { HoloSound, HoloView as WorldView } from "./engine";
@@ -28,6 +29,7 @@ import { asFractions, FULL, type Levels, loadLevels, MUTE_KEY, saveLevels } from
 import { EDGE, GAP, safe, typing, Z_CHROME } from "./ui/chrome/style";
 import { useInspector } from "./ui/chrome/useInspector";
 import { useNotices } from "./ui/chrome/useNotices";
+import { afterVisitorDisclosure } from "./ui/chrome/visitorDisclosure";
 import type { DrawerPage } from "./ui/drawer/Drawer";
 import { type DrawerTheme, LIGHT, themeFor, unfocus, usdFromMicros } from "./ui/kit";
 
@@ -41,6 +43,8 @@ const TOUCH_BUTTON_BOTTOM = 76;
 const PHONE_COMPOSER_BOTTOM = 150;
 /** The walking pad and its touch margin extend this far from the left (src/world/touch.ts). */
 const PAD_RIGHT = 174;
+/** Room for the visitor account pill, including a wrapped name and gaps above the pad. */
+const VISITOR_ACCOUNT_TOP = PAD_RIGHT + 2 * GAP + 88;
 /** The top row on a phone, where the drawer's pill sits; the notices start below it. */
 const PHONE_CTA_TOP = 14;
 const CTA_HEIGHT = 44;
@@ -68,6 +72,11 @@ interface DrawerState {
 }
 
 const noSubscription = () => () => {};
+type VisitorWorldView = WorldView & {
+  visitorName?: string | null;
+  beginVisitorPresence?: () => void;
+  setVisitorAvatarAct?: (active: boolean | null) => void;
+};
 
 /**
  * The world. `origin` is the site's address, for the line about Holo in the
@@ -91,6 +100,9 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   const [behind, setBehind] = useState(false);
 
   const [me, setMe] = useState<Me | undefined>(undefined);
+  const [disclosedView, setDisclosedView] = useState<WorldView | null>(null);
+  const [visitorAvatarAct, setVisitorAvatarAct] = useState<boolean | null>(null);
+  const openedBeforeVisitorAct = useRef(false);
   const [account, setAccount] = useState<Account | undefined>(undefined);
   const [sites, setSites] = useState<Site[]>([]);
   /** "Now" for dropping expired sites, from the subscription and a five-second tick. */
@@ -109,6 +121,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   const [drawer, setDrawer] = useState<DrawerState>({ open: false, page: null, theme: LIGHT, loaded: false });
 
   const phone = useMedia(PHONE_QUERY);
+  const hideDrawerButton = drawer.open && !phone;
   const compactDrawer = useMedia(COMPACT_DRAWER_QUERY);
   const phoneBoxOpen = phone && phoneBuild && !drawer.open;
   const keyboardInset = useKeyboardInset(phoneBoxOpen);
@@ -201,7 +214,27 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
     };
   }, [watch]);
 
-  useEffect(() => watchMe(setMe), []);
+  useEffect(() => watchMe((next) => {
+    if (next !== null) setDisclosedView(null);
+    setMe(next);
+  }), []);
+  useEffect(() => watchVisitorAvatarAct((active) => {
+    if (active === false) openedBeforeVisitorAct.current = true;
+    // A page opened under the old promise stays invisible until it is loaded again.
+    setVisitorAvatarAct(active === true && openedBeforeVisitorAct.current ? false : active);
+  }), []);
+  const visitorView = view as VisitorWorldView | null;
+  useEffect(() => {
+    visitorView?.setVisitorAvatarAct?.(visitorAvatarAct);
+  }, [visitorView, visitorAvatarAct]);
+  useEffect(() => {
+    if (visitorAvatarAct !== true || !ready || !visitorView?.visitorName || !visitorView.beginVisitorPresence ||
+        me !== null || disclosedView === view || hideDrawerButton) return;
+    return afterVisitorDisclosure(document, window, () => {
+      visitorView.beginVisitorPresence?.();
+      setDisclosedView(view);
+    });
+  }, [visitorAvatarAct, ready, visitorView, view, me, disclosedView, hideDrawerButton]);
   useEffect(() => watchAccount(setAccount), []);
 
   const shownChannel = drawer.open && drawer.page?.kind === "channel" ? drawer.page.channel : null;
@@ -556,11 +589,12 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   // Where the centred pieces stand: in the world still visible beside the drawer, clear of the button rows.
   const pageWidth = compactDrawer ? DRAWER_PAGE_WIDTH - DRAWER_NAV_WIDTH : DRAWER_PAGE_WIDTH;
   const drawerWidth = !phone && drawer.open ? (drawer.page ? pageWidth : DRAWER_NAV_WIDTH) : 0;
-  /** A finger is the pointer or the screen is narrow: the walking pad has the bottom left, so the account joins the top row. */
-  const accountOnTop = phone || touch;
-  const box = placeBuildBox(viewport, drawerWidth, touch ? PAD_RIGHT - EDGE : leftWidth, rowWidth);
+  /** Visitors' names sit above the walking pad; signed-in accounts keep the compact top control on touch screens. */
+  const accountAtPad = visitorAvatarAct === true && (phone || touch) && me === null;
+  const accountOnTop = (phone || touch) && !accountAtPad;
+  const box = placeBuildBox(viewport, drawerWidth, touch ? Math.max(PAD_RIGHT - EDGE, leftWidth) : leftWidth, rowWidth);
   const boxWidth = phone ? viewport - 2 * EDGE : box.width;
-  const boxBottom = phone ? Math.max(PHONE_COMPOSER_BOTTOM, keyboardInset + GAP)
+  const boxBottom = phone ? Math.max(PHONE_COMPOSER_BOTTOM, keyboardInset + GAP, accountAtPad ? VISITOR_ACCOUNT_TOP : 0)
     : box.raised && touch ? PHONE_COMPOSER_BOTTOM : EDGE + (box.raised ? RISE : 0);
   const stackStyle: CSSProperties = {
     position: "fixed",
@@ -592,15 +626,13 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   const silent = muted || !playing;
   const viewLabel = behind ? "See through your own eyes" : "See yourself from behind";
   const soundLabel = muted ? "Turn sound on" : playing ? "Turn sound off" : "Sound starts with your first click or key press";
-  const hideDrawerButton = drawer.open && !phone;
-  /**
-   * How wide the drawer's pill may grow: on a phone, the top row less the account button; elsewhere, what it had
-   * beside the centred notices of before (a third of a wide screen at most), and never into the notices' corner.
-   */
+  /** How wide the drawer's pill may grow: on a phone, the top row less any account button. */
   const pillCap = Math.min((viewport - Math.min(640, viewport - 2 * (EDGE + 40 + GAP))) / 2 - GAP - EDGE, viewport - 2 * EDGE - NOTICE_WIDTH - GAP);
   const pillRoom = (phone ? viewport - 2 * EDGE : pillCap) - (accountOnTop ? 40 + GAP : 0);
   const openProfile = () => (me ? openDrawer({ kind: "profile" }) : togglePanel("account"));
-  const personLabel = me ? `${me.name}: profile` : "Visitor";
+  const visitorName = visitorAvatarAct === true ? visitorView?.visitorName ?? "Visitor" : "Visitor";
+  const visitorLabel = visitorAvatarAct === true && me === null && view !== disclosedView ? `Others will see you as ${visitorName}` : visitorName;
+  const personLabel = me ? `${me.name}: profile` : visitorLabel;
 
   return (
     <>
@@ -663,7 +695,7 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
               style={{
                 position: "fixed",
                 left: safe.left(EDGE),
-                bottom: safe.bottom(EDGE),
+                bottom: safe.bottom(accountAtPad ? PAD_RIGHT + GAP : EDGE),
                 display: "flex",
                 gap: GAP,
                 alignItems: "center",
@@ -681,13 +713,20 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
                 aria-haspopup={me ? undefined : "dialog"}
                 aria-expanded={me ? undefined : panel === "account"}
                 tabIndex={hideDrawerButton ? -1 : undefined}
+                style={accountAtPad ? {
+                  maxWidth: `calc(100vw - ${2 * EDGE}px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))`,
+                  height: "auto",
+                  paddingBlock: 8,
+                  lineHeight: 1.2,
+                  textAlign: "left",
+                } : undefined}
                 onClick={(e) => {
                   unfocus(e);
                   openProfile();
                 }}
               >
                 <PersonIcon />
-                {me ? me.name : "Visitor"}
+                {me ? me.name : visitorLabel}
               </button>
               {me && account && account.open && (
                 <button
@@ -855,10 +894,17 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
 
           {panel === "account" && !me && (
             <AccountPanel
+              name={visitorAvatarAct === true ? visitorName : undefined}
               place={
                 accountOnTop
                   ? { left: safe.left(EDGE), right: "auto", top: safe.top((phone ? PHONE_CTA_TOP + 2 : EDGE) + 40 + 12), bottom: "auto" }
-                  : { left: safe.left(EDGE), right: "auto" }
+                  : accountAtPad
+                    ? {
+                        left: safe.left(EDGE), right: "auto",
+                        bottom: safe.bottom(VISITOR_ACCOUNT_TOP),
+                        maxHeight: `calc(100dvh - ${VISITOR_ACCOUNT_TOP + EDGE}px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px))`,
+                      }
+                    : { left: safe.left(EDGE), right: "auto" }
               }
             />
           )}

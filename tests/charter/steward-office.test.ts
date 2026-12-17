@@ -19,7 +19,7 @@ import type { Doc, Id } from "../../convex/_generated/dataModel";
 import { LAW } from "../../convex/law";
 import { MAX_RULING_TRIES } from "../../convex/rulings";
 import { sessionIdentity, type World, world } from "../setup";
-import { serverSources, visitorAvatarsInLaw } from "./source";
+import { serverSources } from "./source";
 
 const CHARTER = readFileSync("CHARTER.md", "utf8");
 const HASH = createHash("sha256").update(CHARTER).digest("hex");
@@ -701,7 +701,7 @@ function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: stri
     "sites.live": { reality: "main" },
     "takedowns.builds": {},
     "visitors.count": { since: 0 },
-    ...(visitorAvatarsInLaw() ? { "visitors.here": { since: 0 } } : {}),
+    "visitors.here": { since: 0 },
     "world.objects": { reality: "main" },
     // One thing's record (the inspector's card), asked about the petition's filing.
     "world.record": { id: ids.petitionEvent },

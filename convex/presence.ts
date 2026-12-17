@@ -1,7 +1,8 @@
 /**
  * Where citizens stand now. Ordinary API, not hooks. Presence is ephemeral:
  * each citizen has at most one row, overwritten in place, and nothing about it
- * enters the permanent log (LAWS/natural/presence.md). Visitors have no row.
+ * enters the permanent log (LAWS/natural/presence.md). Visitor poses, if enacted,
+ * use a separate short-lived table.
  */
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";

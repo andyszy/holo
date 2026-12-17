@@ -23,7 +23,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { signWebhook } from "../../convex/stripe";
 import { groundHeight } from "../../src/hooks/terrain";
 import { sessionIdentity, type World, world } from "../setup";
-import { serverSources, visitorAvatarsInLaw } from "./source";
+import { serverSources } from "./source";
 
 const WEBHOOK_SECRET = "whsec_test_charter_privacy_0123456789";
 
@@ -71,7 +71,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "takedowns.builds": () => ({}),
   // Only a number: how many visitors' pages spoke since then (LAWS/natural/presence.md).
   "visitors.count": () => ({ since: 0 }),
-  ...(visitorAvatarsInLaw() ? { "visitors.here": () => ({ since: 0 }) } : {}),
+  "visitors.here": () => ({ since: 0 }),
   "world.objects": () => ({ reality: "main" }),
   "world.record": ({ draft, things }) => [draft, ...things].map((id) => ({ id })),
 };
