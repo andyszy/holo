@@ -98,6 +98,9 @@ export function attachPeople(opts: {
   });
 
   const stops: (() => void)[] = [];
+  walker.blocked = world.village.blocked;
+  const dialogue = !bench && world.canvas.parentElement ? world.village.listen(world.canvas.parentElement) : null;
+  if (dialogue) stops.push(dialogue.dispose);
   const own = opts.own;
   if (own) {
     if (opts.visitorLook) own.name = opts.visitorLook;
@@ -163,6 +166,7 @@ export function attachPeople(opts: {
     const dt = pinnedMs !== null ? pinnedDt : last === null ? 1 / 60 : Math.min(0.25, (now - last) / 1000);
     last = now;
     world.flashlight.update(walker, dt, world.qualityName);
+    dialogue?.update(walker, world.currentTime);
     sender?.tick(now, walker.feet, heading());
     people.update(dt, camera, opts.viewHeight(), world.director.seaLight.daylight);
   };
@@ -177,6 +181,7 @@ export function attachPeople(opts: {
       const i = world.beforeRender.indexOf(hook);
       if (i >= 0) world.beforeRender.splice(i, 1);
       for (const stop of stops) stop();
+      walker.blocked = undefined;
       sender?.dispose();
       people.dispose();
     },

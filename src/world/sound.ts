@@ -343,6 +343,8 @@ interface StepChain {
   gain: GainNode;
 }
 
+export const dialogueVolume = { muted: false, level: 1 };
+
 export class IslandSound {
   private readonly options: SoundOptions;
   private ctx: BaseAudioContext | null = null;
@@ -437,6 +439,7 @@ export class IslandSound {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    dialogueVolume.muted = muted;
     if (!this.built || !this.ctx) return;
     this.fade.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.075);
   }
@@ -445,6 +448,7 @@ export class IslandSound {
   setLevels(levels: SoundLevels): void {
     const unit = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1);
     this.wanted.all = unit(levels.all);
+    dialogueVolume.level = this.wanted.all;
     this.wanted.ambience = unit(levels.ambience);
     this.wanted.footsteps = unit(levels.footsteps);
     this.wanted.interface = unit(levels.interface);

@@ -23,6 +23,10 @@ A person can ask to be set down beside something: a build that has just landed, 
 
 A visitor who has not signed in moves the same way, but no one sees them and they can touch nothing.
 
+Noeul Village (노을마을) is a permanent part of the east shore near (39, 9). It changes only by a new act. From the shore by the Witness Frame, lanterns lead up stone steps to six hanok houses, tiled gates, gardens and courtyards. Feet follow the paving. Village buildings, walls and dogs stop walkers. The village gives no one ownership and does not change anyone's building rights.
+
+Citizens and visitors see directions nearby. Face Bori, Dubu or Kongi within 4.5 meters, without a wall between you, and press E or tap the prompt to hear the dog. Each has its own Korean lines with Hangul and English captions. Your device speaks them only with a local Korean voice; if muted or unavailable, the captions still work. Only you see and hear the exchange. It changes nothing in the shared world and is not recorded.
+
 You enter and leave a cave on foot through its hillside mouth. Walk level into the rock before descending. The hill remains walkable above the whole route. Walls stop you, and under cover a jump rises at most 15 cm to leave room for decorations. You see through your own eyes until you leave. If the cave changes or vanishes while you are inside, your screen returns you to the ground above the same spot. This works for visitors too, without reporting their whereabouts.
 
 A cave is the covered space cut by `cave.carve`, not the hill above it or a building. Water stands at sea level throughout it. Wade until the water exceeds 1.3 metres, then swim at the surface. Higher chambers stay dry. At every detail level solid rock blocks direct sunlight. Light from the opening fades over the first several steps rather than switching off at the lip. Materials still glow; a steady colour can leave a faint halo and a pool of colour on the floor. Daylight-controlled lamps follow the world clock, not local darkness.
