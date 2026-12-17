@@ -21,7 +21,7 @@ export type Gate = (typeof GATES)[number];
 export const REVIEW_CAPS = {
   document: 65_535,
   description: 4000,
-  costAndRisk: 2000,
+  costAndRisk: 4000,
   advice: 4000,
   citations: 12,
   lawPatches: 20,
