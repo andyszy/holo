@@ -1,6 +1,6 @@
 import { aircraft, distance, still, type Pose } from "@/hooks/flight";
 import { watchMe, watchObjects, watchPresence, worldTime, type WorldObject, type Presence } from "@/net";
-import { pilot } from "@/net/world";
+import { pilot } from "./gameplay";
 import type { ObjectsLayer } from "./objects/ObjectsLayer";
 import type { PeopleHookup } from "./people/hookup";
 import type { Walker } from "./walker";
