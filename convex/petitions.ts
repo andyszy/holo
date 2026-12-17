@@ -89,7 +89,7 @@ async function pageOf(ctx: QueryCtx, paginationOpts: PaginationOptions) {
 }
 
 /** A later refusal or close can put a petition back at accepted while another bill is still live. */
-async function billHandoff(ctx: QueryCtx, row: Doc<"petitions">): Promise<"first" | "follow_up" | null> {
+export async function billHandoff(ctx: QueryCtx, row: Doc<"petitions">): Promise<"first" | "follow_up" | null> {
   const ruling = row.ruling;
   if (row.status !== "accepted" || row.takenDown !== undefined || ruling?.decision !== "accepted" ||
       (ruling.changeKind !== "natural_law" && ruling.changeKind !== "civil_law")) return null;

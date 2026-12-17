@@ -52,7 +52,7 @@ export async function spentThisMonth(ctx: QueryCtx, now: number): Promise<number
 
 export interface Spend {
   /** A ruling, a private answer, or a review of a bill (LAWS/civil/bills.md), which goes on the books as its own line like a ruling. */
-  job: "rule" | "answer" | "review";
+  job: "rule" | "answer" | "review" | "draft";
   petition?: number;
   micros: number;
   worstCase: boolean;
@@ -181,6 +181,10 @@ export function reviewLineWords(petition: number): string {
   return `The steward's review of a bill for petition ${petition}:`;
 }
 
+export function draftLineWords(petition: number): string {
+  return `Drafting a bill for petition ${petition}:`;
+}
+
 /**
  * The daily line (a cron, just after midnight UTC): each earlier day's private
  * answers as one line, oldest day first, with what was carried. Also posts any
@@ -202,6 +206,11 @@ export const postDays = internalMutation({
       .withIndex("by_job_onBooks", (q) => q.eq("job", "review").eq("onBooks", "pending"))
       .take(100)) {
       await postRulingLine(ctx, row._id, reviewLineWords(row.petition ?? 0));
+    }
+    for (const row of await ctx.db.query("stewardSpend")
+      .withIndex("by_job_onBooks", (q) => q.eq("job", "draft").eq("onBooks", "pending"))
+      .take(100)) {
+      await postRulingLine(ctx, row._id, draftLineWords(row.petition ?? 0));
     }
     const today = dayOf(Date.now());
     const days = await ctx.db

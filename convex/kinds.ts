@@ -6,6 +6,7 @@
  */
 import { compareValues, type Value } from "convex/values";
 
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_CAPS, reviewOutcome, reviewProblem, SHA, STEP } from "./billKinds";
@@ -782,7 +783,12 @@ export const KINDS: Record<string, KindRule> = {
         .first();
       if (post) await ctx.db.patch("chatPosts", post._id, { takenDown: undefined });
       const petition = await petitionNamed(ctx, row.target);
-      if (petition) await ctx.db.patch("petitions", petition._id, { takenDown: undefined });
+      if (petition) {
+        await ctx.db.patch("petitions", petition._id, { takenDown: undefined });
+        if (petition.status === "accepted" && process.env.HOLO_DRAFT_DISPATCH_TOKEN) {
+          await ctx.scheduler.runAfter(0, internal.billDrafts.wake, {});
+        }
+      }
       return null;
     },
   },
@@ -1523,6 +1529,9 @@ export const KINDS: Record<string, KindRule> = {
           costMicros: p.costMicros,
         },
       });
+      if (p.decision === "accepted" && (p.changeKind === "natural_law" || p.changeKind === "civil_law") && process.env.HOLO_DRAFT_DISPATCH_TOKEN) {
+        await ctx.scheduler.runAfter(0, internal.billDrafts.wake, {});
+      }
       return null;
     },
   },

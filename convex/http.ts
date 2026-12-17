@@ -12,12 +12,14 @@ import { ConvexError } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, httpAction } from "./_generated/server";
+import { DRAFT_MAX_MICROS, DRAFT_MODEL } from "./billDrafts";
 import { sendFor } from "./conversations";
 import { HARNESS, LAW, LAW_TEXTS } from "./law";
 import { githubWebhook } from "./github";
 import { agentGuide } from "./guide";
 import { stripeWebhook } from "./payments";
 import { personAnswer, VISITOR_AWAY_MESSAGE } from "./person";
+import { constantTimeEqual } from "./stripe";
 import { siteOrigin, watchLink } from "./watch";
 import { AGENT_NAME_HEADER, agentName } from "../src/hooks/agent";
 import { groundHeight } from "../src/hooks/terrain";
@@ -133,6 +135,36 @@ function refused(e: unknown, agent?: Agent): Response {
 
 const route = (path: string, method: "GET" | "POST" | "PUT" | "DELETE" | "OPTIONS", handler: (ctx: ActionCtx, req: Request) => Promise<Response>) =>
   http.route({ path, method, handler: httpAction(handler) });
+
+async function workerBody(req: Request) {
+  const token = process.env.HOLO_DRAFT_TOKEN?.trim();
+  if (!token || !constantTimeEqual(req.headers.get("authorization") ?? "", `Bearer ${token}`)) {
+    return fail(401, "UNAUTHORIZED", "A drafting worker token is required.");
+  }
+  return body(req);
+}
+
+route("/api/v1/bills/claim", "POST", async (ctx, req) => {
+  const b = await workerBody(req);
+  if (b instanceof Response) return b;
+  if (typeof b.runId !== "string" || !/^[1-9]\d{0,19}$/.test(b.runId) || b.model !== DRAFT_MODEL || b.maxMicros !== DRAFT_MAX_MICROS) {
+    return fail(400, "BAD_CLAIM", "Invalid run, model or draft limit.");
+  }
+  return json({ claim: await ctx.runMutation(internal.billDrafts.claim, { runId: b.runId }) });
+});
+
+route("/api/v1/bills/finish", "POST", async (ctx, req) => {
+  const b = await workerBody(req);
+  if (b instanceof Response) return b;
+  const { id, outcome, costMicros, pr } = b;
+  if (typeof id !== "string" || (outcome !== "opened" && outcome !== "failed" && outcome !== "skipped") ||
+      (costMicros !== null && (typeof costMicros !== "number" || !Number.isSafeInteger(costMicros) || costMicros < 0 || costMicros > DRAFT_MAX_MICROS)) ||
+      (pr !== undefined && (typeof pr !== "number" || !Number.isSafeInteger(pr) || pr <= 0))) {
+    return fail(400, "BAD_FINISH", "Invalid claim, outcome, cost or pull request.");
+  }
+  const ok = await ctx.runMutation(internal.billDrafts.finish, { id, outcome, costMicros, pr });
+  return ok ? json({ ok }) : fail(409, "CLAIM_CONFLICT", "Unknown claim or conflicting settlement.");
+});
 
 route("/api/v1/guide", "GET", async (_ctx, req) => {
   const guide = agentGuide();
