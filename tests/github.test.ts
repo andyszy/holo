@@ -155,6 +155,26 @@ describe("pull requests", () => {
 });
 
 describe("the steward's check run", () => {
+  test("accepts 4,000 cost-and-risk characters through the signed webhook and shows them on the docket", async () => {
+    const t = await accepted();
+    await deliver(t, "pull_request", pullRequestPayload("opened"));
+    const costAndRisk = "🌊".repeat(4000);
+    const doc = reviewDocument({ cost_and_risk: costAndRisk });
+    expect(parseReviewDocument(JSON.stringify(doc))).toMatchObject({ ok: true, doc: { review: { costAndRisk } } });
+    expect(await deliver(t, "check_run", checkRunPayload(doc))).toMatchObject({ status: 200, text: "bill.reviewed" });
+    expect((await ofKind(t, "bill.reviewed"))[0]!.payload).toMatchObject({ costAndRisk });
+    expect((await t.query(api.bills.forPetition, { number: 1 }))!.bills[0]!.reviews[0]).toMatchObject({ costAndRisk });
+    expect((await t.run((ctx) => ctx.db.query("stewardSpend").collect())).filter((s) => s.job === "review")).toMatchObject([{ micros: 123_456, petition: 1 }]);
+  });
+
+  test("rejects 4,001 cost-and-risk characters before recording a review or charging the budget", async () => {
+    const t = await accepted();
+    const doc = reviewDocument({ cost_and_risk: "🌊".repeat(4001) });
+    expect(parseReviewDocument(JSON.stringify(doc))).toMatchObject({ ok: false, reason: "the costAndRisk is plain text of 0 to 4000 characters" });
+    expect(await deliver(t, "check_run", checkRunPayload(doc))).toMatchObject({ status: 422, text: "Not a review: the costAndRisk is plain text of 0 to 4000 characters." });
+    await nothingRecorded(t);
+  });
+
   test("a review from the steward App is recorded as the steward's, and its cost is on the books", async () => {
     const t = await accepted();
     await deliver(t, "pull_request", pullRequestPayload("opened"));
