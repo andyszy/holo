@@ -28,3 +28,9 @@ Everyone can see how many visitors are looking around now. No one can see who th
 A citizen may name their own unprotected permanent public object "Photo booth: " followed by a title to offer portraits. A person two to eight metres from its base can open its card and ask for a picture. After a cancellable three-second countdown, the page draws the island from the booth toward that person's own figure. The person can save the preview as a PNG or discard it.
 
 Only that person's figure appears in the portrait. The portrait uses the same figure as the view from behind. A citizen’s appearance comes from their name. A visitor’s appearance comes from a made-up name kept in that browser session. Other people, their name labels and agents’ twinkles are left out. Taking a portrait uses no device camera, runs no builder code, sends no image or notice to anyone and creates no record. Walking by does nothing.
+
+## Pilots
+
+Everyone can see the current position and heading of an occupied aircraft and who is seated. Flight uses the pilot's existing temporary presence row, including the craft and its revision. No route, boarding, landing or flight event enters the permanent record. The normal 30 second presence timeout applies.
+
+The server accepts steering input rather than a destination. Each update advances at most the elapsed time since the last sample, capped at 0.4 seconds. Walking updates cannot move a seated pilot. An empty aircraft is shown at its original position.

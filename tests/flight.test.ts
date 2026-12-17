@@ -73,8 +73,8 @@ test("an active pilot occupies a single aircraft seat, but a stale pilot does no
   await t.run(ctx=>ctx.db.delete("presence",occupant));
   await expect(t.run(ctx=>requireVacantAircraft(ctx.db,id,cutoff))).resolves.toBeNull();
 });
-test("flight commands cannot board, move, dock or exit before flight becomes law",async()=>{
-  expect(LAW.natural.movement.flying).toBe(false);
+test("authenticated flight, docking, presence and disconnect leave the permanent record alone",async()=>{
+  expect(LAW.natural.movement.flying).toBe(true);
   vi.useFakeTimers();
   const t=world();
   const {code}=await t.mutation(internal.claim.mint,{});
@@ -93,15 +93,24 @@ test("flight commands cannot board, move, dock or exit before flight becomes law
   const before=await count();
   const board={id,command:"board" as const,stick:still};
   const control=(flight:{id:typeof id; command:"board"|"fly"|"land"|"exit";stick:typeof still})=>user.mutation(api.presence.move,{reality:"main",flight});
+  await expect(t.mutation(api.presence.move,{reality:"main",flight:board})).rejects.toThrow();
   const move={...start,reality:"main" as const};
+  await user.mutation(api.presence.move,{...move,position:{...home,x:home.x+5}});
+  await expect(control(board)).rejects.toThrow(/BAD_POSITION/);
+  vi.advanceTimersByTime(1100);
   await user.mutation(api.presence.move,move);
-  for (const command of ["board","fly","land","exit"] as const) {
-    await expect(control({...board,command})).rejects.toThrow(/FLIGHT_NOT_ENACTED/);
-  }
-  expect((await t.query(api.presence.here,{reality:"main"}))[0]).toMatchObject({position:home,heading:0});
-  expect((await t.query(api.presence.here,{reality:"main"}))[0]).not.toHaveProperty("aircraft");
-  vi.advanceTimersByTime(1000);
-  await user.mutation(api.presence.move,{...move,position:{...home,x:home.x+1}});
+  await control(board);
+  await expect(user.mutation(api.presence.move,move)).rejects.toThrow(/BAD_POSITION/);
+  vi.advanceTimersByTime(200);
+  const up=await control({id,command:"fly",stick:{...still,lift:1}});
+  if (!("position" in up)) throw Error("no pose");
+  expect(up.position.y-home.y).toBeCloseTo(1.6);
+  expect((await t.query(api.presence.here,{reality:"main"}))[0]?.aircraft).toEqual(id);
+  await expect(control({...board,command:"exit"})).rejects.toThrow(/BAD_POSITION/);
+  vi.advanceTimersByTime(300);
+  expect(await control({...board,command:"land"})).toMatchObject(start);
+  await control({...board,command:"exit"});
+  await control(board);
   await user.mutation(api.presence.leave,{});
   expect(await t.query(api.presence.here,{reality:"main"})).toEqual([]);
   expect((await t.run(ctx=>ctx.db.get("objects",id)))?.position).toEqual(home);
