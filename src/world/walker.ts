@@ -49,6 +49,8 @@ export function createWalker(camera: PerspectiveCamera, law: MovementLaw, world:
 
 export class Walker {
   blocked?: (x: number, z: number) => boolean;
+
+  piloting = false;
   yaw = 0;
   pitch = 0;
   /** How far a drag may tilt the view down and up, radians. The view from behind (src/world/view) narrows it. */
@@ -227,6 +229,12 @@ export class Walker {
 
   /** Advance by `dt` seconds of input, in fixed sub-steps. */
   update(dt: number): void {
+    if (this.piloting) {
+      this.jumpQueued = false;
+      this.held.clear();
+      this.place();
+      return;
+    }
     this.carry += Math.min(Math.max(dt, 0), 0.25);
     while (this.carry >= STEP) {
       this.carry -= STEP;
