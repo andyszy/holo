@@ -77,7 +77,6 @@ function listen(container: HTMLElement, dogs: Friend[], blocked: (x: number, z: 
   let near: typeof dogs[number] | undefined;
   let utterance: SpeechSynthesisUtterance | undefined;
   const silent = () => dialogueVolume.muted || dialogueVolume.level === 0;
-  window.speechSynthesis?.getVoices();
   function stop() {
     if (!utterance) return;
     utterance = undefined;
@@ -126,6 +125,7 @@ function listen(container: HTMLElement, dogs: Friend[], blocked: (x: number, z: 
     const px = walker.feet.x - x, pz = walker.feet.z - z;
     const away = walker.inCave || Math.abs(px) > 15 || pz < -16 || pz > 30;
     if (away && hud.hidden) return;
+    if (hud.hidden) window.speechSynthesis?.getVoices();
     if (away !== hud.hidden) hud.hidden = away;
     if (away) {
       stop();
