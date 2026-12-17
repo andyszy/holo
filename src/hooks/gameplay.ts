@@ -1,5 +1,6 @@
 import type { BuildingLaw, MovementLaw } from "../law/types";
 import type { HookCall, Vec3 } from "./plan";
+import { underfoot } from "./walkable";
 
 /** Gameplay can select faces, not supply vertices or write an object. */
 export interface FaceSelection {
@@ -35,6 +36,11 @@ export interface MeshCheck {
 
 export type MeshReview = (input: MeshCheck) => { problem: string } | { rgb: Uint8Array };
 
-// Inert until enacted gameplay supplies a selector, a mesh review and a contact rule.
-export const meshRequest: (call: HookCall) => MeshRequest | undefined = () => undefined;
-export const acceptsContact: (feature: MeshFeature, point: Readonly<{ x: number; y: number; z: number }>, law: MovementLaw) => boolean = () => false;
+export function meshRequest(call: HookCall): MeshRequest | undefined {
+  if ((call.hook !== "object.place" && call.hook !== "object.revise") || !call.walkable) return;
+  return { kind: "walkable", faces: call.walkable.map(({ face, board }) => ({ face, edge: board })) };
+}
+
+export function acceptsContact(feature: MeshFeature, { x, y, z }: Readonly<{ x: number; y: number; z: number }>, law: MovementLaw) {
+  return feature.kind === "walkable" && y >= -law.swimDepthMeters && underfoot(feature.faces, x, y, z);
+}

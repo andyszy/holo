@@ -207,6 +207,9 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
     const handle = call.hook === "object.place" ? (call.handle ?? null) : (prior?.handle ?? null);
     const transform = { position, rotation, scale, ...(instances ? { instances } : {}) };
     const { bounds, plaqueBox, moveGrow } = buildEnvelope(measured, transform, plaque, materials);
+    if (call.walkable?.length && (instances || Object.values(materials).some(g => g.out.displacement !== undefined) ||
+        (plaque && call.walkable.some(m => m.board !== undefined))))
+      r("BAD_WALKABLE", "Use a stationary mesh without instances or displacement, and no plaque at boarding.");
     // Fail closed: a mesh, transform or plaque that is not finite is refused before any other test (NaN compares false).
     if (!allFinite(measured.min, measured.max, position, rotation) || !Number.isFinite(scale) || !allFinite(bounds.min, bounds.max)) {
       return r("BAD_GEOMETRY", "The object's size or place is not a finite number of metres; check the recipe, position, rotation, scale and instances.", lawKey("max_object_size_meters"));
@@ -286,7 +289,7 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
     if (input.caveContext) {
       for (const { cave, mine } of input.caveContext.caves) {
         if (!overlaps(bounds, footprint(cave))) continue;
-        if (!mine || biggest > law.maxObjectSizeMeters || !decoration(cave, bounds, input.caveContext.body))
+        if (call.walkable?.length || !mine || biggest > law.maxObjectSizeMeters || !decoration(cave, bounds, input.caveContext.body))
           r("CAVE_RESERVED", "Keep the entire cave and approach clear except for its maker's overhead decorations.");
         else decorated = true;
       }

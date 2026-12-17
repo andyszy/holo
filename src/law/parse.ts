@@ -81,6 +81,7 @@ export function naturalLawFrom(files: LawFiles): NaturalLaw {
 
   const mv = "natural/movement.md";
   const movement = {
+    boardingReachMeters: num(m, "boarding_reach_meters", mv, true),
     walkSpeedMetersPerSecond: num(m, "walk_speed_meters_per_second", mv, true),
     runSpeedMetersPerSecond: num(m, "run_speed_meters_per_second", mv, true),
     swimSpeedMetersPerSecond: num(m, "swim_speed_meters_per_second", mv, true),
@@ -179,6 +180,9 @@ export function lawFrom(files: LawFiles): Law {
   const b = fileData(files, "natural/building.md");
   const bf = "natural/building.md";
   const building: BuildingLaw = {
+    maxWalkableFaces: num(b, "max_walkable_faces", bf, true),
+    maxWalkableGrade: num(b, "max_walkable_grade", bf, true),
+    boardingHeightMeters: num(b, "boarding_height_meters", bf, true),
     maxTrianglesPerObject: num(b, "max_triangles_per_object", bf, true),
     maxMeshBytes: num(b, "max_mesh_bytes", bf, true),
     maxInstancesPerObject: num(b, "max_instances_per_object", bf, true),

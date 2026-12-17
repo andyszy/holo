@@ -8,6 +8,7 @@ export interface TimeLaw {
 }
 
 export interface MovementLaw {
+  boardingReachMeters: number;
   walkSpeedMetersPerSecond: number;
   runSpeedMetersPerSecond: number;
   swimSpeedMetersPerSecond: number;
@@ -95,6 +96,9 @@ export interface MoneyLaw {
 }
 
 export interface BuildingLaw {
+  maxWalkableFaces: number;
+  maxWalkableGrade: number;
+  boardingHeightMeters: number;
   maxTrianglesPerObject: number;
   maxMeshBytes: number;
   maxInstancesPerObject: number;
