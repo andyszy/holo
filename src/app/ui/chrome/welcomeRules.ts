@@ -14,7 +14,7 @@ export const WELCOME_KEY = "holo.welcomed";
 
 export const WELCOME_LEAD = "You’re visiting Holo";
 const law = LAW.civil.citizenship;
-export const WELCOME_BODY = `Down on the beach, anyone can build a sandcastle with their own AI agent. Citizens can build anywhere and keep what they build. New citizens get $${law.welcomeGiftUsd} to build with while the welcome gifts last.`;
+export const WELCOME_BODY = `Visitors appear under a random name and avatar while here; others can see your current position and facing, not a trail. No signup is needed. Down on the beach, anyone can build a sandcastle with their own AI agent. Citizens can build anywhere and keep what they build. New citizens get $${law.welcomeGiftUsd} to build with while the welcome gifts last.`;
 export const BUILD_SANDCASTLE = "Build a sandcastle";
 export const BECOME_CITIZEN = "Become a citizen";
 

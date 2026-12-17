@@ -5,6 +5,7 @@ import { api, internal } from "../convex/_generated/api";
 import { LAW } from "../convex/law";
 import { COUNT_STEP_MS } from "../convex/visitors";
 import { VISITOR_COUNT_STEP_MS, visitorsSince } from "@/app/ui/counts";
+import { guestName, guestRows } from "@/world/people/guest";
 import { sessionIdentity, type World, world } from "./setup";
 
 beforeEach(() => vi.useFakeTimers());
@@ -12,9 +13,10 @@ afterEach(() => vi.useRealTimers());
 
 const seenMs = LAW.natural.presence.visitorSeenSeconds * 1000;
 const count = (t: World) => t.query(api.visitors.count, { since: visitorsSince(Date.now()) });
+const here = (t: World) => t.query(api.visitors.here, { since: Date.now() - LAW.natural.presence.presenceTimeoutSeconds * 1000 });
 
 async function arrive(t: World) {
-  const row = await t.mutation(api.visitors.report, {});
+  const row = await t.mutation(api.visitors.report, { publicId: crypto.randomUUID() });
   if (row === null) throw new Error("The visitor got no row.");
   return row;
 }
@@ -50,7 +52,7 @@ test("a second report moves the time on the same row and a second page counts se
   const t = world();
   const row = await arrive(t);
   expect(await count(t)).toBe(1);
-  expect(await t.run((ctx) => ctx.db.get("visitorsHere", row))).toEqual({ _id: row, _creationTime: expect.any(Number), at: Date.now() });
+  expect(await t.run((ctx) => ctx.db.get("visitorsHere", row))).toEqual({ _id: row, _creationTime: expect.any(Number), at: Date.now(), publicId: expect.any(String) });
   vi.advanceTimersByTime(LAW.natural.presence.visitorReportSeconds * 1000);
   expect(await t.mutation(api.visitors.report, { row })).toBe(row);
   expect(await count(t)).toBe(1);
@@ -115,4 +117,69 @@ test("a sweep with a full batch runs again until every quiet row is gone", async
   await t.mutation(internal.visitors.sweep, {});
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await t.run((ctx) => ctx.db.query("visitorsHere").collect())).toEqual([]);
+});
+
+test("two anonymous pages see each other's current pose, never a private row id or a history event", async () => {
+  const t = world();
+  const a = await arrive(t);
+  const b = await arrive(t);
+  const [aVisit, bVisit] = await t.run(async (ctx) => [await ctx.db.get("visitorsHere", a), await ctx.db.get("visitorsHere", b)]);
+  expect(aVisit?.publicId).not.toBe(bVisit?.publicId);
+  expect(guestName(aVisit!.publicId!)).toMatch(/^Visitor · /);
+  await t.mutation(api.visitors.move, { row: a, position: { x: 0, y: 1, z: 0 }, heading: 1 });
+  await t.mutation(api.visitors.move, { row: b, position: { x: 1, y: 1, z: 0 }, heading: 2 });
+  expect(await here(t)).toEqual(expect.arrayContaining([
+    { publicId: aVisit!.publicId, position: { x: 0, y: 1, z: 0 }, heading: 1, at: expect.any(Number) },
+    { publicId: bVisit!.publicId, position: { x: 1, y: 1, z: 0 }, heading: 2, at: expect.any(Number) },
+  ]));
+  const rows = await here(t);
+  expect(guestRows(rows, aVisit!.publicId)).toMatchObject([{
+    citizen: `visitor:${bVisit!.publicId}`,
+    visitor: true,
+    appearance: bVisit!.publicId,
+    name: guestName(bVisit!.publicId!),
+  }]);
+  expect(JSON.stringify(await here(t))).not.toContain(a);
+  vi.advanceTimersByTime(1000);
+  await t.mutation(api.visitors.move, { row: a, position: { x: 2, y: 1, z: 0 }, heading: 1 });
+  expect((await here(t)).find((p) => p.publicId === aVisit!.publicId)?.position.x).toBe(2);
+  expect(await t.run((ctx) => ctx.db.query("visitorPresence").collect())).toHaveLength(2);
+  expect(await t.run((ctx) => ctx.db.query("events").collect())).toEqual([]);
+});
+
+test("leaving, signing in, a stale report and expiry cannot keep a visitor pose visible", async () => {
+  const t = world();
+  const a = await arrive(t);
+  await t.mutation(api.visitors.move, { row: a, position: { x: 0, y: 1, z: 0 }, heading: 0 });
+  await t.mutation(api.visitors.leave, { row: a });
+  expect(await here(t)).toEqual([]);
+  await expect(t.mutation(api.visitors.move, { row: a, position: { x: 0, y: 1, z: 0 }, heading: 0 })).rejects.toThrow("ended");
+  const b = await arrive(t);
+  await t.mutation(api.visitors.move, { row: b, position: { x: 0, y: 1, z: 0 }, heading: 0 });
+  const { code } = await t.mutation(internal.claim.mint, {});
+  const claim = await t.mutation(api.claim.claim, { code });
+  if (claim.status !== "complete") throw new Error("claim failed");
+  const citizen = t.withIdentity(sessionIdentity(claim.tokens.accessToken));
+  expect(await citizen.mutation(api.visitors.report, { row: b })).toBeNull();
+  expect(await here(t)).toEqual([]);
+  await expect(citizen.mutation(api.visitors.move, { row: b, position: { x: 0, y: 1, z: 0 }, heading: 0 })).rejects.toThrow("Citizens");
+  const c = await arrive(t);
+  await t.mutation(api.visitors.move, { row: c, position: { x: 0, y: 1, z: 0 }, heading: 0 });
+  vi.advanceTimersByTime(LAW.natural.presence.presenceTimeoutSeconds * 1000 + 1);
+  expect(await here(t)).toEqual([]);
+  vi.advanceTimersByTime(seenMs);
+  await t.mutation(internal.visitors.sweep, {});
+  expect(await t.run((ctx) => ctx.db.query("visitorPresence").collect())).toEqual([]);
+});
+
+test("visitor moves obey bounds and running speed, and clearing a jump removes the old pose", async () => {
+  const t = world();
+  const row = await arrive(t);
+  await t.mutation(api.visitors.move, { row, position: { x: 0, y: 1, z: 0 }, heading: 0 });
+  await expect(t.mutation(api.visitors.move, { row, position: { x: 100, y: 1, z: 0 }, heading: 0 })).rejects.toThrow("too fast");
+  await expect(t.mutation(api.visitors.move, { row, position: { x: 0, y: 1, z: 0 }, heading: Number.NaN })).rejects.toThrow();
+  await t.mutation(api.visitors.clearPosition, { row });
+  expect(await here(t)).toEqual([]);
+  await t.mutation(api.visitors.move, { row, position: { x: 100, y: 1, z: 0 }, heading: 0 });
+  expect((await here(t))[0]?.position.x).toBe(100);
 });

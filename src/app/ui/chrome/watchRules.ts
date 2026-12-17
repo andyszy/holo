@@ -26,7 +26,7 @@ export function watchCard(answer: WatchAnswer | null | "unreachable", citizen = 
   if (answer === null) return null;
   if (answer === "unreachable") return { lead: "Holo could not find your agent just now", body: "It tries again in a moment. Keep this page open." };
   const sand = LAW.civil.sand;
-  const join = citizen ? "" : ` ${KEEP_SAND}`;
+  const join = citizen ? "" : ` Visitors appear under a random name and avatar while here; others see only your current position and facing, not a trail. ${KEEP_SAND}`;
   switch (answer.status) {
     case "site":
       return {

@@ -123,3 +123,32 @@ test("the next report keeps the row after a failure and forgets it after a null 
   expect(report.mock.calls).toEqual([[null], [row], [row], [null]]);
   counter.dispose();
 });
+
+test("a guest pose sender follows only the active page row, including late reports and sign-in", async () => {
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
+  const win = new EventTarget();
+  const report = vi.fn<typeof reportHere>();
+  const leave = vi.fn<typeof leaveHere>().mockResolvedValue(undefined);
+  const onRow = vi.fn();
+  let finish!: (id: Id<"visitorsHere">) => void;
+  report.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockResolvedValue(row);
+  const id = "2fc138aa-a740-4ec9-b609-d08b3ebd2b37";
+  const counter = createVisitorCounter({ document: doc, window: win, report, leave, onRow, publicId: id });
+  counter.setVisitor(true);
+  counter.started();
+  expect(report).toHaveBeenCalledWith(null, id);
+  doc.visibilityState = "hidden";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  finish("late" as Id<"visitorsHere">);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onRow).not.toHaveBeenCalledWith("late");
+  expect(leave).toHaveBeenCalledWith("late");
+  doc.visibilityState = "visible";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onRow).toHaveBeenLastCalledWith(row);
+  counter.setVisitor(false);
+  expect(onRow).toHaveBeenLastCalledWith(null);
+  expect(leave).toHaveBeenCalledWith(row);
+  counter.dispose();
+});

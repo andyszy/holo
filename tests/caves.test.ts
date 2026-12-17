@@ -326,6 +326,11 @@ test("checked preview, persistence, ownership, occupancy race and refill", { tim
   const land = () => t.mutation(internal.builds.land, { citizen, key, calls: [refill], meshes: {}, materials: {} });
   expect(await land()).toMatchObject({ ok: false, refusals: [{ message: expect.stringMatching(/Someone/) }] });
   await t.run(ctx => ctx.db.delete("presence", row));
+  const guest = await t.mutation(api.visitors.report, { publicId: crypto.randomUUID() });
+  if (!guest) throw new Error("visitor did not arrive");
+  await t.mutation(api.visitors.move, { row: guest, position: { x, y: 3.5, z: 2.5 }, heading: 0 });
+  expect(await land()).toMatchObject({ ok: false, refusals: [{ message: expect.stringMatching(/Someone/) }] });
+  await t.mutation(api.visitors.leave, { row: guest });
   expect(checkPlacements({ ...input, calls: [{ hook: "cave.refill", object }], caveContext: { ...survey, caves: [{ id: object, mine: false, cave }] } }).refusals[0]?.message).toMatch(/maker/);
   expect((await run(refill, "commit")).ok).toBe(true);
   expect(await live()).toEqual([]);
