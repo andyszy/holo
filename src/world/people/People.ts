@@ -70,6 +70,7 @@ export interface PeopleOptions {
   captions?: CaptionLayout;
   /** Ground height under (x, z), metres above the sea. */
   groundHeight: (x: number, z: number) => number;
+  supported?: (x: number, y: number, z: number) => boolean;
   /** The sea's surface at (x, z) now, metres (Water.surfaceHeight), so swimmers ride the swell. Calm sea at 0 if not set. */
   waterHeight?: (x: number, z: number) => number;
   /** The server's clock now, ms (synced; see src/net/clock.ts). */
@@ -436,7 +437,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       p.phase = (p.phase + ((p.speed * dt) / (stride * (1 + 0.5 * running))) * Math.PI * 2) % (Math.PI * 200);
 
       // Feet: the reported height, settled onto this browser's ground when walking on it.
-      const g = ground(pose.x, pose.z);
+      const g = options.supported?.(pose.x, pose.y, pose.z) ? pose.y : ground(pose.x, pose.z);
       let y = pose.y;
       if (!swimming && Math.abs(y - g) < 0.35) y = g;
       // A swimmer floats on the swell: the walker holds them under a calm sea, so add the surface's height here.
@@ -539,7 +540,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
     poseOf(citizen, out) {
       const p = citizen === selfId && ownP && list.includes(ownP) ? ownP : people.get(citizen);
       if (!p || p.fade <= 0) return 0;
-      const g = options.groundHeight(p.pose.x, p.pose.z);
+      const g = options.supported?.(p.pose.x, p.pose.y, p.pose.z) ? p.pose.y : options.groundHeight(p.pose.x, p.pose.z);
       out.x = p.pose.x;
       out.y = Math.abs(p.pose.y - g) < 0.35 ? g : p.pose.y;
       out.z = p.pose.z;

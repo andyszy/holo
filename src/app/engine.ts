@@ -34,7 +34,7 @@ import { dayPhase } from "@/world/clock";
 import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } from "@/world/sound";
 
 export type { InterfaceSound, SoundLevels };
-import { Walker } from "@/world/walker";
+import { createWalker, type Walker } from "@/world/walker";
 import { QualityController, TIERS, assertTiersMatchLaw, isTierName, pixelRatioFor, startingTier } from "@/world/quality";
 import { attachTouch, type WorldGesture } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
@@ -230,7 +230,7 @@ export async function startHolo(
     return null;
   }
 
-  const walker = new Walker(camera, law.movement, (x, z) => world.groundHeight(x, z), world.passages);
+  const walker = createWalker(camera, law.movement, world);
   // Everyone arrives under the monkeypod; ?start=beach keeps the old beach start.
   // ?start=x,z or ?start=x,z,faceX,faceZ stands at a place, for links to something built.
   const startAt = (params.get("start") ?? "").split(",").map(Number);

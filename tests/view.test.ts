@@ -133,7 +133,8 @@ describe("pull-in", () => {
 describe("the view rig", () => {
   const flat = () => 0;
   it("slides along a village wall without running through it", () => {
-    const walker = new Walker(new PerspectiveCamera(), law, flat, undefined, x => x > .3);
+    const walker = new Walker(new PerspectiveCamera(), law, flat);
+    walker.blocked = x => x > .3;
     walker.standAt(0, 0, 0, -1);
     walker.setPad(1, 1);
     walker.update(.25);

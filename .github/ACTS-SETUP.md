@@ -4,6 +4,22 @@ This is the list of settings that `bill.yml` and `enact.yml` expect, for the rep
 
 I have not checked any button or menu name below against GitHub's, Vercel's or Convex's pages as they are today. Every one in **bold** is how I expect it to read; if a page says something else, look for the nearest match.
 
+## Who picks up accepted petitions
+
+Convex schedules `billDrafts:wake` with the acceptance transaction (or restoration after a takedown). After commit it sends only `repository_dispatch` type `holo-bill-ready` to `andyszy/holo-sovereign`. No petition, claim or credential is in the payload. There is no drafting cron. A missed wake gets two more chances, after 5 and then 15 minutes. A full budget waits for the next UTC month.
+
+1. After sovereign review and pending bill reviews, install the private workflow on its default branch and deploy the public Convex changes through the usual release process. Verify the existing steward office and signed bill webhooks are working. Keep the public repository free of drafting secrets.
+2. Set `HOLO_CONVEX_SITE_URL` in the private worker to the deployment's `.convex.site` origin. Configure a dedicated `HOLO_DRAFT_TOKEN` in the private worker and Convex. Set `HOLO_DRAFT_DISPATCH_TOKEN` **only in Convex**, scoped to the private repository with Contents write for repository dispatch. Do not use the review App key or a deployment key. Leave dispatch unset in development.
+3. Reconcile outstanding branches, PRs and missed deliveries first. Petitions 2 and 6 are already in hand and excluded. Once ready for **paid** work, run the internal mutation `billDrafts:wake` with `{}` once on the target deployment for earlier acceptances. It is also the manual recovery after exhausted wakes or restored configuration. Removing the dispatch token stops new notifications; removing the worker token also blocks claims and finishes, so let active work settle first.
+
+The worker sends `Authorization: Bearer` with `HOLO_DRAFT_TOKEN` to `POST /api/v1/bills/claim` with `{runId, model, maxMicros}` (numeric GitHub run ID as a string, `claude-fable-5-2`, `5000000`). The response is `{claim:null}` or `{claim:{id,number,text,ruling,maxMicros}}`. Only the oldest eligible first draft can be claimed. One active claim reserves the full limit against the steward's month. `POST /api/v1/bills/finish` takes `{id,outcome,costMicros,pr?}` and returns `{ok:true}`. Report `opened`, `skipped` or `failed`, with actual micro-dollars (zero if unused, null if unknown). Identical finishes are safe to repeat. Known costs post once to the treasury books; unknown or lost work retains its worst case against the budget. After 45 minutes a lost worker stops blocking other petitions but may still settle. No claim is reissued. Finishing wakes the next eligible petition, never a refusal or follow-up.
+
+The sovereign can monitor **Petitions → Bill handoff** in Holo's drawer. This read-only fallback shows earlier and new acceptances for natural and civil law in filing order. It reflects recorded bills, not whether a drafting job is running. Check subsequent pages even if a page has no outstanding work. Taken-down petitions and world changes do not belong here.
+
+**No bill yet** means no bill is recorded. **Follow-up** means prior bills were refused or closed without another live bill. Neither means a retry is scheduled. Open the petition for its ruling and earlier bills. Check dispatch runs, branches, PRs (including drafts) and missed webhook deliveries before intervening. A refusal may need a revision on the same PR; a protected-path refusal needs the sovereign's decision.
+
+Only if dispatch has stopped and no work is in flight, coordinate one fallback draft from `bill/...` in this repository against its default branch, with exactly `Petition: N` on the first line of the body, substituting the number. Confirm the webhook recorded it and the worklist entry disappeared. The steward retains the pen; the usual Checks, steward review and proclamation still apply.
+
 ## The names the workflows use
 
 Two environments, each open only to the branch `main`:

@@ -20,5 +20,8 @@ export function buildPrompt(host: string, key: string | null, kind: "citizen" | 
   const identity = key === null ? "" : ` My ${kind === "visitor" ? "visitor" : "Holo"} key is ${key}.`;
   const line = idea?.split(/[\r\n\u2028\u2029]/).map((part) => part.trim()).filter(Boolean).join(" ");
   const request = line ? `this${sand}: ${line}` : `something${sand} based on what you know about me.`;
-  return `Read ${host}/build.${identity} Let's build ${request}`;
+  const petition = kind === "visitor" || key === null
+    ? "A visitor can make a small sand sculpture, not carve a walkable cave. If a real limit blocks my idea, explain that a citizen can petition to change it; a visitor cannot ask the steward or file."
+    : "If a real limit blocks my original idea, read the docket, then offer to draft a petition to change it even if a smaller version works. Keep my stated scope; don't invent a number. Don't file until I approve the exact public words.";
+  return `Read ${host}/build.${identity} Let's build ${request} Check what is already legal first, including connected hidden cave branches. ${petition}`;
 }

@@ -19,6 +19,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalMutation, type MutationCtx, query, type QueryCtx } from "./_generated/server";
 import { currentCitizen } from "./citizens";
 import { requireLiveKey } from "./agents";
+import { recordSignal } from "./agentDiagnostics";
 import { refuse } from "./errors";
 import { citizenAction, citizenMutation } from "./functions";
 import { LAW, LAW_TEXTS } from "./law";
@@ -174,6 +175,13 @@ export const finish = internalMutation({
       await recordSpend(ctx, { job: "answer", micros: spent.costMicros, worstCase: false, model, requestId: spent.requestId, ...(result.ok ? {} : { failure: result.code }) }, now);
     } else if (result.worstCaseMicros !== null) {
       await recordSpend(ctx, { job: "answer", micros: result.worstCaseMicros, worstCase: true, model, requestId: null, failure: result.code }, now);
+    }
+    try {
+      await recordSignal(ctx, "steward", result.ok
+        ? result.value.draftPetition ? "steward_draft_returned" : "steward_answer_only"
+        : "steward_answer_failed");
+    } catch (error) {
+      console.error("Could not record aggregate steward outcome", error);
     }
     if (!result.ok) return null;
     const a = result.value;

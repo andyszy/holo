@@ -1,5 +1,8 @@
 ---
 max_triangles_per_object: 60000
+max_walkable_faces: 768
+max_walkable_grade: 0.5
+boarding_height_meters: 1.5
 max_mesh_bytes: 2000000
 max_instances_per_object: 600
 max_rendered_triangles_per_build: 1200000
@@ -47,6 +50,14 @@ These calls are the only way anything is built, changed or taken away.
 - `object.place` puts a shape in the world with its materials, where, how turned and how large. It may repeat the shape up to 600 times (leaves on a branch, stones in a wall), and it may carry one plaque of plain text, which every browser draws in the world's own typeface.
 - `object.revise` and `object.remove` change or take away a thing you made. The old version stays in the record.
 - `cave.carve` cuts one cave or replaces one you made. `cave.refill` closes one you made. Each is a plan on its own, for citizens only. A new cave counts as one thing.
+
+## Walkable faces
+
+Each mark reserves 320 bytes of the plan's payload budget. Faces must have more than 0.000000005 square metres of horizontal area. For numerical rounding, grade and level comparisons allow 0.00000001 in grade or metres respectively.
+
+Only the maker may mark a stationary thing, by `walkable` on `object.place` or `object.revise`. No marks by default, including on old work. A mark is one whole upward-facing triangle of the checked mesh, at most 40 metres along each world axis like the thing itself, rising at most 1 in 2 in any direction. Up to 768 distinct faces per thing, no repeats of the object, moving materials, cave decorations or sand. Roofs, rigging and decorations give no support unless marked. A revision keeps the marks unless replaced; when changing the mesh, transform or plaque of marked work give the marks anew or clear them with `[]`.
+
+For boarding from water mark one edge on one flat face per thing, at sea level to 1.5 metres above it. Its midpoint must be over swimming water. The edge must extend at least 0.4 metres either side of the midpoint. Keep that strip clear on the thing: 0.4 metres out into the water from swimming feet to standing head height, and 0.4 metres in above the landing to standing head height. No plaque on a boarding object. The check shows a plan of the marked faces and boarding point, including for revisions. A change of marks needs its own unspent checked draft; if the thing changed since, check again.
 
 ## Caves
 

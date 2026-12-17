@@ -225,7 +225,7 @@ test("start writes and sends the citizen's idea in the first line", async () => 
   const { t, start } = await citizen();
   await start("  A lighthouse\nwith a bell  ");
   const first = (await lines(t))[0]!;
-  expect(first).toMatchObject({ role: "person", launch: true, text: "Read holo.build/build. My Holo key is $HOLO_KEY. Let's build this: A lighthouse with a bell" });
+  expect(first).toMatchObject({ role: "person", launch: true, text: buildPrompt("holo.build", "$HOLO_KEY", "citizen", "A lighthouse with a bell") });
   const request = fake.requests.find((r) => r.path === `${remote}/events`)!;
   expect(JSON.parse(request.body).events[0].input[0].content[0].text).toBe(first.text);
 });
@@ -237,7 +237,7 @@ test("start counts the idea like a message and refuses over 4,000 characters bef
   expect(await sessionRow(t)).toBeNull();
   expect(fake.requests).toHaveLength(0);
   await start(idea);
-  expect((await lines(t))[0]!.text.endsWith(idea)).toBe(true);
+  expect((await lines(t))[0]!.text).toBe(buildPrompt("holo.build", "$HOLO_KEY", "citizen", idea));
 });
 
 test("start takes nothing from the balance; only the vault credential receives the ordinary key", async () => {

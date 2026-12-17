@@ -19,10 +19,12 @@ import { appendEvent } from "./log";
 import type { ObjectMesh } from "./model";
 import type { MaterialGraph } from "../src/hooks/materials";
 import type { HookCall, Refusal, Vec3 } from "../src/hooks/plan";
+import { meshRequest, type MeshFeature } from "../src/hooks/gameplay";
 import { type ExistingObject, type MeasuredMesh, type ResolvedObject, buildEnvelope, checkPlacements } from "../src/hooks/placement";
 import { groundHeight } from "../src/hooks/terrain";
 import { type Cave, type CaveContext } from "../src/hooks/caves";
 import { bounds } from "./beach";
+import { changesGeometry } from "../src/server/meshChanges";
 
 function measuredOf(mesh: ObjectMesh): MeasuredMesh {
   return { triangles: mesh.triangles, bytes: mesh.bytes, min: mesh.min as Vec3, max: mesh.max as Vec3, slots: mesh.slots };
@@ -83,11 +85,13 @@ export async function caveSurvey(ctx: QueryCtx, citizen?: Id<"citizens">, diggin
 async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"agentKeys"> | undefined, objectIds: string[], digging = false) {
   const me = await ctx.db.get("citizens", citizen);
   const existing: [string, ExistingObject][] = [];
+  const revisions: { id: string; version: Id<"events">; glb: Id<"_storage">; feature?: string }[] = [];
   for (const raw of objectIds) {
     const id = ctx.db.normalizeId("objects", raw);
     const o = id ? await ctx.db.get("objects", id) : null;
     const e = o ? existingOf(o, citizen) : null;
     if (e) existing.push([raw, e]);
+    if (e?.mine && o?.mesh) revisions.push({ id: raw, version: o.updatedBy, glb: o.mesh.glb, ...(o.feature ? { feature: o.feature.kind } : {}) });
   }
   const handlesTaken: string[] = [];
   for (const p of LAW.civil.protected) {
@@ -100,7 +104,7 @@ async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"age
     siteRow && siteRow.expiresAt > Date.now()
       ? { id: siteRow._id, x: siteRow.x, z: siteRow.z, radius: siteRow.radius, title: siteRow.title, ...(siteRow.protected ? { protectedId: siteRow.protected } : {}) }
       : null;
-  return { authorName: me?.name ?? "", existing, handlesTaken, site, caveContext: await caveSurvey(ctx, citizen, digging) };
+  return { authorName: me?.name ?? "", existing, revisions, handlesTaken, site, caveContext: await caveSurvey(ctx, citizen, digging) };
 }
 
 /** What the plan will be checked against. Read by the evaluating action. */
@@ -151,6 +155,7 @@ export const land = internalMutation({
     key: v.optional(v.id("agentKeys")),
     keyName: v.optional(v.string()),
     calls: v.any(),
+    planHash: v.optional(v.string()),
     meshes: v.any(),
     materials: v.any(),
     agent: v.optional(v.object({ model: v.string(), harness: v.optional(v.string()) })),
@@ -174,6 +179,25 @@ export const land = internalMutation({
     const measured = Object.fromEntries(Object.entries(meshes).map(([id, m]) => [id, measuredOf(m)]));
     const result = checkPlacements(placementInput(calls, measured, args.materials as Record<string, MaterialGraph>, context, true));
     if (result.refusals.length) return { ok: false, refusals: result.refusals };
+    const requests = result.objects.map(o => meshRequest(calls[o.call]!));
+    const checked = requests.some(Boolean) && args.reuse ? await ctx.db.get("drafts", args.reuse.draft) : null;
+    const previews = checked?.objects as (DraftObjectView & { glb: Id<"_storage"> })[] | undefined;
+    const features = new Map<number, MeshFeature>();
+    for (const [i, o] of result.objects.entries()) {
+      const call = calls[o.call]!;
+      const request = requests[i], preview = previews?.[i];
+      const prior = context.revisions.find(r => r.id === o.object);
+      if (!request && !preview?.feature && !(prior?.feature && changesGeometry(call))) continue;
+      if (!request || !checked || checked.planHash !== args.planHash || !sameMaker(checked, args) ||
+          (call.hook !== "object.place" && call.hook !== "object.revise") || (call.hook === "object.revise" && !prior) ||
+          !preview?.feature || preview.feature.kind !== request.kind || preview.object !== (o.object ?? null) ||
+          preview.glb !== (o.mesh ? meshes[o.mesh]?.glb : prior?.glb) || preview.version !== (prior?.version ?? null) ||
+          preview.feature.faces.length !== request.faces.length ||
+          preview.feature.faces.some((f, j) => f.face !== request.faces[j]!.face || f.edge !== request.faces[j]!.edge)) {
+        return { ok: false, refusals: [{ call: o.call, hook: call.hook, code: "NOT_CHECKED", message: "Check the mesh feature on the current object and inspect its preview again." }] };
+      }
+      features.set(i, preview.feature);
+    }
     const placing = result.objects.filter((o) => o.kind === "place").length;
     if (placing > 0) {
       const day = 86_400_000;
@@ -195,8 +219,9 @@ export const land = internalMutation({
       }
     }
 
-    const objects: BuiltObject[] = result.objects.map((o: ResolvedObject) => ({
+    const objects: BuiltObject[] = result.objects.map((o: ResolvedObject, i) => ({
       kind: o.kind,
+      ...(features.has(i) ? { feature: features.get(i)! } : {}),
       ...(o.cave ? { cave: o.cave } : {}),
       ...(o.object ? { object: o.object } : {}),
       name: o.name,
@@ -367,6 +392,8 @@ export const dropFiles = internalMutation({
 });
 
 export interface DraftObjectView {
+  feature?: MeshFeature;
+  version?: string | null;
   cave?: Cave;
   kind: "place" | "revise";
   object: string | null;

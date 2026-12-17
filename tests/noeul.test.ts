@@ -52,7 +52,8 @@ test("Noeul clears the protected tree and the east cave, with an open lane past 
     const floor = (x: number, z: number) => village.height(x, z) ?? groundHeight(x, z);
     const cave = tiles({ mouth: [17, -3], floor: -2, height: 2.5, cells: [[17, -10]] });
     const passages = new Map(cave.map(tile => [key(tile.i, tile.j), tile]));
-    const walker = new Walker(new PerspectiveCamera(), LAW.natural.movement, floor, passages, village.blocked);
+    const walker = new Walker(new PerspectiveCamera(), LAW.natural.movement, floor, passages);
+    walker.blocked = village.blocked;
     walker.standAt(39, 37, 39, 4);
     walker.setPad(1, 0);
     for (let i = 0; i < 480; i++) walker.update(1 / 60);
