@@ -14,6 +14,7 @@ import type { NaturalLaw } from "@/law/types";
 import { dayPhase, moonDirection, sunDirection } from "./clock";
 import { Glass } from "./glass";
 import { Grass } from "./grass";
+import { covered, mount } from "./hanok/village";
 import { Ground, Scatter } from "./scatter";
 import { Island, TERRAIN_HALF_SIZE } from "./island";
 import type { QualitySettings } from "./quality";
@@ -39,6 +40,7 @@ export interface WorldOptions {
 export class World {
   readonly scene = new Scene();
   readonly flashlight = new Flashlight();
+  readonly village: ReturnType<typeof mount>;
   readonly island: Island;
   readonly grass: Grass;
   readonly scatter: Scatter;
@@ -79,6 +81,8 @@ export class World {
 
     this.island = new Island(seed, quality.islandSegments);
     this.ground = new Ground(this.island.mesh.geometry);
+    this.ground.covered = covered;
+    this.village = mount(this.scene, (x, z) => this.ground.sample(x, z));
     this.grass = new Grass(seed, this.island.shape, this.ground, quality.name);
     this.scatter = new Scatter(seed, this.island.shape, this.ground, quality.name);
     this.scene.add(this.grass.group, this.scatter.group);
@@ -157,6 +161,7 @@ export class World {
     const segments = caves.length ? 2 * TERRAIN_HALF_SIZE / CELL : this.quality.islandSegments;
     this.island.setSegments(segments, this.ground.holes);
     this.ground.setGeometry(this.island.mesh.geometry);
+    this.village.fit();
     this.grass.setTier(this.quality.name);
     this.scatter.setTier(this.quality.name);
     this.shadowFresh = false;
@@ -164,11 +169,17 @@ export class World {
 
   /** Ground height under (x, z), never below the sea floor. */
   groundHeight(x: number, z: number): number {
+    const paving = this.village.height(x, z);
+    if (paving !== undefined) return paving;
     if (this.passages.size && Math.abs(x) < TERRAIN_HALF_SIZE && Math.abs(z) < TERRAIN_HALF_SIZE) {
       const cap = this.caps.get(atCell(x, z));
       return cap ? capHeight(cap, x, z) : this.ground.sample(x, z);
     }
     return this.island.shape.heightAt(x, z);
+  }
+
+  get canvas() {
+    return this.renderer.domElement;
   }
 
   /** Set every time-dependent part of the scene to world time `t` (seconds). */
@@ -253,6 +264,7 @@ export class World {
     if (!this.passages.size) this.island.setSegments(quality.islandSegments);
     if (changed) {
       this.ground.setGeometry(this.island.mesh.geometry);
+      this.village.fit();
       this.grass.setTier(quality.name);
       this.scatter.setTier(quality.name);
     }
@@ -311,6 +323,7 @@ export class World {
   }
 
   dispose(): void {
+    this.village.dispose();
     this.flashlight.dispose();
     this.rock?.geometry.dispose();
     this.rock?.material.dispose();

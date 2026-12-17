@@ -23,9 +23,10 @@ import { TIERS } from "./quality";
  * The analytic surface can differ from the rendered one by an entire pebble. */
 export class Ground {
   holes = new Set<string>();
+  covered?: (x: number, z: number) => boolean;
 
   cut(x: number, z: number) {
-    return this.holes.size > 0 && this.holes.has(atCell(x, z));
+    return (this.holes.size > 0 && this.holes.has(atCell(x, z))) || !!this.covered?.(x, z);
   }
   private segments = 0;
   private cell = 0;

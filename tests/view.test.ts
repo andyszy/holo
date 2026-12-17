@@ -132,6 +132,17 @@ describe("pull-in", () => {
 
 describe("the view rig", () => {
   const flat = () => 0;
+  it("slides along a village wall without running through it", () => {
+    const walker = new Walker(new PerspectiveCamera(), law, flat);
+    walker.blocked = x => x > .3;
+    walker.standAt(0, 0, 0, -1);
+    walker.setPad(1, 1);
+    walker.update(.25);
+    expect(walker.feet.x).toBeGreaterThan(.26);
+    expect(walker.feet.x).toBeLessThanOrEqual(.3);
+    expect(walker.feet.z).toBeLessThan(-.8);
+  });
+
   const make = (mode: "first" | "third") => {
     const camera = new PerspectiveCamera(55, 1.6, 0.5, 30000);
     const walker = new Walker(camera, law, flat);

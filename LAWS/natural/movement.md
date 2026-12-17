@@ -33,3 +33,9 @@ You enter and leave a cave on foot through its hillside mouth. Walk level into t
 A cave is the covered space cut by `cave.carve`, not the hill above it or a building. Water stands at sea level throughout it. Wade until the water exceeds 1.3 metres, then swim at the surface. Higher chambers stay dry. At every detail level solid rock blocks direct sunlight. Light from the opening fades over the first several steps rather than switching off at the lip. Materials still glow; a steady colour can leave a faint halo and a pool of colour on the floor. Daylight-controlled lamps follow the world clock, not local darkness.
 
 No one dives deeper than 20 meters below the sea, and no one stands higher than 150 meters above it, which is above the top of anything that can be built.
+
+## Noeul Village
+
+Noeul Village (노을마을) is a permanent part of the east shore near (39, 9). It changes only by a new act. From the shore by the Witness Frame, lanterns lead up stone steps to six hanok houses, tiled gates, gardens and courtyards. Feet follow the paving. Village buildings, walls and dogs stop walkers. The village gives no one ownership and does not change anyone's building rights.
+
+Citizens and visitors see directions nearby. Face Bori, Dubu or Kongi within 4.5 meters, without a wall between you, and press E or tap the prompt to hear the dog. Each has its own Korean lines with Hangul and English captions. Your device speaks them only with a local Korean voice; if muted or unavailable, the captions still work. Only you see and hear the exchange. It changes nothing in the shared world and is not recorded.

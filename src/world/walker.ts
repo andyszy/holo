@@ -48,6 +48,7 @@ export function createWalker(camera: PerspectiveCamera, law: MovementLaw, world:
 }
 
 export class Walker {
+  blocked?: (x: number, z: number) => boolean;
   yaw = 0;
   pitch = 0;
   /** How far a drag may tilt the view down and up, radians. The view from behind (src/world/view) narrows it. */
@@ -236,6 +237,7 @@ export class Walker {
 
   // A covered tile has two floors. Only crossing the daylight lip selects the lower one.
   private moveAcross(x: number, z: number) {
+    if (!this.passage && this.blocked?.(x, z)) return;
     const map = this.passages!;
     const t = map.get(atCell(x, z));
     const old = this.passage;
@@ -321,6 +323,9 @@ export class Walker {
       if (this.passages?.size) {
         this.moveAcross(this.feet.x + this.move.x, this.feet.z);
         this.moveAcross(this.feet.x, this.feet.z + this.move.z);
+      } else if (this.blocked) {
+        if (!this.blocked(this.feet.x + this.move.x, this.feet.z)) this.feet.x += this.move.x;
+        if (!this.blocked(this.feet.x, this.feet.z + this.move.z)) this.feet.z += this.move.z;
       } else {
         this.feet.x += this.move.x;
         this.feet.z += this.move.z;
