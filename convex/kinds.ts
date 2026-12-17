@@ -104,6 +104,7 @@ export type Written = Doc<"events">;
 
 /** One object in a `build.committed` event, as it now stands. */
 export interface BuiltObject {
+  feature?: import("../src/hooks/gameplay").MeshFeature;
   cave?: import("../src/hooks/caves").Cave;
   kind: "place" | "revise";
   object?: string;
@@ -911,6 +912,7 @@ export const KINDS: Record<string, KindRule> = {
           scale: o.scale,
           instances: o.instances ?? undefined,
           plaque: o.plaque ?? undefined,
+          ...(o.feature ? { feature: o.feature.faces.length ? o.feature : undefined } : {}),
           ...(p.agent ? { model: p.agent.model } : {}),
         };
         const position = { x: o.position[0], y: o.position[1], z: o.position[2] };

@@ -10,7 +10,7 @@ import Link from "next/link";
 import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 
 import type { HoloView } from "../../engine";
-import { type Account, type Me, type Site, watchAccount } from "@/net";
+import { type Account, type Docket, type Me, type Site, watchAccount, watchBillHandoff } from "@/net";
 import { SIGN_IN_HREF } from "../../claim/links";
 import { type DrawerTheme, FONT, Icon, usdFromMicros } from "../kit";
 import { type LawEntry, laws } from "./laws";
@@ -292,6 +292,7 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
         <NavRow icon={pageIcon} current={samePage(page, { kind: "docket" })} onClick={() => onNavigate({ kind: "docket" })}>
           <span style={rowText}>Docket</span>
         </NavRow>
+        {me?.role === "sovereign" ? <BillHandoff onNavigate={onNavigate} /> : null}
 
         <NavSection>Code of Laws</NavSection>
         {lawRows("charter")}
@@ -303,6 +304,37 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
       </div>
       <AccountRow page={page} onNavigate={onNavigate} me={me} />
     </nav>
+  );
+}
+
+function BillHandoff({ onNavigate }: { onNavigate(page: DrawerPage): void }) {
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [result, setResult] = useState<Docket | "error">();
+  useEffect(() => watchBillHandoff(cursor, setResult, () => setResult("error")), [cursor]);
+
+  function move(to: string | null) {
+    setResult(undefined);
+    setCursor(to);
+  }
+
+  if (result && result !== "error" && !result.page.length && result.isDone && cursor === null) return null;
+  return (
+    <section aria-label="Bill handoff" style={{ padding: "4px 10px 6px 35px", color: C.muted, font: `400 13px/1.45 ${FONT}` }}>
+      <strong>Bill handoff</strong>
+      {result === "error" ? <div role="alert">Could not load petitions.</div> : !result ? <div>Loading…</div> : (
+        <>
+          {result.page.length ? <div>Drafting may already be in progress. Check dispatch before intervening.</div> : <div>None on this page.</div>}
+          {result.page.map((p) => (
+            <div key={p.number}>
+              <TextButton onClick={() => onNavigate({ kind: "petition", number: p.number })}>Petition {p.number}</TextButton>
+              {" · "}{("handoff" in p && p.handoff === "follow_up") ? "Follow-up" : "No bill yet"}
+            </div>
+          ))}
+          {!result.isDone ? <div><TextButton onClick={() => move(result.continueCursor)}>Next page</TextButton></div> : null}
+        </>
+      )}
+      {cursor !== null ? <TextButton onClick={() => move(null)}>Back to first</TextButton> : null}
+    </section>
   );
 }
 

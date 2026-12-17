@@ -7,7 +7,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { vInviteGift, vMode, vReserveKind, vStripeRef, vTokenEntryKind, vTreasuryKind } from "./ledgerKinds";
-import { vAuthor, vBillState, vBillStep, vObjectMesh, vPetitionStatus, vPoint, vReality, vRuling, vVisibility } from "./model";
+import { vAuthor, vBillState, vBillStep, vMeshFeature, vObjectMesh, vPetitionStatus, vPoint, vReality, vRuling, vVisibility } from "./model";
 
 export default defineSchema({
   /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
@@ -675,6 +675,7 @@ export default defineSchema({
     scale: v.optional(v.number()),
     instances: v.optional(v.any()),
     plaque: v.optional(v.any()),
+    feature: v.optional(vMeshFeature),
     /** The model its agent said built it (LAWS/civil/agents.md), normalised. On its word. */
     model: v.optional(v.string()),
   })

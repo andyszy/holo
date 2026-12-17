@@ -12,6 +12,15 @@ export type DocketPetition = Docket["page"][number];
 export type Petition = NonNullable<FunctionReturnType<typeof api.petitions.one>>;
 export type PetitionStatus = DocketPetition["status"];
 
+export function watchBillHandoff(cursor: string | null, callback: (page: Docket) => void, onError: (error: Error) => void) {
+  const conn = connect();
+  if (!conn) {
+    onError(new Error("This copy of Holo isn't connected to a server."));
+    return () => {};
+  }
+  return conn.client.onUpdate(api.petitions.docket, { awaitingBill: true, paginationOpts: { numItems: 8, cursor } }, callback, onError);
+}
+
 /** The newest `count` petitions, newest first, and whether there are older ones. */
 export function watchDocket(count: number, callback: (docket: { petitions: DocketPetition[]; more: boolean }) => void): () => void {
   const conn = connect();

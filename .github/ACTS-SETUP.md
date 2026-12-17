@@ -4,6 +4,14 @@ This is the list of settings that `bill.yml` and `enact.yml` expect, for the rep
 
 I have not checked any button or menu name below against GitHub's, Vercel's or Convex's pages as they are today. Every one in **bold** is how I expect it to read; if a page says something else, look for the nearest match.
 
+## Who picks up accepted petitions
+
+The sovereign can monitor **Petitions → Bill handoff** in Holo's drawer. This read-only fallback shows earlier and new acceptances for natural and civil law in filing order. It reflects recorded bills, not whether a drafting job is running. Check subsequent pages even if a page has no outstanding work. Taken-down petitions and world changes do not belong here.
+
+**No bill yet** means no bill is recorded. **Follow-up** means prior bills were refused or closed without another live bill. Neither means a retry is scheduled. Open the petition for its ruling and earlier bills. Check dispatch runs, branches, PRs (including drafts) and missed webhook deliveries before intervening. A refusal may need a revision on the same PR; a protected-path refusal needs the sovereign's decision.
+
+Only if dispatch has stopped and no work is in flight, coordinate one fallback draft from `bill/...` in this repository against its default branch, with exactly `Petition: N` on the first line of the body, substituting the number. Confirm the webhook recorded it and the worklist entry disappeared. The steward retains the pen; the usual Checks, steward review and proclamation still apply.
+
 ## The names the workflows use
 
 Two environments, each open only to the branch `main`:

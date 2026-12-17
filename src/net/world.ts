@@ -48,10 +48,10 @@ export function watchPresence(callback: (here: Presence[]) => void): () => void 
 }
 
 /** Send the signed-in citizen's position. The server checks it against the law; a refusal rejects. */
-export async function sendPosition(position: { x: number; y: number; z: number }, heading: number): Promise<void> {
+export async function sendPosition(position: { x: number; y: number; z: number }, heading: number, support?: string): Promise<void> {
   const conn = connect();
   if (!conn) return;
-  await conn.client.mutation(api.presence.move, { reality: REALITY, position, heading });
+  await conn.client.mutation(api.presence.move, { reality: REALITY, position, heading, ...(support ? { support } : {}) });
 }
 
 /** Redeem a claim code and keep the session in this browser. */
