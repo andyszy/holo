@@ -22,3 +22,9 @@ A citizen's own agent may also ask where they stand, as the law of agents says (
 A visitor is seen by no one. When a visitor copies a line for their own agent, the page tells that agent alone where the visitor stands, for as long as the visitor's key lasts. Nothing else about a visitor is kept.
 
 Everyone can see how many visitors are looking around now. No one can see who they are or where they stand. A visitor's page that has drawn the world and is in view tells the world every 20 seconds that it is still there. For each such page the world keeps one row holding only the time it last did so, with no name, key, address or place, and nothing about it enters the permanent record. A page that is hidden, closed or signed in drops its row at once. A visitor counts while their page has spoken in the last 60 seconds, and the world deletes a row it has not heard from in that time within five minutes. A citizen who is signed in is never counted as a visitor.
+
+## Private portraits
+
+A citizen may name their own unprotected permanent public object "Photo booth: " followed by a title to offer portraits. A person two to eight metres from its base can open its card and ask for a picture. After a cancellable three-second countdown, the page draws the island from the booth toward that person's own figure. The person can save the preview as a PNG or discard it.
+
+Only that person's figure appears in the portrait. The portrait uses the same figure as the view from behind. A citizen’s appearance comes from their name. A visitor’s appearance comes from a made-up name kept in that browser session. Other people, their name labels and agents’ twinkles are left out. Taking a portrait uses no device camera, runs no builder code, sends no image or notice to anyone and creates no record. Walking by does nothing.
