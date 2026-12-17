@@ -331,7 +331,7 @@ function checkPlaque(p: Plaque, law: BuildingLaw, r: (code: string, message: str
 // ---------------------------------------------------------------------------
 // Placement geometry: world bounds of a mesh under a transform and instances.
 
-function rotate(v: Vec3, r: Vec3 | undefined): Vec3 {
+export function rotate(v: Vec3, r: Vec3 | undefined): Vec3 {
   if (!r) return v;
   let [x, y, z] = v;
   const [rx, ry, rz] = r;

@@ -40,6 +40,10 @@ export function caveSection(c: Cave) {
       rect(30 + col, top, 1, screen(floor) - top, t.slope ? 0xffbb60 : 0xfff3c9);
     }
   }
+  return rgbPng(w, h, image);
+}
+
+export function rgbPng(w: number, h: number, image: Buffer) {
   const chunk = (name: string, data: Buffer) => {
     const block = Buffer.alloc(data.length + 12);
     block.writeUInt32BE(data.length);

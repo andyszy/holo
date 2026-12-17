@@ -43,6 +43,10 @@ const SWIM_EYE = 0.14;
 /** Height of the gentle swell bob while swimming, in metres. */
 const BOB = 0.06;
 
+export function createWalker(camera: PerspectiveCamera, law: MovementLaw, world: Pick<import("./World").World, "groundHeight" | "passages">) {
+  return new Walker(camera, law, (x, z) => world.groundHeight(x, z), world.passages);
+}
+
 export class Walker {
   yaw = 0;
   pitch = 0;

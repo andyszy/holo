@@ -33,6 +33,9 @@ import { checkSandCalls, checkSandObjects } from "../src/hooks/sand";
 import { groundHeight } from "../src/hooks/terrain";
 import { CELL, footprint, overlaps } from "../src/hooks/caves";
 import { caveSection } from "../src/server/caveSection";
+import { meshRequest, type MeshFeature } from "../src/hooks/gameplay";
+import { inspectFeature } from "../src/server/meshFeature";
+import { changesGeometry } from "../src/server/meshChanges";
 import { planAgent } from "../src/hooks/agent";
 import { type LoosePieces, loosePieces, reviewObject, standLink } from "../src/hooks/review";
 import { planHash } from "../src/server/planHash";
@@ -343,7 +346,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
   const context = actor.citizen && !sand
     ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(c => c.hook.startsWith("cave.")) })
-    : { authorName: "", site: null, existing: [], handlesTaken: [], caveContext: undefined };
+    : { authorName: "", site: null, existing: [], revisions: [], handlesTaken: [], caveContext: undefined };
   const materials = new Map<string, MaterialGraph>([...shape.materials].map(([id, m]) => [id, m.graph]));
   const placed = checkPlacements({
     calls,
@@ -367,6 +370,28 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       refusals.push({ call: null, hook: null, code: "CAVE_RESERVED", message: "Keep the cave and its approach clear." });
     }
     refusals.push(...checkSandObjects(placed.objects, groundHeight, sandContext.otherSites, LAW.civil.sand, visitor));
+  }
+  if (refusals.length) return { ok: false, mode, refusals, meshes };
+  const inspected = new Map<number, { feature: MeshFeature; png: Uint8Array }>();
+  for (const o of placed.objects) {
+    const call = calls[o.call]!;
+    if (call.hook !== "object.place" && call.hook !== "object.revise") continue;
+    const request = meshRequest(call);
+    const prior = context.revisions.find(r => r.id === o.object);
+    if (!request && !(prior?.feature && changesGeometry(call))) continue;
+    if (!request || sand || !actor.citizen || (call.hook === "object.revise" && !prior)) {
+      refusals.push({ call: o.call, hook: call.hook, code: "BAD_FEATURE", message: "Supply or clear mesh features on your own permanent object when changing its geometry." });
+      continue;
+    }
+    if (mode !== "check") continue;
+    let mesh = o.mesh ? evaluated.get(o.mesh)?.mesh : undefined;
+    if (!o.mesh && prior) {
+      const blob = await ctx.storage.get(prior.glb);
+      if (blob) mesh = readGlb(new Uint8Array(await blob.arrayBuffer()));
+    }
+    const review = mesh ? inspectFeature(request, mesh, o, law, LAW.natural.movement) : { problem: "The mesh is unavailable for checking." };
+    if ("problem" in review) refusals.push({ call: o.call, hook: call.hook, code: "BAD_FEATURE", message: review.problem, law: "LAWS/natural/building.md" });
+    else inspected.set(o.call, review);
   }
   if (refusals.length) return { ok: false, mode, refusals, meshes };
   // Check before commit (LAWS/civil/agents.md): asked last, so a plan with other problems hears about those first.
@@ -481,6 +506,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   if (mode === "commit" && actor.citizen) {
     const landed = await ctx.runMutation(internal.builds.land, {
       citizen: actor.citizen,
+      planHash: hash,
       ...(actor.key ? { key: actor.key } : {}),
       ...(actor.keyName ? { keyName: actor.keyName } : {}),
       calls,
@@ -500,6 +526,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   for (const o of placed.objects) {
     const meshId = o.mesh;
     const previewFiles: Record<string, Id<"_storage">> = {};
+    const review = inspected.get(o.call);
+    const prior = review && context.revisions.find(r => r.id === o.object);
+    if (review) files.push((previewFiles[review.feature.kind] = await store(ctx, review.png, "image/png")));
     if (o.cave) files.push((previewFiles.section = await store(ctx, caveSection(o.cave), "image/png")));
     if (meshId) {
       // Previews share what is left of the plan's sandbox time; without time left, the draft has no pictures.
@@ -519,7 +548,8 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       kind: o.kind,
       object: o.object ?? null,
       name: o.name,
-      glb: meshId ? stored[meshId]!.glb : null,
+      glb: meshId ? stored[meshId]!.glb : prior?.glb ?? null,
+      ...(review ? { feature: review.feature, version: prior?.version ?? null } : {}),
       previewFiles,
       triangles: o.measured.triangles,
       slots: o.measured.slots,

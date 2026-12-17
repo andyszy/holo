@@ -47,6 +47,13 @@ export type Author = Infer<typeof vAuthor>;
 
 /** A point in the world, in meters. +X east, +Y up, -Z north. */
 export const vPoint = v.object({ x: v.number(), y: v.number(), z: v.number() });
+export const vMeshFeature = v.object({
+  kind: v.string(),
+  faces: v.array(v.object({
+    face: v.number(), edge: v.optional(v.number()),
+    a: v.array(v.number()), b: v.array(v.number()), c: v.array(v.number()),
+  })),
+});
 export type Point = Infer<typeof vPoint>;
 
 /** A checked mesh as stored: GLB and recipe source in file storage, and what the server measured. */
