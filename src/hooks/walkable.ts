@@ -81,6 +81,17 @@ function edgeFrame({ a, b }: Surface) {
   };
 }
 
+/** A running step can pass a ramp crest in one tick. Only transfer where
+ * the two planes meet within the sole's reach of both actual triangles. */
+export function crossesCrest(floor: Surface, next: Surface, oldX: number, oldZ: number, x: number, z: number) {
+  const gap = heightAt(next, oldX, oldZ, true) - heightAt(floor, oldX, oldZ, true);
+  const rise = heightAt(floor, x, z, true) - heightAt(next, x, z, true);
+  if (gap <= 0 || rise < 0) return false;
+  const t = gap / (gap + rise);
+  const px = oldX + t * (x - oldX), pz = oldZ + t * (z - oldZ);
+  return Number.isFinite(footHeight(floor, px, pz)) && Number.isFinite(footHeight(next, px, pz));
+}
+
 export function boarding(f: Surface, oldX: number, oldZ: number, x: number, z: number, reach: number) {
   if (f.edge === undefined) return false;
   const edge = edgeFrame(f);

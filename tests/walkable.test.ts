@@ -3,6 +3,7 @@ import { PerspectiveCamera } from "three";
 import { expect, test } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { LAW } from "../convex/law";
+import { acceptsContact } from "../src/hooks/gameplay";
 import { checkPlanShape, type Vec3 } from "../src/hooks/plan";
 import { checkFaces, heightAt, reviewAccess, type Surface } from "../src/hooks/walkable";
 import { Surfaces } from "../src/world/surfaces";
@@ -88,6 +89,42 @@ test("a ramp follows feet uphill, but a higher face never hoists someone standin
   w.update(0.2);
   expect(w.feet.y).toBeLessThan(0.45);
   expect(w.support).toBeUndefined();
+});
+
+test("a running step transfers only at a reachable crest and reports valid contact on each build", () => {
+  for (const { end, lift, transfer } of [
+    { end: 0, lift: 0, transfer: true },
+    { end: 0.019, lift: 0, transfer: true },
+    { end: 0.021, lift: 0, transfer: false },
+    { end: 0, lift: 0.04, transfer: false },
+  ]) {
+    const ramp: Surface = { face: 0, a: [-1, 1 - end / 2, end], b: [0, 0, 2], c: [1, 1 - end / 2, end] };
+    const deck: Surface = { ...face, edge: undefined, a: [-1, 1 + lift, 0], b: [1, 1 + lift, 0], c: [0, 1 + lift, -2] };
+    const { w, index } = scene(() => 0);
+    index.set([{ id: "ramp", walkable: [ramp] }, { id: "deck", walkable: [deck] }]);
+    w.standAt(0, 2.01, 0, -1);
+    w.setPad(1, 0);
+    for (let tick = 0; tick < 54; tick++) {
+      w.update(1 / 120);
+      if (transfer) {
+        const onRamp = w.feet.z > 0;
+        expect(w.support).toBe(onRamp ? "ramp" : "deck");
+        expect(acceptsContact({ kind: "walkable", faces: [onRamp ? ramp : deck] }, w.feet, movement)).toBe(true);
+      }
+    }
+    expect(w.feet.z).toBeCloseTo(-0.24);
+    if (!transfer) {
+      expect(w.support).toBeUndefined();
+      expect(w.feet.y).toBeLessThan(1 + lift);
+    } else {
+      expect(w.support).toBe("deck");
+      expect(w.feet.y).toBe(1);
+      w.setPad(-1, 0);
+      w.update(0.1);
+      expect(w.support).toBe("ramp");
+      expect(w.feet.y).toBeCloseTo(1 - w.feet.z / 2);
+    }
+  }
 });
 
 test("falling feet land when the uphill step crosses the ramp before gravity does", () => {

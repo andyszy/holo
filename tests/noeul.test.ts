@@ -2,17 +2,22 @@
 import { Box3, InstancedMesh, Matrix4, Mesh, PerspectiveCamera, Scene, Vector3 } from "three";
 import { expect, test, vi } from "vitest";
 import { LAW } from "../convex/law";
-import { key, tiles } from "../src/hooks/caves";
-import { groundHeight } from "../src/hooks/terrain";
+import { CELL, key, tiles } from "../src/hooks/caves";
+import { groundHeight, TERRAIN_HALF_SIZE, TERRAIN_SEED } from "../src/hooks/terrain";
 import { mount } from "../src/world/hanok/village";
+import { Island } from "../src/world/island";
+import { Ground } from "../src/world/scatter";
 import { Walker } from "../src/world/walker";
 
-test("Noeul clears the protected tree and the east cave, with an open lane past the dogs", () => {
+test.each(["analytic", "cave grid"])("Noeul clears protected sites and connects the streets past the dogs (%s)", terrain => {
   // Only the leaf cutouts and painted name board need a canvas.
   const paint = new Proxy({}, { get: () => () => {} });
   vi.stubGlobal("document", { createElement: () => ({ getContext: () => paint }) });
   const scene = new Scene();
-  const village = mount(scene, groundHeight);
+  const island = terrain === "cave grid" ? new Island(TERRAIN_SEED, 2 * TERRAIN_HALF_SIZE / CELL) : undefined;
+  const grid = island && new Ground(island.mesh.geometry);
+  const sample = grid ? (x: number, z: number) => grid.sample(x, z) : groundHeight;
+  const village = mount(scene, sample);
   try {
     scene.updateMatrixWorld();
     const tree = LAW.civil.protected.find(p => p.id === "monkeypod")!;
@@ -49,7 +54,7 @@ test("Noeul clears the protected tree and the east cave, with an open lane past 
     });
     expect(clearance).toBeGreaterThan(tree.keepClearMeters);
     expect(north).toBeGreaterThan(-5.25);
-    const floor = (x: number, z: number) => village.height(x, z) ?? groundHeight(x, z);
+    const floor = (x: number, z: number) => village.height(x, z) ?? sample(x, z);
     const cave = tiles({ mouth: [17, -3], floor: -2, height: 2.5, cells: [[17, -10]] });
     const passages = new Map(cave.map(tile => [key(tile.i, tile.j), tile]));
     const walker = new Walker(new PerspectiveCamera(), LAW.natural.movement, floor, passages);
@@ -59,11 +64,31 @@ test("Noeul clears the protected tree and the east cave, with an open lane past 
     for (let i = 0; i < 480; i++) walker.update(1 / 60);
     expect(walker.feet.z).toBeGreaterThan(0);
     expect(walker.feet.z).toBeLessThan(2);
+    walker.setPad(-1, 0);
+    for (let i = 0; i < 480; i++) walker.update(1 / 60);
+    expect(walker.feet.z).toBeGreaterThan(36);
+    for (const z of [5, 13]) {
+      for (const direction of [-1, 1]) {
+        for (const [speed, frames] of [[1, 48], [.75, 200]] as const) {
+          walker.standAt(39, z, 39 + direction, z);
+          for (const push of [speed, -speed]) {
+            walker.setPad(push, 0);
+            for (let i = 0; i < frames; i++) {
+              walker.update(1 / 60);
+              expect(walker.grounded).toBe(true);
+              expect(walker.feet.y).toBeCloseTo(village.height(walker.feet.x, z)!);
+            }
+            expect(walker.feet.x).toBeCloseTo(push > 0 ? 39 + direction * 4 : 39);
+          }
+        }
+      }
+    }
     expect(village.blocked(37.95, 8.85)).toBe(true);
     expect(village.blocked(39.95, 2)).toBe(true);
     expect(village.blocked(33.04, 5.06)).toBe(true);
   } finally {
     village.dispose();
+    island?.dispose();
     vi.unstubAllGlobals();
   }
 });
