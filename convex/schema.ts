@@ -901,6 +901,8 @@ export default defineSchema({
    * not part of the permanent record (LAWS/natural/presence.md). Ghosts have no row.
    */
   presence: defineTable({
+    aircraft: v.optional(v.id("objects")),
+    revision: v.optional(v.id("events")),
     reality: vReality,
     citizen: v.id("citizens"),
     position: vPoint,
@@ -908,6 +910,7 @@ export default defineSchema({
     at: v.number(),
   })
     .index("by_citizen", ["citizen"])
+    .index("by_aircraft", ["aircraft"])
     .index("by_reality_at", ["reality", "at"]),
 
   /**

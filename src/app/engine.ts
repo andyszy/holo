@@ -44,6 +44,7 @@ import { createVisitorCounter } from "@/world/people/visitorCount";
 import { createVisitorReporter } from "@/world/people/visitorReport";
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { hereNow } from "@/world/people/hereNow";
+import { attachFlight } from "@/world/flight";
 import { attachPeople } from "@/world/people/hookup"; // people
 import { attachBeings, type BeingPick, DEMO_STAND } from "@/world/beings/hookup";
 import { setStewardStatePreview } from "@/world/beings/stewardSky";
@@ -310,6 +311,8 @@ export async function startHolo(
       });
   // The view from behind frames whatever look people are drawn in.
   if (people) rig.fit(people.figure.stature, people.figure.swimLift);
+  const flight = law.movement.flying && people && !bench ? attachFlight(walker,rig,objects.layer,people) : null;
+  if (flight) world.beforeRender.push(flight.draw);
   // A visitor's page tells the agent holding its visitor key where the visitor
   // stands (src/world/people/visitorReport.ts). It runs after the walker moves.
   const visitorReport = objects.preview || bench ? null : createVisitorReporter({ document, window });
@@ -351,6 +354,7 @@ export async function startHolo(
     stopGlass();
     stopInspect();
     stopClockSync();
+    flight?.dispose();
     objects.dispose(); // objects layer
     people?.dispose(); // people
     beings?.dispose();
@@ -488,6 +492,7 @@ export async function startHolo(
     }
     stats?.frame(dt, `${backendName} · ${controller.tier} · ${renderer.getPixelRatio().toFixed(2)}x${glassOn ? " · glass" : ""}`);
     if (!objects.preview) {
+      flight?.update(dt);
       walker.update(dt); // objects: preview owns the camera
       rig.update(dt);
     }

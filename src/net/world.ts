@@ -112,3 +112,11 @@ export function watchDraft(draftId: string, callback: (draft: Draft | null) => v
   }
   return conn.client.onUpdate(api.builds.draft, { id: draftId }, callback);
 }
+
+export async function pilot(id: WorldObject["id"], command: "board" | "fly" | "land" | "exit", stick: import("@/hooks/flight").Stick) {
+  const conn = connect();
+  if (!conn) throw new Error("Offline");
+  const result = await conn.client.mutation(api.presence.move, {reality: REALITY, flight: {id: id as import("../../convex/_generated/dataModel").Id<"objects">, command, stick}});
+  if (!("position" in result)) throw new Error("Flight unavailable");
+  return result;
+}
