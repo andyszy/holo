@@ -161,9 +161,11 @@ test("visitor presence is only a temporary public avatar under the operative law
   expect(source).not.toMatch(/appendEvent|internal\.log\.append|db\.insert\(\s*["'`]events["'`]/);
 });
 
-test("the old law keeps proposed visitor poses invisible, even after a schema upgrade", async () => {
+test("without proclamation, neither old nor proposed law publishes a visitor pose", async () => {
   const t = world();
-  expect(visitorAvatarsInLaw()).toBe(false);
+  const law = LAW_TEXTS["natural/presence.md"];
+  if (!law) throw new Error("Missing presence law");
+  expect(visitorAvatarsInLaw(law) || law.includes("A visitor is seen by no one.")).toBe(true);
   expect(await t.run((ctx) => visitorAvatarsInForce(ctx))).toBe(false);
   const publicId = "01234567-89ab-cdef-0123-456789abcdef";
   const row = await t.mutation(api.visitors.report, { publicId });
@@ -184,6 +186,19 @@ test("the old law keeps proposed visitor poses invisible, even after a schema up
   expect((await t.run((ctx) => ctx.db.get("visitorsHere", row)))!.publicId).toBeUndefined();
   expect(await t.query(api.visitors.count, { since: 0 })).toBe(1);
   expect(await t.run((ctx) => ctx.db.query("events").collect())).toEqual([]);
+
+  const file = "natural/presence.md";
+  LAW_TEXTS[file] = VISITOR_VISIBILITY_RULE;
+  try {
+    expect(await t.run((ctx) => visitorAvatarsInForce(ctx))).toBe(false);
+    await expect(t.mutation(api.visitors.move, { row, position: { x: 0, y: 0, z: 0 }, heading: 0 })).rejects.toThrow(/NOT_ENACTED/);
+    expect(await t.query(api.visitors.here, { since: 0 })).toEqual([]);
+    const another = await t.mutation(api.visitors.report, { publicId });
+    if (!another) throw new Error("Visitor count refused a visitor before proclamation");
+    expect((await t.run((ctx) => ctx.db.get("visitorsHere", another)))!.publicId).toBeUndefined();
+  } finally {
+    LAW_TEXTS[file] = law;
+  }
 });
 
 test("a new law waits for proclamation, and never shows a visit begun before it", async () => {
