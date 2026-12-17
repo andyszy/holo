@@ -3,6 +3,7 @@ import { PerspectiveCamera, Scene, Vector3 } from "three";
 import { boothTitle, framePortrait, portraitRange, postcard, type Booth } from "@/world/portrait";
 
 import { createPeople } from "@/world/people/People";
+import { guestRows } from "@/world/people/guest";
 import { PuppetDrawer } from "@/world/people/puppet";
 
 const position = { x: 0, y: 0, z: 0 };
@@ -59,9 +60,12 @@ it("excludes bystanders from the portrait and restores them on the next frame", 
   const people = createPeople(new Scene(), { groundHeight: () => 0, serverNowMs: () => 10000 });
   const camera = new PerspectiveCamera();
   people.setOwn({ name: "subject", x: 1, y: 0, z: 0, visible: 1, heading: 0 });
-  people.set([{ citizen: "other", name: "bystander", at: 10000, heading: 0, position }]);
+  people.set([
+    { citizen: "other", name: "bystander", at: 10000, heading: 0, position },
+    ...guestRows([{ publicId: "another-visit", position: { x: 2, y: 0, z: 0 }, heading: 0, at: 10000 }]),
+  ]);
   people.update(0.1, camera, 640, 1);
-  expect(people.drawn).toBe(1);
+  expect(people.drawn).toBe(2);
   draw.mockClear();
   people.update(0, camera, 640, 1, true);
   expect(people.drawn).toBe(0);
@@ -69,6 +73,6 @@ it("excludes bystanders from the portrait and restores them on the next frame", 
   expect(draw.mock.calls.map(([, frame]) => frame.x)).toEqual([1]);
   draw.mockRestore();
   people.update(0.1, camera, 640, 1);
-  expect(people.drawn).toBe(1);
+  expect(people.drawn).toBe(2);
   people.dispose();
 });
