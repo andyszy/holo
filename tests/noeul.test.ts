@@ -22,10 +22,15 @@ test.each(["analytic", "cave grid"])("Noeul clears protected sites and connects 
     scene.updateMatrixWorld();
     const tree = LAW.civil.protected.find(p => p.id === "monkeypod")!;
     const trunk = new Vector3(tree.center[0], 0, tree.center[1]);
+    // Tideframe's public GLB footprint in world metres, rounded outwards.
+    const tideframe = new Box3(new Vector3(46.428, 0, 11.564), new Vector3(48.379, 0, 13.546));
+    const approach = tideframe.clone().expandByScalar(.4);
+    let overlapsTideframe = false;
     const box = new Box3(), matrix = new Matrix4();
     let clearance = Infinity, north = Infinity;
     function check() {
       box.min.y = box.max.y = 0;
+      if (box.intersectsBox(approach)) overlapsTideframe = true;
       clearance = Math.min(clearance, box.distanceToPoint(trunk));
       north = Math.min(north, box.min.z);
     }
@@ -54,11 +59,22 @@ test.each(["analytic", "cave grid"])("Noeul clears protected sites and connects 
     });
     expect(clearance).toBeGreaterThan(tree.keepClearMeters);
     expect(north).toBeGreaterThan(-5.25);
+    expect(overlapsTideframe).toBe(false);
+    for (const x of [tideframe.min.x, tideframe.max.x]) {
+      for (const z of [tideframe.min.z, tideframe.max.z]) expect(village.blocked(x, z)).toBe(false);
+    }
+    expect(village.blocked(52, 15.4)).toBe(true);
     const floor = (x: number, z: number) => village.height(x, z) ?? sample(x, z);
     const cave = tiles({ mouth: [17, -3], floor: -2, height: 2.5, cells: [[17, -10]] });
     const passages = new Map(cave.map(tile => [key(tile.i, tile.j), tile]));
     const walker = new Walker(new PerspectiveCamera(), LAW.natural.movement, floor, passages);
     walker.blocked = village.blocked;
+    walker.standAt(39, 13, 47, 13);
+    for (const push of [1, -1]) {
+      walker.setPad(push, 0);
+      for (let i = 0; i < 84; i++) walker.update(1 / 60);
+      expect(walker.feet.x).toBeCloseTo(push > 0 ? 46 : 39);
+    }
     walker.standAt(39, 37, 39, 4);
     walker.setPad(1, 0);
     for (let i = 0; i < 480; i++) walker.update(1 / 60);

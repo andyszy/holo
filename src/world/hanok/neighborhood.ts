@@ -194,7 +194,7 @@ export function build(root: Group, ground: (x: number, z: number) => number) {
   house(-12.9, -5.4, turn, 2, 1.5);
   house(10, -5, -turn, 3, 1.75);
   house(-8, 6.9, turn, 2, 1.42);
-  house(10, 6.4, -turn, 4, 1.48);
+  house(13, 6.4, -turn, 4, 1.48);
   house(6.4, 14.3, 0, 3, 1.58);
   for (const s of [-1, 1]) {
     wall(s * 5.1, 8.5, turn, 5.6);
