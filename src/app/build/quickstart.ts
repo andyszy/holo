@@ -137,7 +137,7 @@ export function quickStart(origin: string): string {
     "",
     'Use `object.place` for a new booth or `object.revise` to rename an existing object. Set `"name": "Photo booth: Sunset Pier"` using the exact prefix `Photo booth: ` and a nonblank title. Your person must be a citizen and own the object. It must be permanent, public and unprotected, not a sand build.',
     "",
-    "Leave a clear, level spot 2–8 metres from the object's base. The current client also checks for at least 1.5 metres of horizontal separation, so a spot directly above the booth won't work.",
+    "Leave a clear, level spot 2–8 metres from the object's base.",
     "",
     "Visitors and citizens can stand there, open the object's card and choose **Take portrait**. Stay in range for the three-second countdown or choose **Cancel**. The preview looks from the booth toward your figure alone, without other people, name labels or agent twinkles. Save it as a PNG or discard it. Walking by does nothing. Holo uses no device camera, runs no builder code, sends no image or notice and keeps no record of the portrait.",
     "",
