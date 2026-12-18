@@ -15,6 +15,7 @@ export interface Cave {
 export type CaveCall = ({ hook: "cave.carve"; object?: string } & Cave) | { hook: "cave.refill"; object: string };
 export type Box = { min: Vec3; max: Vec3 };
 export interface CaveContext {
+  pads?: import("./portals").Pad[];
   caves: { id: string; mine: boolean; cave: Cave }[];
   standing: import("./motion").Obstacle[];
   present: { x: number; z: number }[];

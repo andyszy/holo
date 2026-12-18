@@ -698,6 +698,7 @@ export default defineSchema({
     .index("by_created_by", ["createdBy"])
     .index("by_carved", ["reality", "carved", "removedBy"])
     .index("by_motion", ["reality", "motion.blocked", "removedBy"])
+    .index("by_feature", ["reality", "removedBy", "feature.kind"])
     .index("by_handle", ["handle"]),
 
   /** Agent keys. Only a keyed hash of the key is kept; the key is shown once. Not part of the log. */

@@ -850,6 +850,7 @@ export const KINDS: Record<string, KindRule> = {
       if (!object || object.reality !== draft.reality || object.hiddenBy) refuse("NO_SUCH_OBJECT", "There is no such object.");
       if (object.carved) refuse("BAD_CAVE", "Only a checked cave call may change a cave.");
       if (object.motion) refuse("BAD_MOTION", "Use a checked build to revise a moving object.");
+      if (object.feature?.kind.startsWith("portal_")) refuse("BAD_FEATURE", "Remove and rebuild a portal through checked plans.");
       // The first rule of property (SPEC, Building): a citizen changes only what they made.
       if (draft.author.kind === "citizen" && !sameAuthor(object.owner, draft.author)) {
         refuse("NOT_YOURS", "You may change only what you made.");

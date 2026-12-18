@@ -32,6 +32,7 @@ import { type HookCall, type Refusal, type Vec3, checkPlanShape, lawKey } from "
 import { checkSandCalls, checkSandObjects } from "../src/hooks/sand";
 import { groundHeight } from "../src/hooks/terrain";
 import { CELL, footprint, overlaps } from "../src/hooks/caves";
+import { needsSurvey, obstructs, portalsEnabled } from "../src/hooks/portals";
 import { caveSection } from "../src/server/caveSection";
 import { lapPreview } from "../src/server/gameplay/lap";
 import { motionEnabled, needsSurvey as needsOceanSurvey } from "../src/hooks/motion";
@@ -279,6 +280,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   if (!motionEnabled && calls.some(c => "route" in c)) {
     return { ok: false, mode, refusals: [{ call: null, hook: null, code: "BAD_MOTION", message: "Motion is not available." }], meshes };
   }
+  if (!portalsEnabled && calls.some(c => "portal" in c)) {
+    return { ok: false, mode, refusals: [{ call: null, hook: null, code: "BAD_PORTAL", message: "Portals are not available." }], meshes };
+  }
   if (sand) {
     const pre = checkSandCalls(calls, LAW.civil.sand, visitor);
     if (pre.length) return { ok: false, mode, refusals: pre, meshes };
@@ -351,7 +355,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   // Check every placement against the law and the world as it is.
   const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
   const context = actor.citizen && !sand
-    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(c => c.hook.startsWith("cave.")), sailing: needsOceanSurvey(calls) })
+    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(needsSurvey), sailing: needsOceanSurvey(calls) })
     : { authorName: "", site: null, existing: [], revisions: [], handlesTaken: [], caveContext: undefined };
   const materials = new Map<string, MaterialGraph>([...shape.materials].map(([id, m]) => [id, m.graph]));
   const placed = checkPlacements({
@@ -372,6 +376,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   refusals.push(...placed.refusals);
   if (sand && placed.refusals.length === 0) {
     const sandContext = await ctx.runQuery(internal.sand.context, who(actor));
+    if (sandContext.pads?.some(p => placed.objects.some(o => obstructs(o.bounds, p.position)))) {
+      refusals.push({ call: null, hook: null, code: "LANDING_RESERVED", message: "Keep the portal landing clear." });
+    }
     if (sandContext.caves.some(c => placed.objects.some(o => overlaps(o.bounds, footprint(c.cave))))) {
       refusals.push({ call: null, hook: null, code: "CAVE_RESERVED", message: "Keep the cave and its approach clear." });
     }
