@@ -49,7 +49,7 @@ export function watchPresence(callback: (here: Presence[]) => void): () => void 
 
 type Move = FunctionArgs<typeof api.presence.move>;
 type Movement =
-  | { position: NonNullable<Move["position"]>; heading: number; support?: string }
+  | { position: NonNullable<Move["position"]>; heading: number; support?: string; sample?: number; crossing?: Move["crossing"] }
   | { flight: NonNullable<Move["flight"]> };
 
 /** Only movement crosses this boundary; the connection and reality stay here. */

@@ -47,6 +47,10 @@ export type Author = Infer<typeof vAuthor>;
 
 /** A point in the world, in meters. +X east, +Y up, -Z north. */
 export const vPoint = v.object({ x: v.number(), y: v.number(), z: v.number() });
+export const vMotion = v.object({
+  radius: v.number(), period: v.number(), phase: v.number(), yaw: v.number(),
+  inner: v.number(), outer: v.number(), blocked: v.boolean(),
+});
 export const vMeshFeature = v.object({
   kind: v.string(),
   faces: v.array(v.object({
