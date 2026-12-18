@@ -26,7 +26,7 @@ import { decide, initialSendState, type SendState, type Spot } from "./sendRule"
 
 export interface PresenceSender {
   /** Call every frame with the walker's feet and heading. `now` in ms (performance.now()). */
-  tick(now: number, feet: { x: number; y: number; z: number }, heading: number, support?: string): void;
+  tick(now: number, feet: { x: number; y: number; z: number }, heading: number, support?: string, sample?: number): void;
   /** Signed in as a citizen (true) or a visitor (false). Becoming a visitor stops sending. */
   setCitizen(citizen: boolean): void;
   /** Leave, and stop listening for the tab being hidden. */
@@ -36,7 +36,7 @@ export interface PresenceSender {
 export interface SenderOptions {
   /** How many people are present now, to slow the moving rate in a crowd. */
   present?: () => number;
-  send?: (position: { x: number; y: number; z: number }, heading: number, support?: string) => Promise<unknown>;
+  send?: (position: { x: number; y: number; z: number }, heading: number, support?: string, sample?: number) => Promise<unknown>;
   leave?: () => Promise<unknown>;
   /** The page to watch for hiding and closing. Omit in tests. */
   document?: Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState">;
@@ -66,14 +66,14 @@ export function createPresenceSender(options: SenderOptions = {}): PresenceSende
     if (sayLeave && hadRow) void leave().catch(() => {});
   };
 
-  const go = async (fresh: boolean, now: number, s: Spot, mine: number, support?: string) => {
+  const go = async (fresh: boolean, now: number, s: Spot, mine: number, support?: string, sample?: number) => {
     try {
       if (fresh) await leave();
       if (mine !== epoch) return;
       position.x = s.x;
       position.y = s.y;
       position.z = s.z;
-      await send(position, s.heading, support);
+      await send(position, s.heading, support, sample);
       if (mine !== epoch) return;
       state.accepted = { ...s, at: now };
       state.refusals = 0;
@@ -88,7 +88,7 @@ export function createPresenceSender(options: SenderOptions = {}): PresenceSende
     }
   };
 
-  const tick: PresenceSender["tick"] = (now, feet, heading, support) => {
+  const tick: PresenceSender["tick"] = (now, feet, heading, support, sample) => {
     if (!citizen || hidden || disposed) return;
     spot.x = feet.x;
     spot.y = feet.y;
@@ -103,7 +103,7 @@ export function createPresenceSender(options: SenderOptions = {}): PresenceSende
       state.accepted = null;
       state.refusals = 0;
     }
-    void go(decision === "fresh", now, s, epoch, support);
+    void go(decision === "fresh", now, s, epoch, support, sample);
   };
 
   const onVisibility = () => {

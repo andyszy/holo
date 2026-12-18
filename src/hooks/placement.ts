@@ -9,6 +9,8 @@ import type { BuildingLaw, ProtectedThing } from "../law/types";
 import { type Cave, type CaveContext, CELL, caveBounds, caveTriangleCount, checkCave, decoration, footprint, overlaps } from "./caves";
 import type { MaterialGraph } from "./materials";
 import { validateGraph } from "./materials";
+import { checkRoute } from "./motion";
+import { meshRequest } from "./gameplay";
 import { type HookCall, type Instance, type Plaque, type Refusal, type Transform, type Vec3, lawKey, plaqueCorners, worldBounds, worldPoints } from "./plan";
 
 /** What the server measured of one evaluated mesh. */
@@ -179,6 +181,7 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
     if (call.hook !== "object.place" && call.hook !== "object.revise") return;
 
     const prior = call.hook === "object.revise" ? input.existing.get(call.object)! : null;
+    if (prior?.motion && call.route === undefined) return r("BAD_ROUTE", "Supply the route again or clear it with route: null.");
     const meshId = call.mesh ?? null;
     const measured = meshId !== null ? input.meshes.get(meshId) : prior?.mesh;
     if (!measured) return; // the recipe failed; its own refusal says why
@@ -211,7 +214,7 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
     const { bounds, plaqueBox, moveGrow } = buildEnvelope(measured, transform, plaque, materials);
     if (call.walkable?.length && (instances || Object.values(materials).some(g => g.out.displacement !== undefined) ||
         (plaque && call.walkable.some(m => m.board !== undefined))))
-      r("BAD_WALKABLE", "Use a stationary mesh without instances or displacement, and no plaque at boarding.");
+      r("BAD_WALKABLE", "Use a rigid mesh without instances or displacement, and no plaque at boarding.");
     // Fail closed: a mesh, transform or plaque that is not finite is refused before any other test (NaN compares false).
     if (!allFinite(measured.min, measured.max, position, rotation) || !Number.isFinite(scale) || !allFinite(bounds.min, bounds.max)) {
       return r("BAD_GEOMETRY", "The object's size or place is not a finite number of metres; check the recipe, position, rotation, scale and instances.", lawKey("max_object_size_meters"));
@@ -341,7 +344,7 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
       }
     }
 
-    objects.push({
+    const object: ResolvedObject = {
       call: i,
       kind: call.hook === "object.place" ? "place" : "revise",
       ...(call.hook === "object.revise" ? { object: call.object } : {}),
@@ -358,7 +361,16 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
       handle,
       bounds,
       renderedTriangles,
-    });
+    };
+    if (call.route) {
+      const request = meshRequest(call);
+      if (decorated || (request && request.kind !== "walkable"))
+        return r("BAD_ROUTE", "Only ordinary deck marks may sail, not other features or cave decorations.");
+      const motion = checkRoute(call.route, object, input);
+      if (typeof motion === "string") return r("BAD_ROUTE", motion, "LAWS/natural/building.md");
+      object.motion = motion;
+    }
+    objects.push(object);
   });
 
   // The keeper's protected plaque: one of the protected thing's parts carries it, word for word.

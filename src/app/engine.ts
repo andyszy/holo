@@ -524,16 +524,17 @@ export async function startHolo(
       if (!glassOn) showGlassFlag(false);
     }
     stats?.frame(dt, `${backendName} · ${controller.tier} · ${renderer.getPixelRatio().toFixed(2)}x${glassOn ? " · glass" : ""}`);
+    const t = worldTime();
+    const motion = pinned && !still ? t + (now - started) / 1000 : t;
     if (!objects.preview) {
       flight?.update(dt);
+      world.surfaces.advance(motion, walker.feet, walker.piloting ? undefined : walker.support);
       walker.update(dt); // objects: preview owns the camera
       rig.update(dt);
     }
-    const t = worldTime();
     // A held time of day still lets the sea, grass and clouds move, unless the
     // address asks for a still picture or this is a build preview.
-    if (pinned && !still) world.seek(t, t + (now - started) / 1000);
-    else world.seek(t);
+    world.seek(t, motion);
     if (glassOn) {
       pendingDraw = true;
       afterLayout.unobserve(renderer.domElement);

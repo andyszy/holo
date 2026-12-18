@@ -18,7 +18,8 @@ export function placeCard(x: number, y: number, w: number, h: number, vw: number
 }
 
 /** The parts of a world row the card reads. */
-export type CardRow = Pick<WorldObject, "id" | "name" | "by" | "sand" | "expiresAt" | "createdBy" | "visibility">;
+export type CardRow = Pick<WorldObject, "id" | "name" | "by" | "sand" | "expiresAt" | "createdBy" | "visibility"> &
+  { motion?: import("@/hooks/motion").Motion };
 
 export interface CardFacts {
   title: string;
@@ -58,6 +59,9 @@ export function cardFacts(row: CardRow | undefined, record: ThingRecord | null |
   const by = built?.by || row.by;
   const rows: CardFacts["rows"] = [];
   if (by) rows.push({ label: "Made by", value: by });
+  if (row.motion) rows.push({ label: "Ocean route", value: row.motion.blocked
+    ? "Blocked · moored until the maker revises the route"
+    : `${row.motion.radius} m radius · ${row.motion.period} s per lap · phase ${row.motion.phase}` });
   if (built) rows.push({ label: "Built", value: when(built.at) });
   if (built?.key) rows.push({ label: "Agent key", value: built.key });
   if (built?.model) rows.push({ label: "Model", value: built.model });

@@ -13,6 +13,8 @@ Because messages take time to travel, the server allows each step up to a quarte
 
 The distance is horizontal, including when boarding. A step reported standing on a marked face must name a visible, standing thing in that reality and put the feet on a marked face within 1 millimetre in height. Other screens use the reported height rather than settling those feet onto nearby terrain.
 
+For a sailing deck the server checks those same faces by undoing the ship's motion at the reported shared-clock instant, within half a second of receipt. Travel with the deck counts toward the same horizontal step limit; no extra distance is granted. Other screens use the temporary coordinates on that public deck and its revision to draw riders in step with the ship.
+
 A citizen who sends no word for 30 seconds is no longer shown as present.
 
 Where a citizen stands is not part of the permanent record. Only where they are now is kept.

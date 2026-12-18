@@ -30,6 +30,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 import type { MeshData } from "@/hooks/mesh";
+import { poseAt } from "@/hooks/motion";
 import type { PickMesh, PickTarget } from "../pick";
 import { caveGlow, glowMap, steadyEmission } from "./caveGlow";
 import { compileMaterial, releaseMaterial, type ObjectUniforms } from "./compile";
@@ -367,7 +368,7 @@ export class ObjectsLayer {
         mesh = new Mesh(geometry, material);
       }
       mesh.name = `${d.id}:${slot}`;
-      mesh.castShadow = true;
+      mesh.castShadow = !d.motion;
       mesh.receiveShadow = true;
       mesh.userData.holo = entry.uniforms;
       // Sway moves vertices a little past the mesh's own bounds.
@@ -403,6 +404,13 @@ export class ObjectsLayer {
     const eye = camera.getWorldPosition(this.tmp);
     for (const e of this.entries.values()) {
       if (!e.ready) continue;
+      if (e.data.motion) {
+        const p = poseAt(e.data.motion, t);
+        e.group.position.set(p.x, e.data.position[1], p.z);
+        e.group.rotation.y = p.yaw + (e.data.rotationY ?? 0);
+        e.group.updateMatrixWorld(true);
+        e.localBox.getCenter(e.center).applyMatrix4(e.group.matrixWorld);
+      }
       let fade = Math.min(1, Math.max(0, (t - e.landedAt) / FADE_SECONDS));
       if (fade < 1) changing = true;
       if (e.radius < ALWAYS_DRAWN_RADIUS) {
@@ -549,8 +557,8 @@ function sameDrawable(a: Drawable, b: Drawable): boolean {
     a.meshUrl === b.meshUrl &&
     a.mesh === b.mesh &&
     sameNumbers(a.instances, b.instances) &&
-    JSON.stringify([a.slots, a.position, a.rotationY, a.quaternion, a.scale, a.plaque]) ===
-      JSON.stringify([b.slots, b.position, b.rotationY, b.quaternion, b.scale, b.plaque])
+    JSON.stringify([a.slots, a.position, a.rotationY, a.quaternion, a.scale, a.plaque, a.motion]) ===
+      JSON.stringify([b.slots, b.position, b.rotationY, b.quaternion, b.scale, b.plaque, b.motion])
   );
 }
 

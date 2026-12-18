@@ -58,6 +58,7 @@ import { Track, type Pose } from "./track";
 
 /** One row of `presence.here`, as the server sends it. */
 export interface PersonRow {
+  rider?: { id: string; revision: string; feet: PersonRow["position"] };
   aircraft?: string;
   citizen: string;
   name: string;
@@ -75,6 +76,7 @@ export interface PeopleOptions {
   /** Ground height under (x, z), metres above the sea. */
   groundHeight: (x: number, z: number) => number;
   supported?: (x: number, y: number, z: number) => boolean;
+  ride?: (id: string, revision: string, pose: Pose) => boolean;
   /** The sea's surface at (x, z) now, metres (Water.surfaceHeight), so swimmers ride the swell. Calm sea at 0 if not set. */
   waterHeight?: (x: number, z: number) => number;
   /** The server's clock now, ms (synced; see src/net/clock.ts). */
@@ -145,6 +147,7 @@ const CONTACT_SHADOW_SIZE = 0.8;
 const CONTACT_SHADOW_STRENGTH = 0.38;
 
 interface Person {
+  aboard?: PersonRow;
   id: string;
   name: string;
   visitor?: boolean;
@@ -356,7 +359,13 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
         p.name = r.name;
         if (puppets) p.puppet = puppets.state(r.appearance ?? r.name);
       }
-      p.track.push(r.at, r.position.x, r.position.y, r.position.z, r.heading);
+      if (p.aboard?.rider?.id !== r.rider?.id || p.aboard?.rider?.revision !== r.rider?.revision) {
+        p.track.clear();
+        p.started = false;
+      }
+      p.aboard = r.rider ? r : undefined;
+      const spot = r.rider?.feet ?? r.position;
+      p.track.push(r.at, spot.x, spot.y, spot.z, r.heading);
     }
     for (const p of list) if (p.goneFor === -1) {
       p.here = false;
@@ -439,6 +448,8 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       p.started = true;
       p.lastX = pose.x;
       p.lastZ = pose.z;
+      const rider = p.aboard?.rider;
+      if (rider && !options.ride?.(rider.id, rider.revision, pose)) Object.assign(pose, p.aboard!.position);
       p.speed += (inst - p.speed) * Math.min(1, dt * 6);
       const swimming = pose.y < SWIM_FEET_Y;
       p.swim += ((swimming ? 1 : 0) - p.swim) * Math.min(1, dt * 3);
