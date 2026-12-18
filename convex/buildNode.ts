@@ -21,14 +21,14 @@ import type { Id } from "./_generated/dataModel";
 import { type ActionCtx, internalAction } from "./_generated/server";
 import { LAW } from "./law";
 import type { ObjectMesh } from "./model";
-import { writeGlb, readGlb } from "../src/server/glb";
+import { writeGlb, readGlb, readStoredMesh } from "../src/server/glb";
 import { runJsRecipe } from "../src/server/jsRecipe";
 import { renderPreviews, runScultaRecipe, setScultaLocation } from "../src/server/sculta";
 import { type MeshData, meshProblem, meshStats } from "../src/hooks/mesh";
 import { plainError } from "../src/server/plainError";
 import { type MaterialGraph, previewColor } from "../src/hooks/materials";
 import { type MeasuredMesh, checkPlacements } from "../src/hooks/placement";
-import { type HookCall, type Refusal, type Vec3, checkPlanShape, lawKey } from "../src/hooks/plan";
+import { type HookCall, type Plan, type Refusal, type Vec3, checkPlanShape, lawKey } from "../src/hooks/plan";
 import { checkSandCalls, checkSandObjects } from "../src/hooks/sand";
 import { groundHeight } from "../src/hooks/terrain";
 import { CELL, footprint, overlaps } from "../src/hooks/caves";
@@ -39,6 +39,7 @@ import { motionEnabled, needsSurvey as needsOceanSurvey } from "../src/hooks/mot
 import { meshRequest, type MeshFeature } from "../src/hooks/gameplay";
 import { inspectFeature, reviewUnmarked } from "../src/server/meshFeature";
 import { reviewAccess } from "../src/hooks/walkable";
+import { reviewJoins } from "../src/server/reviewJoins";
 import { changesGeometry } from "../src/server/meshChanges";
 import { planAgent } from "../src/hooks/agent";
 import { type LoosePieces, loosePieces, reviewObject, standLink } from "../src/hooks/review";
@@ -302,7 +303,12 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   if (shape.refusals.length || agentRefusals.length) return { ok: false, mode, refusals: [...agentRefusals, ...shape.refusals], meshes };
   const hash = planHash(plan);
   const calls = (plan as { calls: HookCall[] }).calls;
-  const repair = (plan as { repair?: unknown }).repair === true;
+  const { appendToVersion } = plan as Plan;
+  const repair = (plan as Plan).repair === true;
+  if (appendToVersion !== undefined && (!repair || typeof appendToVersion !== "string" || !appendToVersion ||
+      shape.recipes.size !== 1 || !calls.some(c => c.hook === "object.revise" && c.mesh))) {
+    return { ok: false, mode, refusals: [{ call: null, hook: null, code: "BAD_REPAIR", message: "Append only one addition recipe to a surveyed repair version." }], meshes };
+  }
   if (repair) {
     const edits = calls.filter(c => c.hook === "object.revise");
     if (sand || !actor.key || edits.length !== 1 || !edits[0]?.walkable ||
@@ -320,6 +326,16 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   if (sand) {
     const pre = checkSandCalls(calls, LAW.civil.sand, visitor);
     if (pre.length) return { ok: false, mode, refusals: pre, meshes };
+  }
+  const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
+  const context = actor.citizen && !sand
+    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(needsSurvey), sailing: needsOceanSurvey(calls), repair })
+    : { authorName: "", site: null, existing: [], revisions: [], handlesTaken: [], caveContext: undefined };
+  if (repair && !context.existing[0]?.[1].repairSurvey) {
+    return { ok: false, mode, refusals: [{ call: null, hook: null, code: "NOT_YOURS", message: "This object is not eligible for repair under current law." }], meshes };
+  }
+  if (appendToVersion !== undefined && context.revisions[0]?.version !== appendToVersion) {
+    return { ok: false, mode, refusals: [{ call: null, hook: null, code: "STALE_REPAIR", message: "Survey the current version before appending." }], meshes };
   }
   // A commit uses what the check of this same plan built, if it is all still there (convex/builds.ts
   // reusableDraft), instead of running the recipes again. Everything that depends on the world now is checked below as always.
@@ -358,6 +374,23 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       refusals.push({ call: recipe.call, hook: "mesh.fromRecipe", code: "RECIPE_FAILED", message: `Mesh "${id}": ${r.error}` });
       continue;
     }
+    if (appendToVersion !== undefined) {
+      const blob = await ctx.storage.get(context.revisions[0]!.glb);
+      if (!blob || r.mesh.indices.length > 256 * 3) {
+        return { ok: false, mode, refusals: [{ call: recipe.call, hook: "mesh.fromRecipe", code: "BAD_REPAIR", message: "Append at most 256 triangles to an available mesh." }], meshes };
+      }
+      const original = readStoredMesh(new Uint8Array(await blob.arrayBuffer()));
+      const combined = mergeMeshes(original, r.mesh);
+      const last = original.groups.length - 1;
+      if (combined.groups[last]!.slot === combined.groups[last + 1]!.slot) {
+        const group = combined.groups[last]!;
+        combined.groups[last] = { ...group, count: group.count + combined.groups.splice(last + 1, 1)[0]!.count };
+      }
+      if (new Set(combined.groups.map(g => g.slot)).size !== combined.groups.length) {
+        return { ok: false, mode, refusals: [{ call: recipe.call, hook: "mesh.fromRecipe", code: "BAD_REPAIR", message: "Start with the last original slot or use new slots to preserve face order." }], meshes };
+      }
+      r.mesh = combined;
+    }
     let stats: ReturnType<typeof meshStats>;
     try {
       stats = meshStats(r.mesh);
@@ -387,14 +420,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   }
 
   // Check every placement against the law and the world as it is.
-  const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
-  const context = actor.citizen && !sand
-    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(needsSurvey), sailing: needsOceanSurvey(calls), repair })
-    : { authorName: "", site: null, existing: [], revisions: [], handlesTaken: [], caveContext: undefined };
   const materials = new Map<string, MaterialGraph>([...shape.materials].map(([id, m]) => [id, m.graph]));
-  if (repair && !context.existing[0]?.[1].repairSurvey) {
-    return { ok: false, mode, refusals: [{ call: null, hook: null, code: "NOT_YOURS", message: "This object is not eligible for repair under current law." }], meshes };
-  }
   const placed = checkPlacements({
     calls,
     meshes: measured,
@@ -546,6 +572,23 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
         : standLink(o.bounds, o.rotation, groundHeight).path } : {}),
     };
   });
+  const floors = placed.objects.flatMap(o => {
+    const walkable = inspected.get(o.call)?.feature.faces;
+    return !o.motion && walkable?.length ? [{ id: `draft:${o.call}`, name: o.name, call: o.call, walkable, bounds: o.bounds }] : [];
+  });
+  if (mode === "check" && floors.length) {
+    const nearby = await ctx.runQuery(internal.builds.nearbyFloors, {
+      boxes: floors.map(o => o.bounds),
+      exclude: calls.flatMap(c => c.hook === "object.remove" || (c.hook === "object.revise" && (c.walkable || c.route)) ? [c.object] : []),
+    });
+    const joins = reviewJoins([...floors, ...nearby.floors], LAW.natural.movement, groundHeight);
+    for (const report of objectsSummary) {
+      const warning = joins.warnings.get(report.call);
+      if (warning) report.review.push(warning);
+    }
+    if (nearby.limited || joins.limited) objectsSummary.find(o => o.call === floors[0]!.call)!.review.push(
+      "Only a sample of possible walkable joins was checked. Test every connection in both directions.");
+  }
   const link = objectsSummary[0]?.link;
 
   if (mode === "commit" && sand) {

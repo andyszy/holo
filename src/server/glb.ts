@@ -76,14 +76,40 @@ function trs(node: NonNullable<Gltf["nodes"]>[number]): Mat4 {
   ];
 }
 
-/** Parse a GLB and merge every mesh node into one MeshData, grouped by material name. */
-export function readGlb(glb: Uint8Array): MeshData {
+function chunks(glb: Uint8Array) {
   const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
   if (glb.byteLength < 20 || dv.getUint32(0, true) !== 0x46546c67) throw new Error("The recipe engine did not return a GLB.");
   const jsonLength = dv.getUint32(12, true);
   const json = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jsonLength))) as Gltf;
   const binStart = 20 + jsonLength;
   const bin = binStart + 8 <= glb.byteLength ? glb.subarray(binStart + 8, binStart + 8 + dv.getUint32(binStart, true)) : new Uint8Array();
+  return { json, bin };
+}
+
+/** Only for writeGlb output. Preserve shared vertices and raw attributes;
+ * importing as a recipe would bake in preview colours and renormalize normals. */
+export function readStoredMesh(glb: Uint8Array): MeshData {
+  const { json, bin } = chunks(glb);
+  const primitives = json.meshes![0]!.primitives;
+  const attrs = primitives[0]!.attributes;
+  const floats = (index: number) => new Float32Array(readAccessor(json, bin, index));
+  const indices: number[] = [];
+  const groups = primitives.map(p => {
+    const start = indices.length;
+    for (const i of readAccessor(json, bin, p.indices!)) indices.push(i);
+    return { slot: json.materials![p.material!]!.name!, start, count: indices.length - start };
+  });
+  return {
+    positions: floats(attrs.POSITION!), normals: floats(attrs.NORMAL!),
+    colors: attrs.COLOR_0 === undefined ? null : floats(attrs.COLOR_0),
+    uvs: attrs.TEXCOORD_0 === undefined ? null : floats(attrs.TEXCOORD_0),
+    indices: new Uint32Array(indices), groups,
+  };
+}
+
+/** Parse a GLB and merge every mesh node into one MeshData, grouped by material name. */
+export function readGlb(glb: Uint8Array): MeshData {
+  const { json, bin } = chunks(glb);
 
   const bySlot = new Map<string, { p: number[]; n: number[]; uv: number[]; c: number[]; i: number[] }>();
   let anyUv = false;

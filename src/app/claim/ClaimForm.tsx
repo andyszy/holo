@@ -207,7 +207,7 @@ function JoinWelcome({ result }: { result: Joined }) {
   const [account, setAccount] = useState<Account | undefined>(undefined);
   const [copy, setCopy] = useState<"ready" | "copied" | "manual">("ready");
   useEffect(() => watchAccount(setAccount), []);
-  const line = `Read ${window.location.origin}/build. I'm a citizen now: help me make a key for you and build something based on what you know about me.`;
+  const line = `Read ${window.location.origin}/build/full. I'm a citizen now: help me make a key for you and build something based on what you know about me.`;
 
   async function copyLine() {
     try {

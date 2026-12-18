@@ -126,6 +126,31 @@ test("new work may be marked immediately but even a small addition waits, and re
     .toMatchObject({ ok: false, refusals: [{ code: "BAD_REPAIR" }] });
 }, 60000);
 
+test("a repair can append a checked patch without the maker's recipe, only on the surveyed version", async () => {
+  const { t, original, call, check, run, file, site } = await deck(true);
+  const plan = { repair: true, appendToVersion: original.updatedBy, calls: [
+    { hook: "mesh.fromRecipe", id: "patch", language: "js", source:
+      'const p=part("wood"); p.tri(p.vertex([-2,1,0]),p.vertex([0,1,-4]),p.vertex([-2,1,-4]));' },
+    { hook: "material.use", id: "m", starter: "rock" },
+    { ...call, mesh: "patch", materials: { wood: "m" }, walkable: [{ face: 0 }, { face: 1 }] },
+  ] };
+  expect(await run({ ...plan, appendToVersion: "old" }, "check")).toMatchObject({ ok: false, refusals: [{ code: "STALE_REPAIR" }] });
+  expect(await run({ ...plan, repair: false }, "check")).toMatchObject({ ok: false, refusals: [{ code: "BAD_REPAIR" }] });
+  const id = await file(await check(plan));
+  const row = (await t.run(ctx => ctx.db.get("repairs", id)))!;
+  expect(row.eligibleAt).toBe((await t.run(ctx => ctx.db.get("events", row.notice)))!.at + wait);
+  await site(200, 0);
+  expect(await run(plan, "commit")).toMatchObject({ ok: false });
+  vi.setSystemTime(row.eligibleAt + 1);
+  await t.action(internal.repairs.review, { id });
+  await site(200, 0);
+  await check(plan);
+  expect(await run(plan, "commit")).toMatchObject({ ok: true });
+  expect(await t.run(ctx => ctx.db.get("objects", original._id))).toMatchObject({
+    owner: original.owner, mesh: { triangles: 2, slots: ["wood"] }, feature: { faces: [{ face: 0 }, { face: 1 }] },
+  });
+}, 60000);
+
 test("notice, contested hearing, fresh commit and appeal preserve the maker and reverse by new event", async () => {
   const { t, original, run, check, plan: base, call, file, enact, makerSession, site, fetch, decide, citizen, bearer } = await deck();
   const plan = { ...base, agent: { model: "Deck Builder", harness: "Test CLI" } };

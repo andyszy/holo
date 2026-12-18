@@ -14,13 +14,13 @@
  */
 import { Euler, Vector3, type PerspectiveCamera } from "three";
 
-import type { MovementLaw } from "@/law/types";
+import type { MovementLaw } from "../law/types";
 import { insideRing, type Crossing } from "../hooks/portals";
 import type { Point } from "../hooks/flight";
 import { boarding, crossesCrest, footHeight, heightAt, type Surface, SWIM_EYE } from "../hooks/walkable";
 import type { Surfaces } from "./surfaces";
 import { type Tile, atCell, CELL, CLEAR, clearsBend, tileHeight } from "../hooks/caves";
-import { MONKEYPOD_SITE } from "./island";
+import { MONKEYPOD_SITE } from "../hooks/terrain";
 import { mulberry32 } from "./prng";
 
 const KEYS = [
@@ -45,7 +45,11 @@ const STEP = 1 / 120;
 /** Height of the gentle swell bob while swimming, in metres. */
 const BOB = 0.06;
 
-export function createWalker(camera: PerspectiveCamera, law: MovementLaw, world: Pick<import("./World").World, "groundHeight" | "passages" | "surfaces">) {
+export function createWalker(camera: PerspectiveCamera, law: MovementLaw, world: {
+  groundHeight(x: number, z: number): number;
+  passages: ReadonlyMap<string, Tile>;
+  surfaces: Surfaces;
+}) {
   return new Walker(camera, law, (x, z) => world.groundHeight(x, z), world.passages, world.surfaces);
 }
 
