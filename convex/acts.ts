@@ -34,6 +34,16 @@ async function newestDeploy(ctx: QueryCtx) {
   return await ctx.db.query("deploys").withIndex("by_at").order("desc").first();
 }
 
+export async function proclaimedLaw(ctx: QueryCtx, petition: number, file: string): Promise<boolean> {
+  const act = await ctx.db.query("acts")
+    .withIndex("by_reality_petition", q => q.eq("reality", "main").eq("petition", petition)).unique();
+  if (!act) return false;
+  const event = await ctx.db.get("events", act.event);
+  return event?.kind === "act.enacted" && event.reality === "main" &&
+    event.author.kind === "system" && event.author.name === "sovereign" && event.payload.number === petition &&
+    Array.isArray(event.payload.lawFiles) && event.payload.lawFiles.includes(file);
+}
+
 /**
  * Proclaim the merged bill `pr` for `petition`, whose commit `sha` is now
  * running: appends `act.enacted` with the next act number, the review's

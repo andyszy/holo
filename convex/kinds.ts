@@ -1908,7 +1908,7 @@ async function setPostTakedown(ctx: MutationCtx, post: Id<"chatPosts">, takenDow
 const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;
 
 /** Refuses a post's text unless it is plain text the law of speech allows. Expects it trimmed. */
-function postProblem(text: unknown): void {
+export function postProblem(text: unknown): void {
   const max = LAW.civil.speech.maxPostCharacters;
   if (typeof text !== "string" || text.trim().length === 0) refuse("EMPTY_POST", "A post needs some words.");
   if (text !== text.trim()) refuse("BAD_PAYLOAD", "A post's text is trimmed before it is written.");

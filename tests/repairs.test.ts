@@ -17,12 +17,13 @@ test("the cold Convex acts bundle initializes citizen validators and registers e
   const out = mkdtempSync(join(tmpdir(), "holo-acts-"));
   try {
     execFileSync(esbuild, [
-      "convex/acts.ts", "convex/citizens.ts", "convex/repairKinds.ts", "convex/kinds.ts",
+      "convex/acts.ts", "convex/citizens.ts", "convex/repairKinds.ts", "convex/kinds.ts", "convex/messages.ts",
       "--bundle", "--format=esm", "--splitting", "--conditions=convex,module",
       "--out-extension:.js=.mjs", `--outdir=${out}`, "--log-level=error",
     ]);
     execFileSync(process.execPath, ["--input-type=module", "-e", `
       import "./acts.mjs";
+      import "./messages.mjs";
       import { KINDS } from "./kinds.mjs";
       import { repairKinds } from "./repairKinds.mjs";
       import assert from "node:assert/strict";

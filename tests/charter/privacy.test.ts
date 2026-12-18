@@ -38,6 +38,9 @@ interface Planted {
 /** Arguments for every public query: one set, or several to ask in turn. */
 const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<string, unknown>[]> = {
   "acts.reviewGate": () => ({}),
+  "messages.alert": () => ({ account: "bea" }),
+  "messages.inbox": () => ({ account: "bea" }),
+  "messages.thread": () => ({ account: "bea", peer: "andy" }),
   "agents.list": () => ({}),
   "bills.forPetition": () => ({ number: 1 }),
   "auth.isAuthenticated": () => ({}),

@@ -27,6 +27,7 @@ import type * as builtin_relay from "../builtin/relay.js";
 import type * as builtinAgent from "../builtinAgent.js";
 import type * as builtinStop from "../builtinStop.js";
 import type * as chat from "../chat.js";
+import type * as messages from "../messages.js";
 import type * as checkWords from "../checkWords.js";
 import type * as checks from "../checks.js";
 import type * as citizens from "../citizens.js";
@@ -101,6 +102,7 @@ declare const fullApi: ApiFromModules<{
   builtinAgent: typeof builtinAgent;
   builtinStop: typeof builtinStop;
   chat: typeof chat;
+  messages: typeof messages;
   checkWords: typeof checkWords;
   checks: typeof checks;
   citizens: typeof citizens;
