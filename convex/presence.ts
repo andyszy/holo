@@ -51,6 +51,7 @@ export const move = citizenMutation({
     // Gravity and eye height are client physics too: that ceiling covers gravity,
     // and eye height changes only the citizen's own view.
     checkInBounds(position);
+    let rider: Doc<"presence">["rider"];
     if (support !== undefined) {
       const id = ctx.db.normalizeId("objects", support);
       const o = id && await ctx.db.get("objects", id);
@@ -59,6 +60,9 @@ export const move = citizenMutation({
           (o.visibility === "private" && (o.owner.kind !== "citizen" || o.owner.id !== ctx.citizen._id)) ||
           !feet || !acceptsContact(o.feature as MeshFeature, feet, { ...LAW.natural.movement })) {
         refuse("BAD_POSITION", "That object does not support this position.");
+      }
+      if (o.motion && !o.motion.blocked && o.visibility === "public") {
+        rider = { id: o._id, revision: o.updatedBy, feet };
       }
     }
     if (!Number.isFinite(heading)) refuse("BAD_POSITION", "Heading must be a number.");
@@ -87,8 +91,8 @@ export const move = citizenMutation({
       const step = Math.hypot(position.x - row.position.x, position.z - row.position.z);
       if (step > allowed) refuse("TOO_FAST", `That step is ${step.toFixed(1)} m; the law allows ${allowed.toFixed(1)} m.`);
     }
-    if (row) await ctx.db.patch("presence", row._id, { reality, position, heading, at: now, aircraft: undefined, revision: undefined });
-    else await ctx.db.insert("presence", { reality, citizen: ctx.citizen._id, position, heading, at: now });
+    if (row) await ctx.db.patch("presence", row._id, { reality, position, heading, at: now, rider, aircraft: undefined, revision: undefined });
+    else await ctx.db.insert("presence", { reality, citizen: ctx.citizen._id, position, heading, at: now, rider });
     return { at: now };
   },
 });
@@ -122,7 +126,7 @@ export const here = query({
     return await Promise.all(
       rows.map(async (r) => {
         const citizen = await ctx.db.get("citizens", r.citizen);
-        return { ...(r.aircraft ? { aircraft: r.aircraft, revision: r.revision } : {}), citizen: r.citizen, name: citizen?.name ?? "", position: r.position, heading: r.heading, at: r.at };
+        return { ...(r.rider ? { rider: r.rider } : {}), ...(r.aircraft ? { aircraft: r.aircraft, revision: r.revision } : {}), citizen: r.citizen, name: citizen?.name ?? "", position: r.position, heading: r.heading, at: r.at };
       }),
     );
   },
@@ -145,7 +149,7 @@ async function pilot(ctx: MutationCtx & {citizen:Doc<"citizens">}, {id,command,s
     const busy = await ctx.db.query("presence").withIndex("by_aircraft",q=>q.gt("aircraft",undefined))
       .filter(q=>q.gt(q.field("at"),cutoff)).take(seats);
     if (busy.length >= seats) refuse("BAD_POSITION","All four flight slots are occupied.");
-    await ctx.db.patch("presence",row._id,{aircraft:id,revision:o.updatedBy,position:home,heading:0,at:now});
+    await ctx.db.patch("presence",row._id,{aircraft:id,revision:o.updatedBy,position:home,heading:0,at:now,rider:undefined});
     return {at:now,position:home,heading:0};
   }
   if (row.aircraft !== id || row.revision !== o.updatedBy) refuse("BAD_POSITION","Board the current aircraft first.");
