@@ -40,6 +40,8 @@ No one dives deeper than 20 meters below the sea, and no one stands higher than 
 
 Noeul Village (노을마을) is a permanent part of the east shore near (39, 9). It changes only by a new act. From the shore by the Witness Frame, lanterns lead up stone steps to six hanok houses, tiled gates, gardens and courtyards. Feet follow the paving. Village buildings, walls and dogs stop walkers. The village gives no one ownership and does not change anyone's building rights.
 
+The village lanterns and paper windows glow at night. Their glow fades with the world's daylight until it is gone in full day, and returns as daylight fades.
+
 The four side streets start at level landings on the main road. Their steps follow from the height of the landing, not the hillside beneath it.
 
 Citizens and visitors see directions nearby. Face Bori, Dubu or Kongi within 4.5 meters, without a wall between you, and press E or tap the prompt to hear the dog. Each has its own Korean lines with Hangul and English captions. Your device speaks them only with a local Korean voice; if muted or unavailable, the captions still work. Only you see and hear the exchange. It changes nothing in the shared world and is not recorded.
