@@ -97,6 +97,7 @@ export function attachPeople(opts: {
     captions: opts.captions,
     groundHeight: (x, z) => world.groundHeight(x, z),
     supported: (x, y, z) => world.surfaces.supports(x, y, z),
+    ride: (id, revision, pose) => world.surfaces.ride(id, revision, pose),
     waterHeight: (x, z) => world.water.surfaceHeight(x, z),
     serverNowMs,
     look,
@@ -158,6 +159,7 @@ export function attachPeople(opts: {
     if (sendLog) s.setCitizen(true);
     stops.push(
       watchMe((me) => {
+        walker.localTravel = me === null;
         people.setSelf(me?.id ?? null);
         if (own) own.name = me?.name ?? opts.visitorLook ?? "";
         s.setCitizen(sendLog !== null || me !== null);
@@ -196,7 +198,10 @@ export function attachPeople(opts: {
     last = now;
     dialogue?.update(walker, world.currentTime);
     world.flashlight.update(walker, dt, world.qualityName);
-    if (!walker.piloting) sender?.tick(now, walker.feet, heading(), walker.support);
+    if (!walker.piloting) {
+      if (walker.crossing) sender?.cross(now, walker, heading());
+      else sender?.tick(now, walker.feet, heading(), walker.support, world.surfaces.sample(walker.support));
+    }
     people.update(dt, camera, opts.viewHeight(), world.director.seaLight.daylight);
   };
   world.beforeRender.push(hook);

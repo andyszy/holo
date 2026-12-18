@@ -6,6 +6,7 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 
 import type { MaterialGraph } from "@/hooks/materials";
+import { portalKind } from "@/hooks/portals";
 import { watchDraft, watchObjects, watchSites, worldTime, type Draft, type WorldObject } from "@/net";
 import type { ObjectSource } from "./source";
 import type { Drawable, PlaqueSpec, Site, Vec3 } from "./types";
@@ -74,7 +75,7 @@ function drawableOf(o: {
   if (!o.meshUrl) return null;
   return {
     id: o.id,
-    walkable: o.feature?.kind === "walkable" ? o.feature.faces : undefined,
+    walkable: o.feature && (o.feature.kind === "walkable" || portalKind(o.feature.kind)) ? o.feature.faces : undefined,
     meshUrl: o.meshUrl,
     slots: (o.materials ?? {}) as Record<string, MaterialGraph>,
     position: o.position,
@@ -87,7 +88,15 @@ function drawableOf(o: {
 
 function fromWorld(o: WorldObject): Drawable | null {
   if ("carved" in o && o.carved) return { id: o.id, cave: o.data, slots: {}, position: [o.position.x, o.position.y, o.position.z] };
-  return drawableOf({ ...o, position: [o.position.x, o.position.y, o.position.z] as Vec3, rotation: o.rotation as V3 });
+  const d = drawableOf({ ...o, position: [o.position.x, o.position.y, o.position.z] as Vec3, rotation: o.rotation as V3 });
+  if (d && "motion" in o && o.motion && !o.motion.blocked) {
+    d.motion = o.motion;
+    d.rotationY = o.rotation[1] ?? 0;
+    d.revision = o.updatedBy;
+  }
+  if (d && "feature" in o && !o.motion && o.visibility === "public" && o.owner.kind === "citizen" && o.feature && portalKind(o.feature.kind))
+    d.portal = `${o.owner.id}:${o.feature.kind}`;
+  return d;
 }
 
 function fromDraft(draft: Draft): Drawable[] {

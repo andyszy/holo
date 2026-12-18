@@ -1,4 +1,4 @@
-import { PerspectiveCamera, RenderTarget, SRGBColorSpace } from "three";
+import { Matrix4, PerspectiveCamera, RenderTarget, SRGBColorSpace } from "three";
 import type { WebGPURenderer } from "three/webgpu";
 import type { WorldObject } from "@/net";
 import { dayPhase } from "@/world/clock";
@@ -26,9 +26,8 @@ export interface PortraitContext {
 export type PortraitCapture = (row: Booth) => Promise<Blob>;
 
 export function portraitRange(base: Point, feet: Point): boolean {
-  const distance = Math.hypot(feet.x - base.x, feet.z - base.z);
-  const range = Math.hypot(distance, feet.y - base.y);
-  return range >= 2 && range <= 8 && distance >= 1.5;
+  const range = Math.hypot(feet.x - base.x, feet.y - base.y, feet.z - base.z);
+  return range >= 2 && range <= 8;
 }
 
 export function boothTitle(row: Booth) {
@@ -39,18 +38,37 @@ export function boothTitle(row: Booth) {
 export function framePortrait(base: Point, feet: Point, stature: number, aspect: number) {
   const dx = feet.x - base.x, dz = feet.z - base.z;
   const distance = Math.hypot(dx, dz);
-  if (!portraitRange(base, feet) || !Number.isFinite(aspect) || aspect <= 0) {
-    throw new Error("Stand 2–8 metres away on level ground and try again.");
+  if (!portraitRange(base, feet)) {
+    throw new Error("Stand 2–8 metres from the booth's base and try again.");
   }
-  // Start just in front of the housing. Leave space for hats and narrow screens.
+  if (!Number.isFinite(aspect) || aspect <= 0 || !Number.isFinite(stature) || stature <= 0) {
+    throw new Error("Invalid portrait dimensions.");
+  }
+  // Keep the lens on the booth and give a vertical shot a stable up direction.
+  const heading = distance ? Math.atan2(dx, dz) : 0;
+  const run = Math.max(0.6, distance - 0.6);
+  const lensY = base.y + 1.25;
+  const pivot = stature * 0.57;
+  const targetY = feet.y + pivot;
+  const rise = targetY - lensY;
+  const length = Math.hypot(run, rise);
+  // Frame the front of the posed figure and clip intervening booth or floor geometry.
+  const near = Math.max(0.1, length - 0.45 * stature);
   const height = stature * Math.max(1.45, 0.9 / aspect);
-  const fov = 360 / Math.PI * Math.atan(height / (2 * (distance - 0.6)));
-  const camera = new PerspectiveCamera(fov, aspect, 0.1, 30000);
+  const front = Math.max(near, length - 0.3 * stature);
+  const fov = 360 / Math.PI * Math.atan(height / (2 * front));
+  const camera = new PerspectiveCamera(fov, aspect, near, 30000);
   camera.userData.privatePortrait = true;
-  camera.position.set(base.x + 0.6 * dx / distance, base.y + 1.25, base.z + 0.6 * dz / distance);
-  camera.lookAt(feet.x, feet.y + stature * 0.53, feet.z);
+  camera.position.set(feet.x - run * Math.sin(heading), lensY, feet.z - run * Math.cos(heading));
+  camera.lookAt(feet.x, targetY, feet.z);
   camera.updateMatrixWorld();
-  return { camera, heading: Math.atan2(dx, dz) };
+  // Face the private figure toward the lens around its centre, not just in yaw:
+  // looking straight down at an upright figure would show only its hat.
+  const portraitPose = new Matrix4().makeRotationFromQuaternion(camera.quaternion)
+    .multiply(new Matrix4().makeRotationY(Math.PI))
+    .setPosition(feet.x, targetY, feet.z)
+    .multiply(new Matrix4().makeTranslation(0, -pivot, 0));
+  return { camera, heading, portraitPose };
 }
 
 export function createPortraitCapture({ world, renderer, walker, rig, people, inspect, worldTime, dayLengthSeconds, available }: PortraitContext): PortraitCapture {
@@ -63,7 +81,7 @@ export function createPortraitCapture({ world, renderer, walker, rig, people, in
     const height = 640;
     const frame = framePortrait(row.position, feet, people.figure.stature, width / height);
     const glass = world.glass.isEnabled;
-    const body = { name: rig.own.name, x: feet.x, y: feet.y, z: feet.z, heading: frame.heading, visible: 1 };
+    const body = { name: rig.own.name, x: feet.x, y: feet.y, z: feet.z, heading: frame.heading, portraitPose: frame.portraitPose, visible: 1 };
     const target = new RenderTarget(width, height);
     target.texture.colorSpace = SRGBColorSpace;
     const previousTarget = renderer.getRenderTarget();

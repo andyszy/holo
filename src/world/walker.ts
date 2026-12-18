@@ -15,6 +15,8 @@
 import { Euler, Vector3, type PerspectiveCamera } from "three";
 
 import type { MovementLaw } from "@/law/types";
+import { insideRing, type Crossing } from "../hooks/portals";
+import type { Point } from "../hooks/flight";
 import { boarding, crossesCrest, footHeight, heightAt, type Surface, SWIM_EYE } from "../hooks/walkable";
 import type { Surfaces } from "./surfaces";
 import { type Tile, atCell, CELL, CLEAR, clearsBend, tileHeight } from "../hooks/caves";
@@ -51,6 +53,20 @@ export class Walker {
   blocked?: (x: number, z: number) => boolean;
 
   piloting = false;
+  crossing?: Crossing;
+  localTravel = false;
+
+  finishCrossing(trip: Crossing, arrival?: Point) {
+    if (this.crossing !== trip) return;
+    this.crossing = undefined;
+    if (!arrival || this.piloting || !this.support ||
+        this.surfaces?.links.get(this.support)?.destination !== trip.destination) return;
+    this.feet.copy(arrival);
+    this.support = trip.destination;
+    this.fromDeck = this.onGround = true;
+    this.vy = 0;
+    this.place();
+  }
   yaw = 0;
   pitch = 0;
   /** How far a drag may tilt the view down and up, radians. The view from behind (src/world/view) narrows it. */
@@ -94,6 +110,7 @@ export class Walker {
   ) {}
 
   private resetSupport() {
+    this.crossing = undefined;
     this.support = undefined;
     this.fromDeck = this.boarded = false;
     this.boardUntil = -Infinity;
@@ -237,6 +254,10 @@ export class Walker {
     }
     this.carry += Math.min(Math.max(dt, 0), 0.25);
     while (this.carry >= STEP) {
+      if (this.crossing) {
+        this.carry = 0;
+        break;
+      }
       this.carry -= STEP;
       this.step(STEP);
     }
@@ -434,6 +455,16 @@ export class Walker {
     }
     if (!this.onGround) this.support = undefined;
     else this.fromDeck = !!this.support;
+    if (previous && previous === this.support && this.surfaces?.links.size) {
+      const link = this.surfaces.links.get(previous);
+      if (link && insideRing(this.feet, link.center)) {
+        const outside = { x: oldX, y, z: oldZ };
+        if (!insideRing(outside, link.center)) {
+          this.crossing = { outside, destination: link.destination };
+          if (this.localTravel) this.finishCrossing(this.crossing, link.arrival);
+        }
+      }
+    }
   }
 
   /** Put the camera at the eye. */

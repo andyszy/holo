@@ -73,7 +73,9 @@ export function pave(root: Group, ground: (x: number, z: number) => number) {
     }
     for (const s of [-1, 1]) for (const z of [-4, 4]) {
       const heights: number[] = [];
-      for (let i = 0; i < 18; i++) {
+      // End the southeast paving before Tideframe's foundation.
+      const treads = s > 0 && z > 0 ? 16 : 18;
+      for (let i = 0; i < treads; i++) {
         const x = s * (1.34 + depth * i);
         heights.push(Math.max(ground(x, z - .55), ground(x, z + .55)) + .12);
       }

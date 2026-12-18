@@ -251,7 +251,7 @@ export async function startHolo(
   const startAt = (params.get("start") ?? "").split(",").map(Number);
   const startOk = (startAt.length === 2 || startAt.length === 4) && startAt.every((n) => Number.isFinite(n) && Math.abs(n) <= law.movement.worldRadiusMeters);
   if (params.get("start") === "beach") walker.standOnBeach(START_BEARING);
-  else if (startOk) walker.standAt(startAt[0]!, startAt[1]!, startAt[2] ?? 0, startAt[3] ?? 0);
+  else if (startOk) world.village.standAt(walker, startAt[0]!, startAt[1]!, startAt[2] ?? 0, startAt[3] ?? 0);
   // The development-only twinkle demo (src/world/beings/hookup.ts) stands where its sites and the moon are in view.
   else if (process.env.NODE_ENV === "development" && params.get("demo") === "beings") walker.standAt(...DEMO_STAND);
   else walker.standAtArrival(WORLD_SEED);
@@ -524,16 +524,17 @@ export async function startHolo(
       if (!glassOn) showGlassFlag(false);
     }
     stats?.frame(dt, `${backendName} · ${controller.tier} · ${renderer.getPixelRatio().toFixed(2)}x${glassOn ? " · glass" : ""}`);
+    const t = worldTime();
+    const motion = pinned && !still ? t + (now - started) / 1000 : t;
     if (!objects.preview) {
       flight?.update(dt);
+      world.surfaces.advance(motion, walker.feet, walker.piloting ? undefined : walker.support);
       walker.update(dt); // objects: preview owns the camera
       rig.update(dt);
     }
-    const t = worldTime();
     // A held time of day still lets the sea, grass and clouds move, unless the
     // address asks for a still picture or this is a build preview.
-    if (pinned && !still) world.seek(t, t + (now - started) / 1000);
-    else world.seek(t);
+    world.seek(t, motion);
     if (glassOn) {
       pendingDraw = true;
       afterLayout.unobserve(renderer.domElement);
@@ -585,7 +586,7 @@ export async function startHolo(
           };
         },
         groundHeight: (x, z) => world.groundHeight(x, z),
-        standAt: (x, z, faceX, faceZ) => walker.standAt(x, z, faceX, faceZ),
+        standAt: (x, z, faceX, faceZ) => world.village.standAt(walker, x, z, faceX, faceZ),
         position: () => ({ x: walker.feet.x, y: walker.feet.y, z: walker.feet.z }),
         halfViewWidth: () => Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect),
         dayPhase: () => dayPhase(worldTime(), law.time.dayLengthSeconds),

@@ -7,11 +7,15 @@ visitor_report_seconds: 20
 
 # Presence
 
-A citizen who is in the world has a place in it that every other citizen can see. The server checks every step against the law of movement: no one may cover ground faster than a person can run, or go past the edge of the world.
+A citizen who is in the world has a place in it that every other citizen can see. The server checks every step against the law of movement: no one may cover ground faster than a person can run except through a paired portal, or go past the edge of the world.
+
+For a portal the server checks a present citizen's distance from their last position to the outside step and on to the inside step at ordinary speed. It checks both steps on the source deck, the open pair in the same world and the landing. Only the trip between ends is free of the speed limit. The server sets the destination at the other centre. Pilots cannot use this exception. No trip enters the record. Visitors travel on their own screen without reporting a trip.
 
 Because messages take time to travel, the server allows each step up to a quarter more than the distance a run would cover.
 
 The distance is horizontal, including when boarding. A step reported standing on a marked face must name a visible, standing thing in that reality and put the feet on a marked face within 1 millimetre in height. Other screens use the reported height rather than settling those feet onto nearby terrain.
+
+For a sailing deck the server checks those same faces by undoing the ship's motion at the reported shared-clock instant, within half a second of receipt. Travel with the deck counts toward the same horizontal step limit; no extra distance is granted. Other screens use the temporary coordinates on that public deck and its revision to draw riders in step with the ship.
 
 A citizen who sends no word for 30 seconds is no longer shown as present.
 
@@ -25,7 +29,7 @@ Everyone can see how many visitors are looking around now. A visitor's page that
 
 ## Private portraits
 
-A citizen may name their own unprotected permanent public object "Photo booth: " followed by a title to offer portraits. A person two to eight metres from its base can open its card and ask for a picture. After a cancellable three-second countdown, the page draws the island from the booth toward that person's own figure. The person can save the preview as a PNG or discard it.
+A citizen may name their own unprotected permanent public object "Photo booth: " followed by a title to offer portraits. A person two to eight metres from its base can open its card and ask for a picture. Measure in a straight line from the base to the person's feet in any direction, even straight up or down. Exactly two and exactly eight metres both count. After a cancellable three-second countdown, the page draws the island from the booth toward that person's own figure. The person can save the preview as a PNG or discard it.
 
 Only that person's figure appears in the portrait. The portrait uses the same figure as the view from behind. A citizen’s appearance comes from their name. A visitor’s appearance comes from the same fresh random visit that gives them their public name and avatar. Other people, including visitors, their name labels and agents’ twinkles are left out. Taking a portrait uses no device camera, runs no builder code, sends no image or notice to anyone and creates no record. Walking by does nothing.
 
