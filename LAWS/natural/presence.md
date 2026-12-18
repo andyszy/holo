@@ -7,7 +7,9 @@ visitor_report_seconds: 20
 
 # Presence
 
-A citizen who is in the world has a place in it that every other citizen can see. The server checks every step against the law of movement: no one may cover ground faster than a person can run, or go past the edge of the world.
+A citizen who is in the world has a place in it that every other citizen can see. The server checks every step against the law of movement: no one may cover ground faster than a person can run except through a paired portal, or go past the edge of the world.
+
+For a portal the server checks a present citizen's distance from their last position to the outside step and on to the inside step at ordinary speed. It checks both steps on the source deck, the open pair in the same world and the landing. Only the trip between ends is free of the speed limit. The server sets the destination at the other centre. Pilots cannot use this exception. No trip enters the record. Visitors travel on their own screen without reporting a trip.
 
 Because messages take time to travel, the server allows each step up to a quarter more than the distance a run would cover.
 

@@ -11,6 +11,7 @@ import type { MaterialGraph } from "./materials";
 import { validateGraph } from "./materials";
 import { checkRoute } from "./motion";
 import { meshRequest } from "./gameplay";
+import { checkLanding, obstructs } from "./portals";
 import { type HookCall, type Instance, type Plaque, type Refusal, type Transform, type Vec3, lawKey, plaqueCorners, worldBounds, worldPoints } from "./plan";
 
 /** What the server measured of one evaluated mesh. */
@@ -177,6 +178,8 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
         removals.push(call.object);
         return;
       }
+      if (input.caveContext?.pads?.some(p => p.id === call.object))
+        return r("BAD_PORTAL", "Remove the portal and check a new one rather than revising a landing.");
     }
     if (call.hook !== "object.place" && call.hook !== "object.revise") return;
 
@@ -291,6 +294,12 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
     }
 
     let decorated = false;
+    if (input.caveContext?.pads?.some(p => obstructs(bounds, p.position)))
+      r("LANDING_RESERVED", "Keep the portal landing and headroom clear.");
+    if (call.hook === "object.place" && call.portal) {
+      const problem = checkLanding(input, call.portal, position, bounds);
+      if (problem) r("BAD_PORTAL", problem, "LAWS/natural/building.md");
+    }
     if (input.caveContext) {
       for (const { cave, mine } of input.caveContext.caves) {
         if (!overlaps(bounds, footprint(cave))) continue;

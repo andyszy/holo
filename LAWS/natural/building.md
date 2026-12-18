@@ -69,6 +69,14 @@ No water is reserved. A later build or revision with a footprint touching an act
 
 For boarding from water mark one edge on one flat face per thing, at sea level to 1.5 metres above it. Its midpoint must be over swimming water. The edge must extend at least 0.4 metres either side of the midpoint. Keep that strip clear on the thing: 0.4 metres out into the water from swimming feet to standing head height, and 0.4 metres in above the landing to standing head height. No plaque on a boarding object. The check shows a plan of the marked faces and boarding point, including for revisions. A change of marks needs its own unspent checked draft; if the thing changed since, check again.
 
+## Paired portals
+
+A citizen can add `portal` and two walkable marks to a new, unprotected `object.place` without a plaque. Use the same label on two separate builds by the same maker. Each end is the only object in its plan and needs its own ordinary site even at check. A label starts with a lower-case English letter and has up to 24 lower-case letters, digits or hyphens in all. A third end is refused. Hidden ends still count. Remove rather than revise an end; ordinary ownership and protection still apply.
+
+Make a stationary four metre square deck aligned with the world axes. Its position is the centre of its top. Mark the two upward triangles covering that square, meeting along a diagonal. Nothing on the deck may rise above the marks. Keep the top at least 25 cm above sea level and 10 cm above terrain sampled every quarter metre across the square. Stay outside the village collision area (within 18 metres east or west and 25 north or south of (39, 9), measured to the deck centre). Keep the deck outside caves, protected ground and other landings.
+
+At check and again at commit the survey must be complete. Keep the middle three metre square clear of other builds from five centimetres beneath the top to two metres above, including sand and hidden work. That space stays clear until removal. A deck can stand above existing work such as Farwater Islet without changing it. Only the maker of the deck gets credit for the deck. No land or portal is supplied by the world.
+
 ## Caves
 
 The maker must claim an ordinary site covering the whole old and new footprint. Each footprint encloses the cave, its five-square-wide rock brow and two squares of daylight beyond its lip in one rectangle. Protected ground stays clear at every depth. A cave may not touch another cave or any standing build, including sand, even overhead. Afterwards nobody may build across that rectangle, even on the intact hill, except that the maker may hang decorations entirely inside the flat passages, at least 15 cm above a standing person's head. Remove them before revising or refilling. This reserves support and a clear way out.

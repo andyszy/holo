@@ -54,6 +54,7 @@ export type HookCall =
       plaque?: Plaque;
       walkable?: Mark[];
       route?: import("./motion").OceanRoute;
+      portal?: string;
       /** Only for a protected thing, placed by its keeper. */
       handle?: string;
     }
@@ -175,6 +176,11 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
         ![m.radius, m.period, m.phase, m.bow].every(Number.isFinite) ||
         m.radius <= 0 || m.period <= 0 || m.phase < 0 || m.phase >= 1 || Math.abs(m.bow) > 2 * Math.PI))
         r("BAD_ROUTE", "Give a radius, positive period in seconds, phase in [0,1) and moored bow angle within one turn in radians.");
+    }
+    if (call && typeof call === "object" && "portal" in call &&
+        (call.hook !== "object.place" || typeof call.portal !== "string" || !/^[a-z][a-z0-9-]{0,23}$/.test(call.portal) ||
+         !Array.isArray(call.walkable) || call.walkable.length !== 2 || call.handle || call.plaque || "motion" in call || "route" in call)) {
+      r("BAD_PORTAL", "Place a new stationary, unprotected deck with two marked triangles, no plaque and a portal label of 1-24 lowercase letters, digits or hyphens starting with a letter.", BUILDING_LAW);
     }
     if (call && typeof call === "object" && "walkable" in call) {
       const marks = call.walkable;

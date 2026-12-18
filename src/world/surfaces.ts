@@ -1,6 +1,9 @@
 import { type Surface, SOLE, underfoot } from "../hooks/walkable";
 import { moveVertex, poseAt, type Location, type Motion } from "../hooks/motion";
 import type { Vec3 } from "../hooks/plan";
+import { inSite } from "../hooks/portals";
+import type { Point } from "../hooks/flight";
+import type { Drawable, Site } from "./objects/types";
 
 type Floor = Surface & { id: string };
 const cell = (m: number) => Math.floor(m / 4);
@@ -18,6 +21,26 @@ interface Deck {
 
 /** Rebuilt only on object updates. No mesh traversal or allocations per footstep. */
 export class Surfaces {
+  readonly links = new Map<string, { center: Point; destination: string; arrival: Point }>();
+
+  link(objects: Drawable[], sites: Site[]) {
+    this.links.clear();
+    const pairs = new Map<string, { id: string; center: Point }[]>();
+    for (const { id, portal, position: [x, y, z] } of objects) {
+      if (!portal) continue;
+      const pair = pairs.get(portal) ?? [];
+      pair.push({ id, center: { x, y, z } });
+      pairs.set(portal, pair);
+    }
+    for (const pair of pairs.values()) {
+      if (pair.length !== 2 || pair.some(p => sites.some(s =>
+        inSite(p.center, { x: s.position[0], z: s.position[2], radius: s.radius })))) continue;
+      const a = pair[0]!, b = pair[1]!;
+      this.links.set(a.id, { center: a.center, destination: b.id, arrival: b.center });
+      this.links.set(b.id, { center: b.center, destination: a.id, arrival: a.center });
+    }
+  }
+
   private cells = new Map<number, Floor[]>();
   private decks = new Map<string, Deck>();
   private time = 0;
