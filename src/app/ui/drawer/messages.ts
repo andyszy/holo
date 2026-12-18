@@ -1,6 +1,6 @@
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
-import { connect } from "@/net/connection";
+import { connect } from "@/net";
 
 export type Inbox = FunctionReturnType<typeof api.messages.inbox>;
 export type Thread = FunctionReturnType<typeof api.messages.thread>;
