@@ -467,6 +467,7 @@ export function attachBeings(opts: {
     let best = Infinity;
     let found: PersonHead | null = null;
     for (const h of opts.people.heads()) {
+      if (h.visitor) continue;
       if (h.visible < 0.3) continue;
       const s = personOnScreen(h, camera, rect);
       if (!s) continue;

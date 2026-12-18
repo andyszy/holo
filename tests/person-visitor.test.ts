@@ -138,11 +138,11 @@ describe("a visitor's page reports where the visitor stands", () => {
 });
 
 describe("the law", () => {
-  test("presence says a visitor is seen by no one, and only their own agent learns where they stand", async () => {
+  test("presence discloses the visitor's current pose, while their own agent still has its private reading", async () => {
     const { LAW_TEXTS } = await import("../convex/law");
     const presence = LAW_TEXTS["natural/presence.md"]!;
-    expect(presence).toContain("A visitor is seen by no one.");
-    expect(presence).toContain("the page tells that agent alone where the visitor stands, for as long as the visitor's key lasts");
+    expect(presence).toContain("Others see only their current place and facing while they are present");
+    expect(presence).toContain("the page may still tell that agent alone where the visitor stands, for as long as the visitor's key lasts");
     const agents = LAW_TEXTS["civil/agents.md"]!;
     expect(agents).toMatch(/the citizen whose key it holds, or the visitor whose page gave it a visitor key/);
     expect(agents).toMatch(/The answer is free/);

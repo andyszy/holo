@@ -22,7 +22,7 @@ import {
   wrapAngle,
 } from "@/world/view/orbit";
 import { ViewRig } from "@/world/view/thirdPerson";
-import { VIEW_KEY, loadView, saveView, visitorLook } from "@/world/view/viewChoice";
+import { VIEW_KEY, loadView, saveView } from "@/world/view/viewChoice";
 import { Walker } from "@/world/walker";
 
 const law: MovementLaw = {
@@ -253,7 +253,8 @@ describe("the view rig", () => {
   it("the page wires both to the figure's heading", () => {
     const engine = readFileSync(join(__dirname, "../src/app/engine.ts"), "utf8");
     expect(engine).toContain("heading: () => rig.heading");
-    expect(engine).toContain("visitorReport.tick(performance.now(), walker.feet, rig.heading)");
+    expect(engine).toContain("visitorReport.tick(now, walker.feet, rig.heading)");
+    expect(engine).toContain("guestSender?.tick(now, walker.feet, rig.heading)");
     expect(engine).not.toMatch(/\.tick\([^)]*walker\.yaw\)/);
   });
 
@@ -335,11 +336,4 @@ describe("the remembered choice", () => {
     expect(() => saveView(broken, "third")).not.toThrow();
   });
 
-  it("gives a visitor the same look for the whole session", () => {
-    const session = memoryStore();
-    const a = visitorLook(session, () => 0.25);
-    const b = visitorLook(session, () => 0.75);
-    expect(a).toBe(b);
-    expect(visitorLook(memoryStore(), () => 0.75)).not.toBe(a);
-  });
 });

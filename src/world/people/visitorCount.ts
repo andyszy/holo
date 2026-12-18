@@ -1,8 +1,7 @@
 /**
  * A visitor's page counts once it has drawn the world and is in view.
  * It keeps its row id in memory only while it counts. A timer tells the
- * world the page is still here, without saying where the visitor stands
- * (LAWS/natural/presence.md).
+ * world the page is still here; a separate ephemeral row carries the current pose.
  *
  *   const counter = createVisitorCounter({ document, window });
  *   counter.setVisitor(true);  // "who am I" says signed out
@@ -12,11 +11,42 @@
 import type { Id } from "../../../convex/_generated/dataModel";
 import { LAW } from "../../../convex/law";
 import { leaveHere, reportHere } from "@/net/visitorsHere";
+import { beaconLeaveHere } from "@/net/visitorExitBeacon";
 
 export interface VisitorCounter {
   setVisitor(visitor: boolean): void;
   started(): void;
   dispose(): void;
+}
+
+/** Preserve invisible visits until the avatar act; visible visits wait for disclosure. */
+export function createVisitorEntry(setReporting: (active: boolean, avatar: boolean) => void) {
+  let visitor = false;
+  let disclosed = false;
+  let avatarAct: boolean | null = null;
+  const update = () => {
+    const avatar = visitor && avatarAct === true && disclosed;
+    setReporting(visitor && (avatarAct === false || avatar), avatar);
+  };
+  return {
+    setVisitor(next: boolean) {
+      visitor = next;
+      if (!next) disclosed = false;
+      update();
+    },
+    setAvatarAct(next: boolean | null) {
+      if (avatarAct === next) return;
+      setReporting(false, false);
+      avatarAct = next;
+      disclosed = false;
+      update();
+    },
+    disclose() {
+      if (!visitor || avatarAct !== true || disclosed) return;
+      disclosed = true;
+      update();
+    },
+  };
 }
 
 type PageEvents = Pick<EventTarget, "addEventListener" | "removeEventListener">;
@@ -26,6 +56,8 @@ export function createVisitorCounter(options: {
   window: PageEvents;
   report?: typeof reportHere;
   leave?: typeof leaveHere;
+  publicId?: string;
+  onRow?: (row: Id<"visitorsHere"> | null) => void;
   timers?: Pick<typeof globalThis, "setInterval" | "clearInterval">;
 }): VisitorCounter {
   const { document: doc, window: win, report = reportHere, leave = leaveHere, timers = globalThis } = options;
@@ -39,6 +71,7 @@ export function createVisitorCounter(options: {
   let epoch = 0;
 
   const drop = (id: Id<"visitorsHere">) => {
+    beaconLeaveHere(id);
     // If the page cannot reach the server, the row will time out.
     void leave(id).catch(() => {});
   };
@@ -49,8 +82,11 @@ export function createVisitorCounter(options: {
     const mine = epoch;
     const sent = row;
     try {
-      const next = await report(sent);
-      if (mine === epoch) row = next;
+      const next = await (options.publicId ? report(sent, options.publicId) : report(sent));
+      if (mine === epoch) {
+        row = next;
+        if (next !== sent) options.onRow?.(next);
+      }
       else if (next !== null && next !== sent) drop(next);
     } catch {
       // Keep the row and try again when the timer rings.
@@ -72,6 +108,7 @@ export function createVisitorCounter(options: {
       epoch++;
       if (row !== null) drop(row);
       row = null;
+      options.onRow?.(null);
     }
   };
 

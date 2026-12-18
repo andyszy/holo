@@ -41,8 +41,11 @@ import { attachTouch, type WorldGesture } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
 import { WORLD_SEED, World } from "@/world/World";
 import { attachObjects } from "@/world/objects/hookup"; // objects layer
-import { createVisitorCounter } from "@/world/people/visitorCount";
+import { createVisitorCounter, createVisitorEntry } from "@/world/people/visitorCount";
+import { guestName } from "@/world/people/guest";
 import { createVisitorReporter } from "@/world/people/visitorReport";
+import { clearVisitor, moveVisitor } from "@/net/visitorsHere";
+import { createPresenceSender } from "@/world/people/sender";
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { hereNow } from "@/world/people/hereNow";
 import { attachFlight } from "@/world/flight";
@@ -51,7 +54,7 @@ import { attachBeings, type BeingPick, DEMO_STAND } from "@/world/beings/hookup"
 import { setStewardStatePreview } from "@/world/beings/stewardSky";
 import { CaptionLayout } from "@/world/captionLayout"; // agents' twinkles and the steward
 import { ViewRig } from "@/world/view/thirdPerson";
-import { loadView, saveView, visitorLook, type ViewMode } from "@/world/view/viewChoice";
+import { loadView, saveView, type ViewMode } from "@/world/view/viewChoice";
 
 /** The page's hold on the world's sound. */
 export interface HoloSound {
@@ -108,6 +111,12 @@ export interface HoloView {
   viewMode(): ViewMode;
   /** Switch the view (the camera eases there) and remember the choice in this browser. */
   setViewMode(mode: ViewMode): void;
+  /** This page's anonymous visitor name; null in previews. */
+  visitorName: string | null;
+  /** Begin reporting only after the account control has disclosed this visit. */
+  beginVisitorPresence(): void;
+  /** null until the in-force avatar act has been checked; false preserves invisible-visit reporting. */
+  setVisitorAvatarAct(active: boolean | null): void;
 }
 
 export interface HoloHandle {
@@ -285,6 +294,7 @@ export async function startHolo(
   // Every caption over the world (site labels, names, twinkles, the moon) is kept apart by one pass a frame.
   const captions = new CaptionLayout();
   const stillMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const visitorId = !bench && !objects.preview ? crypto.randomUUID() : null;
   // People: everyone else drawn, and where you are sent (src/world/people/hookup.ts).
   const people = objects.preview ? null : attachPeople({
         world,
@@ -294,7 +304,8 @@ export async function startHolo(
         viewHeight: () => container.clientHeight,
         heading: () => rig.heading,
         own: bench ? undefined : rig.own,
-        visitorLook: bench ? undefined : visitorLook(storage("sessionStorage")),
+        visitorLook: visitorId ?? undefined,
+        visitorId: visitorId ?? undefined,
         captions,
       });
   // Agents at work and the steward's twinkles (src/world/beings/hookup.ts).
@@ -316,15 +327,36 @@ export async function startHolo(
   // A visitor's page tells the agent holding its visitor key where the visitor
   // stands (src/world/people/visitorReport.ts). It runs after the walker moves.
   const visitorReport = objects.preview || bench ? null : createVisitorReporter({ document, window });
-  const counter = visitorReport ? createVisitorCounter({ document, window }) : null;
-  const stopVisitorWatch = visitorReport && counter
-    ? watchMe((me) => {
-        visitorReport.setVisitor(me === null);
-        counter.setVisitor(me === null);
-      })
+  let guestSender: ReturnType<typeof createPresenceSender> | null = null;
+  let avatarEnabled = false;
+  const counter = visitorReport ? createVisitorCounter({
+    document, window,
+    publicId: visitorId ?? undefined,
+    onRow(row) {
+      guestSender?.dispose();
+      guestSender = row && avatarEnabled ? createPresenceSender({
+        document, window,
+        send: (position, heading) => moveVisitor(row, position, heading),
+        leave: () => clearVisitor(row),
+        present: () => hereNow.get().count,
+      }) : null;
+      guestSender?.setCitizen(true);
+    },
+  }) : null;
+  const visitorEntry = visitorReport && counter ? createVisitorEntry((active, avatar) => {
+    avatarEnabled = avatar;
+    visitorReport.setVisitor(active);
+    counter.setVisitor(active);
+  }) : null;
+  const stopVisitorWatch = visitorEntry
+    ? watchMe((me) => visitorEntry.setVisitor(me === null))
     : () => {};
   // The heading is your figure's facing, as the citizen sender sends: never the orbiting camera's.
-  if (visitorReport) world.beforeRender.push(() => visitorReport.tick(performance.now(), walker.feet, rig.heading));
+  if (visitorReport) world.beforeRender.push(() => {
+    const now = performance.now();
+    visitorReport.tick(now, walker.feet, rig.heading);
+    guestSender?.tick(now, walker.feet, rig.heading);
+  });
   // Wait for the walker's camera. The scene may draw the shadows first.
   if (counter) {
     const afterRender = world.scene.onAfterRender;
@@ -361,6 +393,7 @@ export async function startHolo(
     stopVisitorWatch();
     visitorReport?.dispose();
     counter?.dispose();
+    guestSender?.dispose();
     window.removeEventListener("resize", resize);
     void renderer.setAnimationLoop(null);
     walker.dispose();
@@ -574,6 +607,13 @@ export async function startHolo(
           onScreen: (pick) => beings?.onScreen(pick) ?? false,
         },
         viewMode: () => rig.mode,
+        visitorName: visitorId ? guestName(visitorId) : null,
+        beginVisitorPresence() {
+          visitorEntry?.disclose();
+        },
+        setVisitorAvatarAct(active) {
+          visitorEntry?.setAvatarAct(active);
+        },
         setViewMode(mode) {
           rig.setMode(mode);
           saveView(storage("localStorage"), mode);

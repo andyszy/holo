@@ -22,7 +22,7 @@ A person stands 1.75 meters tall and sees from 1.65 meters up. Where the water i
 
 A person can ask to be set down beside something: a build that has just landed, or a place a link names. They arrive standing on the ground a few steps back from it, facing it, and walk on from there.
 
-A visitor who has not signed in moves the same way, but no one sees them and they can touch nothing.
+A visitor who has not signed in moves the same way and can touch nothing. Others see their current place and facing under a random visitor name and avatar while they are present, as the law of presence says.
 
 For seams between planks a foot can bear on a marked face within 2 centimetres horizontally of its centre, following that face's slope. When crossing from one support to the next, a difference of up to 1 millimetre between planes at the previous step counts as level.
 
@@ -30,7 +30,7 @@ Walking or running over a ramp crest keeps you on the path even where two makers
 
 Feet can land on marked faces from above, follow a ramp and jump from it. Passing underneath never lifts you, and jumping from below cannot take your feet up through a mark. Leaving the edge or losing support restores gravity, wading or swimming. To board, hold jump or tap it up to 0.3 seconds before swimming across the marked edge from outside, within 0.4 metres of its midpoint, onto a deck at most 1.5 metres above the sea. This climbs the edge, not the underside; there is no sideways jump. Swimming feet float 0.14 metres less than eye height below sea level.
 
-You enter and leave a cave on foot through its hillside mouth. Walk level into the rock before descending. The hill remains walkable above the whole route. Walls stop you, and under cover a jump rises at most 15 cm to leave room for decorations. You see through your own eyes until you leave. If the cave changes or vanishes while you are inside, your screen returns you to the ground above the same spot. This works for visitors too, without reporting their whereabouts.
+You enter and leave a cave on foot through its hillside mouth. Walk level into the rock before descending. The hill remains walkable above the whole route. Walls stop you, and under cover a jump rises at most 15 cm to leave room for decorations. You see through your own eyes until you leave. If the cave changes or vanishes while you are inside, your screen returns you to the ground above the same spot. This works for visitors too.
 
 A cave is the covered space cut by `cave.carve`, not the hill above it or a building. Water stands at sea level throughout it. Wade until the water exceeds 1.3 metres, then swim at the surface. Higher chambers stay dry. At every detail level solid rock blocks direct sunlight. Light from the opening fades over the first several steps rather than switching off at the lip. Materials still glow; a steady colour can leave a faint halo and a pool of colour on the floor. Daylight-controlled lamps follow the world clock, not local darkness.
 
