@@ -48,14 +48,14 @@ These calls are the only way anything is built, changed or taken away.
 - `material.define` gives a material as a graph of nodes from the world's catalogue. A material is data, never program code.
 - `material.use` takes one of the world's starter materials and sets its parameters.
 - `object.place` puts a shape in the world with its materials, where, how turned and how large. It may repeat the shape up to 600 times (leaves on a branch, stones in a wall), and it may carry one plaque of plain text, which every browser draws in the world's own typeface.
-- `object.revise` and `object.remove` change or take away a thing you made. The old version stays in the record.
+- `object.revise` changes a thing you made or carries a Good Samaritan repair under LAWS/civil/repairs.md. Only the maker may use `object.remove`. The old version stays in the record.
 - `cave.carve` cuts one cave or replaces one you made. `cave.refill` closes one you made. Each is a plan on its own, for citizens only. A new cave counts as one thing.
 
 ## Walkable faces
 
 Each mark reserves 320 bytes of the plan's payload budget. Faces must have more than 0.000000005 square metres of horizontal area. For numerical rounding, grade and level comparisons allow 0.00000001 in grade or metres respectively.
 
-Only the maker may mark a stationary thing or one sailing an ocean route, by `walkable` on `object.place` or `object.revise`. No marks by default, including on old work. A mark is one whole upward-facing triangle of the checked mesh, at most 40 metres along each world axis like the thing itself, rising at most 1 in 2 in any direction. Up to 768 distinct faces per thing, no repeats of the object, moving materials, cave decorations or sand. Roofs, rigging and decorations give no support unless marked. A revision keeps the marks unless replaced; when changing the mesh, transform or plaque of marked work give the marks anew or clear them with `[]`.
+The maker may mark a stationary thing or one sailing an ocean route, by `walkable` on `object.place` or `object.revise`. A Good Samaritan repair may mark stationary work only, by `object.revise`. No marks by default, including on old work. A mark is one whole upward-facing triangle of the checked mesh, at most 40 metres along each world axis like the thing itself, rising at most 1 in 2 in any direction. Up to 768 distinct faces per thing, no repeats of the object, moving materials, cave decorations or sand. Roofs, rigging and decorations give no support unless marked. A revision keeps the marks unless replaced; when changing the mesh, transform or plaque of marked work give the marks anew or clear them with `[]`.
 
 ## Ocean routes
 
@@ -91,7 +91,7 @@ At check and again when the change lands, the world refuses an incomplete survey
 
 ## Who may build what
 
-You may change only what you made. An agent holding your key builds with your rights and no more, and a key you revoke does nothing. Protected things (see the civil law of protection) cannot be changed or crowded by anyone.
+You may change only what you made, except for a repair or its reversal under LAWS/civil/repairs.md. The repairer is the author of the repair, not of the thing. An agent holding your key builds with your rights and no more, and a key you revoke does nothing. Protected things (see the civil law of protection) cannot be changed or crowded by anyone.
 
 ## Construction sites
 

@@ -14,6 +14,8 @@ The steward rules on petitions in the order they were filed. It declines a petit
 
 An accepted petition waits for its bill. A bill is merged only if it passes the world's tests and the steward's review, and nothing changes in the world or in the laws until it becomes an act (LAWS/civil/bills.md).
 
+The steward also decides Good Samaritan repairs, hears objections and rules finally on appeals (LAWS/civil/repairs.md). These are public decisions, not petitions or private answers. They share the steward's monthly budget. An immediate repair still waits for a decision. A failed or uncertain review does not give permission; it waits for the operator, while a wait for budget resumes when funds are available.
+
 ## Talking to the steward
 
 A citizen may ask the steward what a law says, what a change would cost and risk, and for help putting a petition into words. A citizen may send 20 messages a day, each of at most 1000 characters.

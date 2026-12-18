@@ -21,6 +21,7 @@ import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, body, JoinButton
 import { NoticeLine, TakedownControl } from "../Takedown";
 import { useNow } from "../useNow";
 import Bills from "./Bills";
+import Repairs from "./Repairs";
 
 /** How many petitions the docket shows at first, and how many more each press of "Show older petitions" adds. */
 const PAGE = 50;
@@ -185,6 +186,7 @@ export default function DocketPage({ me, draft, onNavigate }: { me: Me; draft?: 
   return (
     <>
       <PageHead kicker="Docket · public · permanent" title="Petitions" />
+      <Repairs key={me?.id ?? "visitor"} me={me} />
       <div style={{ marginBottom: 26 }}>{me ? <FileForm me={me} draft={draft} onFiled={(number) => onNavigate({ kind: "petition", number })} /> : <VisitorLine />}</div>
 
       <Section first>On the docket</Section>
