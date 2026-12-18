@@ -4,7 +4,6 @@ import type { QueryCtx } from "./_generated/server";
 import { refuse } from "./errors";
 import type { KindRule } from "./kinds";
 import { LAW_FILES, LAW_TEXTS } from "./law";
-import { proclamation } from "./acts";
 import type { MaterialGraph } from "../src/hooks/materials";
 import { vRepairState } from "./model";
 
@@ -32,7 +31,14 @@ export async function repairAct(ctx: QueryCtx) {
   if (law?.notice_hours !== 48 || law.max_added_triangles !== 256 || law.max_statement_characters !== 2000 ||
       !LAW_TEXTS["civil/repairs.md"]?.includes("Good Samaritan") ||
       !LAW_TEXTS["natural/building.md"]?.includes("LAWS/civil/repairs.md")) return null;
-  return proclamation(ctx, 14);
+  // Importing acts here would load the log and its kind registry before these rules exist.
+  const petition = 14;
+  const act = await ctx.db.query("acts")
+    .withIndex("by_reality_petition", q => q.eq("reality", "main").eq("petition", petition)).unique();
+  const event = act && await ctx.db.get("events", act.event);
+  if (!act || !event || event.kind !== "act.enacted" || event.reality !== "main" ||
+      event.author.kind !== "system" || event.author.name !== "sovereign" || event.payload.number !== petition) return null;
+  return { event: act.event, seq: event.seq };
 }
 
 export function rigid(materials: Record<string, MaterialGraph>) {
