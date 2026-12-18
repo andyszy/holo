@@ -78,6 +78,7 @@ export type HookCall =
 export interface Plan {
   calls: HookCall[];
   repair?: boolean;
+  appendToVersion?: string;
 }
 
 /** Why a plan was refused: which call, which law, and the numbers, so an agent can fix it. */

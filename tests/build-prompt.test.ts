@@ -25,13 +25,13 @@ describe("the build prompt", () => {
   const request = (line: string) => line.split(/\s+(?=Check what is already legal)/)[0];
 
   it("puts the whole key in the citizen's line", () => {
-    expect(request(buildPrompt("holo.build", KEY))).toBe(`Read holo.build/build. My Holo key is ${KEY}. Let's build something based on what you know about me.`);
+    expect(request(buildPrompt("holo.build", KEY))).toBe(`Read holo.build/build/full. My Holo key is ${KEY}. Let's build something based on what you know about me.`);
   });
 
   it("puts a citizen's idea on one line, keeping the same idea in the masked preview", () => {
     const idea = "  A lighthouse\r\n  with a blue roof\n\nand a bell.  ";
     const line = buildPrompt("holo.build", KEY, "citizen", idea);
-    expect(request(line)).toBe(`Read holo.build/build. My Holo key is ${KEY}. Let's build this: A lighthouse with a blue roof and a bell.`);
+    expect(request(line)).toBe(`Read holo.build/build/full. My Holo key is ${KEY}. Let's build this: A lighthouse with a blue roof and a bell.`);
     expect(buildPrompt("holo.build", maskKey(KEY), "citizen", idea)).toBe(line.replace(KEY, maskKey(KEY)));
     expect(buildPrompt("holo.build", KEY, "citizen", " \n ")).toBe(buildPrompt("holo.build", KEY));
     expect(line).not.toMatch(/[\r\n]/);
@@ -80,6 +80,7 @@ describe("the build prompt", () => {
     const shown = buildPrompt("holo.build", maskKey(KEY));
     expect(shown).not.toContain("0123456789abcdef");
     expect(shown).toContain("holo_ak_••••WXYZ");
+    expect(shown).toContain("Read holo.build/build/full.");
   });
 });
 

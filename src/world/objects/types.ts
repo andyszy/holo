@@ -3,8 +3,8 @@
  * draft previews. All of it is data from the server; the browser never runs
  * code a citizen or agent wrote.
  */
-import type { MeshData } from "@/hooks/mesh";
-import type { MaterialGraph } from "@/hooks/materials";
+import type { MeshData } from "../../hooks/mesh";
+import type { MaterialGraph } from "../../hooks/materials";
 
 export type Vec3 = [number, number, number];
 

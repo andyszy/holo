@@ -8,6 +8,8 @@ There is no open-source licence yet, so all rights are reserved. You're welcome 
 
 ## Repair review operations
 
+For a structural repair without the maker's recipe, use `repair: true` and set the plan's `appendToVersion` to the surveyed draft object's `version`. Supply one `mesh.fromRecipe` containing **only the addition**, in the original mesh's local coordinates. Start with the original final material slot or use fresh slot names so face order stays intact. Reference that recipe in `object.revise`, map all resulting slots, and supply every mark to keep. New face numbers begin at the original triangle count. Holo checks the combined mesh, including the original bounds, before review. Omitting `appendToVersion` keeps the full-mesh procedure.
+
 Repair authority stays off until both the Good Samaritan building and civil law texts are installed and Petition 14 is proclaimed. The owner-side service uses the existing steward model and monthly books, not a separate worker. An approval covers one citizen, exact checked plan, object version and act. A fresh check and normal site are still required at commit if the original draft has expired.
 
 Out-of-office or budget waits retry without spending. A paid failure or lost call holds its reservation and never retries automatically. Before authorizing another paid attempt, inspect the case's `last` and `reservation` and the corresponding `stewardSpend` entry. Only the operator can call `repairs:retry` with `{id, last, reservation}` for that same case and attempt. A missing result must be at least ten minutes old; the original charge remains reserved until reconciled. Recovery schedules review, never approval. A new objection or appeal starts a distinct hearing and invalidates any older response.

@@ -27,7 +27,7 @@ import { groundHeight } from "../src/hooks/terrain";
 import { type Cave, type CaveContext } from "../src/hooks/caves";
 import { bounds, obstacle } from "./beach";
 import { changesGeometry } from "../src/server/meshChanges";
-import { needsSurvey, portalsEnabled } from "../src/hooks/portals";
+import { needsSurvey, portalKind, portalsEnabled } from "../src/hooks/portals";
 import { applyRepair } from "./repairs";
 import { eligibleTarget, repairAct } from "./repairKinds";
 
@@ -119,6 +119,32 @@ async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"age
 export const context = internalQuery({
   args: { citizen: v.id("citizens"), key: v.optional(v.id("agentKeys")), objectIds: v.array(v.string()), digging: v.optional(v.boolean()), sailing: v.optional(v.boolean()), repair: v.optional(v.boolean()) },
   handler: async (ctx, { citizen, key, objectIds, digging, sailing, repair }) => await worldContext(ctx, citizen, key, objectIds, digging, sailing, repair),
+});
+
+/** Only for advisory walks. Read one bounded page, never the whole world. */
+export const nearbyFloors = internalQuery({
+  args: {
+    boxes: v.array(v.object({ min: v.array(v.number()), max: v.array(v.number()) })),
+    exclude: v.array(v.string()),
+  },
+  handler: async (ctx, { boxes, exclude }) => {
+    const rows = await ctx.db.query("objects").withIndex("by_feature", q =>
+      q.eq("reality", "main").eq("removedBy", undefined).gte("feature.kind", "portal_").lte("feature.kind", "walkable"))
+      .order("desc").paginate({ cursor: null, numItems: 256, maximumBytesRead: 4 * 1024 * 1024 });
+    const floors = [];
+    let remaining = 3072;
+    for (const o of rows.page) {
+      if (!o.feature || (o.feature.kind !== "walkable" && !portalKind(o.feature.kind)) ||
+          o.visibility !== "public" || o.hiddenBy || o.motion || exclude.includes(o._id)) continue;
+      const { min, max } = bounds(o);
+      if (!boxes.some(b => [0, 1, 2].every(i => b.max[i]! + 1 >= min[i]! && b.min[i]! - 1 <= max[i]!))) continue;
+      const { faces } = o.feature as MeshFeature;
+      remaining -= faces.length;
+      if (remaining < 0) break;
+      floors.push({ id: o._id, name: o.name ?? o._id, walkable: faces });
+    }
+    return { floors, limited: !rows.isDone || remaining < 0 };
+  },
 });
 
 /** A resolved object with its files, as the action hands it to `land` or `saveDraft`. */

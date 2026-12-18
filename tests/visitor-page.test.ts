@@ -25,7 +25,7 @@ describe("the visitor's line", () => {
   test("without a key it stays in sand; a citizen's key still asks for a full build", () => {
     expect(buildPrompt("holo.build", null)).toContain("Read holo.build/build. Let's build something in sand based on what you know about me.");
     expect(buildPrompt("holo.build", null)).toContain("not carve a walkable cave");
-    expect(buildPrompt("holo.build", "holo_ak_x")).toContain("Read holo.build/build. My Holo key is holo_ak_x. Let's build something based on what you know about me.");
+    expect(buildPrompt("holo.build", "holo_ak_x")).toContain("Read holo.build/build/full. My Holo key is holo_ak_x. Let's build something based on what you know about me.");
   });
 });
 

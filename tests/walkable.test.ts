@@ -6,6 +6,7 @@ import { LAW } from "../convex/law";
 import { acceptsContact } from "../src/hooks/gameplay";
 import { checkPlanShape, type Vec3 } from "../src/hooks/plan";
 import { checkFaces, heightAt, reviewAccess, type Surface } from "../src/hooks/walkable";
+import { reviewJoins } from "../src/server/reviewJoins";
 import { Surfaces } from "../src/world/surfaces";
 import { Walker } from "../src/world/walker";
 import { sessionIdentity, world } from "./setup";
@@ -187,6 +188,21 @@ test("review distinguishes a folded landing from an edge shared on opposite side
   expect(reviewAccess([face], water)).toBeUndefined();
 });
 
+test("join advice follows the sole at a ramp crest and catches a gap even if feet land again", () => {
+  const check = (end: number, level = false) => {
+    const y = level ? 1 : 1 - end / 2;
+    const ramp: Surface = { face: 4, a: [-1, y, end], b: [0, level ? 1 : 0, 2], c: [1, y, end] };
+    return reviewJoins([
+      { id: "r", name: "Ramp", call: 2, walkable: [ramp] },
+      { id: "d", name: "Deck", call: 3, walkable: [face] },
+    ], movement, water).warnings;
+  };
+  expect(check(0.019).size).toBe(0);
+  expect(check(0.021).get(2)).toMatch(/Ramp .*face 4.*Deck .*face 0.*marked ramp/);
+  expect(check(0.12, true).get(3)).toMatch(/continuous support.*0.120 m gap/);
+  expect(check(1).size).toBe(0);
+});
+
 test("a checked face persists on a placement or maker revision; previews bind the standing version", { timeout: 60000 }, async () => {
   const t = world();
   const { code } = await t.mutation(internal.claim.mint, {});
@@ -231,6 +247,29 @@ test("a checked face persists on a placement or maker revision; previews bind th
   expect(await t.action(internal.buildNode.run, { citizen: other, mode: "check", plan: { calls: [revise] } }))
     .toMatchObject({ ok: false, refusals: [{ code: "NOT_YOURS" }] });
   await site();
+  const approach = { ...place, name: "Approach", rotation: [0, Math.PI, 0], position: [200, 0.04, 0], walkable: [{ face: 0 }] };
+  const join = await run([...recipe, approach], "check");
+  if (!join.ok) throw Error(JSON.stringify(join.refusals));
+  expect(join.objects[0]?.review.join(" ")).toContain(`Deck (${object}, face 0)`);
+  const copies = await t.run(async ctx => {
+    const deck = (await ctx.db.query("objects").first())!;
+    const fields = {
+      reality: deck.reality, kind: deck.kind, data: deck.data, position: deck.position, owner: deck.owner,
+      visibility: deck.visibility, createdBy: deck.createdBy, updatedBy: deck.updatedBy, mesh: deck.mesh, feature: deck.feature,
+    };
+    return Promise.all([
+      ctx.db.insert("objects", { ...fields, visibility: "private" }),
+      ctx.db.insert("objects", { ...fields, hiddenBy: deck.createdBy }),
+      ctx.db.insert("objects", { ...fields, removedBy: deck.createdBy }),
+      ctx.db.insert("objects", { ...fields, motion: { radius: 200, period: 500, phase: 0, yaw: 0, inner: 196, outer: 204, blocked: false } }),
+    ]);
+  });
+  expect((await t.query(internal.builds.nearbyFloors, { boxes: [join.objects[0]!.bounds], exclude: [object] })).floors).toEqual([]);
+  await t.run(async ctx => { for (const id of copies) await ctx.db.delete("objects", id); });
+  const pair = await run([...recipe, { ...place, position: [200, 0, 5], walkable: [{ face: 0 }] },
+    { ...approach, position: [200, 0.04, 5] }], "check");
+  if (!pair.ok) throw Error(JSON.stringify(pair.refusals));
+  for (const report of pair.objects) expect(report.review.join(" ")).toMatch(/Walkable join.*call 2.*call 3.*0.040 m height/);
   expect(await run([{ ...revise, walkable: [{ face: 99 }] }], "check")).toMatchObject({ ok: false, refusals: [{ code: "BAD_FEATURE" }] });
   expect(await run([{ hook: "object.revise", object, scale: 2 }], "check")).toMatchObject({ ok: false, refusals: [{ code: "BAD_FEATURE" }] });
   expect((await run([revise], "check")).ok).toBe(true);

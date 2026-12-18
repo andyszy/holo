@@ -30,7 +30,7 @@ const model = "gpt-6.3-astra";
 const request: SessionRequest = {
   model,
   instructions: "Build on the island.",
-  input: "Read holo.build/build.",
+  input: "Read holo.build/build/full.",
   vaultIds: ["vault_test"],
   allowedDomains: ["holo.build"],
   spendLimitCents: 300,
