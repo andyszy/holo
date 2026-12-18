@@ -398,6 +398,10 @@ describe("the public functions", () => {
     expect(table).toEqual({
       // What the steward's review program asks first: in office, room in the budget (yes or no only), and the commit in force.
       "acts.reviewGate": anyone,
+      "messages.alert": anyone,
+      "messages.inbox": anyone,
+      "messages.thread": anyone,
+      "messages.change": citizen,
       "agents.list": anyone,
       "agents.mint": citizen,
       "agents.revoke": citizen,
@@ -429,6 +433,8 @@ describe("the public functions", () => {
       // A citizen's own plans waiting for balance (LAWS/civil/agents.md).
       "checks.mine": anyone,
       "chat.list": anyone,
+      "chat.mentions": anyone,
+      "chat.readMention": citizen,
       "chat.post": citizen,
       "citizens.list": anyone,
       "citizens.population": anyone,

@@ -10,6 +10,21 @@ import { vInviteGift, vMode, vReserveKind, vStripeRef, vTokenEntryKind, vTreasur
 import { vAuthor, vBillState, vBillStep, vMeshFeature, vMotion, vObjectMesh, vPetitionStatus, vPoint, vReality, vRepairState, vRuling, vVisibility } from "./model";
 
 export default defineSchema({
+  // Private correspondence never advances the public log or clock. Names are permanent.
+  mailboxes: defineTable({
+    owner: v.string(), peer: v.string(),
+    state: v.union(v.literal("new"), v.literal("incoming"), v.literal("sent"), v.literal("accepted"), v.literal("closed")),
+    blocked: v.boolean(), unread: v.boolean(), latest: v.optional(v.id("letters")), at: v.number(),
+  })
+    .index("by_pair", ["owner", "peer"])
+    .index("by_owner_unread_at", ["owner", "unread", "at"]),
+  letters: defineTable({
+    pair: v.string(), sender: v.string(), recipient: v.string(), text: v.string(),
+  }).index("by_pair", ["pair"]).index("by_sender", ["sender"]),
+  messageReports: defineTable({
+    letter: v.id("letters"), sender: v.string(), reporter: v.string(), text: v.string(),
+  }).index("by_letter", ["letter"]).index("by_reporter", ["reporter"]),
+
   /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
   events: defineTable({
     reality: vReality,
@@ -69,6 +84,15 @@ export default defineSchema({
     .index("by_event", ["event"])
     .index("by_reality_channel_at", ["reality", "channel", "at"])
     .index("by_author_at", ["author", "at"]),
+
+  chatMentions: defineTable({
+    recipient: v.id("citizens"),
+    post: v.id("chatPosts"),
+    read: v.boolean(),
+    hidden: v.boolean(),
+  })
+    .index("by_inbox", ["recipient", "read", "hidden"])
+    .index("by_post_recipient", ["post", "recipient"]),
 
   /**
    * Petitions on the docket (LAWS/civil/petitions.md), a view of

@@ -59,6 +59,10 @@ test("static: a client can reach only the expected public functions", async () =
   expect(reachable.sort()).toEqual(
     [
       "agents.list",
+      "messages.alert",
+      "messages.inbox",
+      "messages.thread",
+      "messages.change",
       "agents.mint",
       "agents.revoke",
       "beings.atWork",
@@ -69,7 +73,9 @@ test("static: a client can reach only the expected public functions", async () =
       "billing.transactions",
       "builds.draft",
       "chat.list",
+      "chat.mentions",
       "chat.post",
+      "chat.readMention",
       "citizens.list",
       "citizens.population",
       "conversations.earlier",
