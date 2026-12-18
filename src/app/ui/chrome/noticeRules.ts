@@ -90,7 +90,11 @@ export function readShown(raw: string | null): Set<string> {
 }
 
 export function writeShown(shown: ReadonlySet<string>): string {
-  return JSON.stringify([...shown].slice(-ONCE_KEPT));
+  // Explicit read receipts must neither displace nor be displaced by fading alerts.
+  const receipts: string[] = [];
+  const alerts: string[] = [];
+  for (const id of shown) (id.startsWith("read:") ? receipts : alerts).push(id);
+  return JSON.stringify([...alerts.slice(-ONCE_KEPT), ...receipts]);
 }
 
 /** Plans still waiting for balance that have not had their notice yet. */

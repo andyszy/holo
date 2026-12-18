@@ -14,7 +14,8 @@
  */
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { type WorldClock, watchWorldClock, worldTime as serverWorldTime } from "@/net";
+import { type Me, type WorldClock, watchMe, watchWorldClock, worldTime as serverWorldTime } from "@/net";
+import { useNotifications } from "../drawer/notifications";
 import { clockLabel, secondsToNextTen, worldDay } from "@/world/clock";
 import { agentsInWords, citizensInWords, visitorsInWords } from "../counts";
 import { useCounts } from "../useStatusWorld";
@@ -110,6 +111,9 @@ export default function DrawerPill({
   style: CSSProperties;
   onClick(): void;
 }) {
+  const [me, setMe] = useState<Me>(null);
+  useEffect(() => watchMe(setMe), []);
+  const { unread } = useNotifications(expanded ? null : me, () => {});
   const now = worldTime ?? serverWorldTime;
   const { day, time } = useWorldClockLabel(now);
   const { citizens: population, visitors, agents } = useCounts();
@@ -138,7 +142,7 @@ export default function DrawerPill({
       type="button"
       className={iconOnly ? "glass glass-round chrome-move" : "glass glass-pill chrome-move"}
       data-glass=""
-      aria-label={accessibleName(parts)}
+      aria-label={accessibleName(parts) + (unread ? " Unread notifications." : "")}
       aria-expanded={expanded}
       tabIndex={hidden ? -1 : undefined}
       style={{
@@ -152,7 +156,10 @@ export default function DrawerPill({
         onClick();
       }}
     >
-      <SidebarIcon />
+      <span style={{ position: "relative", display: "flex" }}>
+        <SidebarIcon />
+        {unread && <span aria-hidden style={{ position: "absolute", right: -3, top: -3, width: 8, height: 8, background: "#ff7043", borderRadius: "50%", border: "1px solid white" }} />}
+      </span>
       {iconOnly ? null : way.stacked ? (
         <span aria-hidden style={{ display: "flex", flexDirection: "column", font: "600 11.5px/1.2 var(--holo-font)", fontVariantNumeric: "tabular-nums" }}>
           {way.clock.map((t) => (
