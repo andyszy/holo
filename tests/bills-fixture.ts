@@ -13,6 +13,25 @@ export const SECRET = "whsec_test_x";
 export const HEAD = "a".repeat(40);
 export const MERGE = "b".repeat(40);
 
+/** The act projection and its backing proclamation, as written by acts.proclaim. */
+export async function speechAct(t: World, number: 17 | 18, lawFiles = ["LAWS/civil/speech.md"]) {
+  await t.run(async ctx => {
+    const at = Date.now();
+    const clock = (await ctx.db.query("clock").first())!;
+    const seq = clock.seq + 1;
+    const petition = (await ctx.db.query("events").first())!._id;
+    const sha = number === 17 ? HEAD : MERGE;
+    const pr = number + 100;
+    await ctx.db.patch("clock", clock._id, { seq });
+    const event = await ctx.db.insert("events", {
+      kind: "act.enacted", at, reality: "main", seq, visibility: "public", law: "LAWS/civil/bills.md",
+      payload: { number, petition, lawFiles, act: 1, sha, pr, description: "Speech" },
+      author: { kind: "system", name: "sovereign" },
+    });
+    await ctx.db.insert("acts", { reality: "main", number: 1, at, sha, petition: number, event, petitionEvent: petition, pr });
+  });
+}
+
 /** A fresh world with one citizen, andy, who files petitions. */
 export async function withCitizen(): Promise<{ t: World; andy: ReturnType<World["withIdentity"]> }> {
   const t = world();

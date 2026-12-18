@@ -3,7 +3,7 @@ import type { FunctionArgs } from "convex/server";
 import { afterEach, expect, test } from "vitest";
 import { api } from "../convex/_generated/api";
 import { LAW, LAW_FILES } from "../convex/law";
-import { withCitizen } from "./bills-fixture";
+import { speechAct, withCitizen } from "./bills-fixture";
 import { sessionIdentity } from "./setup";
 
 const speech = LAW_FILES["civil/speech.md"];
@@ -32,19 +32,9 @@ async function setup(active = true) {
   const bea = await join("bea");
   const cam = await join("cam");
   const publish = () => {
-    Object.assign(speech, { messages_petition: 999 });
+    Object.assign(speech, { messages_petition: 18 });
   };
-  const proclaim = () => t.run(async ctx => {
-    const at = Date.now();
-    const clock = (await ctx.db.query("clock").first())!;
-    const seq = clock.seq + 1;
-    await ctx.db.patch("clock", clock._id, { seq });
-    const event = await ctx.db.insert("events", {
-      kind: "act.enacted", at, reality: "main", seq, visibility: "public", law: "LAWS/civil/bills.md",
-      payload: { number: 999, lawFiles: ["LAWS/civil/speech.md"] }, author: { kind: "system", name: "sovereign" },
-    });
-    await ctx.db.insert("acts", { reality: "main", number: 1, at, sha: "b".repeat(40), petition: 999, event, petitionEvent: event, pr: 1 });
-  });
+  const proclaim = () => speechAct(t, 18);
   if (active) {
     publish();
     await proclaim();
@@ -54,6 +44,20 @@ async function setup(active = true) {
 
 const send = { kind: "send", text: "private hibiscus" } as const;
 
+test("neither the mentions proclamation nor an unrelated law can authorize messages", async () => {
+  const { bea, t } = await setup(false);
+  await speechAct(t, 17);
+  for (const messages_petition of [17, 18]) {
+    Object.assign(speech, { messages_petition });
+    expect(await bea.alert()).toBeNull();
+    await expect(bea.change("cam", send)).rejects.toThrow(/NOT_AVAILABLE/);
+  }
+  const other = await setup(false);
+  await speechAct(other.t, 18, ["LAWS/civil/repairs.md"]);
+  expect(await other.bea.alert()).toBeNull();
+  await expect(other.bea.change("cam", send)).rejects.toThrow(/NOT_AVAILABLE/);
+});
+
 test("the law and matching proclamation are both necessary", async () => {
   const { bea, publish, proclaim } = await setup(false);
   expect(await bea.alert()).toBeNull();
@@ -61,6 +65,8 @@ test("the law and matching proclamation are both necessary", async () => {
   await expect(bea.change("cam", send)).rejects.toThrow(/NOT_AVAILABLE/);
   await proclaim();
   expect(await bea.alert()).toEqual({ unread: false });
+  Reflect.deleteProperty(speech, "messages_petition");
+  await expect(bea.change("cam", send)).rejects.toThrow(/NOT_AVAILABLE/);
   Object.assign(speech, { messages_petition: 0 });
   expect(await bea.thread("cam")).toBeNull();
 });

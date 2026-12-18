@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { api, internal } from "../convex/_generated/api";
 import { LAW, LAW_FILES } from "../convex/law";
+import { speechAct } from "./bills-fixture";
 import { sessionIdentity, world } from "./setup";
 
 const speech = LAW_FILES["civil/speech.md"];
@@ -10,7 +11,7 @@ const original = { ...speech };
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_mentions_not_a_real_key");
-  Object.assign(speech, { mentions_petition: 123 });
+  Object.assign(speech, { mentions_petition: 17 });
 });
 
 afterEach(() => {
@@ -20,7 +21,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function channel() {
+async function channel(number: 17 | 18 = 17, lawFiles?: string[]) {
   const t = world();
   const claim = await t.mutation(internal.claim.mint, {});
   const result = await t.mutation(api.claim.claim, { code: claim.code });
@@ -35,13 +36,26 @@ async function channel() {
   const bea = await join("bea");
   const post = (text: string) => andy.mutation(api.chat.post, { channel: "general", text });
   await post("before proclamation @bea");
-  await t.run(async (ctx) => {
-    const event = (await ctx.db.query("events").first())!._id;
-    await ctx.db.insert("acts", { reality: "main", number: 1, sha: "a".repeat(40), petition: 123,
-      petitionEvent: event, pr: 1, event, at: Date.now() });
-  });
+  expect(await bea.query(api.chat.mentions, {})).toBeNull();
+  expect(await t.run(ctx => ctx.db.query("chatMentions").first())).toBeNull();
+  await speechAct(t, number, lawFiles);
   return { t, andy, bea, join, post };
 }
+
+test("the DM act, a swapped pin or another law cannot authorize mentions", async () => {
+  const { t, bea, post } = await channel(18);
+  for (const mentions_petition of [17, 18]) {
+    Object.assign(speech, { mentions_petition });
+    await post("@bea");
+    expect(await bea.query(api.chat.mentions, {})).toBeNull();
+    expect(await t.run(ctx => ctx.db.query("chatMentions").first())).toBeNull();
+  }
+  Object.assign(speech, { mentions_petition: 17 });
+  const other = await channel(17, ["LAWS/civil/repairs.md"]);
+  await other.post("@bea");
+  expect(await other.bea.query(api.chat.mentions, {})).toBeNull();
+  expect(await other.t.run(ctx => ctx.db.query("chatMentions").first())).toBeNull();
+});
 
 test("only distinct existing names at posting time; no self, partial, embedded or retroactive matches", async () => {
   const { t, andy, bea, join, post } = await channel();
@@ -75,6 +89,12 @@ test("a mention outlives the channel window; takedown hides it and restoration p
   const focused = () => t.query(api.chat.list, { channel: "general", focus: event });
   expect((await t.query(api.chat.list, { channel: "general" })).some((p) => p.id === event)).toBe(false);
   expect((await focused())[0]).toMatchObject({ id: event, text: "original @bea" });
+  Reflect.deleteProperty(speech, "mentions_petition");
+  expect(await bea.query(api.chat.mentions, {})).toBeNull();
+  expect((await focused()).some(p => p.id === event)).toBe(false);
+  await bea.mutation(api.chat.readMention, { event });
+  Object.assign(speech, { mentions_petition: 17 });
+  expect((await bea.query(api.chat.mentions, {}))?.items).toHaveLength(1);
   for (const read of [false, true]) {
     if (read) await bea.mutation(api.chat.readMention, { event });
     await andy.mutation(api.takedowns.takeDown, { target: event, reason: "Spam." });

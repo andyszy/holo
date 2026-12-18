@@ -1880,13 +1880,24 @@ function petitionProblem(text: unknown): void {
   if (CONTROL.test(text)) refuse("BAD_CHARACTERS", "A petition is plain text: letters, numbers, punctuation, spaces and line breaks.");
 }
 
-async function mentionsInForce(ctx: QueryCtx) {
-  const speech = LAW_FILES["civil/speech.md"];
-  const petition = "mentions_petition" in speech ? speech.mentions_petition : null;
-  if (typeof petition !== "number" || petition <= 0) return false;
-  return !!await ctx.db.query("acts").withIndex("by_reality_petition", (q) =>
-    q.eq("reality", "main").eq("petition", petition)).first();
+// Both petitions change the same file. Neither proclamation authorizes the other feature.
+async function speechInForce(ctx: QueryCtx, feature: "mentions_petition" | "messages_petition") {
+  const speech: Readonly<Record<string, unknown>> = LAW_FILES["civil/speech.md"];
+  const petition = feature === "mentions_petition" ? 17 : 18;
+  if (speech[feature] !== petition) return false;
+  const act = await ctx.db.query("acts")
+    .withIndex("by_reality_petition", q => q.eq("reality", "main").eq("petition", petition)).unique();
+  if (!act) return false;
+  const event = await ctx.db.get("events", act.event);
+  return event?.kind === "act.enacted" && event.reality === "main" &&
+    event.author.kind === "system" && event.author.name === "sovereign" &&
+    event.payload.number === petition && event.payload.petition === act.petitionEvent &&
+    event.payload.act === act.number && event.payload.sha === act.sha && event.payload.pr === act.pr &&
+    Array.isArray(event.payload.lawFiles) && event.payload.lawFiles.includes("LAWS/civil/speech.md");
 }
+
+export const mentionsInForce = (ctx: QueryCtx) => speechInForce(ctx, "mentions_petition");
+export const messagesInForce = (ctx: QueryCtx) => speechInForce(ctx, "messages_petition");
 
 function mentionedNames(text: string) {
   const names = new Set<string>();

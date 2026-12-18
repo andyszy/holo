@@ -8,6 +8,7 @@ import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { currentCitizen } from "./citizens";
 import { citizenMutation } from "./functions";
+import { mentionsInForce } from "./kinds";
 import { LAW } from "./law";
 import { appendEvent } from "./log";
 import { noticeFor } from "./takedowns";
@@ -35,7 +36,7 @@ export const list = query({
       .withIndex("by_reality_channel_at", (q) => q.eq("reality", "main").eq("channel", channel))
       .order("desc")
       .take(LAW.civil.speech.postsShown);
-    if (focus && !newest.some((p) => p.event === focus)) {
+    if (focus && !newest.some((p) => p.event === focus) && await mentionsInForce(ctx)) {
       const post = await ctx.db.query("chatPosts").withIndex("by_event", (q) => q.eq("event", focus)).unique();
       if (post?.reality === "main" && post.channel === channel) newest.push(post);
     }
@@ -61,7 +62,7 @@ export const mentions = query({
   args: {},
   handler: async (ctx) => {
     const me = await currentCitizen(ctx);
-    if (!me) return null;
+    if (!me || !await mentionsInForce(ctx)) return null;
     const rows = await ctx.db.query("chatMentions").withIndex("by_inbox", (q) =>
       q.eq("recipient", me._id).eq("read", false).eq("hidden", false)).take(11);
     const posts = await Promise.all(rows.slice(0, 10).map((m) => ctx.db.get("chatPosts", m.post)));
@@ -78,6 +79,7 @@ export const readMention = citizenMutation({
   args: { event: v.id("events") },
   returns: v.null(),
   handler: async (ctx, { event }) => {
+    if (!await mentionsInForce(ctx)) return null;
     const post = await ctx.db.query("chatPosts").withIndex("by_event", (q) => q.eq("event", event)).unique();
     if (post) {
       const row = await ctx.db.query("chatMentions").withIndex("by_post_recipient", (q) =>

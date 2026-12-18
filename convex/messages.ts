@@ -1,24 +1,16 @@
 import { v } from "convex/values";
 import type { QueryCtx } from "./_generated/server";
 import { query } from "./_generated/server";
-import { proclaimedLaw } from "./acts";
 import { currentCitizen } from "./citizens";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
-import { postProblem } from "./kinds";
-import { LAW, LAW_FILES } from "./law";
-
-async function inForce(ctx: QueryCtx) {
-  const speech = LAW_FILES["civil/speech.md"];
-  const petition = "messages_petition" in speech ? speech.messages_petition : null;
-  if (typeof petition !== "number" || !Number.isSafeInteger(petition) || petition <= 0) return false;
-  return proclaimedLaw(ctx, petition, "LAWS/civil/speech.md");
-}
+import { messagesInForce, postProblem } from "./kinds";
+import { LAW } from "./law";
 
 // The account is a stale-tab guard, never the source of identity.
 async function viewer(ctx: QueryCtx, account: string) {
   const me = await currentCitizen(ctx);
-  return me && me._id === account && await inForce(ctx) ? me.name : null;
+  return me && me._id === account && await messagesInForce(ctx) ? me.name : null;
 }
 
 function box(ctx: QueryCtx, owner: string, peer: string) {
@@ -84,7 +76,7 @@ export const change = citizenMutation({
   returns: v.null(),
   handler: async (ctx, { account, peer, op }) => {
     const owner = ctx.citizen.name;
-    if (ctx.citizen._id !== account || !await inForce(ctx)) refuse("NOT_AVAILABLE", "Private messages aren't available.");
+    if (ctx.citizen._id !== account || !await messagesInForce(ctx)) refuse("NOT_AVAILABLE", "Private messages aren't available.");
     if (peer === owner || !await ctx.db.query("citizens").withIndex("by_name", q => q.eq("name", peer)).unique()) {
       refuse("BAD_RECIPIENT", "Choose another citizen by their exact name.");
     }
