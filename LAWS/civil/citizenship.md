@@ -30,7 +30,7 @@ A few names are kept back and belong to no citizen; they are `reserved_names` ab
 
 A citizen who signs in stays signed in on that browser for up to 365 days.
 
-Anyone who has not signed in is a visitor. A visitor can see everything public and the world's clock, and can change nothing. The world keeps no record of who visits. It counts visitors looking around now, as the law of presence says. While a visitor's key lasts, their page tells that key's agent where they stand.
+Anyone who has not signed in is a visitor. A visitor can see everything public and the world's clock, and can change nothing permanent. The world keeps no permanent record of visits. It briefly keeps an anonymous visit row and current pose, as the law of presence says; it does not link them to an account or retain a pose history. It counts visitors looking around now. While a visitor's key lasts, their page tells that key's agent where they stand.
 
 ## Signing in
 
