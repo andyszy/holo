@@ -87,7 +87,13 @@ function drawableOf(o: {
 
 function fromWorld(o: WorldObject): Drawable | null {
   if ("carved" in o && o.carved) return { id: o.id, cave: o.data, slots: {}, position: [o.position.x, o.position.y, o.position.z] };
-  return drawableOf({ ...o, position: [o.position.x, o.position.y, o.position.z] as Vec3, rotation: o.rotation as V3 });
+  const d = drawableOf({ ...o, position: [o.position.x, o.position.y, o.position.z] as Vec3, rotation: o.rotation as V3 });
+  if (d && "motion" in o && o.motion && !o.motion.blocked) {
+    d.motion = o.motion;
+    d.rotationY = o.rotation[1] ?? 0;
+    d.revision = o.updatedBy;
+  }
+  return d;
 }
 
 function fromDraft(draft: Draft): Drawable[] {

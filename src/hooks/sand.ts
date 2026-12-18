@@ -38,6 +38,7 @@ export function checkSandCalls(calls: HookCall[], law: SandLaw, visitor: boolean
         r(i, call.hook, "NOT_SAND", `Sand builds use only the starters ${law.materials.join(" and ")}; a new material needs citizenship.`, "materials");
         return;
       case "object.place":
+        if (call.route) r(i, call.hook, "NOT_SAND", "Sand cannot sail.");
         if (call.walkable) r(i, call.hook, "NOT_SAND", "Sand cannot carry walkable marks.");
         objects++;
         if (call.plaque) r(i, call.hook, "NOT_SAND", "Sand carries no plaque text.");
