@@ -187,6 +187,7 @@ export const githubWebhook = httpAction(async (ctx, request) => {
     const headSha = head?.sha;
     if (pull && repository && baseRepository && headRepository &&
         ["opened", "reopened", "synchronize", "edited", "ready_for_review"].includes(String(payload.action)) &&
+        pull.draft === false &&
         Number.isSafeInteger(repository.id) && Number.isSafeInteger(baseRepository.id) && Number.isSafeInteger(headRepository.id) &&
         (repository.id as number) > 0 && (headRepository.id as number) > 0 &&
         repository.id === baseRepository.id && headRepository.id !== repository.id &&
@@ -194,11 +195,13 @@ export const githubWebhook = httpAction(async (ctx, request) => {
         typeof headRepository.full_name === "string" && headRepository.full_name.toLowerCase() !== repo.toLowerCase() &&
         Number.isSafeInteger(pr) && (pr as number) > 0 && payload.number === pr &&
         typeof headSha === "string" && SHA.test(headSha)) {
-      const petition = petitionLine(pull.body);
-      if (petition !== null) {
+      const description = pull.body;
+      const petition = petitionLine(description);
+      if (typeof description === "string" && petition !== null) {
         if (!process.env.HOLO_DRAFT_DISPATCH_TOKEN?.trim()) return answer(503, "Contributor intake is not set up on this deployment.");
+        const bodyHash = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(description)));
         const outcome = await ctx.runMutation(internal.contributions.receive, {
-          delivery, repository: repo, pr: pr as number, petition, headSha,
+          delivery, repository: repo, pr: pr as number, petition, headSha, bodyHash,
         });
         return answer(200, outcome);
       }

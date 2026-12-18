@@ -91,6 +91,85 @@ test("head updates dispatch once per revision, and obsolete retries cannot dispa
   expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]?.body)).client_payload.head_sha).toBe("b".repeat(40));
 });
 
+test("a draft fork PR waits until ready for review before requesting intake", async () => {
+  const t = await ninePetitions();
+  const opened = contributorPR(8, 37);
+  opened.pull_request.draft = true;
+  expect((await deliver(t, "pull_request", opened)).text).toMatch(/^Ignored: /);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(await t.run((ctx) => ctx.db.query("githubContributions").collect())).toHaveLength(0);
+
+  const ready = contributorPR(8, 37, "ready_for_review");
+  expect((await deliver(t, "pull_request", ready)).text).toBe("contribution queued");
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await t.run((ctx) => ctx.db.query("githubContributions").unique())).toMatchObject({ state: "sent", pr: 37 });
+});
+
+test("correcting a petition or body at the same head dispatches again without duplicate deliveries", async () => {
+  const t = await ninePetitions();
+  const first = contributorPR(8, 37);
+  const opened = await deliver(t, "pull_request", first);
+  const startedAt = Date.now();
+  const original = await t.run((ctx) => ctx.db.query("githubContributions").unique());
+  await t.action(internal.contributions.dispatch, { id: original!._id, headSha: original!.headSha, bodyHash: original!.bodyHash });
+  expect(Date.now() - startedAt).toBeLessThan(25 * 60_000);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const corrected = contributorPR(8, 37, "edited");
+  corrected.pull_request.body = "Petition: 9\n\nCorrected petition and explanation.";
+  expect((await deliver(t, "pull_request", corrected, { delivery: opened.delivery })).text).toBe("already recorded");
+  const edited = await deliver(t, "pull_request", corrected);
+  expect(edited.text).toBe("contribution queued");
+  expect((await deliver(t, "pull_request", corrected)).text).toBe("already queued");
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(await t.run((ctx) => ctx.db.query("githubContributions").unique())).toMatchObject({ petition: 9, state: "sent", delivery: edited.delivery });
+  expect(await ofKind(t, "bill.opened")).toHaveLength(0);
+});
+
+test("correcting an initially invalid petition line can start intake on an unchanged head", async () => {
+  const t = await ninePetitions();
+  const initial = contributorPR(8, 37);
+  initial.pull_request.body = "A proposed change\n\nPetition: 8";
+  expect((await deliver(t, "pull_request", initial)).text).toMatch(/^Ignored: /);
+  const corrected = contributorPR(8, 37, "edited");
+  expect((await deliver(t, "pull_request", corrected)).text).toBe("contribution queued");
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("an edit in flight cannot let an old dispatch settle or retry the new body", async () => {
+  const t = await ninePetitions();
+  expect((await deliver(t, "pull_request", contributorPR(8, 37))).text).toBe("contribution queued");
+  const original = await t.run((ctx) => ctx.db.query("githubContributions").unique());
+  let release: (() => void) | undefined;
+  let started: (() => void) | undefined;
+  const underway = new Promise<void>((resolve) => { started = resolve; });
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    started?.();
+    await hold;
+    return new Response(null, { status: 204 });
+  }));
+  const dispatch = t.action(internal.contributions.dispatch, {
+    id: original!._id, headSha: original!.headSha, bodyHash: original!.bodyHash,
+  });
+  await underway;
+  const edited = contributorPR(8, 37, "edited");
+  edited.pull_request.body += "\n\nA corrected explanation.";
+  expect((await deliver(t, "pull_request", edited)).text).toBe("contribution queued");
+  const newer = await t.run((ctx) => ctx.db.query("githubContributions").unique());
+  expect(newer?.bodyHash).not.toBe(original?.bodyHash);
+  release?.();
+  await dispatch;
+  expect(await t.run((ctx) => ctx.db.query("githubContributions").unique())).toMatchObject({ bodyHash: newer?.bodyHash, state: "queued" });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(await t.run((ctx) => ctx.db.query("githubContributions").unique())).toMatchObject({ bodyHash: newer?.bodyHash, state: "sent" });
+  expect(await ofKind(t, "bill.opened")).toHaveLength(0);
+});
+
 test("separate contributors to the same petition each get a private dispatch", async () => {
   const t = await ninePetitions();
   const another = contributorPR(8, 40);

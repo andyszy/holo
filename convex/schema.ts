@@ -185,6 +185,7 @@ export default defineSchema({
     pr: v.number(),
     petition: v.number(),
     headSha: v.string(),
+    bodyHash: v.string(),
     delivery: v.string(),
     state: v.union(v.literal("queued"), v.literal("sent")),
     /** A later edit may retry a failed dispatch only after the bounded wake window. */
