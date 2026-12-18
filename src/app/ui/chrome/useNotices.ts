@@ -170,6 +170,18 @@ export function useNotices(sound: { current: HoloSound | null }, me: Me | undefi
     });
   }, [sound]);
 
+  // Alert once per event and citizen; Profile keeps the case after the alert fades.
+  useEffect(() => {
+    if (!me?.repairNotices?.length) return;
+    const shown = shownOnce();
+    const fresh = me.repairNotices.filter((n) => !shown.has(`${me.id}:${n.last}`));
+    if (!fresh.length) return;
+    markShown(fresh.map((n) => `${me.id}:${n.last}`));
+    const id = nextId.current++;
+    const text = fresh.length === 1 ? `Repair ${fresh[0]!.state}: ${fresh[0]!.name}` : `${fresh.length} repair notices in Profile`;
+    setNotices((q) => pushNotice(q.filter((n) => n.kind !== "repair"), { id, kind: "repair", text, citizen: me.id }));
+  }, [me]);
+
   // Once ever: a plan from the citizen's agent waiting for balance, and the gift they arrived with.
   const signedIn = me ? me.name : null;
   useEffect(() => {
@@ -194,5 +206,5 @@ export function useNotices(sound: { current: HoloSound | null }, me: Me | undefi
     };
   }, [signedIn]);
 
-  return { notices, addSite, dismiss, objectNow };
+  return { notices: notices.filter((n) => n.kind !== "repair" || n.citizen === me?.id), addSite, dismiss, objectNow };
 }

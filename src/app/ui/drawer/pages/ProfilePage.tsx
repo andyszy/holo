@@ -13,6 +13,7 @@ import { Button, C, Empty, ErrorLine, PageHead, Panel, Section, TextButton, body
 import { useNow } from "../useNow";
 import Invites from "./Invites";
 import Phone from "./Phone";
+import Repairs from "./Repairs";
 
 function day(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
@@ -240,6 +241,7 @@ export default function ProfilePage({ me, onSignedOut }: { me: Me; onSignedOut()
     <>
       <PageHead kicker="Profile" title={me.name} />
       <p style={{ ...body, color: C.muted, marginTop: -8 }}>Citizen since {day(me.foundedAt)}</p>
+      {me.repairNotices?.length ? <Repairs key={me.id} me={me} mine /> : null}
       <Phone />
       <Keys />
       <Invites />

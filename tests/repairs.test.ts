@@ -7,9 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
-import { LAW_FILES, LAW_TEXTS } from "../convex/law";
 import { CHARTER_TEXT } from "../src/law/library";
-import { world } from "./setup";
+import { sessionIdentity, world } from "./setup";
 
 test("the cold Convex acts bundle initializes citizen validators and registers every repair rule", () => {
   // Direct TS imports don't exercise the shared ESM chunk order used by Convex.
@@ -34,28 +33,26 @@ test("the cold Convex acts bundle initializes citizen validators and registers e
   }
 });
 
-const building = LAW_TEXTS["natural/building.md"]!;
-const priorLaw = LAW_TEXTS["civil/repairs.md"];
-const priorRules = Reflect.get(LAW_FILES, "civil/repairs.md");
 const model = "claude-fable-5-2";
 const wait = 48 * 3600_000;
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
-  if (priorLaw === undefined) delete LAW_TEXTS["civil/repairs.md"];
-  else LAW_TEXTS["civil/repairs.md"] = priorLaw;
-  if (!priorRules) Reflect.deleteProperty(LAW_FILES, "civil/repairs.md");
-  else Reflect.set(LAW_FILES, "civil/repairs.md", priorRules);
-  LAW_TEXTS["natural/building.md"] = building;
 });
 
 export async function setup() {
   const t = world();
   const { code } = await t.mutation(internal.claim.mint, {});
-  await t.mutation(api.claim.claim, { code });
-  const citizen = (await t.run(ctx => ctx.db.query("citizens").first()))!._id;
-  const maker = await t.run(ctx => ctx.db.insert("citizens", { name: "bea", role: "citizen", foundedAt: Date.now() }));
+  const claimed = await t.mutation(api.claim.claim, { code });
+  if (claimed.status !== "complete") throw Error("Claim failed");
+  const repairer = t.withIdentity(sessionIdentity(claimed.tokens.accessToken));
+  const citizen = (await repairer.query(api.citizens.whoAmI, {}))!.id;
+  const invite = await repairer.mutation(api.invites.make, {});
+  const joined = await t.mutation(api.claim.redeemInvite, { code: invite.code, name: "bea" });
+  if (joined.status !== "complete") throw Error("Invite failed");
+  const makerSession = t.withIdentity(sessionIdentity(joined.tokens.accessToken));
+  const maker = (await makerSession.query(api.citizens.whoAmI, {}))!.id;
   const { id: key } = await t.mutation(internal.agents.mintFor, { citizenName: "andy", name: "Repairer" });
   const { id: makerKey, key: bearer } = await t.mutation(internal.agents.mintFor, { citizenName: "bea", name: "Maker" });
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
@@ -70,12 +67,12 @@ export async function setup() {
   })));
   vi.stubGlobal("fetch", fetch);
   const enact = async () => {
-    Object.assign(LAW_FILES, { "civil/repairs.md": { notice_hours: 48, max_statement_characters: 2000, max_added_triangles: 256 } });
-    LAW_TEXTS["civil/repairs.md"] = "Good Samaritan";
-    LAW_TEXTS["natural/building.md"] += "\nLAWS/civil/repairs.md";
     await t.run(async ctx => {
       const at = Date.now();
-      const event = await ctx.db.insert("events", { kind: "act.enacted", at, reality: "main", seq: 10,
+      const clock = (await ctx.db.query("clock").first())!;
+      const seq = clock.seq + 1;
+      await ctx.db.patch("clock", clock._id, { seq });
+      const event = await ctx.db.insert("events", { kind: "act.enacted", at, reality: "main", seq,
         payload: { number: 14 }, author: { kind: "system", name: "sovereign" }, visibility: "public", law: "LAWS/civil/bills.md" });
       await ctx.db.insert("acts", { reality: "main", number: 1, at, sha: "a".repeat(40), petition: 14, event, petitionEvent: event, pr: 1 });
     });
@@ -91,19 +88,13 @@ export async function setup() {
   const contest = (reference: string, action: string) => t.mutation(internal.repairs.submit, {
     citizen: maker, key: makerKey, action, reference, text: "The deck is intentionally closed.",
   });
-  return { t, citizen, key, maker, makerKey, bearer, fetch, enact, site, run, check, file, contest, decide: (value: unknown) => { verdict = value; } };
+  return { t, citizen, key, maker, makerSession, makerKey, bearer, fetch, enact, site, run, check, file, contest, decide: (value: unknown) => { verdict = value; } };
 }
 
 async function deck(newBuild = false) {
   const s = await setup();
   const { t, maker, makerKey: key } = s;
-  if (newBuild) {
-    await s.enact();
-    await t.run(async ctx => {
-      const clock = (await ctx.db.query("clock").first())!;
-      await ctx.db.patch("clock", clock._id, { seq: 10 });
-    });
-  }
+  if (newBuild) await s.enact();
   const plan = { calls: [
     { hook: "mesh.fromRecipe", id: "deck", language: "js", source: 'const m=part("wood"); m.tri(m.vertex([-2,1,0]),m.vertex([2,1,0]),m.vertex([0,1,-4]));' },
     { hook: "material.use", id: "m", starter: "rock" },
@@ -136,7 +127,7 @@ test("new work may be marked immediately but even a small addition waits, and re
 }, 60000);
 
 test("notice, contested hearing, fresh commit and appeal preserve the maker and reverse by new event", async () => {
-  const { t, original, run, check, plan: base, call, file, enact, contest, site, fetch, decide, citizen, bearer } = await deck();
+  const { t, original, run, check, plan: base, call, file, enact, makerSession, site, fetch, decide, citizen, bearer } = await deck();
   const plan = { ...base, agent: { model: "Deck Builder", harness: "Test CLI" } };
   expect(await run(plan, "check")).toMatchObject({ ok: false });
   await enact();
@@ -159,7 +150,10 @@ test("notice, contested hearing, fresh commit and appeal preserve the maker and 
     .toMatchObject({ page: [{ ...summary, canObject: true, canAppeal: false }] });
   expect(await (await t.fetch(`/api/v1/repairs?id=${id}`)).json()).toMatchObject({ filing: { version: original.updatedBy, delay: wait } });
   await expect(t.mutation(api.repairs.contest, { reference: id, action: "object", text: "No" })).rejects.toThrow(/NOT_A_CITIZEN/);
-  await contest(id, "object");
+  const inbox = async () => (await makerSession.query(api.citizens.whoAmI, {}))?.repairNotices;
+  expect(await inbox()).toMatchObject([{ ...summary, canObject: true, canAppeal: false }]);
+  await makerSession.mutation(api.repairs.contest, { reference: id, action: "object", text: "The deck is intentionally closed." });
+  expect(await inbox()).toMatchObject([{ state: "hearing", canObject: false }]);
   vi.setSystemTime(start + wait - 1);
   await t.action(internal.repairs.review, { id });
   expect(fetch).not.toHaveBeenCalled();
@@ -177,7 +171,8 @@ test("notice, contested hearing, fresh commit and appeal preserve the maker and 
     kind: "repair.applied", author: { kind: "citizen", id: citizen },
     payload: { by: "andy", agent: { model: "deck-builder", harness: "test-cli" } },
   });
-  await contest(id, "appeal");
+  expect(await inbox()).toMatchObject([{ state: "applied", canAppeal: true, last: applied.updatedBy }]);
+  await makerSession.mutation(api.repairs.contest, { reference: id, action: "appeal", text: "Review the intended use again." });
   decide({ approve: false, reasons: "The objection shows this changes the intended use." });
   await t.action(internal.repairs.review, { id });
   expect(await read()).toMatchObject({ state: "reversed" });

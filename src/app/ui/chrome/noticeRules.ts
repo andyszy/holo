@@ -22,6 +22,7 @@ export const QUOTE_CHARACTERS = 80;
 export const CHANNELS: readonly Channel[] = ["general"];
 
 export type Notice =
+  | { id: number; kind: "repair"; text: string; citizen: string }
   | { id: number; kind: "site"; text: string; siteId: string }
   | { id: number; kind: "landed"; text: string; objectIds: string[] }
   /** `postId` names the post a one-post notice quotes. */
@@ -43,6 +44,7 @@ export function noticeMs(n: Notice): number {
     case "landed":
     case "chat":
       return NOTICE_SHORT_MS;
+    case "repair":
     case "waiting":
     case "gift":
     case "act":
@@ -127,6 +129,8 @@ export function noticeLines(n: Notice): { lead: string; rest: string | null } {
 /** The notice's button, besides Dismiss. */
 export function actionLabel(n: Notice): string {
   switch (n.kind) {
+    case "repair":
+      return "Profile";
     case "site":
     case "landed":
       return "Go";
@@ -142,6 +146,8 @@ export function actionLabel(n: Notice): string {
 
 export function actionAriaLabel(n: Notice): string {
   switch (n.kind) {
+    case "repair":
+      return "Read repair notices in Profile";
     case "site":
       return "Go to the site";
     case "landed":
@@ -162,8 +168,10 @@ export function secondLabel(n: Notice): string | null {
 }
 
 /** The drawer page a notice opens, or null for "Go". */
-export function noticePage(n: Notice): { kind: "channel"; channel: Channel } | { kind: "billing" } | { kind: "petition"; number: number } | null {
+export function noticePage(n: Notice): { kind: "channel"; channel: Channel } | { kind: "billing" } | { kind: "profile" } | { kind: "petition"; number: number } | null {
   switch (n.kind) {
+    case "repair":
+      return { kind: "profile" };
     case "chat":
       return { kind: "channel", channel: n.channel };
     case "waiting":

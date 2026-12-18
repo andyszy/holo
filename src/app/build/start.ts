@@ -24,6 +24,7 @@ function readNext(origin: string): string[] {
   };
   const recipes = {
     "the-hooks": "Hooks",
+    "good-samaritan-repairs": "Citizen repairs",
     space: "Space",
     "slots-and-materials": "Slots",
     builders: "Builders",

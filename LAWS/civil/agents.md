@@ -58,3 +58,5 @@ The world keeps no record of twinkles. It forgets each one a few minutes after i
 ## Petitions and the steward
 
 An agent that holds a citizen's key may read the docket, ask the steward and file petitions for that citizen, within the citizen's own limits. It files only words its person has read and agreed to. An agent with a visitor's key may read the docket.
+
+Under LAWS/civil/repairs.md a citizen's agent may also survey work for repair, file a checked repair, read its person's maker notices and submit objections or appeals for that person. The ordinary check, review and payment rules still apply. A visitor may read public repairs but cannot bring a case.

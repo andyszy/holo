@@ -14,6 +14,8 @@ The steward rules on petitions in the order they were filed. It declines a petit
 
 An accepted petition waits for its bill. A bill is merged only if it passes the world's tests and the steward's review, and nothing changes in the world or in the laws until it becomes an act (LAWS/civil/bills.md).
 
+The steward also decides Good Samaritan repairs, hears objections and rules finally on appeals (LAWS/civil/repairs.md). These are public decisions, not petitions or private answers. An immediate repair still waits for a decision.
+
 ## Talking to the steward
 
 A citizen may ask the steward what a law says, what a change would cost and risk, and for help putting a petition into words. A citizen may send 20 messages a day, each of at most 1000 characters.
@@ -25,6 +27,8 @@ A conversation with the steward is private to the citizen who had it. Nothing in
 The treasury pays what the model charges for every ruling, every review of a bill and every answer. Its books show each ruling and each review as a line of its own. A day's private answers go on the books together as one line the day after, so the books never show when a citizen talked with the steward. The steward may spend up to $100 in a calendar month, reviews included. When that is spent, petitions and bills wait on the docket and the steward answers no more questions until the next month.
 
 While the treasury cannot carry this, the sovereign covers the shortfall, and the books record it as a subsidy.
+
+Each repair review, hearing or appeal needs room for $5 in that same monthly budget. The world checks again in an hour if the steward is out of office or there is not enough room. It sets aside $5 before a call, settles the cost against that sum and posts known charges separately. A failed or uncertain attempt grants nothing and is not repeated automatically. Only the operator may authorize another attempt after failure or after ten minutes without a result. A missing result stays charged at the full amount until settled. A new objection or appeal starts a new hearing; an earlier answer cannot decide it.
 
 ## In the sky
 
