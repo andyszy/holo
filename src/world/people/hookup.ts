@@ -26,6 +26,8 @@ import type { CaptionLayout } from "../captionLayout";
 import type { PerspectiveCamera } from "three";
 
 import { watchMe, watchPresence, worldTime } from "@/net";
+import { watchVisitorPresence, type VisitorPose } from "@/net/visitorsHere";
+import { guestRows } from "./guest";
 import type { Walker } from "@/world/walker";
 import type { World } from "@/world/World";
 import { benchCrowd } from "./benchCrowd";
@@ -73,6 +75,8 @@ export function attachPeople(opts: {
   own?: OwnBody;
   /** The name a visitor's own figure is dressed from. */
   visitorLook?: string;
+  /** This page's ephemeral public id; never draw its own visitor presence. */
+  visitorId?: string;
   /** The shared pass that keeps the world's captions apart (src/world/captionLayout.ts). */
   captions?: CaptionLayout;
 }): PeopleHookup {
@@ -159,7 +163,22 @@ export function attachPeople(opts: {
         s.setCitizen(sendLog !== null || me !== null);
       }),
     );
-    if (!devCrowd) stops.push(watchPresence((rows) => people.set(rows)));
+    if (!devCrowd) {
+      let citizens: readonly PersonRow[] = [];
+      let visitors: readonly VisitorPose[] = [];
+      const show = () => people.set([
+        ...citizens,
+        ...guestRows(visitors, opts.visitorId),
+      ]);
+      stops.push(watchPresence((rows) => {
+        citizens = rows;
+        show();
+      }));
+      stops.push(watchVisitorPresence((rows) => {
+        visitors = rows;
+        show();
+      }));
+    }
   }
 
   let last: number | null = null;

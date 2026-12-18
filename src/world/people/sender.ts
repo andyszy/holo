@@ -8,8 +8,8 @@
  *
  * `tick` is cheap and allocates nothing on the frames it decides to wait, which
  * is nearly all of them. When to send is the pure rule in sendRule.ts; the
- * rates are in rates.ts. A visitor (not signed in) has no presence and sends
- * nothing. Only one send is ever on its way: a frame that finds one in flight
+ * rates are in rates.ts. A visitor uses this sender with their own ephemeral
+ * row's move and clear functions. Only one send is ever on its way: a frame that finds one in flight
  * waits, and the next send carries the latest spot, so nothing queues behind a
  * slow one. A refusal from the server (TOO_FAST, OUT_OF_BOUNDS and so on) is
  * swallowed and the next send goes as usual; two in a row start fresh.

@@ -61,6 +61,9 @@ export interface PersonRow {
   aircraft?: string;
   citizen: string;
   name: string;
+  /** Visitors' appearance is dressed from the visit's random id, not the small public name pool. */
+  appearance?: string;
+  visitor?: boolean;
   position: { x: number; y: number; z: number };
   heading: number;
   at: number;
@@ -111,6 +114,7 @@ export interface People {
 export interface PersonHead {
   citizen: string;
   name: string;
+  visitor?: boolean;
   x: number;
   z: number;
   feet: number;
@@ -143,6 +147,7 @@ const CONTACT_SHADOW_STRENGTH = 0.38;
 interface Person {
   id: string;
   name: string;
+  visitor?: boolean;
   color: Color;
   track: Track;
   pose: Pose;
@@ -324,7 +329,8 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
         p = {
           id: r.citizen,
           name: r.name,
-          color: new Color(colorFor(r.name)),
+          visitor: r.visitor,
+          color: new Color(colorFor(r.appearance ?? r.name)),
           track: new Track(),
           pose: { x: r.position.x, y: r.position.y, z: r.position.z, heading: r.heading, blink: 1 },
           fade: 0,
@@ -338,7 +344,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
           gait: 0,
           swim: 0,
           sea: Number.NaN,
-          puppet: puppets ? puppets.state(r.name) : null,
+          puppet: puppets ? puppets.state(r.appearance ?? r.name) : null,
         };
         people.set(r.citizen, p);
         list.push(p);
@@ -348,7 +354,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       p.goneFor = 0;
       if (p.name !== r.name) {
         p.name = r.name;
-        if (puppets) p.puppet = puppets.state(r.name);
+        if (puppets) p.puppet = puppets.state(r.appearance ?? r.name);
       }
       p.track.push(r.at, r.position.x, r.position.y, r.position.z, r.heading);
     }
@@ -492,7 +498,7 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
       if (!mine) {
         const above = topOf && p.puppet ? topOf(p.puppet.outfit) + NAME_GAP : nameHeight;
         labels.add(p.name, pose.x, y + above + Math.min(0.35, far * 0.007) + swimLift * p.swim, pose.z, hiddenNames.includes(p.id) ? 0 : visible);
-        const h = (p.head ??= { citizen: p.id, name: p.name, x: 0, z: 0, feet: 0, top: 0, visible: 0 });
+        const h = (p.head ??= { citizen: p.id, name: p.name, visitor: p.visitor, x: 0, z: 0, feet: 0, top: 0, visible: 0 });
         h.name = p.name;
         h.x = pose.x;
         h.z = pose.z;
