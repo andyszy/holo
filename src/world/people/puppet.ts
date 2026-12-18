@@ -662,6 +662,7 @@ function puppetMaterial(dynA: InstancedBufferAttribute, pal0A: InstancedBufferAt
 
 /** Everything one frame needs about a person, from People.ts. */
 export interface FigureFrame {
+  portraitPose?: Matrix4;
   seated?: boolean;
   x: number;
   y: number;
@@ -824,7 +825,9 @@ export class PuppetDrawer {
     const plant = -tall * sole * (1 - st.air) * (1 - f.swim);
     this.v.set(f.x, f.y + plant + swimRise, f.z);
     this.s.set(w, tall, w);
-    this.root.compose(this.v, this.q, this.s);
+    if (f.portraitPose) {
+      this.root.makeTranslation(0, plant + swimRise, 0).scale(this.s).premultiply(f.portraitPose);
+    } else this.root.compose(this.v, this.q, this.s);
     if (roll !== 0) this.root.multiply(this.r.makeRotationZ(roll));
     if (lean !== 0) this.root.multiply(this.r.makeRotationX(lean));
 

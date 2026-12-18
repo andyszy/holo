@@ -480,7 +480,8 @@ export function createPeople(scene: Scene, options: PeopleOptions): People {
         if (arms) poseLimbs(look, arms, n, p, look.shoulder, true, look.armSwing, s, running, now);
       } else if (puppets && p.puppet) {
         const sitting = mine ? own?.seated : seated.has(p.id);
-        puppets.draw(p.puppet, { seated:sitting, x: pose.x, y, z: pose.z, heading: pose.heading, air:sitting?0:air, phase: p.phase, gait: sitting?0:p.gait, running:sitting?0:running, swim: p.swim, visible, far, dt, now, sea: seaHere });
+        const portraitPose = onlySelf ? own?.portraitPose : undefined;
+        puppets.draw(p.puppet, { portraitPose, seated:sitting, x: pose.x, y, z: pose.z, heading: pose.heading, air:sitting?0:air, phase: p.phase, gait: sitting?0:p.gait, running:sitting?0:running, swim: p.swim, visible, far, dt, now, sea: seaHere });
       }
 
       // Contact shadow on dry ground, fainter and wider as they leave it.
