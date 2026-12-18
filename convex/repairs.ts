@@ -172,7 +172,8 @@ export async function applyRepair(ctx: MutationCtx, citizen: Id<"citizens">, key
     ...publicEvent, author: { kind: "citizen", id: citizen }, kind: "repair.applied",
     payload: {
       id: row._id, object: o._id, version: o.updatedBy, maker, by: notice.payload.by, decision: row.decision,
-      via: payload.via, site: payload.site, before: { mesh: o.mesh, feature: o.feature ?? null, materials: o.materials },
+      via: payload.via, site: payload.site, ...(payload.agent ? { agent: payload.agent } : {}),
+      before: { mesh: o.mesh, feature: o.feature ?? null, materials: o.materials },
       after: { mesh: edit.mesh ?? o.mesh, feature: changes.feature, materials: changes.materials },
     },
   });

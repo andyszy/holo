@@ -108,7 +108,8 @@ test("new work may be marked immediately but even a small addition waits, and re
 }, 60000);
 
 test("notice, contested hearing, fresh commit and appeal preserve the maker and reverse by new event", async () => {
-  const { t, original, run, check, plan, call, file, enact, contest, site, fetch, decide, citizen, bearer } = await deck();
+  const { t, original, run, check, plan: base, call, file, enact, contest, site, fetch, decide, citizen, bearer } = await deck();
+  const plan = { ...base, agent: { model: "Deck Builder", harness: "Test CLI" } };
   expect(await run(plan, "check")).toMatchObject({ ok: false });
   await enact();
   expect(await run({ calls: [call] }, "check")).toMatchObject({ ok: false });
@@ -145,7 +146,8 @@ test("notice, contested hearing, fresh commit and appeal preserve the maker and 
   const applied = (await live())!;
   expect(applied).toMatchObject({ owner: original.owner, createdBy: original.createdBy, feature: { kind: "walkable" } });
   expect(await t.run(ctx => ctx.db.get("events", applied.updatedBy))).toMatchObject({
-    kind: "repair.applied", author: { kind: "citizen", id: citizen }, payload: { by: "andy" },
+    kind: "repair.applied", author: { kind: "citizen", id: citizen },
+    payload: { by: "andy", agent: { model: "deck-builder", harness: "test-cli" } },
   });
   await contest(id, "appeal");
   decide({ approve: false, reasons: "The objection shows this changes the intended use." });
