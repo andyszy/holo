@@ -18,4 +18,4 @@ Each screen draws the world at one of three levels of detail: high, medium and l
 
 One exception is the cave flashlight. Crossing the mouth into the lower passage automatically raises a handheld light over about a quarter second. It follows your gaze, stops at rock and works while swimming. It lowers again on leaving. Walking on the roof, under a tree or under a building does not count. On high it has a brighter central spot and a detailed housing. Medium and low have a simpler housing and softer spot with the same reach.
 
-Only you see your hand, flashlight and beam, whether citizen or visitor. They are not sent to others or recorded. Visitors remain unseen.
+Only you see your hand, flashlight and beam, whether citizen or visitor. They are not sent to others or recorded. A visitor's current place and facing are visible as the law of presence says.
