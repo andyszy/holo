@@ -3,6 +3,8 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { type ChatPost, type Me, postChat, watchChat } from "@/net";
+import { readMention } from "@/net/civic";
+import { LAW } from "../../../../../convex/law";
 import { FONT, plainError, whenPosted } from "../../kit";
 import { maxPostCharacters } from "../laws";
 import { Button, C, Empty, ErrorLine, PageHead, Panel, JoinButtons, small } from "../parts";
@@ -84,7 +86,7 @@ function Composer() {
   );
 }
 
-export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
+export default function ChannelPage({ me, back, postId }: { me: Me; back: ReactNode; postId?: ChatPost["id"] }) {
   const now = useNow(60_000);
   // Each author's mark: here while present, away otherwise (src/app/ui/status.ts). Visitors post nothing, so carry none.
   const world = useStatusWorld();
@@ -93,16 +95,28 @@ export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
   const citizenNames = new Set((world.citizens ?? []).map((c) => c.name));
   const [posts, setPosts] = useState<ChatPost[] | undefined>(undefined);
   const list = useRef<HTMLDivElement>(null);
+  const target = useRef<HTMLLIElement>(null);
+  const opened = useRef(false);
+  const [readError, setReadError] = useState<string | null>(null);
   /** Whether the reader is at the newest post; scrolling up lets go. */
   const stuck = useRef(true);
   const sovereign = me?.role === "sovereign";
 
-  useEffect(() => watchChat("general", setPosts), []);
+  useEffect(() => watchChat("general", setPosts, postId), [postId]);
 
   useLayoutEffect(() => {
     const el = list.current;
+    if (postId && target.current && !opened.current) {
+      opened.current = true;
+      stuck.current = false;
+      target.current.scrollIntoView({ block: "center" });
+      if (me && posts?.some((p) => p.id === postId && p.takenDown === null)) {
+        void readMention(postId).catch((e) => setReadError(plainError(e)));
+      }
+      return;
+    }
     if (el && stuck.current) el.scrollTop = el.scrollHeight;
-  }, [posts]);
+  }, [posts, postId, me]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
@@ -111,7 +125,9 @@ export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
         <PageHead kicker="Channel · public · permanent" title="#general" />
         <Panel role="note" style={{ fontSize: 13.5, color: C.ink, marginBottom: 4 }}>
           Anyone can read this, visitors included, and it stays in the world&apos;s record for good. Posts can&apos;t be deleted, only taken down with a public note.
+          {" "}An @name is public. Under Petition 17, only the named citizen sees their mention notice in Notifications.
         </Panel>
+        {readError ? <ErrorLine>Could not mark this mention as read: {readError}</ErrorLine> : null}
       </div>
 
       <div
@@ -131,7 +147,7 @@ export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
         ) : (
           <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {posts.map((p) => (
-              <li key={p.id} style={{ margin: "0 0 14px" }}>
+              <li key={p.id} ref={p.id === postId ? target : undefined} style={{ margin: "0 0 14px", background: p.id === postId ? C.wash : undefined }}>
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8 }}>
                   <span style={{ font: `700 14px/1.4 ${FONT}`, color: C.ink }}>
                     {p.by}
@@ -150,6 +166,7 @@ export default function ChannelPage({ me, back }: { me: Me; back: ReactNode }) {
                 ) : (
                   <p style={{ margin: "2px 0 0", font: `400 15px/1.55 ${FONT}`, color: C.ink, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{p.text}</p>
                 )}
+                {p.id === postId && posts.length > LAW.civil.speech.postsShown ? <p style={small}>Recent posts follow below.</p> : null}
               </li>
             ))}
           </ol>
