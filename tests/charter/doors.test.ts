@@ -304,7 +304,7 @@ describe("internal functions", () => {
         .sort();
     expect(callers("conversations.begin")).toEqual(["conversations.ts"]);
     expect(callers("conversations.finish")).toEqual(["conversations.ts"]);
-    expect(callers("billDrafts.wake")).toEqual(["billDrafts.ts", "kinds.ts"]);
+    expect(callers("billDrafts.wake")).toEqual(["billDrafts.ts", "contributions.ts", "kinds.ts"]);
     expect(callers("billDrafts.dispatch")).toEqual(["billDrafts.ts"]);
     expect(callers("billDrafts.claim")).toEqual(["http.ts"]);
     expect(callers("billDrafts.finish")).toEqual(["http.ts"]);

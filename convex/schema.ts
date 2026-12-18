@@ -179,6 +179,21 @@ export default defineSchema({
     .index("by_delivery", ["delivery"])
     .index("by_check_run", ["checkRun"]),
 
+  /** Fork contributions are intake requests, never bills or drafting claims. */
+  githubContributions: defineTable({
+    repository: v.string(),
+    pr: v.number(),
+    petition: v.number(),
+    headSha: v.string(),
+    bodyHash: v.string(),
+    delivery: v.string(),
+    state: v.union(v.literal("queued"), v.literal("sent")),
+    /** A later edit may retry a failed dispatch only after the bounded wake window. */
+    nextRequestAt: v.number(),
+    /** Gives the private worker time to qualify this PR before a paid draft claims the petition. */
+    holdUntil: v.number(),
+  }).index("by_pr", ["pr"]).index("by_petition_hold", ["petition", "holdUntil"]),
+
   /**
    * The steward's desk: at most one row, the petition it is ruling on now
    * (convex/rulings.ts). Taking it is a mutation, so two runs can never rule at

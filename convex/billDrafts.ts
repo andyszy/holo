@@ -21,6 +21,8 @@ async function next(ctx: QueryCtx) {
     .withIndex("by_reality_status_number", (q) => q.eq("reality", "main").eq("status", "accepted"));
   for await (const row of accepted) {
     if (HANDLED_MANUALLY.has(row.number) || !row.ruling || await billHandoff(ctx, row) !== "first") continue;
+    if (await ctx.db.query("githubContributions")
+      .withIndex("by_petition_hold", (q) => q.eq("petition", row.number).gt("holdUntil", Date.now())).first()) continue;
     if (await ctx.db.query("billDrafts").withIndex("by_number", (q) => q.eq("number", row.number)).first()) continue;
     return row;
   }

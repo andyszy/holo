@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { LAW } from "../convex/law";
 import { parseReviewDocument } from "../convex/github";
-import { HEAD, ofKind, reviewDocument, ruled, withCitizen } from "./bills-fixture";
+import { clearBillsEnv, deliver, HEAD, ofKind, pullRequestPayload, REPO, reviewDocument, ruled, setBillsEnv, withCitizen } from "./bills-fixture";
 import type { World } from "./setup";
 
 const model = "claude-fable-5-2";
@@ -36,6 +36,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearBillsEnv();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.useRealTimers();
@@ -77,6 +78,28 @@ test("a refusal stays on the handoff but never reopens automatic drafting", asyn
   expect((await t.query(api.petitions.one, { number: 1 }))?.handoff).toBe("follow_up");
   expect(await (await post(t, "claim", request)).json()).toEqual({ claim: null });
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("a signed outside contribution holds the paid claim until the private qualification window ends", async () => {
+  const { t, andy } = await withCitizen();
+  await ruled(t, andy, "Allow bridges.", "accepted", "natural_law");
+  startOffice();
+  setBillsEnv();
+  const payload = pullRequestPayload("opened", { branch: "spectra/bridges", headRepo: "sryanr/holo", draft: false });
+  const contribution = {
+    ...payload, repository: { ...payload.repository, id: 1496411180 },
+    pull_request: {
+      ...payload.pull_request,
+      head: { ...payload.pull_request.head, repo: { id: 1500070670, full_name: "sryanr/holo" } },
+      base: { ...payload.pull_request.base, repo: { id: 1496411180, full_name: REPO } },
+    },
+  };
+  expect((await deliver(t, "pull_request", contribution)).text).toBe("contribution queued");
+  expect(await (await post(t, "claim", request)).json()).toEqual({ claim: null });
+  expect(await t.run((ctx) => ctx.db.query("billDrafts").collect())).toHaveLength(0);
+  vi.setSystemTime(Date.now() + 46 * 60_000);
+  const { claim } = await (await post(t, "claim", request)).json();
+  expect(claim).toMatchObject({ number: 1 });
 });
 
 test("one worker reserves the full limit, settles exactly once and wakes the next first draft", async () => {
