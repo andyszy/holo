@@ -7,7 +7,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { vInviteGift, vMode, vReserveKind, vStripeRef, vTokenEntryKind, vTreasuryKind } from "./ledgerKinds";
-import { vAuthor, vBillState, vBillStep, vMeshFeature, vObjectMesh, vPetitionStatus, vPoint, vReality, vRuling, vVisibility } from "./model";
+import { vAuthor, vBillState, vBillStep, vMeshFeature, vMotion, vObjectMesh, vPetitionStatus, vPoint, vReality, vRuling, vVisibility } from "./model";
 
 export default defineSchema({
   /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
@@ -690,12 +690,14 @@ export default defineSchema({
     instances: v.optional(v.any()),
     plaque: v.optional(v.any()),
     feature: v.optional(vMeshFeature),
+    motion: v.optional(vMotion),
     /** The model its agent said built it (LAWS/civil/agents.md), normalised. On its word. */
     model: v.optional(v.string()),
   })
     .index("by_reality", ["reality"])
     .index("by_created_by", ["createdBy"])
     .index("by_carved", ["reality", "carved", "removedBy"])
+    .index("by_motion", ["reality", "motion.blocked", "removedBy"])
     .index("by_handle", ["handle"]),
 
   /** Agent keys. Only a keyed hash of the key is kept; the key is shown once. Not part of the log. */

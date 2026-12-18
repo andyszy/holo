@@ -5,6 +5,8 @@
  * disagree with the log. A kind not listed here cannot be written.
  */
 import { compareValues, type Value } from "convex/values";
+import { obstacle } from "./beach";
+import { intersects, motionEnabled } from "../src/hooks/motion";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -103,8 +105,23 @@ export interface Draft {
 
 export type Written = Doc<"events">;
 
+async function stopBlocked(ctx: MutationCtx, event: Written, changed: Id<"objects">[]) {
+  if (!motionEnabled || !changed.length) return;
+  const moving = await ctx.db.query("objects").withIndex("by_motion", q =>
+    q.eq("reality", event.reality).eq("motion.blocked", false).eq("removedBy", undefined)).collect();
+  if (!moving.length) return;
+  const boxes = await Promise.all(changed.map(async id => ({ id, box: obstacle((await ctx.db.get("objects", id))!) })));
+  for (const o of moving) {
+    const motion = o.motion;
+    if (motion && boxes.some(({ id, box }) => id !== o._id && intersects(motion, box))) {
+      await ctx.db.patch("objects", o._id, { motion: { ...motion, blocked: true } });
+    }
+  }
+}
+
 /** One object in a `build.committed` event, as it now stands. */
 export interface BuiltObject {
+  motion?: import("../src/hooks/motion").Motion;
   feature?: import("../src/hooks/gameplay").MeshFeature;
   cave?: import("../src/hooks/caves").Cave;
   kind: "place" | "revise";
@@ -807,7 +824,7 @@ export const KINDS: Record<string, KindRule> = {
     },
     async apply(ctx, event) {
       const p = event.payload as { kind: string; data?: unknown; position: Point };
-      return await ctx.db.insert("objects", {
+      const id = await ctx.db.insert("objects", {
         reality: event.reality,
         kind: p.kind,
         data: p.data ?? null,
@@ -817,6 +834,8 @@ export const KINDS: Record<string, KindRule> = {
         createdBy: event._id,
         updatedBy: event._id,
       });
+      await stopBlocked(ctx, event, [id]);
+      return id;
     },
   },
 
@@ -830,6 +849,7 @@ export const KINDS: Record<string, KindRule> = {
       const object = id ? await ctx.db.get("objects", id) : null;
       if (!object || object.reality !== draft.reality || object.hiddenBy) refuse("NO_SUCH_OBJECT", "There is no such object.");
       if (object.carved) refuse("BAD_CAVE", "Only a checked cave call may change a cave.");
+      if (object.motion) refuse("BAD_MOTION", "Use a checked build to revise a moving object.");
       // The first rule of property (SPEC, Building): a citizen changes only what they made.
       if (draft.author.kind === "citizen" && !sameAuthor(object.owner, draft.author)) {
         refuse("NOT_YOURS", "You may change only what you made.");
@@ -849,6 +869,7 @@ export const KINDS: Record<string, KindRule> = {
         visibility: event.visibility,
         updatedBy: event._id,
       });
+      await stopBlocked(ctx, event, [id]);
       return id;
     },
   },
@@ -908,9 +929,11 @@ export const KINDS: Record<string, KindRule> = {
     async apply(ctx, event) {
       const p = event.payload as BuildPayload;
       let first: string | null = null;
+      const changed: Id<"objects">[] = [];
       for (const o of p.objects) {
         const fields = {
           name: o.name,
+          motion: o.motion,
           ...(o.cave ? { carved: true, data: o.cave } : {}),
           ...(o.mesh ? { mesh: o.mesh } : {}),
           ...(o.materials ? { materials: o.materials } : {}),
@@ -935,10 +958,12 @@ export const KINDS: Record<string, KindRule> = {
             ...(o.handle ? { handle: o.handle } : {}),
             ...fields,
           });
+          changed.push(id);
           first ??= id;
         } else {
           const id = ctx.db.normalizeId("objects", o.object as string) as Id<"objects">;
           await ctx.db.patch("objects", id, { ...fields, position, updatedBy: event._id });
+          changed.push(id);
           first ??= id;
         }
       }
@@ -946,6 +971,7 @@ export const KINDS: Record<string, KindRule> = {
         const id = ctx.db.normalizeId("objects", raw) as Id<"objects">;
         await ctx.db.patch("objects", id, { removedBy: event._id, updatedBy: event._id });
       }
+      await stopBlocked(ctx, event, changed);
       // The permanent object now owns the files. The tide will find no row to wash away.
       if (p.keptSand) await ctx.db.delete("sandBuilds", p.keptSand);
       return first;

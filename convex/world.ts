@@ -5,7 +5,7 @@ import { query } from "./_generated/server";
 import { currentCitizen } from "./citizens";
 import type { BuildPayload } from "./kinds";
 import { LAW } from "./law";
-import { type Author, type Visibility, vAuthor, vMeshFeature, vPoint, vReality, vVisibility } from "./model";
+import { type Author, type Visibility, vAuthor, vMeshFeature, vMotion, vPoint, vReality, vVisibility } from "./model";
 import { noticeFor } from "./takedowns";
 
 const vVec3 = v.array(v.number());
@@ -51,6 +51,7 @@ const vObject = v.object({
   /** {text, position, rotation?, width, height, color?, relief?} in object space, or null. */
   plaque: v.any(),
   feature: v.optional(vMeshFeature),
+  motion: v.optional(vMotion),
 });
 
 /**
@@ -109,6 +110,7 @@ export const objects = query({
           instances: o.instances ?? null,
           plaque: o.plaque ?? null,
           ...(o.feature ? { feature: o.feature as import("../src/hooks/gameplay").MeshFeature } : {}),
+          ...(o.motion ? { motion: o.motion } : {}),
           sand: false,
           expiresAt: null,
         };

@@ -18,6 +18,7 @@ import { checkInBounds } from "./kinds";
 import { LAW } from "./law";
 import { vPoint, vReality } from "./model";
 import { acceptsContact, type MeshFeature } from "../src/hooks/gameplay";
+import { contactPoint } from "../src/hooks/motion";
 
 /** Shortest interval the speed check credits, so two messages a moment apart still allow a small step. */
 const MIN_CREDITED_SECONDS = 0.1;
@@ -30,8 +31,8 @@ const flightInput = v.object({
 
 /** Move the signed-in citizen. The server checks running speed and the world's edge (LAWS/natural/movement.md). */
 export const move = citizenMutation({
-  args: { reality: vReality, position: v.optional(vPoint), heading: v.optional(v.number()), flight: v.optional(flightInput), support: v.optional(v.string()) },
-  handler: async (ctx, { reality, position, heading, support, flight }) => {
+  args: { reality: vReality, position: v.optional(vPoint), heading: v.optional(v.number()), flight: v.optional(flightInput), support: v.optional(v.string()), sample: v.optional(v.number()) },
+  handler: async (ctx, { reality, position, heading, support, flight, sample }) => {
     if (flight) {
       if (!LAW.natural.movement.flying) refuse("FLIGHT_NOT_ENACTED", "Personal flight is not law.");
       if (position || heading !== undefined || support) refuse("BAD_POSITION","Use either flight or walking input.");
@@ -53,9 +54,10 @@ export const move = citizenMutation({
     if (support !== undefined) {
       const id = ctx.db.normalizeId("objects", support);
       const o = id && await ctx.db.get("objects", id);
+      const feet = o && contactPoint({ ...position }, { ...o.position }, o.motion, sample, Date.now() / 1000);
       if (!o || o.reality !== reality || o.hiddenBy || o.removedBy || !o.feature ||
           (o.visibility === "private" && (o.owner.kind !== "citizen" || o.owner.id !== ctx.citizen._id)) ||
-          !acceptsContact(o.feature as MeshFeature, { ...position }, { ...LAW.natural.movement })) {
+          !feet || !acceptsContact(o.feature as MeshFeature, feet, { ...LAW.natural.movement })) {
         refuse("BAD_POSITION", "That object does not support this position.");
       }
     }
