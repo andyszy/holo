@@ -1,10 +1,38 @@
 // @vitest-environment node
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { LAW_FILES, LAW_TEXTS } from "../convex/law";
 import { CHARTER_TEXT } from "../src/law/library";
 import { world } from "./setup";
+
+test("the cold Convex acts bundle initializes citizen validators and registers every repair rule", () => {
+  // Direct TS imports don't exercise the shared ESM chunk order used by Convex.
+  const require = createRequire(import.meta.url);
+  const esbuild = createRequire(require.resolve("convex/server")).resolve("esbuild/bin/esbuild");
+  const out = mkdtempSync(join(tmpdir(), "holo-acts-"));
+  try {
+    execFileSync(esbuild, [
+      "convex/acts.ts", "convex/citizens.ts", "convex/repairKinds.ts", "convex/kinds.ts",
+      "--bundle", "--format=esm", "--splitting", "--conditions=convex,module",
+      "--out-extension:.js=.mjs", `--outdir=${out}`, "--log-level=error",
+    ]);
+    execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import "./acts.mjs";
+      import { KINDS } from "./kinds.mjs";
+      import { repairKinds } from "./repairKinds.mjs";
+      import assert from "node:assert/strict";
+      for (const [name, rule] of Object.entries(repairKinds)) assert.equal(KINDS[name], rule);
+    `], { cwd: out });
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
 
 const building = LAW_TEXTS["natural/building.md"]!;
 const priorLaw = LAW_TEXTS["civil/repairs.md"];

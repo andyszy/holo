@@ -57,13 +57,17 @@ describe("no public function writes a bill or an act", () => {
     expect(SYSTEM_ACTORS).toContain("github");
   });
 
-  test("only bills.ts and acts.ts name these kinds, and every function they export that a client can call is a query", async () => {
+  test("only the bill and act writers, registry and read-only repair gate name these kinds", async () => {
     const naming = serverSources()
       .filter(({ code }) => /["'`](bill|act)\.(opened|ready|drafting|reviewed|closed|merged|enacted|stalled)["'`]/.test(code))
       .map((s) => s.file)
       .sort();
-    // kinds.ts defines them; billKinds.ts is pure shapes and names none.
-    expect(naming).toEqual(["acts.ts", "bills.ts", "kinds.ts"]);
+    // The repair gate may verify the proclamation, never append it or expose a function.
+    expect(naming).toEqual(["acts.ts", "bills.ts", "kinds.ts", "repairKinds.ts"]);
+    const gate = serverSources().find(s => s.file === "repairKinds.ts")!.code;
+    expect(gate.match(/["'`](bill|act)\.[^"'`]+["'`]/g)).toEqual(['"act.enacted"']);
+    expect(gate).not.toMatch(/\bappendEvent\b/);
+    expect(await functionsOf("repairKinds.ts")).toEqual([]);
     expect(Object.values(PULL_REQUEST_KINDS).sort()).toEqual(["bill.closed", "bill.drafting", "bill.merged", "bill.opened", "bill.ready"]);
     for (const file of ["bills.ts", "acts.ts", "github.ts", "billKinds.ts"]) {
       for (const [name, f] of await functionsOf(file)) {
