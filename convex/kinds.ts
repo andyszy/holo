@@ -887,6 +887,7 @@ export const KINDS: Record<string, KindRule> = {
     async check(ctx, draft) {
       const p = obj(draft.payload) as unknown as BuildPayload;
       if (!Array.isArray(p.objects) || !Array.isArray(p.removals)) refuse("BAD_PAYLOAD", "A build lists objects and removals.");
+      if (!motionEnabled && p.objects.some(o => o.motion !== undefined)) refuse("BAD_MOTION", "Motion is not available.");
       if (p.keptSand !== undefined) {
         const id = typeof p.keptSand === "string" ? ctx.db.normalizeId("sandBuilds", p.keptSand) : null;
         const sand = id ? await ctx.db.get("sandBuilds", id) : null;

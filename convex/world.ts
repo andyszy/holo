@@ -7,6 +7,7 @@ import type { BuildPayload } from "./kinds";
 import { LAW } from "./law";
 import { type Author, type Visibility, vAuthor, vMeshFeature, vMotion, vPoint, vReality, vVisibility } from "./model";
 import { noticeFor } from "./takedowns";
+import { motionEnabled } from "../src/hooks/motion";
 
 const vVec3 = v.array(v.number());
 
@@ -110,7 +111,7 @@ export const objects = query({
           instances: o.instances ?? null,
           plaque: o.plaque ?? null,
           ...(o.feature ? { feature: o.feature as import("../src/hooks/gameplay").MeshFeature } : {}),
-          ...(o.motion ? { motion: o.motion } : {}),
+          ...(motionEnabled && o.motion ? { motion: o.motion } : {}),
           sand: false,
           expiresAt: null,
         };

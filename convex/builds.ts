@@ -22,7 +22,7 @@ import type { MaterialGraph } from "../src/hooks/materials";
 import type { HookCall, Refusal, Vec3 } from "../src/hooks/plan";
 import { meshRequest, type MeshFeature } from "../src/hooks/gameplay";
 import { type ExistingObject, type MeasuredMesh, type ResolvedObject, checkPlacements } from "../src/hooks/placement";
-import { needsSurvey as needsOceanSurvey, type Motion } from "../src/hooks/motion";
+import { motionEnabled, needsSurvey as needsOceanSurvey, type Motion } from "../src/hooks/motion";
 import { groundHeight } from "../src/hooks/terrain";
 import { type Cave, type CaveContext } from "../src/hooks/caves";
 import { bounds, obstacle } from "./beach";
@@ -466,7 +466,7 @@ export const near = internalQuery({
     const out = [];
     for (const o of rows) {
       if (o.hiddenBy || o.removedBy || o.visibility !== "public") continue;
-      const m = o.motion, distance = Math.hypot(x, z);
+      const m = motionEnabled ? o.motion : undefined, distance = Math.hypot(x, z);
       if (Math.hypot(o.position.x - x, o.position.z - z) > radius &&
           (!m || m.blocked || distance + radius < m.inner || distance - radius > m.outer)) continue;
       const owner = o.owner.kind === "citizen" ? (await ctx.db.get("citizens", o.owner.id))?.name : o.owner.name;

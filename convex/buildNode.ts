@@ -34,7 +34,7 @@ import { groundHeight } from "../src/hooks/terrain";
 import { CELL, footprint, overlaps } from "../src/hooks/caves";
 import { caveSection } from "../src/server/caveSection";
 import { lapPreview } from "../src/server/gameplay/lap";
-import { needsSurvey as needsOceanSurvey } from "../src/hooks/motion";
+import { motionEnabled, needsSurvey as needsOceanSurvey } from "../src/hooks/motion";
 import { meshRequest, type MeshFeature } from "../src/hooks/gameplay";
 import { inspectFeature, reviewUnmarked } from "../src/server/meshFeature";
 import { reviewAccess } from "../src/hooks/walkable";
@@ -276,6 +276,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   if (shape.refusals.length || agentRefusals.length) return { ok: false, mode, refusals: [...agentRefusals, ...shape.refusals], meshes };
   const hash = planHash(plan);
   const calls = (plan as { calls: HookCall[] }).calls;
+  if (!motionEnabled && calls.some(c => "route" in c)) {
+    return { ok: false, mode, refusals: [{ call: null, hook: null, code: "BAD_MOTION", message: "Motion is not available." }], meshes };
+  }
   if (sand) {
     const pre = checkSandCalls(calls, LAW.civil.sand, visitor);
     if (pre.length) return { ok: false, mode, refusals: pre, meshes };
