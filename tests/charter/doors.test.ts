@@ -96,6 +96,12 @@ describe("the event kinds", () => {
       "petition.withdrawn": { citizens: true, system: [], visibility: "public", law: civil("petitions") },
       // The steward's ruling on a petition: only the steward writes it, public and permanent (rulings.finish).
       "petition.ruled": { citizens: false, system: ["steward"], visibility: "public", law: civil("steward") },
+      "repair.filed": { citizens: true, system: [], visibility: "public", law: civil("repairs") },
+      "repair.objected": { citizens: true, system: [], visibility: "public", law: civil("repairs") },
+      "repair.appealed": { citizens: true, system: [], visibility: "public", law: civil("repairs") },
+      "repair.applied": { citizens: true, system: [], visibility: "public", law: civil("repairs") },
+      "repair.decided": { citizens: false, system: ["steward"], visibility: "public", law: civil("repairs") },
+      "repair.reversed": { citizens: false, system: ["steward"], visibility: "public", law: civil("repairs") },
       // A bill's pull request, as GitHub's signed webhook reports it (bills.pullRequest, from convex/github.ts).
       "bill.opened": { citizens: false, system: ["github"], visibility: "public", law: civil("bills") },
       "bill.ready": { citizens: false, system: ["github"], visibility: "public", law: civil("bills") },
@@ -123,7 +129,8 @@ describe("the event kinds", () => {
           (e: unknown) => String(e),
         );
         const who = author.kind === "citizen" ? "a citizen" : author.name;
-        if (allowed) expect(error ?? "", `${who} writing ${kind}`).not.toMatch(/NOT_PERMITTED/);
+        if (kind.startsWith("repair.")) expect(error, `${who} bypassing repair checks`).toMatch(/NOT_PERMITTED/);
+        else if (allowed) expect(error ?? "", `${who} writing ${kind}`).not.toMatch(/NOT_PERMITTED/);
         else expect(error, `${who} writing ${kind}`).toMatch(/NOT_PERMITTED/);
       }
     }
@@ -170,6 +177,7 @@ describe("who appends what", () => {
       "phone.ts": ["citizen.phone.set"],
       "takedowns.ts": ["takedown", "takedown.lifted"],
       "builds.ts": ["build.committed"],
+      "repairs.ts": ["repair.appealed", "repair.applied", "repair.decided", "repair.filed", "repair.objected", "repair.reversed"],
       "chat.ts": ["chat.posted"],
       "petitions.ts": ["petition.filed", "petition.withdrawn"],
       // The steward's ruling, authored as the steward (rulings.finish).
@@ -260,6 +268,7 @@ describe("internal functions", () => {
         "claim.mintFor",
         "invites.makeForSovereign",
         "log.append",
+        "repairs.retry",
         "payments.setAsideEvents",
         "takedowns.putBackFor",
         "takedowns.takeDownFor",
@@ -277,7 +286,7 @@ describe("internal functions", () => {
 
   test("the steward's internal functions are reached only from its own files and the crons", async () => {
     const fns = await registered();
-    const steward = [...fns].filter(([n, f]) => f.isInternal && /^(rulings|stewardBooks|conversations|office|billDrafts)\./.test(n)).map(([n]) => n);
+    const steward = [...fns].filter(([n, f]) => f.isInternal && /^(rulings|stewardBooks|conversations|office|billDrafts|repairs)\./.test(n)).map(([n]) => n);
     expect(steward.sort()).toEqual(
       [
         // A citizen's message from the browser or an agent key, through conversations.sendFor.
@@ -288,6 +297,7 @@ describe("internal functions", () => {
         "billDrafts.claim",
         "billDrafts.finish",
         "billDrafts.expire",
+        "repairs.claim", "repairs.review", "repairs.finish", "repairs.docket", "repairs.submit", "repairs.retry",
         // Rulings: the runner takes the desk and the oldest waiting petition, rules, and records the outcome.
         "rulings.claim",
         "rulings.finish",
@@ -309,6 +319,9 @@ describe("internal functions", () => {
     expect(callers("billDrafts.claim")).toEqual(["http.ts"]);
     expect(callers("billDrafts.finish")).toEqual(["http.ts"]);
     expect(callers("billDrafts.expire")).toEqual(["billDrafts.ts"]);
+    for (const name of ["claim", "review", "finish"]) expect(callers(`repairs.${name}`)).toEqual(["repairs.ts"]);
+    for (const name of ["docket", "submit"]) expect(callers(`repairs.${name}`)).toEqual(["http.ts"]);
+    expect(callers("repairs.retry")).toEqual([]);
     expect(callers("rulings.claim")).toEqual(["rulings.ts"]);
     expect(callers("rulings.finish")).toEqual(["rulings.ts"]);
     expect(callers("rulings.run")).toEqual(["rulings.ts"]);
@@ -388,6 +401,8 @@ describe("the public functions", () => {
       "agents.list": anyone,
       "agents.mint": citizen,
       "agents.revoke": citizen,
+      "repairs.contest": citizen,
+      "repairs.notices": anyone,
       "auth.isAuthenticated": WHO.auth,
       "auth.refreshSession": WHO.auth,
       "auth.signOut": WHO.auth,
@@ -493,6 +508,8 @@ describe("the HTTP routes", () => {
         "GET /api/v1/terrain",
         "POST /api/v1/terrain",
         "GET /api/v1/objects",
+        "GET /api/v1/repairs",
+        "POST /api/v1/repairs",
         "GET /api/v1/petitions",
         "GET /api/v1/petitions/*",
         "POST /api/v1/petitions",

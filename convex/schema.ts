@@ -7,7 +7,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 import { vInviteGift, vMode, vReserveKind, vStripeRef, vTokenEntryKind, vTreasuryKind } from "./ledgerKinds";
-import { vAuthor, vBillState, vBillStep, vMeshFeature, vMotion, vObjectMesh, vPetitionStatus, vPoint, vReality, vRuling, vVisibility } from "./model";
+import { vAuthor, vBillState, vBillStep, vMeshFeature, vMotion, vObjectMesh, vPetitionStatus, vPoint, vReality, vRepairState, vRuling, vVisibility } from "./model";
 
 export default defineSchema({
   /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
@@ -231,7 +231,7 @@ export default defineSchema({
     month: v.string(),
     /** "2026-12-14", UTC. */
     day: v.string(),
-    job: v.union(v.literal("rule"), v.literal("answer"), v.literal("review"), v.literal("draft")),
+    job: v.union(v.literal("rule"), v.literal("answer"), v.literal("review"), v.literal("draft"), v.literal("repair")),
     /** The petition, for rulings and reviews of its bill. */
     petition: v.optional(v.number()),
     micros: v.number(),
@@ -661,6 +661,20 @@ export default defineSchema({
     .index("by_citizen_mode", ["citizen", "mode"])
     .index("by_customer", ["customerId"]),
 
+  /** Public case projection and the private one-attempt steward reservation. */
+  repairs: defineTable({
+    name: v.string(), by: v.string(), to: v.string(), text: v.string(), reasons: v.optional(v.string()), objector: v.optional(v.id("citizens")),
+    object: v.id("objects"), version: v.id("events"), act: v.id("events"),
+    maker: v.id("citizens"), repairer: v.id("citizens"), planHash: v.string(),
+    notice: v.id("events"), eligibleAt: v.number(), last: v.id("events"),
+    state: vRepairState,
+    objection: v.optional(v.id("events")), appeal: v.optional(v.id("events")),
+    decision: v.optional(v.id("events")), applied: v.optional(v.id("events")),
+    reservation: v.optional(v.id("stewardSpend")),
+  }).index("by_maker", ["maker"]).index("by_object", ["object"])
+    .index("by_plan", ["repairer", "planHash", "version"])
+    .index("by_applied", ["object", "applied"]),
+
   /** Things in the world, as data. A view of the log. */
   objects: defineTable({
     reality: vReality,
@@ -811,6 +825,7 @@ export default defineSchema({
 
   /** Checked plans kept briefly so their maker can look at them. Ephemeral; owner only. */
   drafts: defineTable({
+    repair: v.optional(v.boolean()),
     citizen: v.optional(v.id("citizens")),
     key: v.optional(v.id("agentKeys")),
     visitorKey: v.optional(v.id("visitorKeys")),

@@ -53,6 +53,8 @@ import type * as person from "../person.js";
 import type * as petitions from "../petitions.js";
 import type * as phone from "../phone.js";
 import type * as presence from "../presence.js";
+import type * as repairKinds from "../repairKinds.js";
+import type * as repairs from "../repairs.js";
 import type * as rulings from "../rulings.js";
 import type * as sand from "../sand.js";
 import type * as secrets from "../secrets.js";
@@ -125,6 +127,8 @@ declare const fullApi: ApiFromModules<{
   petitions: typeof petitions;
   phone: typeof phone;
   presence: typeof presence;
+  repairKinds: typeof repairKinds;
+  repairs: typeof repairs;
   rulings: typeof rulings;
   sand: typeof sand;
   secrets: typeof secrets;

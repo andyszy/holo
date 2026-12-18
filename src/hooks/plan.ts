@@ -77,6 +77,7 @@ export type HookCall =
 
 export interface Plan {
   calls: HookCall[];
+  repair?: boolean;
 }
 
 /** Why a plan was refused: which call, which law, and the numbers, so an agent can fix it. */
@@ -265,7 +266,8 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
             if (problem) r("BAD_NAME", problem, lawKey("plaque_characters"));
           }
           if (call.position !== undefined && !isVec3(call.position)) r("BAD_POSITION", "position is [x, y, z] in world metres.");
-          if (call.materials !== undefined && (call.mesh === undefined || typeof call.materials !== "object")) {
+          if (call.materials !== undefined && ((call.mesh === undefined && (plan as Plan).repair !== true) ||
+              !call.materials || typeof call.materials !== "object" || Array.isArray(call.materials))) {
             r("BAD_MATERIALS", "To change materials in a revision, give the mesh too, with a material for each of its slots.");
           }
           if (call.mesh !== undefined && call.materials === undefined) r("BAD_MATERIALS", "A revision with a new mesh needs its materials too.");

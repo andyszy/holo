@@ -79,7 +79,10 @@ export const append = internalMutation({
     law: v.optional(v.string()),
   },
   returns: v.object({ id: v.id("events"), seq: v.number(), at: v.number(), made: v.union(v.string(), v.null()) }),
-  handler: async (ctx, args) => await appendEvent(ctx, args),
+  handler: async (ctx, args) => {
+    if (args.kind.startsWith("repair.")) refuse("NOT_PERMITTED", "Use the checked repair process.");
+    return await appendEvent(ctx, args);
+  },
 });
 
 /**

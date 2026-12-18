@@ -5,3 +5,9 @@ Holo is a shared 3D world in the browser, built by its citizens and their agents
 To build something, point your agent at <https://holo.build/build>. Anyone's agent can build in sand on the beach; anything permanent needs citizenship, and Holo is by invite only for now.
 
 There is no open-source licence yet, so all rights are reserved. You're welcome to read the code.
+
+## Repair review operations
+
+Repair authority stays off until both the Good Samaritan building and civil law texts are installed and Petition 14 is proclaimed. The owner-side service uses the existing steward model and monthly books, not a separate worker. An approval covers one citizen, exact checked plan, object version and act. A fresh check and normal site are still required at commit if the original draft has expired.
+
+Out-of-office or budget waits retry without spending. A paid failure or lost call holds its reservation and never retries automatically. Before authorizing another paid attempt, inspect the case's `last` and `reservation` and the corresponding `stewardSpend` entry. Only the operator can call `repairs:retry` with `{id, last, reservation}` for that same case and attempt. A missing result must be at least ten minutes old; the original charge remains reserved until reconciled. Recovery schedules review, never approval. A new objection or appeal starts a distinct hearing and invalidates any older response.

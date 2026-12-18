@@ -51,6 +51,9 @@ export const vMotion = v.object({
   radius: v.number(), period: v.number(), phase: v.number(), yaw: v.number(),
   inner: v.number(), outer: v.number(), blocked: v.boolean(),
 });
+export const vRepairState = v.union(v.literal("pending"), v.literal("hearing"), v.literal("approved"),
+  v.literal("denied"), v.literal("applied"), v.literal("appeal"), v.literal("reversed"));
+
 export const vMeshFeature = v.object({
   kind: v.string(),
   faces: v.array(v.object({

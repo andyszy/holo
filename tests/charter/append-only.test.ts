@@ -35,9 +35,11 @@ describe("static: the source", () => {
   });
 
   test("the views of the log are written only by the write path", () => {
-    const views = new Set(["clock", "citizens", "objects", "takedowns", "treasury", "reserve", "dues", "tokenBalances", "tokenEntries", "stripePayments", "chatPosts", "invitePayments"]);
+    const views = new Set(["clock", "citizens", "objects", "repairs", "takedowns", "treasury", "reserve", "dues", "tokenBalances", "tokenEntries", "stripePayments", "chatPosts", "invitePayments"]);
     const writers: Record<string, string[]> = {
       "log.ts": ["clock"],
+      "repairKinds.ts": ["objects", "repairs"],
+      "repairs.ts": ["repairs"],
       "kinds.ts": ["citizens", "objects", "takedowns", "dues", "stripePayments", "chatPosts", "invitePayments"],
       "ledger.ts": ["treasury", "reserve"],
       "tokens.ts": ["tokenBalances", "tokenEntries"],

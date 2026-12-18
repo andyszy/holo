@@ -118,6 +118,8 @@ test("static: a client can reach only the expected public functions", async () =
       "presence.here",
       "presence.leave",
       "presence.move",
+      "repairs.contest",
+      "repairs.notices",
       "visitors.count",
       "visitors.leave",
       "visitors.report",

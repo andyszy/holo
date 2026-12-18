@@ -28,6 +28,8 @@ import { type Cave, type CaveContext } from "../src/hooks/caves";
 import { bounds, obstacle } from "./beach";
 import { changesGeometry } from "../src/server/meshChanges";
 import { needsSurvey, portalsEnabled } from "../src/hooks/portals";
+import { applyRepair } from "./repairs";
+import { eligibleTarget, repairAct } from "./repairKinds";
 
 function measuredOf(mesh: ObjectMesh): MeasuredMesh {
   return { triangles: mesh.triangles, bytes: mesh.bytes, min: mesh.min as Vec3, max: mesh.max as Vec3, slots: mesh.slots };
@@ -86,16 +88,18 @@ export async function caveSurvey(ctx: QueryCtx, citizen?: Id<"citizens">, diggin
   return survey;
 }
 
-async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"agentKeys"> | undefined, objectIds: string[], digging = false, sailing = false) {
+async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"agentKeys"> | undefined, objectIds: string[], digging = false, sailing = false, repair = false) {
   const me = await ctx.db.get("citizens", citizen);
+  const survey = repair && key && objectIds.length === 1 && await repairAct(ctx);
   const existing: [string, ExistingObject][] = [];
   const revisions: { id: string; version: Id<"events">; glb: Id<"_storage">; feature?: string }[] = [];
   for (const raw of objectIds) {
     const id = ctx.db.normalizeId("objects", raw);
     const o = id ? await ctx.db.get("objects", id) : null;
     const e = o ? existingOf(o, citizen) : null;
+    if (survey && e && eligibleTarget(o, citizen)) e.repairSurvey = true;
     if (e) existing.push([raw, e]);
-    if (e?.mine && o?.mesh) revisions.push({ id: raw, version: o.updatedBy, glb: o.mesh.glb, ...(o.feature ? { feature: o.feature.kind } : {}) });
+    if ((e?.mine || e?.repairSurvey) && o?.mesh) revisions.push({ id: raw, version: o.updatedBy, glb: o.mesh.glb, ...(o.feature ? { feature: o.feature.kind } : {}) });
   }
   const handlesTaken: string[] = [];
   for (const p of LAW.civil.protected) {
@@ -113,8 +117,8 @@ async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"age
 
 /** What the plan will be checked against. Read by the evaluating action. */
 export const context = internalQuery({
-  args: { citizen: v.id("citizens"), key: v.optional(v.id("agentKeys")), objectIds: v.array(v.string()), digging: v.optional(v.boolean()), sailing: v.optional(v.boolean()) },
-  handler: async (ctx, { citizen, key, objectIds, digging, sailing }) => await worldContext(ctx, citizen, key, objectIds, digging, sailing),
+  args: { citizen: v.id("citizens"), key: v.optional(v.id("agentKeys")), objectIds: v.array(v.string()), digging: v.optional(v.boolean()), sailing: v.optional(v.boolean()), repair: v.optional(v.boolean()) },
+  handler: async (ctx, { citizen, key, objectIds, digging, sailing, repair }) => await worldContext(ctx, citizen, key, objectIds, digging, sailing, repair),
 });
 
 /** A resolved object with its files, as the action hands it to `land` or `saveDraft`. */
@@ -155,6 +159,7 @@ function placementInput(
  */
 export const land = internalMutation({
   args: {
+    repair: v.optional(v.boolean()),
     citizen: v.id("citizens"),
     key: v.optional(v.id("agentKeys")),
     keyName: v.optional(v.string()),
@@ -179,7 +184,7 @@ export const land = internalMutation({
       }
     }
     const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
-    const context = await worldContext(ctx, args.citizen, args.key, objectIds, calls.some(needsSurvey), needsOceanSurvey(calls));
+    const context = await worldContext(ctx, args.citizen, args.key, objectIds, calls.some(needsSurvey), needsOceanSurvey(calls), args.repair);
     const measured = Object.fromEntries(Object.entries(meshes).map(([id, m]) => [id, measuredOf(m)]));
     const result = checkPlacements(placementInput(calls, measured, args.materials as Record<string, MaterialGraph>, context, true));
     if (result.refusals.length) return { ok: false, refusals: result.refusals };
@@ -255,7 +260,7 @@ export const land = internalMutation({
       renderedTriangles: result.renderedTriangles,
       ...(args.agent ? { agent: args.agent } : {}),
     };
-    const appended = await appendEvent(ctx, {
+    const appended = args.repair ? await applyRepair(ctx, args.citizen, args.key, checked, payload) : await appendEvent(ctx, {
       reality: "main",
       author: { kind: "citizen", id: args.citizen },
       kind: "build.committed",
@@ -296,6 +301,7 @@ export async function keepSand(ctx: MutationCtx, citizen: Id<"citizens">, visito
 /** Keep a checked plan for its maker to look at, for a law-set time. */
 export const saveDraft = internalMutation({
   args: {
+    repair: v.optional(v.boolean()),
     citizen: v.optional(v.id("citizens")),
     key: v.optional(v.id("agentKeys")),
     visitorKey: v.optional(v.id("visitorKeys")),
@@ -355,8 +361,8 @@ export const reusableDraft = internalQuery({
   args: { planHash: v.string(), citizen: v.optional(v.id("citizens")), key: v.optional(v.id("agentKeys")), visitorKey: v.optional(v.id("visitorKeys")) },
   handler: async (ctx, { planHash, ...who }): Promise<{ id: Id<"drafts">; meshes: DraftMeshes } | null> => {
     const now = Date.now();
-    const drafts = await ctx.db.query("drafts").withIndex("by_plan_hash", (q) => q.eq("planHash", planHash)).take(50);
-    for (const d of drafts.sort((a, b) => b.createdAt - a.createdAt)) {
+    const drafts = await ctx.db.query("drafts").withIndex("by_plan_hash", (q) => q.eq("planHash", planHash)).order("desc").take(50);
+    for (const d of drafts) {
       if (d.expiresAt <= now || d.spent !== undefined || !d.meshes || !sameMaker(d, who)) continue;
       const meshes = d.meshes as DraftMeshes;
       const files = Object.values(meshes.stored).flatMap((m) => [m.glb, m.source]);

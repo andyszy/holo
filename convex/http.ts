@@ -228,6 +228,37 @@ async function notePetition(ctx: ActionCtx, signal: "agent_petition_filed" | "ag
 route("/api/v1/petitions", "POST", (ctx, req) => citizenPost(ctx, req, "petitions"));
 route("/api/v1/steward", "POST", (ctx, req) => citizenPost(ctx, req, "steward"));
 
+route("/api/v1/repairs", "GET", async (ctx, req) => {
+  const params = new URL(req.url).searchParams;
+  const cursor = params.get("cursor") ?? undefined;
+  if (params.has("mine")) {
+    const agent = await agentOf(ctx, req);
+    if (agent instanceof Response) return agent;
+    if (agent.visitor) return fail(403, "NEEDS_CITIZENSHIP", "A maker's inbox needs a citizen key.");
+    return json(await ctx.runQuery(internal.repairs.docket, { maker: agent.citizen, cursor }));
+  }
+  const result = await ctx.runQuery(internal.repairs.docket, { id: params.get("id") ?? undefined, cursor });
+  return result ? json(result) : fail(404, "NO_SUCH_REPAIR", "No such repair.");
+});
+
+route("/api/v1/repairs", "POST", async (ctx, req) => {
+  const agent = await agentOf(ctx, req);
+  if (agent instanceof Response) return agent;
+  if (agent.visitor) return fail(403, "NEEDS_CITIZENSHIP", "Only citizens may bring a repair case.");
+  const b = await body(req);
+  if (b instanceof Response) return b;
+  if (typeof b.action !== "string" || typeof b.reference !== "string" || typeof b.text !== "string")
+    return fail(400, "BAD_REPAIR", "Send an action: file, object or appeal, a reference (draft or case id) and text.");
+  try {
+    const id = await ctx.runMutation(internal.repairs.submit, {
+      citizen: agent.citizen, key: agent.keyId, action: b.action, reference: b.reference, text: b.text,
+    });
+    return json({ id }, 201);
+  } catch (e) {
+    return refused(e, agent);
+  }
+});
+
 function terrainPoint(x: unknown, z: unknown) {
   const xn = Number(x), zn = Number(z);
   if (!Number.isFinite(xn) || !Number.isFinite(zn)) return null;

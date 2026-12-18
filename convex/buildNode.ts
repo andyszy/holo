@@ -259,6 +259,31 @@ function keptReports(reports: MeshReport[]): MeshReport[] {
   return reports.map((r) => (r.notes ? { ...r, notes: r.notes.map((n) => (n.length > 4000 ? `${n.slice(0, 4000)}…` : n)) } : r));
 }
 
+/** Additions must leave every original triangle, winding, slot and vertex attribute intact. */
+function addedFaces(before: MeshData, after: MeshData) {
+  const extra = after.indices.length - before.indices.length;
+  if (extra <= 0 || extra > 3 * 256) return null;
+  const added = [];
+  let group = 0, original = 0;
+  for (let i = 0; i < after.indices.length; i++) {
+    while (i >= after.groups[group]!.start + after.groups[group]!.count) group++;
+    const slot = after.groups[group]!.slot;
+    const b = after.indices[i]!;
+    if (i >= before.indices.length) {
+      added.push([slot, ...after.positions.slice(3 * b, 3 * b + 3)]);
+      continue;
+    }
+    const a = before.indices[i]!;
+    while (i >= before.groups[original]!.start + before.groups[original]!.count) original++;
+    if (before.groups[original]!.slot !== slot) return null;
+    for (const key of ["positions", "normals", "uvs", "colors"] as const) {
+      const n = key === "uvs" ? 2 : 3;
+      for (let j = 0; j < n; j++) if (before[key]?.[a * n + j] !== after[key]?.[b * n + j]) return null;
+    }
+  }
+  return added;
+}
+
 export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode: "check" | "commit", opts: { reuse?: boolean } = {}): Promise<RunResult> {
   const law = LAW.natural.building;
   const visitor = actor.visitorKey !== undefined;
@@ -277,6 +302,15 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   if (shape.refusals.length || agentRefusals.length) return { ok: false, mode, refusals: [...agentRefusals, ...shape.refusals], meshes };
   const hash = planHash(plan);
   const calls = (plan as { calls: HookCall[] }).calls;
+  const repair = (plan as { repair?: unknown }).repair === true;
+  if (repair) {
+    const edits = calls.filter(c => c.hook === "object.revise");
+    if (sand || !actor.key || edits.length !== 1 || !edits[0]?.walkable ||
+        calls.some(c => !["object.revise", "material.define", "material.use", "mesh.fromRecipe"].includes(c.hook)) ||
+        Object.keys(edits[0]).some(k => !["hook", "object", "walkable", "materials", "mesh"].includes(k))) {
+      return { ok: false, mode, refusals: [{ call: null, hook: null, code: "BAD_REPAIR", message: "Survey one stationary public object with checked walkable faces and a citizen key." }], meshes };
+    }
+  }
   if (!motionEnabled && calls.some(c => "route" in c)) {
     return { ok: false, mode, refusals: [{ call: null, hook: null, code: "BAD_MOTION", message: "Motion is not available." }], meshes };
   }
@@ -355,9 +389,12 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   // Check every placement against the law and the world as it is.
   const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
   const context = actor.citizen && !sand
-    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(needsSurvey), sailing: needsOceanSurvey(calls) })
+    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(needsSurvey), sailing: needsOceanSurvey(calls), repair })
     : { authorName: "", site: null, existing: [], revisions: [], handlesTaken: [], caveContext: undefined };
   const materials = new Map<string, MaterialGraph>([...shape.materials].map(([id, m]) => [id, m.graph]));
+  if (repair && !context.existing[0]?.[1].repairSurvey) {
+    return { ok: false, mode, refusals: [{ call: null, hook: null, code: "NOT_YOURS", message: "This object is not eligible for repair under current law." }], meshes };
+  }
   const placed = checkPlacements({
     calls,
     meshes: measured,
@@ -459,6 +496,17 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       stored[id] = { glb, source, language: e.language, triangles: m.triangles, bytes: m.bytes, min: m.min, max: m.max, slots: m.slots };
     }
 
+  let addition;
+  if (repair && mode === "check" && used.size) {
+    const prior = context.revisions[0]!;
+    const file = await ctx.storage.get(prior.glb);
+    const next = stored[placed.objects[0]!.mesh!]!;
+    const old = context.existing[0]![1].mesh;
+    addition = file && addedFaces(readGlb(new Uint8Array(await file.arrayBuffer())), readGlb(glbs[placed.objects[0]!.mesh!]!));
+    if (!addition || next.min.some((x, i) => x !== old.min[i] || next.max[i] !== old.max[i])) {
+      return { ok: false, mode, refusals: [{ call: null, hook: null, code: "BAD_REPAIR", message: "Keep the original triangles and bounds; only small additions can be reviewed." }], meshes };
+    }
+  }
   // The mechanical review: advice per object, from the mesh and where it stands.
   const looseByMesh = new Map<string, LoosePieces | null>();
   const objectsSummary: ObjectReport[] = placed.objects.map((o, k) => {
@@ -524,6 +572,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
 
   if (mode === "commit" && actor.citizen) {
     const landed = await ctx.runMutation(internal.builds.land, {
+      repair,
       citizen: actor.citizen,
       planHash: hash,
       ...(actor.key ? { key: actor.key } : {}),
@@ -564,6 +613,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       if (pics.ok) for (const [view, png] of Object.entries(pics.pictures)) files.push((previewFiles[view] = await store(ctx, png, "image/png")));
     }
     draftObjects.push({
+      ...(addition ? { addition } : {}),
       ...(o.cave ? { cave: o.cave } : {}),
       kind: o.kind,
       object: o.object ?? null,
@@ -584,6 +634,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     });
   }
   const saved = await ctx.runMutation(internal.builds.saveDraft, {
+    ...(repair ? { repair } : {}),
     ...who(actor),
     objects: draftObjects,
     removals: placed.removals,

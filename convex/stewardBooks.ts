@@ -52,7 +52,7 @@ export async function spentThisMonth(ctx: QueryCtx, now: number): Promise<number
 
 export interface Spend {
   /** A ruling, a private answer, or a review of a bill (LAWS/civil/bills.md), which goes on the books as its own line like a ruling. */
-  job: "rule" | "answer" | "review" | "draft";
+  job: "rule" | "answer" | "review" | "draft" | "repair";
   petition?: number;
   micros: number;
   worstCase: boolean;
@@ -211,6 +211,10 @@ export const postDays = internalMutation({
       .withIndex("by_job_onBooks", (q) => q.eq("job", "draft").eq("onBooks", "pending"))
       .take(100)) {
       await postRulingLine(ctx, row._id, draftLineWords(row.petition ?? 0));
+    }
+    for (const row of await ctx.db.query("stewardSpend")
+      .withIndex("by_job_onBooks", q => q.eq("job", "repair").eq("onBooks", "pending")).take(100)) {
+      await postRulingLine(ctx, row._id, "The steward's repair hearing:");
     }
     const today = dayOf(Date.now());
     const days = await ctx.db
