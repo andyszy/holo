@@ -15,7 +15,7 @@ import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_C
 import { billableCostMicros } from "./builtin/meter";
 import { refuse } from "./errors";
 import { repairKinds } from "./repairKinds";
-import { LAW, LAW_TEXTS } from "./law";
+import { LAW, LAW_FILES, LAW_TEXTS } from "./law";
 import { petitionsFiledInLastDay } from "./limits";
 import { booksMode, postReserve, postTreasury, splitPayment } from "./ledger";
 import type { MoneyMode } from "./ledgerKinds";
@@ -751,7 +751,7 @@ export const KINDS: Record<string, KindRule> = {
         .query("chatPosts")
         .withIndex("by_event", (q) => q.eq("event", target))
         .first();
-      if (post) await ctx.db.patch("chatPosts", post._id, { takenDown: p.reason });
+      if (post) await setPostTakedown(ctx, post._id, p.reason);
       // So does a petition on the docket: its number, author, date and status stay; its words do not show.
       const petition = await petitionNamed(ctx, target);
       if (petition) await ctx.db.patch("petitions", petition._id, { takenDown: p.reason });
@@ -800,7 +800,7 @@ export const KINDS: Record<string, KindRule> = {
         .query("chatPosts")
         .withIndex("by_event", (q) => q.eq("event", row.target))
         .first();
-      if (post) await ctx.db.patch("chatPosts", post._id, { takenDown: undefined });
+      if (post) await setPostTakedown(ctx, post._id, undefined);
       const petition = await petitionNamed(ctx, row.target);
       if (petition) {
         await ctx.db.patch("petitions", petition._id, { takenDown: undefined });
@@ -1434,7 +1434,7 @@ export const KINDS: Record<string, KindRule> = {
       if (event.author.kind !== "citizen") refuse("NOT_PERMITTED", "Only citizens post.");
       const p = event.payload as { channel: string; text: string };
       const citizen = await ctx.db.get("citizens", event.author.id);
-      await ctx.db.insert("chatPosts", {
+      const post = await ctx.db.insert("chatPosts", {
         reality: event.reality,
         channel: p.channel,
         event: event._id,
@@ -1443,6 +1443,13 @@ export const KINDS: Record<string, KindRule> = {
         at: event.at,
         text: p.text,
       });
+      if (event.reality === "main" && p.text.includes("@") && await mentionsInForce(ctx)) {
+        for (const name of mentionedNames(p.text)) {
+          if (name === citizen?.name) continue;
+          const recipient = await ctx.db.query("citizens").withIndex("by_name", (q) => q.eq("name", name)).unique();
+          if (recipient) await ctx.db.insert("chatMentions", { recipient: recipient._id, post, read: false, hidden: false });
+        }
+      }
       return null;
     },
   },
@@ -1871,6 +1878,30 @@ function petitionProblem(text: unknown): void {
   // Counted as a post is (LAWS/civil/speech.md): an emoji counts once.
   if ([...text].length > max) refuse("PETITION_TOO_LONG", `A petition can be at most ${max} characters.`);
   if (CONTROL.test(text)) refuse("BAD_CHARACTERS", "A petition is plain text: letters, numbers, punctuation, spaces and line breaks.");
+}
+
+async function mentionsInForce(ctx: QueryCtx) {
+  const speech = LAW_FILES["civil/speech.md"];
+  const petition = "mentions_petition" in speech ? speech.mentions_petition : null;
+  if (typeof petition !== "number" || petition <= 0) return false;
+  return !!await ctx.db.query("acts").withIndex("by_reality_petition", (q) =>
+    q.eq("reality", "main").eq("petition", petition)).first();
+}
+
+function mentionedNames(text: string) {
+  const names = new Set<string>();
+  const valid = new RegExp(LAW.civil.citizenship.namePattern);
+  for (const [, name] of text.matchAll(/(?:^|[\s([{"'“‘])@([a-z0-9-]+)(?=$|[\s,!?;:)\]}"'”’…]|\.(?![\p{L}\p{M}\p{N}_-]))/gu)) {
+    if (name && valid.test(name)) names.add(name);
+  }
+  return names;
+}
+
+async function setPostTakedown(ctx: MutationCtx, post: Id<"chatPosts">, takenDown: string | undefined) {
+  await ctx.db.patch("chatPosts", post, { takenDown });
+  // Bounded by the distinct names in a single post. Restoration preserves read state.
+  const mentions = await ctx.db.query("chatMentions").withIndex("by_post_recipient", (q) => q.eq("post", post)).collect();
+  for (const m of mentions) await ctx.db.patch("chatMentions", m._id, { hidden: takenDown !== undefined });
 }
 
 // Control characters, except the newline a post may break lines with.

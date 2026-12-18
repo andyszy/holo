@@ -70,6 +70,15 @@ export default defineSchema({
     .index("by_reality_channel_at", ["reality", "channel", "at"])
     .index("by_author_at", ["author", "at"]),
 
+  chatMentions: defineTable({
+    recipient: v.id("citizens"),
+    post: v.id("chatPosts"),
+    read: v.boolean(),
+    hidden: v.boolean(),
+  })
+    .index("by_inbox", ["recipient", "read", "hidden"])
+    .index("by_post_recipient", ["post", "recipient"]),
+
   /**
    * Petitions on the docket (LAWS/civil/petitions.md), a view of
    * `petition.filed` and `petition.withdrawn` events, written only by their

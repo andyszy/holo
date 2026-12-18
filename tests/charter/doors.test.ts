@@ -429,6 +429,8 @@ describe("the public functions", () => {
       // A citizen's own plans waiting for balance (LAWS/civil/agents.md).
       "checks.mine": anyone,
       "chat.list": anyone,
+      "chat.mentions": anyone,
+      "chat.readMention": citizen,
       "chat.post": citizen,
       "citizens.list": anyone,
       "citizens.population": anyone,

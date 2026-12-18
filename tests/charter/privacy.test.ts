@@ -50,6 +50,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "builtinAgent.state": () => ({}),
   "checks.mine": () => ({}),
   "chat.list": () => ({ channel: "general" }),
+  "chat.mentions": () => ({}),
   "citizens.list": () => ({}),
   "citizens.population": () => ({}),
   "citizens.whoAmI": () => ({}),

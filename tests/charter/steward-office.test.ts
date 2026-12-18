@@ -681,6 +681,7 @@ function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: stri
     "builtinAgent.state": {},
     "checks.mine": {},
     "chat.list": { channel: "general" },
+    "chat.mentions": {},
     "citizens.list": {},
     "citizens.population": {},
     "citizens.whoAmI": {},
