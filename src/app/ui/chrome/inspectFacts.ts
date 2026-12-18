@@ -19,7 +19,7 @@ export function placeCard(x: number, y: number, w: number, h: number, vw: number
 
 /** The parts of a world row the card reads. */
 export type CardRow = Pick<WorldObject, "id" | "name" | "by" | "sand" | "expiresAt" | "createdBy" | "visibility"> &
-  { motion?: import("@/hooks/motion").Motion };
+  { motion?: import("../../../hooks/motion").Motion };
 
 export interface CardFacts {
   title: string;

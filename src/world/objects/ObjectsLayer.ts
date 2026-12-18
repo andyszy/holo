@@ -30,7 +30,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 import type { MeshData } from "@/hooks/mesh";
-import { poseAt } from "@/hooks/motion";
+import { poseAt } from "../../hooks/motion";
 import type { PickMesh, PickTarget } from "../pick";
 import { caveGlow, glowMap, steadyEmission } from "./caveGlow";
 import { compileMaterial, releaseMaterial, type ObjectUniforms } from "./compile";
