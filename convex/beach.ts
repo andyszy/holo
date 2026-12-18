@@ -2,7 +2,7 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { LAW } from "./law";
-import { lowestGround, type Site } from "../src/hooks/placement";
+import { buildEnvelope, lowestGround, type Site } from "../src/hooks/placement";
 import { type Vec3, worldBounds } from "../src/hooks/plan";
 import { boxMeetsCircle } from "../src/hooks/sand";
 import { groundHeight } from "../src/hooks/terrain";
@@ -51,6 +51,15 @@ export function siteGround({ x, z, radius }: Site, groundAt = groundHeight) {
     }
   }
   return { low, high, beach: onBeach(low, high) };
+}
+
+export function obstacle(o: Doc<"objects">) {
+  const mesh = o.mesh;
+  if (!mesh) return bounds(o);
+  return buildEnvelope({ ...mesh, min: mesh.min as Vec3, max: mesh.max as Vec3 }, {
+    position: [o.position.x, o.position.y, o.position.z],
+    rotation: o.rotation as Vec3 | undefined, scale: o.scale, instances: o.instances,
+  }, o.plaque ?? null, o.materials ?? {}).bounds;
 }
 
 export function bounds(o: Doc<"objects"> | Doc<"sandBuilds">) {

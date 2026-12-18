@@ -33,6 +33,8 @@ import { checkSandCalls, checkSandObjects } from "../src/hooks/sand";
 import { groundHeight } from "../src/hooks/terrain";
 import { CELL, footprint, overlaps } from "../src/hooks/caves";
 import { caveSection } from "../src/server/caveSection";
+import { lapPreview } from "../src/server/gameplay/lap";
+import { motionEnabled, needsSurvey as needsOceanSurvey } from "../src/hooks/motion";
 import { meshRequest, type MeshFeature } from "../src/hooks/gameplay";
 import { inspectFeature, reviewUnmarked } from "../src/server/meshFeature";
 import { reviewAccess } from "../src/hooks/walkable";
@@ -274,6 +276,9 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   if (shape.refusals.length || agentRefusals.length) return { ok: false, mode, refusals: [...agentRefusals, ...shape.refusals], meshes };
   const hash = planHash(plan);
   const calls = (plan as { calls: HookCall[] }).calls;
+  if (!motionEnabled && calls.some(c => "route" in c)) {
+    return { ok: false, mode, refusals: [{ call: null, hook: null, code: "BAD_MOTION", message: "Motion is not available." }], meshes };
+  }
   if (sand) {
     const pre = checkSandCalls(calls, LAW.civil.sand, visitor);
     if (pre.length) return { ok: false, mode, refusals: pre, meshes };
@@ -346,7 +351,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
   // Check every placement against the law and the world as it is.
   const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
   const context = actor.citizen && !sand
-    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(c => c.hook.startsWith("cave.")) })
+    ? await ctx.runQuery(internal.builds.context, { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}), objectIds, digging: calls.some(c => c.hook.startsWith("cave.")), sailing: needsOceanSurvey(calls) })
     : { authorName: "", site: null, existing: [], revisions: [], handlesTaken: [], caveContext: undefined };
   const materials = new Map<string, MaterialGraph>([...shape.materials].map(([id, m]) => [id, m.graph]));
   const placed = checkPlacements({
@@ -534,9 +539,10 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
     const meshId = o.mesh;
     const previewFiles: Record<string, Id<"_storage">> = {};
     const review = inspected.get(o.call);
-    const prior = review && context.revisions.find(r => r.id === o.object);
+    const prior = (review || o.motion) ? context.revisions.find(r => r.id === o.object) : undefined;
     if (review) files.push((previewFiles[review.feature.kind] = await store(ctx, review.png, "image/png")));
     if (o.cave) files.push((previewFiles.section = await store(ctx, caveSection(o.cave), "image/png")));
+    if (o.motion) files.push((previewFiles.lap = await store(ctx, lapPreview(o.motion), "image/png")));
     if (meshId) {
       // Previews share what is left of the plan's sandbox time; without time left, the draft has no pictures.
       const left = Math.min(law.sandboxTimeMs, deadline - Date.now());
@@ -557,6 +563,7 @@ export async function runPlan(ctx: ActionCtx, actor: Actor, plan: unknown, mode:
       name: o.name,
       glb: meshId ? stored[meshId]!.glb : prior?.glb ?? null,
       ...(review ? { feature: review.feature, version: prior?.version ?? null } : {}),
+      ...(o.motion ? { motion: o.motion, version: prior?.version ?? null } : {}),
       previewFiles,
       triangles: o.measured.triangles,
       slots: o.measured.slots,

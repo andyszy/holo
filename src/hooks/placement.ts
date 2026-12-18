@@ -22,6 +22,7 @@ export interface MeasuredMesh {
 
 /** An existing object, as the checks need it. */
 export interface ExistingObject {
+  motion?: import("./motion").Motion;
   id: string;
   mine: boolean;
   handle?: string;
@@ -99,6 +100,7 @@ export function buildEnvelope(mesh: MeasuredMesh, transform: Transform, plaque: 
 
 /** An object as the plan leaves it: what the log event records and the view stores. */
 export interface ResolvedObject {
+  motion?: import("./motion").Motion;
   cave?: Cave;
   call: number;
   kind: "place" | "revise";

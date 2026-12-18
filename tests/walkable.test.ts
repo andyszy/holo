@@ -220,6 +220,11 @@ test("a checked face persists on a placement or maker revision; previews bind th
   expect(await live()).toMatchObject([{ id: object, feature: { kind: "walkable", faces: [{ face: 0, edge: 0, a: [198, 1, 0] }] } }]);
   const step = (y: number) => me.mutation(api.presence.move, { reality: "main", support: object, heading: 0, position: { x: 200, y, z: -1 } });
   await step(1);
+  await expect(me.mutation(api.presence.move, {
+    reality: "main", support: object, heading: 0, position: { x: 200, y: 1, z: -1 }, sample: Date.now() / 1000,
+  })).rejects.toThrow(/BAD_POSITION/);
+  expect((await t.query(api.presence.here, { reality: "main" }))[0]).not.toHaveProperty("rider");
+  expect(await t.run(ctx => ctx.db.query("presence").first())).not.toHaveProperty("rider");
   await expect(step(1.1)).rejects.toThrow(/BAD_POSITION/);
   const revise = { hook: "object.revise", object, walkable };
   const other = await t.run(ctx => ctx.db.insert("citizens", { name: "bea", role: "citizen", foundedAt: Date.now() }));

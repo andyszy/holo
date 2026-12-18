@@ -481,6 +481,7 @@ async function main() {
       for (const o of objs) {
         const d = Math.hypot(o.position[0] - x, o.position[2] - z);
         console.log(`  ${o.id} "${o.name}" by ${o.by || "?"} at ${v3(o.position)}, ${f2(d)} m away${o.size ? `, size ${o.size.map(f2).join(" x ")} m` : ""}`);
+        if (o.motion) console.log(`    Mooring above. Ocean circuit: ${f2(o.motion.inner)}–${f2(o.motion.outer)} m from centre, ${o.motion.period} s, phase ${o.motion.phase}. ${o.motion.blocked ? "Blocked until revised." : "Under way."}`);
       }
       for (const p of r.json.protected ?? []) {
         const d = Math.hypot(p.center[0] - x, p.center[1] - z);
