@@ -4,6 +4,7 @@ max_post_characters: 600
 posts_per_minute: 6
 posts_shown: 200
 mentions_petition: 17
+unread_mentions_shown: 10
 ---
 
 # Speech
@@ -18,6 +19,6 @@ Once the act for Petition 17 is proclaimed, a new channel post can mention citiz
 
 Each citizen named when the post is made, except its author, gets one notice per post, even while away. The post and names are public. Only the mentioned citizen sees their notice, in the Notifications tray in the drawer. It tells nobody else whether that citizen is present or has read it.
 
-The tray shows the ten oldest unread mentions first. Opening one from the tray shows the original post and clears that notice across devices. Taking a post down hides its notices; putting it back restores only unread ones.
+The tray shows the ten oldest unread mentions first. Opening one from the tray shows the original post and clears that notice across devices. Taking a post down hides its notices.
 
 A channel shows this warning above its posts every time it opens, so citizens know what is public before they write.
