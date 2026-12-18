@@ -16,7 +16,9 @@ highest_reach_meters: 150
 
 # Movement
 
-Everyone in the world moves as a person does. You walk at 1.6 meters a second and run at up to 5. You can jump 0.6 meters off the ground, and gravity pulls you back down at 9.8 meters a second squared. Only a seated pilot can fly.
+Except for paired portals, everyone in the world moves as a person does. You walk at 1.6 meters a second and run at up to 5. You can jump 0.6 meters off the ground, and gravity pulls you back down at 9.8 meters a second squared. Only a seated pilot can fly.
+
+Walk or run across a lit ring from outside to within 80 cm of its centre, with both steps on that deck. You arrive immediately at the centre of the other deck facing the same way. This works both ways for everyone on foot. Standing there, landing from above or arriving through a portal never starts a trip. Step outside and walk back in to return. Rings cannot overlap or chain. Both go dark if either end is hidden or missing or a live construction site overlaps either landing.
 
 A person stands 1.75 meters tall and sees from 1.65 meters up. Where the water is deeper than 1.3 meters, you swim, at 1.2 meters a second. You can swim out as far as 400 meters from the middle of the island, and no further.
 

@@ -22,9 +22,12 @@
  * (-sin h, 0, -cos h), as the camera does.
  */
 import { leavePresence, sendPosition } from "@/net/presence";
+import { crossPortal } from "../gameplay";
+import type { Walker } from "../walker";
 import { decide, initialSendState, type SendState, type Spot } from "./sendRule";
 
 export interface PresenceSender {
+  cross(now: number, walker: Walker, heading: number): void;
   /** Call every frame with the walker's feet and heading. `now` in ms (performance.now()). */
   tick(now: number, feet: { x: number; y: number; z: number }, heading: number, support?: string, sample?: number): void;
   /** Signed in as a citizen (true) or a visitor (false). Becoming a visitor stops sending. */
@@ -34,6 +37,7 @@ export interface PresenceSender {
 }
 
 export interface SenderOptions {
+  cross?: typeof crossPortal;
   /** How many people are present now, to slow the moving rate in a crowd. */
   present?: () => number;
   send?: (position: { x: number; y: number; z: number }, heading: number, support?: string, sample?: number) => Promise<unknown>;
@@ -54,6 +58,7 @@ export function createPresenceSender(options: SenderOptions = {}): PresenceSende
   let citizen = false;
   let hidden = doc ? doc.visibilityState === "hidden" : false;
   let disposed = false;
+  const started = new WeakMap<NonNullable<Walker["crossing"]>, number>();
   // Bumped whenever sending stops, so a reply to an older send cannot write over newer state.
   let epoch = 0;
   const spot: Spot = { x: 0, y: 0, z: 0, heading: 0 };
@@ -119,6 +124,38 @@ export function createPresenceSender(options: SenderOptions = {}): PresenceSende
   win?.addEventListener("pagehide", onPageHide);
 
   return {
+    cross(now, walker, heading) {
+      const trip = walker.crossing;
+      if (!trip) return;
+      const waitingSince = started.get(trip) ?? now;
+      started.set(trip, waitingSince);
+      // A disconnected socket must not pin the walker to the entrance.
+      if (now - waitingSince >= 5000) {
+        walker.finishCrossing(trip);
+        console.warn("Portal confirmation timed out");
+        return;
+      }
+      if (state.inFlight) return;
+      if (!citizen || hidden || disposed || !walker.support || !state.accepted) {
+        walker.finishCrossing(trip);
+        return;
+      }
+      const mine = epoch;
+      const { x, y, z } = walker.feet;
+      state.inFlight = true;
+      void (options.cross ?? crossPortal)({ x, y, z }, heading, walker.support, trip).then(arrival => {
+        if (mine !== epoch || trip !== walker.crossing) return;
+        state.accepted = { ...arrival, heading, at: now };
+        state.sent = { ...state.accepted };
+        state.refusals = 0;
+        walker.finishCrossing(trip, arrival);
+      }).catch(error => {
+        console.warn("Portal crossing refused", error);
+      }).finally(() => {
+        walker.finishCrossing(trip);
+        if (mine === epoch) state.inFlight = false;
+      });
+    },
     tick,
     setCitizen(next) {
       if (next === citizen) return;

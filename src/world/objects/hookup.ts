@@ -9,14 +9,14 @@
  *   ?draft=inject&view=...   preview mode with no sign-in: a script hands the
  *                             draft in through window.__holoPreview.show(draft)
  */
-import { Box3, Vector3, type PerspectiveCamera } from "three";
+import { Box3, InstancedMesh, Matrix4, MeshBasicMaterial, RingGeometry, Vector3, type PerspectiveCamera } from "three";
 import { atCell, caveBounds } from "@/hooks/caves";
 
 import type { World } from "@/world/World";
 import { ObjectsLayer } from "./ObjectsLayer";
 import { draftDrawables, liveSource } from "./live";
 import type { Draft } from "@/net";
-import type { Drawable } from "./types";
+import type { Drawable, Site } from "./types";
 import { emptySource, fixtureSource, type ObjectSource, type Unsubscribe } from "./source";
 
 export type PreviewView = "front" | "side" | "iso" | "eye" | "canopy";
@@ -131,7 +131,32 @@ export function attachObjects(opts: {
   const fallback = params.get("bench") === "1" && params.get("live") !== "1" ? emptySource : liveSource;
   const source = fixtures.length ? fixtureSource({ names: fixtures, ground, now: opts.now }) : (opts.source ?? fallback);
   const subs: Unsubscribe[] = [];
+  let pads: Drawable[] = [], sites: Site[] | undefined;
+  let rings: InstancedMesh<RingGeometry, MeshBasicMaterial> | undefined;
+  function clearRings() {
+    if (!rings) return;
+    world.scene.remove(rings);
+    rings.geometry.dispose();
+    rings.material.dispose();
+    rings.dispose();
+    rings = undefined;
+  }
+  function link() {
+    clearRings();
+    if (!sites) return;
+    world.surfaces.link(pads, sites);
+    const links = world.surfaces.links;
+    if (!links.size) return;
+    rings = new InstancedMesh(new RingGeometry(0.74, 0.8, 48).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({ color: 0x52fff3, toneMapped: false }), links.size);
+    let i = 0;
+    for (const { center: p } of links.values())
+      rings.setMatrixAt(i++, new Matrix4().makeTranslation(p.x, p.y + 0.012, p.z));
+    world.scene.add(rings);
+  }
   const show = (list: Drawable[]) => {
+    pads = list.filter(d => d.portal);
+    link();
     world.surfaces.set(list);
     world.setCaves(list.flatMap(d => d.cave ? [d.cave] : []));
     layer.setObjects(list.filter(d => !d.cave));
@@ -180,7 +205,11 @@ export function attachObjects(opts: {
     }
   } else {
     subs.push(source.watchObjects(show));
-    subs.push(source.watchSites((list) => layer.setSites(list)));
+    subs.push(source.watchSites((list) => {
+      sites = list;
+      link();
+      layer.setSites(list);
+    }));
   }
 
   return {
@@ -188,6 +217,7 @@ export function attachObjects(opts: {
     preview,
     dispose: () => {
       subs.forEach((u) => u());
+      clearRings();
       const i = world.beforeRender.indexOf(hook);
       if (i >= 0) world.beforeRender.splice(i, 1);
       layer.dispose();

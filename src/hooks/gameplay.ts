@@ -1,6 +1,7 @@
 import type { BuildingLaw, MovementLaw } from "../law/types";
 import type { HookCall, Vec3 } from "./plan";
 import { underfoot } from "./walkable";
+import { portalKind } from "./portals";
 
 /** Gameplay can select faces, not supply vertices or write an object. */
 export interface FaceSelection {
@@ -38,9 +39,10 @@ export type MeshReview = (input: MeshCheck) => { problem: string } | { rgb: Uint
 
 export function meshRequest(call: HookCall): MeshRequest | undefined {
   if ((call.hook !== "object.place" && call.hook !== "object.revise") || !call.walkable) return;
-  return { kind: "walkable", faces: call.walkable.map(({ face, board }) => ({ face, edge: board })) };
+  const kind = call.hook === "object.place" && call.portal ? `portal_${call.portal}` : "walkable";
+  return { kind, faces: call.walkable.map(({ face, board }) => ({ face, edge: board })) };
 }
 
 export function acceptsContact(feature: MeshFeature, { x, y, z }: Readonly<{ x: number; y: number; z: number }>, law: MovementLaw) {
-  return feature.kind === "walkable" && y >= -law.swimDepthMeters && underfoot(feature.faces, x, y, z);
+  return (feature.kind === "walkable" || portalKind(feature.kind)) && y >= -law.swimDepthMeters && underfoot(feature.faces, x, y, z);
 }

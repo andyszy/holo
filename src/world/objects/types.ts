@@ -27,6 +27,7 @@ export interface PlaqueSpec {
 export interface Drawable {
   motion?: import("../../hooks/motion").Motion;
   revision?: string | null;
+  portal?: string;
   walkable?: import("../../hooks/walkable").Surface[];
   cave?: import("../../hooks/caves").Cave;
   id: string;
