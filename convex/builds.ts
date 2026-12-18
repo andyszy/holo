@@ -22,7 +22,7 @@ import type { MaterialGraph } from "../src/hooks/materials";
 import type { HookCall, Refusal, Vec3 } from "../src/hooks/plan";
 import { meshRequest, type MeshFeature } from "../src/hooks/gameplay";
 import { type ExistingObject, type MeasuredMesh, type ResolvedObject, checkPlacements } from "../src/hooks/placement";
-import { needsSurvey, type Motion } from "../src/hooks/motion";
+import { needsSurvey as needsOceanSurvey, type Motion } from "../src/hooks/motion";
 import { groundHeight } from "../src/hooks/terrain";
 import { type Cave, type CaveContext } from "../src/hooks/caves";
 import { bounds, obstacle } from "./beach";
@@ -175,7 +175,7 @@ export const land = internalMutation({
       }
     }
     const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
-    const context = await worldContext(ctx, args.citizen, args.key, objectIds, calls.some(c => c.hook.startsWith("cave.")), needsSurvey(calls));
+    const context = await worldContext(ctx, args.citizen, args.key, objectIds, calls.some(c => c.hook.startsWith("cave.")), needsOceanSurvey(calls));
     const measured = Object.fromEntries(Object.entries(meshes).map(([id, m]) => [id, measuredOf(m)]));
     const result = checkPlacements(placementInput(calls, measured, args.materials as Record<string, MaterialGraph>, context, true));
     if (result.refusals.length) return { ok: false, refusals: result.refusals };
