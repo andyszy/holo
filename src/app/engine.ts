@@ -30,6 +30,7 @@ import { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
 import { startClockSync, watchMe, worldTime as serverWorldTime } from "@/net";
+import { createPortraitCapture, type Booth } from "@/world/portrait";
 import { dayPhase } from "@/world/clock";
 import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } from "@/world/sound";
 
@@ -44,6 +45,7 @@ import { createVisitorCounter } from "@/world/people/visitorCount";
 import { createVisitorReporter } from "@/world/people/visitorReport";
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { hereNow } from "@/world/people/hereNow";
+import { attachFlight } from "@/world/flight";
 import { attachPeople } from "@/world/people/hookup"; // people
 import { attachBeings, type BeingPick, DEMO_STAND } from "@/world/beings/hookup";
 import { setStewardStatePreview } from "@/world/beings/stewardSky";
@@ -73,6 +75,8 @@ export interface HoloView {
   groundHeight(x: number, z: number): number;
   /** Stand at (x, z) facing (faceX, faceZ): "Go to the site". */
   standAt(x: number, z: number, faceX: number, faceZ: number): void;
+  /** The walker's feet (not the third-person camera). */
+  position(): { x: number; y: number; z: number };
   /** Half the view's width as an angle, in radians: what fits either side of where the person looks. */
   halfViewWidth(): number;
   /** The day's phase by the world's clock: 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset. */
@@ -85,6 +89,8 @@ export interface HoloView {
   onWorldGesture(callback: (g: WorldGesture) => void): () => void;
   /** The inspector's picking and marking (src/world/inspect.ts). */
   inspect: InspectView;
+  /** Present only after a natural-law act provides portrait capture. */
+  portrait?(row: Booth): Promise<Blob>;
   /**
    * People, agents' twinkles and the steward's moon (src/world/beings/hookup.ts):
    * hear each click or tap on one (the world's own click does not follow), keep
@@ -269,11 +275,6 @@ export async function startHolo(
     bench || options.preview ? "first" : loadView(storage("localStorage")),
     (x, z) => world.water.surfaceHeight(x, z),
   );
-  // Development only: the camera, the view, the scene and who is here, for scripted measurements.
-  if (process.env.NODE_ENV === "development" && !bench) {
-    (window as unknown as { __holoDev?: object }).__holoDev = { camera, rig, walker, world, hereNow };
-  }
-
   // The server keeps the one clock. The scene follows it through src/net, which
   // estimates this browser's offset and never asks the server per frame. A frozen
   // time (?t=, or the bench's seek) overrides it and needs no network.
@@ -310,6 +311,8 @@ export async function startHolo(
       });
   // The view from behind frames whatever look people are drawn in.
   if (people) rig.fit(people.figure.stature, people.figure.swimLift);
+  const flight = law.movement.flying && people && !bench ? attachFlight(walker,rig,objects.layer,people) : null;
+  if (flight) world.beforeRender.push(flight.draw);
   // A visitor's page tells the agent holding its visitor key where the visitor
   // stands (src/world/people/visitorReport.ts). It runs after the walker moves.
   const visitorReport = objects.preview || bench ? null : createVisitorReporter({ document, window });
@@ -351,6 +354,7 @@ export async function startHolo(
     stopGlass();
     stopInspect();
     stopClockSync();
+    flight?.dispose();
     objects.dispose(); // objects layer
     people?.dispose(); // people
     beings?.dispose();
@@ -488,6 +492,7 @@ export async function startHolo(
     }
     stats?.frame(dt, `${backendName} · ${controller.tier} · ${renderer.getPixelRatio().toFixed(2)}x${glassOn ? " · glass" : ""}`);
     if (!objects.preview) {
+      flight?.update(dt);
       walker.update(dt); // objects: preview owns the camera
       rig.update(dt);
     }
@@ -526,6 +531,11 @@ export async function startHolo(
   const inspect = attachInspect({ canvas: renderer.domElement, camera, layer: objects.layer, scene: world.scene, ground: (x, z) => world.groundHeight(x, z) });
   stopInspect = () => inspect.dispose();
   const projected = new Vector3();
+  const portrait = people ? createPortraitCapture({
+    world, renderer, walker, rig, people, inspect, worldTime,
+    dayLengthSeconds: law.time.dayLengthSeconds,
+    available: () => !stopped,
+  }) : undefined;
   const view: HoloView | null = objects.preview
     ? null
     : {
@@ -543,6 +553,7 @@ export async function startHolo(
         },
         groundHeight: (x, z) => world.groundHeight(x, z),
         standAt: (x, z, faceX, faceZ) => walker.standAt(x, z, faceX, faceZ),
+        position: () => ({ x: walker.feet.x, y: walker.feet.y, z: walker.feet.z }),
         halfViewWidth: () => Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect),
         dayPhase: () => dayPhase(worldTime(), law.time.dayLengthSeconds),
         worldTime: () => worldTime(),
@@ -552,6 +563,7 @@ export async function startHolo(
           return () => gestureListeners.delete(callback);
         },
         inspect,
+        ...(portrait && { portrait }),
         beings: {
           onPick(callback) {
             pickListeners.add(callback);
@@ -567,6 +579,11 @@ export async function startHolo(
           saveView(storage("localStorage"), mode);
         },
       };
+
+  // Development-only scripted measurement seam, including a fixture portrait when enacted.
+  if (process.env.NODE_ENV === "development" && !bench) {
+    (window as unknown as { __holoDev?: object }).__holoDev = { camera, rig, walker, world, hereNow, ...(portrait && { portrait }) };
+  }
 
   return { stop: cleanup, backend: backendName, bench, sound: soundHandle, view };
 }

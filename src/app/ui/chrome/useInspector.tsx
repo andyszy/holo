@@ -12,6 +12,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { type ThingRecord, watchObjects, watchThingRecord, type WorldObject } from "@/net";
+import { boothTitle, portraitRange } from "@/world/portrait";
 import type { HoloView } from "../../engine";
 import InspectCard from "./InspectCard";
 import { cardFacts } from "./inspectFacts";
@@ -138,6 +139,8 @@ export function useInspector({ view, onOpenRecord, closed = false }: {
       <InspectCard
         key={`${picked.id}:${picked.at}`}
         facts={facts}
+        portrait={row && boothTitle(row) && view?.portrait ? () => view.portrait!(row) : undefined}
+        nearby={row && view ? () => portraitRange(row.position, view.position()) : undefined}
         x={picked.x}
         y={picked.y}
         onClose={dismiss}

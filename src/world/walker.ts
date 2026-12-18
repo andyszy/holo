@@ -15,7 +15,7 @@
 import { Euler, Vector3, type PerspectiveCamera } from "three";
 
 import type { MovementLaw } from "@/law/types";
-import { boarding, footHeight, heightAt, SWIM_EYE } from "../hooks/walkable";
+import { boarding, crossesCrest, footHeight, heightAt, type Surface, SWIM_EYE } from "../hooks/walkable";
 import type { Surfaces } from "./surfaces";
 import { type Tile, atCell, CELL, CLEAR, clearsBend, tileHeight } from "../hooks/caves";
 import { MONKEYPOD_SITE } from "./island";
@@ -49,6 +49,8 @@ export function createWalker(camera: PerspectiveCamera, law: MovementLaw, world:
 
 export class Walker {
   blocked?: (x: number, z: number) => boolean;
+
+  piloting = false;
   yaw = 0;
   pitch = 0;
   /** How far a drag may tilt the view down and up, radians. The view from behind (src/world/view) narrows it. */
@@ -227,6 +229,12 @@ export class Walker {
 
   /** Advance by `dt` seconds of input, in fixed sub-steps. */
   update(dt: number): void {
+    if (this.piloting) {
+      this.jumpQueued = false;
+      this.held.clear();
+      this.place();
+      return;
+    }
     this.carry += Math.min(Math.max(dt, 0), 0.25);
     while (this.carry >= STEP) {
       this.carry -= STEP;
@@ -344,10 +352,12 @@ export class Walker {
     const jump = (h.has("Space") && !this.boarded) || this.jumpQueued;
     this.jumpQueued = false;
     if (this.swimming && jump) this.boardUntil = this.clock + 0.3;
-    const seam = this.support && (x !== oldX || z !== oldZ) ? 0.001 : 1e-8;
+    const previous = this.support;
+    const seam = previous && (x !== oldX || z !== oldZ) ? 0.001 : 1e-8;
     this.support = undefined;
     let ceiling = Infinity;
     if (!this.passage && this.surfaces) {
+      let floor: Surface | null | undefined;
       for (const face of this.surfaces.at(x, z)) {
         if (this.swimming && (face.edge === undefined || this.clock > this.boardUntil)) continue;
         const top = this.swimming ? heightAt(face, x, z) : footHeight(face, x, z);
@@ -365,8 +375,14 @@ export class Walker {
         // A rising ramp can pass the feet during this horizontal step. Never
         // catch feet already below its plane, including a newly published deck.
         if (top > y + 1e-8 && heightAt(face, oldX, oldZ, true) > y + seam) {
-          ceiling = Math.min(ceiling, top);
-          continue;
+          if (floor === undefined && previous && this.onGround) {
+            floor = this.surfaces.at(oldX, oldZ).find(f =>
+              f.id === previous && Math.abs(footHeight(f, oldX, oldZ) - y) <= 1e-8) ?? null;
+          }
+          if (!floor || !crossesCrest(floor, face, oldX, oldZ, x, z)) {
+            ceiling = Math.min(ceiling, top);
+            continue;
+          }
         }
         if (this.vy > 0) continue;
         ground = top;

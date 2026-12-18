@@ -451,6 +451,20 @@ export class ObjectsLayer {
   }
 
   /** Bounds of one object in world space (for framing a camera), or null if not drawn yet. */
+  flight(id: string, position?: {x:number;y:number;z:number}, heading=0) {
+    const e=this.entries.get(id);
+    if (!e?.ready) return;
+    if (position) e.group.position.copy(position);
+    else e.group.position.set(...e.data.position);
+    e.group.rotation.y=heading;
+    e.group.updateMatrixWorld(true);
+    e.localBox.getCenter(e.center).applyMatrix4(e.group.matrixWorld);
+    for (const m of e.meshes) {
+      if (m.castShadow !== !position) this.shadowDirty = true;
+      m.castShadow = !position;
+    }
+  }
+
   bounds(id: string): Box3 | null {
     const e = this.entries.get(id);
     if (!e?.ready) return null;

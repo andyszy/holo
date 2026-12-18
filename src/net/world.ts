@@ -4,7 +4,7 @@
  * every change and returns an unsubscribe function. With no server configured
  * they call back once with an empty value.
  */
-import type { FunctionReturnType } from "convex/server";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
 
 import { api } from "../../convex/_generated/api";
 import { connect } from "./connection";
@@ -47,11 +47,16 @@ export function watchPresence(callback: (here: Presence[]) => void): () => void 
   return conn.client.onUpdate(api.presence.here, { reality: REALITY }, callback);
 }
 
-/** Send the signed-in citizen's position. The server checks it against the law; a refusal rejects. */
-export async function sendPosition(position: { x: number; y: number; z: number }, heading: number, support?: string): Promise<void> {
+type Move = FunctionArgs<typeof api.presence.move>;
+type Movement =
+  | { position: NonNullable<Move["position"]>; heading: number; support?: string }
+  | { flight: NonNullable<Move["flight"]> };
+
+/** Only movement crosses this boundary; the connection and reality stay here. */
+export function movePresence(input: Movement) {
   const conn = connect();
-  if (!conn) return;
-  await conn.client.mutation(api.presence.move, { reality: REALITY, position, heading, ...(support ? { support } : {}) });
+  if (!conn) return null;
+  return conn.client.mutation(api.presence.move, { ...input, reality: REALITY });
 }
 
 /** Redeem a claim code and keep the session in this browser. */

@@ -147,7 +147,8 @@ export default defineSchema({
     at: v.number(),
   })
     .index("by_sha", ["sha"])
-    .index("by_reality_number", ["reality", "number"]),
+    .index("by_reality_number", ["reality", "number"])
+    .index("by_reality_petition", ["reality", "petition"]),
 
   /**
    * Commits put into effect on this deployment, newest last: each proclaimed
@@ -915,6 +916,8 @@ export default defineSchema({
    * not part of the permanent record (LAWS/natural/presence.md). Ghosts have no row.
    */
   presence: defineTable({
+    aircraft: v.optional(v.id("objects")),
+    revision: v.optional(v.id("events")),
     reality: vReality,
     citizen: v.id("citizens"),
     position: vPoint,
@@ -922,6 +925,7 @@ export default defineSchema({
     at: v.number(),
   })
     .index("by_citizen", ["citizen"])
+    .index("by_aircraft", ["aircraft"])
     .index("by_reality_at", ["reality", "at"]),
 
   /**
@@ -930,7 +934,18 @@ export default defineSchema({
    */
   visitorsHere: defineTable({
     at: v.number(),
+    /** Present only for a visit begun under the proclaimed visibility law. Never a row id or key. */
+    publicId: v.optional(v.string()),
   }).index("by_at", ["at"]),
+
+  /** Current visitor poses only; unrelated to the permanent record. */
+  visitorPresence: defineTable({
+    row: v.id("visitorsHere"),
+    publicId: v.string(),
+    position: vPoint,
+    heading: v.number(),
+    at: v.number(),
+  }).index("by_row", ["row"]).index("by_at", ["at"]),
 
   /** Treasury ledger. Append-only; only convex/ledger.ts inserts. */
   treasury: defineTable({

@@ -1,12 +1,18 @@
 /**
  * Where citizens stand now. Ordinary API, not hooks. Presence is ephemeral:
  * each citizen has at most one row, overwritten in place, and nothing about it
- * enters the permanent log (LAWS/natural/presence.md). Visitors have no row.
+ * enters the permanent log (LAWS/natural/presence.md). Visitor poses, if enacted,
+ * use a separate short-lived table.
  */
-import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { type Infer, v } from "convex/values";
 
+import { groundHeight } from "../src/hooks/terrain";
+import { advance, aircraft, distance, exitPoint, seats } from "../src/hooks/flight";
 import { query } from "./_generated/server";
 import { refuse } from "./errors";
+import { requireVacantAircraft } from "./flightSafety";
 import { citizenMutation } from "./functions";
 import { checkInBounds } from "./kinds";
 import { LAW } from "./law";
@@ -16,10 +22,22 @@ import { acceptsContact, type MeshFeature } from "../src/hooks/gameplay";
 /** Shortest interval the speed check credits, so two messages a moment apart still allow a small step. */
 const MIN_CREDITED_SECONDS = 0.1;
 
+const flightInput = v.object({
+    id: v.id("objects"),
+    command: v.union(v.literal("board"),v.literal("fly"),v.literal("land"),v.literal("exit")),
+    stick: v.object({forward:v.number(),right:v.number(),lift:v.number(),turn:v.number()}),
+});
+
 /** Move the signed-in citizen. The server checks running speed and the world's edge (LAWS/natural/movement.md). */
 export const move = citizenMutation({
-  args: { reality: vReality, position: vPoint, heading: v.number(), support: v.optional(v.string()) },
-  handler: async (ctx, { reality, position, heading, support }) => {
+  args: { reality: vReality, position: v.optional(vPoint), heading: v.optional(v.number()), flight: v.optional(flightInput), support: v.optional(v.string()) },
+  handler: async (ctx, { reality, position, heading, support, flight }) => {
+    if (flight) {
+      if (!LAW.natural.movement.flying) refuse("FLIGHT_NOT_ENACTED", "Personal flight is not law.");
+      if (position || heading !== undefined || support) refuse("BAD_POSITION","Use either flight or walking input.");
+      return pilot(ctx,flight);
+    }
+    if (!position || heading === undefined) refuse("BAD_POSITION","Missing walking position or heading.");
     // HARDEN LATER: outside reported object contact nothing checks height against the ground, so a modified
     // client can hover or fly anywhere from -20 m to 150 m (movement.md: "No one
     // flies", "jump 0.6 meters"). The owner chose to trust clients for now
@@ -55,6 +73,7 @@ export const move = citizenMutation({
     // anywhere. The owner chose to trust clients for now (2026-12-14). Arriving at a
     // new place on the ground is legal (being set down beside a new build), so the
     // fix is to check a fresh arrival against the height ceiling above.
+    if (fresh && row.aircraft) refuse("BAD_POSITION", "Land and exit before walking.");
     if (row !== null && fresh) {
       const seconds = Math.max((now - row.at) / 1000, MIN_CREDITED_SECONDS);
       // Horizontal ground covered. Height follows the terrain, a jump or a swim.
@@ -66,7 +85,7 @@ export const move = citizenMutation({
       const step = Math.hypot(position.x - row.position.x, position.z - row.position.z);
       if (step > allowed) refuse("TOO_FAST", `That step is ${step.toFixed(1)} m; the law allows ${allowed.toFixed(1)} m.`);
     }
-    if (row) await ctx.db.patch("presence", row._id, { reality, position, heading, at: now });
+    if (row) await ctx.db.patch("presence", row._id, { reality, position, heading, at: now, aircraft: undefined, revision: undefined });
     else await ctx.db.insert("presence", { reality, citizen: ctx.citizen._id, position, heading, at: now });
     return { at: now };
   },
@@ -101,8 +120,41 @@ export const here = query({
     return await Promise.all(
       rows.map(async (r) => {
         const citizen = await ctx.db.get("citizens", r.citizen);
-        return { citizen: r.citizen, name: citizen?.name ?? "", position: r.position, heading: r.heading, at: r.at };
+        return { ...(r.aircraft ? { aircraft: r.aircraft, revision: r.revision } : {}), citizen: r.citizen, name: citizen?.name ?? "", position: r.position, heading: r.heading, at: r.at };
       }),
     );
   },
 });
+
+// The permanent object stays at its checked berth. Only a fresh presence row
+// overrides its pose. No event or persistent movement trail is written.
+async function pilot(ctx: MutationCtx & {citizen:Doc<"citizens">}, {id,command,stick}: Infer<typeof flightInput>) {
+
+  const now = Date.now(), cutoff = now - LAW.natural.presence.presenceTimeoutSeconds*1000;
+  const o = await ctx.db.get("objects",id);
+  const row = await ctx.db.query("presence").withIndex("by_citizen",q=>q.eq("citizen",ctx.citizen._id)).unique();
+  if (!o || o.removedBy || o.hiddenBy || o.owner.kind !== "citizen" || o.owner.id !== ctx.citizen._id ||
+      !aircraft(o)) refuse("BAD_POSITION","Choose your own eligible quadcopter.");
+  if (!row || row.reality !== o.reality || row.at <= cutoff) refuse("BAD_POSITION","Stand by the aircraft first.");
+  const home = o.position;
+  if (command === "board") {
+    if (row.aircraft || distance(row.position,home)>3 || Math.abs(row.position.y-groundHeight(row.position.x,row.position.z))>0.4) refuse("BAD_POSITION","Approach within three metres on foot.");
+    await requireVacantAircraft(ctx.db, id, cutoff);
+    const busy = await ctx.db.query("presence").withIndex("by_aircraft",q=>q.gt("aircraft",undefined))
+      .filter(q=>q.gt(q.field("at"),cutoff)).take(seats);
+    if (busy.length >= seats) refuse("BAD_POSITION","All four flight slots are occupied.");
+    await ctx.db.patch("presence",row._id,{aircraft:id,revision:o.updatedBy,position:home,heading:0,at:now});
+    return {at:now,position:home,heading:0};
+  }
+  if (row.aircraft !== id || row.revision !== o.updatedBy) refuse("BAD_POSITION","Board the current aircraft first.");
+  if (command === "exit") {
+    if (distance(row.position,home)>0.001) refuse("BAD_POSITION","Land at home before exiting.");
+    const position = exitPoint(home);
+    await ctx.db.patch("presence",row._id,{aircraft:undefined,revision:undefined,position,heading:0,at:now});
+    return {at:now,position,heading:0};
+  }
+  const next = advance(row,home,stick,(now-row.at)/1000,command==="land");
+  checkInBounds(next.position);
+  await ctx.db.patch("presence",row._id,{...next,at:now});
+  return {...next,at:now};
+}

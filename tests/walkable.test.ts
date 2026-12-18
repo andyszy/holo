@@ -3,8 +3,9 @@ import { PerspectiveCamera } from "three";
 import { expect, test } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { LAW } from "../convex/law";
+import { acceptsContact } from "../src/hooks/gameplay";
 import { checkPlanShape, type Vec3 } from "../src/hooks/plan";
-import { checkFaces, heightAt, type Surface } from "../src/hooks/walkable";
+import { checkFaces, heightAt, reviewAccess, type Surface } from "../src/hooks/walkable";
 import { Surfaces } from "../src/world/surfaces";
 import { Walker } from "../src/world/walker";
 import { sessionIdentity, world } from "./setup";
@@ -90,6 +91,42 @@ test("a ramp follows feet uphill, but a higher face never hoists someone standin
   expect(w.support).toBeUndefined();
 });
 
+test("a running step transfers only at a reachable crest and reports valid contact on each build", () => {
+  for (const { end, lift, transfer } of [
+    { end: 0, lift: 0, transfer: true },
+    { end: 0.019, lift: 0, transfer: true },
+    { end: 0.021, lift: 0, transfer: false },
+    { end: 0, lift: 0.04, transfer: false },
+  ]) {
+    const ramp: Surface = { face: 0, a: [-1, 1 - end / 2, end], b: [0, 0, 2], c: [1, 1 - end / 2, end] };
+    const deck: Surface = { ...face, edge: undefined, a: [-1, 1 + lift, 0], b: [1, 1 + lift, 0], c: [0, 1 + lift, -2] };
+    const { w, index } = scene(() => 0);
+    index.set([{ id: "ramp", walkable: [ramp] }, { id: "deck", walkable: [deck] }]);
+    w.standAt(0, 2.01, 0, -1);
+    w.setPad(1, 0);
+    for (let tick = 0; tick < 54; tick++) {
+      w.update(1 / 120);
+      if (transfer) {
+        const onRamp = w.feet.z > 0;
+        expect(w.support).toBe(onRamp ? "ramp" : "deck");
+        expect(acceptsContact({ kind: "walkable", faces: [onRamp ? ramp : deck] }, w.feet, movement)).toBe(true);
+      }
+    }
+    expect(w.feet.z).toBeCloseTo(-0.24);
+    if (!transfer) {
+      expect(w.support).toBeUndefined();
+      expect(w.feet.y).toBeLessThan(1 + lift);
+    } else {
+      expect(w.support).toBe("deck");
+      expect(w.feet.y).toBe(1);
+      w.setPad(-1, 0);
+      w.update(0.1);
+      expect(w.support).toBe("ramp");
+      expect(w.feet.y).toBeCloseTo(1 - w.feet.z / 2);
+    }
+  }
+});
+
 test("falling feet land when the uphill step crosses the ramp before gravity does", () => {
   const ramp: Surface = { face: 1, a: [-2, 0, 0], b: [2, 0, 0], c: [0, 2, -4] };
   const { w, index } = scene(() => 0, []);
@@ -139,6 +176,17 @@ test("a foot spans plank seams across different objects, then falls into wading 
   expect(w.feet.y).toBe(-0.5);
 });
 
+test("review distinguishes a folded landing from an edge shared on opposite sides", () => {
+  const first = { ...face, edge: undefined };
+  const folded: Surface = { ...first, face: 1, c: [0, 1, -1] };
+  expect(reviewAccess([first, folded], () => 1)).toMatch(/faces 0 and 1.*folded/);
+  const joined: Surface = { face: 1, a: face.b, b: face.a, c: [0, 1, 1] };
+  expect(reviewAccess([first, joined], () => 1)).toBeUndefined();
+  expect(reviewAccess([first, joined], () => 0)).toMatch(/1.000 m.*ramp/);
+  expect(reviewAccess([first], x => 1 + x / 10)).toMatch(/Face 0.*full width/);
+  expect(reviewAccess([face], water)).toBeUndefined();
+});
+
 test("a checked face persists on a placement or maker revision; previews bind the standing version", { timeout: 60000 }, async () => {
   const t = world();
   const { code } = await t.mutation(internal.claim.mint, {});
@@ -159,11 +207,15 @@ test("a checked face persists on a placement or maker revision; previews bind th
   };
   const walkable = [{ face: 0, board: 0 }];
   await site();
-  const object = await build([
+  const recipe = [
     { hook: "mesh.fromRecipe", id: "deck", language: "js", source: 'const m=part("wood"); m.tri(m.vertex([-2,1,0]),m.vertex([2,1,0]),m.vertex([0,1,-4]));' },
     { hook: "material.use", id: "m", starter: "rock" },
-    { hook: "object.place", name: "Deck", position: [200, 0, 0], mesh: "deck", materials: { wood: "m" }, walkable },
-  ]);
+  ];
+  const place = { hook: "object.place", name: "Deck", position: [200, 0, 0], mesh: "deck", materials: { wood: "m" } };
+  const survey = await run([...recipe, place], "check");
+  if (!survey.ok) throw Error(JSON.stringify(survey.refusals));
+  expect(survey.objects[0]?.review.join(" ")).toMatch(/no foot support.*walkable/);
+  const object = await build([...recipe, { ...place, walkable }]);
   const live = () => t.query(api.world.objects, { reality: "main" });
   expect(await live()).toMatchObject([{ id: object, feature: { kind: "walkable", faces: [{ face: 0, edge: 0, a: [198, 1, 0] }] } }]);
   const step = (y: number) => me.mutation(api.presence.move, { reality: "main", support: object, heading: 0, position: { x: 200, y, z: -1 } });

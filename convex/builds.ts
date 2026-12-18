@@ -14,6 +14,7 @@ import { keyWorks } from "./agents";
 import { currentCitizen } from "./citizens";
 import { type BuildPayload, type BuiltObject, keptSandPayload } from "./kinds";
 import { LAW } from "./law";
+import { visitorAvatarsInForce } from "./visitors";
 import { record, usedSince } from "./limits";
 import { appendEvent } from "./log";
 import type { ObjectMesh } from "./model";
@@ -60,7 +61,10 @@ export async function caveSurvey(ctx: QueryCtx, citizen?: Id<"citizens">, diggin
   const now = Date.now();
   const cutoff = now - LAW.natural.presence.presenceTimeoutSeconds * 1000;
   const people = await ctx.db.query("presence").withIndex("by_reality_at", q => q.eq("reality", "main").gt("at", cutoff)).collect();
-  survey.present = people.map(({ position: { x, z } }) => ({ x, z }));
+  const visitors = await visitorAvatarsInForce(ctx)
+    ? await ctx.db.query("visitorPresence").withIndex("by_at", q => q.gt("at", cutoff)).collect()
+    : [];
+  survey.present = [...people, ...visitors].map(({ position: { x, z } }) => ({ x, z }));
   const page = await ctx.db.query("objects").withIndex("by_carved", q =>
     q.eq("reality", "main").eq("carved", undefined).eq("removedBy", undefined))
     .paginate({ cursor: null, numItems: 1024, maximumBytesRead: 6 * 1024 * 1024 });

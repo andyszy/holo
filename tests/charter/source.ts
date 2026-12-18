@@ -4,6 +4,15 @@ import path from "node:path";
 
 export const CONVEX_DIR = path.join(process.cwd(), "convex");
 
+export const VISITOR_VISIBILITY_RULE = "A visitor who has entered the world appears to others under a fresh random anonymous visitor name and avatar, distinct from citizens.";
+
+/** Only an affirmative change to the operative presence law opens the visitor-avatar doors. */
+export function visitorAvatarsInLaw(law = readFileSync(path.join(process.cwd(), "LAWS/natural/presence.md"), "utf8")): boolean {
+  return law.includes(VISITOR_VISIBILITY_RULE) &&
+    !law.includes("A visitor is seen by no one.") &&
+    !law.includes("No one can see who they are or where they stand.");
+}
+
 export interface SourceFile {
   /** Path relative to convex/, with forward slashes. */
   file: string;

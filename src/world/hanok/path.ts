@@ -54,6 +54,11 @@ export function pave(root: Group, ground: (x: number, z: number) => number) {
     }
     landing(0, 7);
     landing(20, 27);
+    // Each cross street meets the whole width of a level landing. Start the
+    // side steps from that paving, not the hillside a metre below it.
+    for (const z of [-4, 4]) {
+      landing(Math.floor((z - .74 - start) / depth), Math.ceil((z + .74 - start) / depth) + 1);
+    }
     for (let i = 1; i < count; i++) levels[i] = Math.max(levels[i]!, levels[i - 1]! - .2);
     for (let i = count - 2; i >= 0; i--) levels[i] = Math.max(levels[i]!, levels[i + 1]! - .2);
     for (let i = 0; i < count; i++) {
@@ -73,6 +78,7 @@ export function pave(root: Group, ground: (x: number, z: number) => number) {
         heights.push(Math.max(ground(x, z - .55), ground(x, z + .55)) + .12);
       }
       if (s < 0 && z < 0) heights.fill(Math.max(...heights.slice(11, 16)), 11, 16);
+      heights[0] = Math.max(heights[0]!, levels[Math.round((z - start) / depth)]! - .2);
       for (let i = 1; i < heights.length; i++) heights[i] = Math.max(heights[i]!, heights[i - 1]! - .2);
       for (let i = heights.length - 2; i >= 0; i--) heights[i] = Math.max(heights[i]!, heights[i + 1]! - .2);
       heights.forEach((y, i) => {

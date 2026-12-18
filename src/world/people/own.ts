@@ -5,6 +5,7 @@
  * delay, no name over the head.
  */
 export interface OwnBody {
+  seated?: boolean;
   /** The name the figure is dressed from: yours, or a visitor's made-up one. */
   name: string;
   /** Feet. */
