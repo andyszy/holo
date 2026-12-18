@@ -14,6 +14,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_CAPS, reviewOutcome, reviewProblem, SHA, STEP } from "./billKinds";
 import { billableCostMicros } from "./builtin/meter";
 import { refuse } from "./errors";
+import { repairKinds } from "./repairKinds";
 import { LAW, LAW_TEXTS } from "./law";
 import { petitionsFiledInLastDay } from "./limits";
 import { booksMode, postReserve, postTreasury, splitPayment } from "./ledger";
@@ -179,7 +180,7 @@ export function keptSandPayload(sand: Doc<"sandBuilds">) {
   } satisfies BuildPayload;
 }
 
-interface KindRule {
+export interface KindRule {
   /** The law this kind is made under, by default. */
   law: string;
   /** Who may author it. */
@@ -366,6 +367,7 @@ const BILL_REF_KEYS = ["petition", "number", "pr"] as const;
 const REVIEW_KEYS = ["verdict", "gate", "grounds", "description", "costAndRisk", "advice", "charterClauses", "lawFiles", "lawPatches", "files", "model", "costMicros"] as const;
 
 export const KINDS: Record<string, KindRule> = {
+  ...repairKinds,
   /** A new citizen. The registrar enrolls them under the law of citizenship. */
   "citizen.founded": {
     law: "LAWS/civil/citizenship.md",

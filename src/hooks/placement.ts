@@ -28,6 +28,8 @@ export interface ExistingObject {
   motion?: import("./motion").Motion;
   id: string;
   mine: boolean;
+  /** A server-screened repair may be surveyed, never removed or treated as owned. */
+  repairSurvey?: boolean;
   handle?: string;
   name: string;
   position: Vec3;
@@ -173,7 +175,8 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
       touched.add(call.object);
       const guarded = existing.handle && input.protectedThings.find((p) => p.id === existing.handle);
       if (guarded) return r("PROTECTED", `"${guarded.title}" is protected by law and cannot be changed or removed.`, "LAWS/civil/protected.md");
-      if (!existing.mine) return r("NOT_YOURS", "You may change only what you made.", "LAWS/natural/building.md");
+      if (!existing.mine && !(existing.repairSurvey && call.hook === "object.revise"))
+        return r("NOT_YOURS", "You may change only what you made.", "LAWS/natural/building.md");
       if (call.hook === "object.remove") {
         removals.push(call.object);
         return;

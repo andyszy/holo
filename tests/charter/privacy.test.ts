@@ -53,6 +53,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "citizens.list": () => ({}),
   "citizens.population": () => ({}),
   "citizens.whoAmI": () => ({}),
+  "repairs.notices": () => ({ mine: false, paginationOpts: { numItems: 10, cursor: null } }),
   "clock.state": () => ({ reality: "main" }),
   "conversations.earlier": ({ conversations }) => conversations.map((id) => ({ id })),
   "conversations.mine": () => ({}),

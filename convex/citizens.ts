@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type QueryCtx, query } from "./_generated/server";
 import { nextWelcomeGift } from "./kinds";
+import { noticeFor, vRepairNotice } from "./repairKinds";
 import { appendEvent } from "./log";
 import { currentMode } from "./stripe";
 
@@ -142,11 +143,15 @@ export const whoAmI = query({
       foundedAt: v.number(),
       /** Whether this deployment has the built-in agent switched on, so the composer needs no query of its own. */
       builtinAgent: v.boolean(),
+      repairNotices: v.optional(v.array(vRepairNotice)),
     }),
   ),
   handler: async (ctx) => {
     const me = await currentCitizen(ctx);
-    return me ? { id: me._id, name: me.name, role: me.role, foundedAt: me.foundedAt, builtinAgent: process.env.HOLO_BUILTIN_AGENT === "1" } : null;
+    if (!me) return null;
+    const notices = await ctx.db.query("repairs").withIndex("by_maker", q => q.eq("maker", me._id)).order("desc").take(10);
+    return { id: me._id, name: me.name, role: me.role, foundedAt: me.foundedAt, builtinAgent: process.env.HOLO_BUILTIN_AGENT === "1",
+      ...(notices.length ? { repairNotices: await Promise.all(notices.map(row => noticeFor(ctx, row, me._id))) } : {}) };
   },
 });
 

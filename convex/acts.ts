@@ -30,6 +30,16 @@ function commit(sha: string): string {
   return s;
 }
 
+/** Sequence, not wall time, orders builds and a proclamation in the same millisecond. */
+export async function proclamation(ctx: QueryCtx, petition: number) {
+  const act = await ctx.db.query("acts")
+    .withIndex("by_reality_petition", q => q.eq("reality", "main").eq("petition", petition)).unique();
+  const event = act && await ctx.db.get("events", act.event);
+  if (!act || !event || event.kind !== "act.enacted" || event.reality !== "main" ||
+      event.author.kind !== "system" || event.author.name !== "sovereign" || event.payload.number !== petition) return null;
+  return { event: act.event, seq: event.seq };
+}
+
 async function newestDeploy(ctx: QueryCtx) {
   return await ctx.db.query("deploys").withIndex("by_at").order("desc").first();
 }

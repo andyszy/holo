@@ -14,6 +14,8 @@ export { proclamationsIn, watchBills, watchProclamations } from "./bills";
 export type { Bill, BillReview, PetitionBills, Proclamation } from "./bills";
 export { filePetition, watchBillHandoff, watchDocket, watchPetition, withdrawPetition } from "./petitions";
 export type { Docket, DocketPetition, Petition, PetitionStatus } from "./petitions";
+export { contestRepair, watchRepairs } from "./repairs";
+export type { RepairNotice, RepairPage } from "./repairs";
 export { checkCode, checkJoinLink, joinWithPhone, setMyPhone, signInWithPhone, textCode, watchMyPhone, watchTextsOn } from "./phone";
 export type { MyPhone, PhoneError, PhonePurpose } from "./phone";
 export { putBack, takeDown, watchRecord } from "./takedowns";

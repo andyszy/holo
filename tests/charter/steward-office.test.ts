@@ -684,6 +684,7 @@ function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: stri
     "citizens.list": {},
     "citizens.population": {},
     "citizens.whoAmI": {},
+    "repairs.notices": { ...page, mine: false },
     "clock.state": { reality: "main" },
     "conversations.earlier": { id: ids.conversation },
     "conversations.mine": {},
