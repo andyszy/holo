@@ -36,6 +36,14 @@ export function mount(scene: Scene, sample: (x: number, z: number) => number) {
   }
   placeDogs();
   return {
+    standAt(walker: Walker, a: number, b: number, faceX: number, faceZ: number) {
+      // An old link may now start inside the relocated four-bay house or its steps.
+      if (a >= 48 && b >= 10.9 && b <= 19.9 && blocked(a - x, b - z)) {
+        walker.standAt(45.74, 13, faceX, faceZ);
+      } else {
+        walker.standAt(a, b, faceX, faceZ);
+      }
+    },
     fit() {
       paths.fit();
       placeDogs();

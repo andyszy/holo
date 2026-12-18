@@ -4,6 +4,7 @@ import {
   Object3D, PlaneGeometry, SRGBColorSpace, Vector3,
 } from "three";
 import { mulberry32 } from "@/world/prng";
+import { shaderDaylight } from "@/world/shaderTime";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { garden } from "./garden";
 import { finish } from "./surfaces";
@@ -193,7 +194,7 @@ export function build(root: Group, ground: (x: number, z: number) => number) {
   house(-12.9, -5.4, turn, 2, 1.5);
   house(10, -5, -turn, 3, 1.75);
   house(-8, 6.9, turn, 2, 1.42);
-  house(10, 6.4, -turn, 4, 1.48);
+  house(13, 6.4, -turn, 4, 1.48);
   house(6.4, 14.3, 0, 3, 1.58);
   for (const s of [-1, 1]) {
     wall(s * 5.1, 8.5, turn, 5.6);
@@ -295,6 +296,12 @@ export function build(root: Group, ground: (x: number, z: number) => number) {
         emissiveIntensity: kind === "glow" ? 2.7 : .48,
       }) : kind === "crown" ? new MeshStandardMaterial({ roughness: .31 }) : woodFinish;
     const mesh = new InstancedMesh(shapes[kind], material, list.length);
+    if (kind === "glow" || kind === "paper") {
+      const nightIntensity = material.emissiveIntensity;
+      mesh.onBeforeRender = () => {
+        material.emissiveIntensity = nightIntensity * (1 - shaderDaylight.value);
+      };
+    }
     list.forEach(({ pose, color }, i) => {
       pose.updateMatrix();
       mesh.setMatrixAt(i, pose.matrix);
