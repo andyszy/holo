@@ -16,31 +16,13 @@ export type Books = FunctionReturnType<typeof api.payments.books>;
 export type AgentKey = FunctionReturnType<typeof api.agents.list>[number];
 
 /** A channel's posts, oldest first. Anyone may read them. */
-export function watchChat(channel: Channel, callback: (posts: ChatPost[]) => void, focus?: ChatPost["id"]): () => void {
+export function watchChat(channel: Channel, callback: (posts: ChatPost[]) => void): () => void {
   const conn = connect();
   if (!conn) {
     callback([]);
     return () => {};
   }
-  return conn.client.onUpdate(api.chat.list, { channel, focus }, callback);
-}
-
-export type MentionInbox = FunctionReturnType<typeof api.chat.mentions>;
-
-export function watchMentions(callback: (inbox: MentionInbox) => void, onError: (error: Error) => void) {
-  const conn = connect();
-  if (!conn) {
-    onError(new Error("This copy of Holo isn't connected to a server."));
-    return () => {};
-  }
-  return conn.client.onUpdate(api.chat.mentions, {}, callback, onError);
-}
-
-export async function readMention(event: ChatPost["id"]) {
-  const conn = connect();
-  if (!conn) throw new Error("This copy of Holo isn't connected to a server.");
-  await conn.ready;
-  await conn.client.mutation(api.chat.readMention, { event });
+  return conn.client.onUpdate(api.chat.list, { channel }, callback);
 }
 
 /** Post as the signed-in citizen. A refusal rejects with the server's plain words in `data.message`. */

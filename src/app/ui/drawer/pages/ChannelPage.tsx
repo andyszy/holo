@@ -2,8 +2,8 @@
 
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { type ChatPost, type Me, postChat, watchChat } from "@/net";
-import { readMention } from "@/net/civic";
+import { type ChatPost, connect, type Me, postChat, watchChat } from "@/net";
+import { api } from "../../../../../convex/_generated/api";
 import { LAW } from "../../../../../convex/law";
 import { FONT, plainError, whenPosted } from "../../kit";
 import { maxPostCharacters } from "../laws";
@@ -102,7 +102,13 @@ export default function ChannelPage({ me, back, postId }: { me: Me; back: ReactN
   const stuck = useRef(true);
   const sovereign = me?.role === "sovereign";
 
-  useEffect(() => watchChat("general", setPosts, postId), [postId]);
+  useEffect(() => {
+    if (!postId) return watchChat("general", setPosts);
+    const conn = connect();
+    if (!conn) return;
+    return conn.client.onUpdate(api.chat.list, { channel: "general", focus: postId }, setPosts,
+      (e) => setReadError(plainError(e)));
+  }, [postId]);
 
   useLayoutEffect(() => {
     const el = list.current;
@@ -111,7 +117,9 @@ export default function ChannelPage({ me, back, postId }: { me: Me; back: ReactN
       stuck.current = false;
       target.current.scrollIntoView({ block: "center" });
       if (me && posts?.some((p) => p.id === postId && p.takenDown === null)) {
-        void readMention(postId).catch((e) => setReadError(plainError(e)));
+        const conn = connect();
+        if (conn) void conn.ready.then(() => conn.client.mutation(api.chat.readMention, { event: postId }))
+          .catch((e) => setReadError(plainError(e)));
       }
       return;
     }
@@ -127,7 +135,7 @@ export default function ChannelPage({ me, back, postId }: { me: Me; back: ReactN
           Anyone can read this, visitors included, and it stays in the world&apos;s record for good. Posts can&apos;t be deleted, only taken down with a public note.
           {" "}An @name is public. Under Petition 17, only the named citizen sees their mention notice in Notifications.
         </Panel>
-        {readError ? <ErrorLine>Could not mark this mention as read: {readError}</ErrorLine> : null}
+        {readError ? <ErrorLine>Could not open or mark this mention as read: {readError}</ErrorLine> : null}
       </div>
 
       <div

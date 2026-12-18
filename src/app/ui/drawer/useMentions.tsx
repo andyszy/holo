@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Me } from "@/net";
-import { type MentionInbox, watchMentions } from "@/net/civic";
+import type { FunctionReturnType } from "convex/server";
+import { connect, type Me } from "@/net";
+import { api } from "../../../../convex/_generated/api";
 import { clockTime, plainError, shortDate } from "../kit";
 import { firstLine } from "../chrome/noticeRules";
 import type { DrawerProps } from "./Drawer";
 import { Button, C, ErrorLine, Panel, Section, small } from "./parts";
+
+type MentionInbox = FunctionReturnType<typeof api.chat.mentions>;
 
 export function useMentions(me: Me, onNavigate: DrawerProps["onNavigate"]) {
   const owner = me?.id;
@@ -20,7 +23,9 @@ export function useMentions(me: Me, onNavigate: DrawerProps["onNavigate"]) {
   }
   useEffect(() => {
     if (!owner) return;
-    return watchMentions((value) => {
+    const conn = connect();
+    if (!conn) return;
+    return conn.client.onUpdate(api.chat.mentions, {}, (value) => {
       setError(null);
       setInbox(value);
     }, (e) => {
