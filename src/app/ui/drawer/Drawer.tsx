@@ -14,6 +14,7 @@ import { type Account, type Docket, type Me, type Site, watchAccount, watchBillH
 import { SIGN_IN_HREF } from "../../claim/links";
 import { type DrawerTheme, FONT, Icon, usdFromMicros } from "../kit";
 import { type LawEntry, laws } from "./laws";
+import { useNotifications } from "./notifications";
 import AgentPage from "./pages/AgentPage";
 import { StatusMark } from "../StatusMark";
 import { StewardFacts } from "../StatusFacts";
@@ -31,7 +32,7 @@ import { LawPage, LawsPage } from "./pages/LawPages";
 import ProfilePage from "./pages/ProfilePage";
 import RecordPage from "./pages/RecordPage";
 import StewardPage from "./pages/StewardPage";
-import { Button, C, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, TextButton, rim, themeVars } from "./parts";
+import { Button, C, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, PageHead, TextButton, rim, themeVars } from "./parts";
 
 export type DrawerPage =
   | { kind: "build"; siteId: string }
@@ -42,12 +43,17 @@ export type DrawerPage =
   | { kind: "laws" }
   | { kind: "clerks" }
   | { kind: "profile" }
+  | { kind: "notifications" }
   | { kind: "billing" }
   | { kind: "citizens" }
   /** The builds in the record, or one build in it (its event id), as the inspector opens it. */
   | { kind: "record"; event?: string }
   | { kind: "docket"; draft?: string }
   | { kind: "petition"; number: number };
+
+interface OpenProps extends DrawerProps {
+  notifications: { unread: boolean; content: ReactNode };
+}
 
 export interface DrawerProps {
   open: boolean;
@@ -221,7 +227,7 @@ function AccountRow({ page, onNavigate, me }: Pick<DrawerProps, "page" | "onNavi
   );
 }
 
-function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pick<DrawerProps, "page" | "onNavigate" | "onClose" | "onOpenBuild" | "me" | "sites"> & { closeRef: Ref<HTMLButtonElement> }) {
+function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, notifications, closeRef }: Pick<OpenProps, "page" | "onNavigate" | "onClose" | "onOpenBuild" | "me" | "sites" | "notifications"> & { closeRef: Ref<HTMLButtonElement> }) {
   const lawRows = (kind: LawEntry["kind"]) =>
     laws()
       .filter((law) => law.kind === kind)
@@ -249,6 +255,13 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, closeRef }: Pi
           </button>
         </div>
 
+        {me && (
+          <NavRow current={page?.kind === "notifications"} onClick={() => onNavigate({ kind: "notifications" })}
+            icon={<Icon size={16}><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20a2 2 0 0 0 4 0" /></Icon>}>
+            Notifications
+            {notifications.unread && <strong style={{ color: C.accent, marginLeft: "auto", fontSize: 12 }}>Unread</strong>}
+          </NavRow>
+        )}
         <NavSection
           action={
             <Button onClick={() => onOpenBuild()} style={{ minHeight: 24, padding: "0 9px", gap: 4, fontSize: 12.5 }}>
@@ -421,7 +434,7 @@ function BackButton({ onBack }: { onBack(): void }) {
   );
 }
 
-function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
+function PageBody({ page, props }: { page: DrawerPage; props: OpenProps }) {
   switch (page.kind) {
     case "build":
       return <BuildPage siteId={page.siteId} sites={props.sites} view={props.view} onClose={props.onClose} />;
@@ -437,6 +450,13 @@ function PageBody({ page, props }: { page: DrawerPage; props: DrawerProps }) {
       return <ClerksPage />;
     case "profile":
       return <ProfilePage me={props.me} onSignedOut={() => props.onNavigate(null)} />;
+    case "notifications":
+      return props.me ? (
+        <div key={props.me.id}>
+          <PageHead kicker={props.me.name} title="Notifications" />
+          {props.notifications.content}
+        </div>
+      ) : <p>Sign in to see notifications.</p>;
     case "billing":
       return <BillingPage me={props.me} onNavigate={props.onNavigate} />;
     case "citizens":
@@ -467,10 +487,11 @@ function keepTypingInFields(e: KeyboardEvent<HTMLDivElement>) {
 }
 
 export default function Drawer(props: DrawerProps) {
-  return props.open ? <OpenDrawer {...props} /> : null;
+  const notifications = useNotifications(props.open ? props.me : null, props.onNavigate);
+  return props.open ? <OpenDrawer {...props} notifications={notifications} /> : null;
 }
 
-function OpenDrawer(props: DrawerProps) {
+function OpenDrawer(props: OpenProps) {
   const { page, theme, onNavigate } = props;
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -493,7 +514,7 @@ function OpenDrawer(props: DrawerProps) {
       style={{ ...themeVars(theme), boxShadow: rim(theme), colorScheme: theme.name }}
     >
       <div className="drawer-grabber" aria-hidden style={{ flex: "none", width: 40, height: 5, borderRadius: 3, margin: "8px auto 2px", background: `color-mix(in srgb, ${C.ink} 22%, transparent)` }} />
-      <Nav page={page} onNavigate={onNavigate} onClose={props.onClose} onOpenBuild={props.onOpenBuild} me={props.me} sites={props.sites} closeRef={closeRef} />
+      <Nav page={page} onNavigate={onNavigate} onClose={props.onClose} onOpenBuild={props.onOpenBuild} me={props.me} sites={props.sites} notifications={props.notifications} closeRef={closeRef} />
       {page ? (
         <section aria-label="Page" className="drawer-page" style={{ width: PAGE_WIDTH, display: "flex", flexDirection: "column", minHeight: 0, background: C.paper }}>
           {page.kind === "channel" ? (

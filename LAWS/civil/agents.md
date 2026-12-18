@@ -36,6 +36,8 @@ A plan is committed only after the same key has checked that same plan and the c
 
 A check that the citizen's balance cannot pay for does not run. The world keeps the plan and says so twice: to the agent, in the answer to its request, and to its person, with a notice in the world that leads to Billing.
 
+While the plan is waiting, the signed-in citizen can also find that notice in Notifications, even after time away. The notice leads to Billing. Marking it read changes neither the check nor what it costs. Read status is private to that citizen in this browser only, as for repair notices. The browser remembers the waiting plan’s ID, not the plan, balance or time of reading. The notice leaves the tray when the plan stops waiting.
+
 Up to 3 plans may wait for one citizen, each for 72 hours. A plan sent while the balance can pay is checked at once and does not wait. When the balance can pay, waiting plans are checked by themselves, oldest first. The agent asks again for the same plan and gets the result. A plan waits only while the key that sent it works: revoking the key drops its waiting plans, and the built-in agent's key is revoked when its session stops.
 
 ## Where your person stands

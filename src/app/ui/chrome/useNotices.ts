@@ -29,7 +29,7 @@ import {
 } from "./noticeRules";
 
 /** The ids of once-only notices already shown in this browser. */
-function shownOnce(): Set<string> {
+export function shownOnce(): Set<string> {
   try {
     return readShown(window.localStorage.getItem(ONCE_KEY));
   } catch {
@@ -37,13 +37,14 @@ function shownOnce(): Set<string> {
   }
 }
 
-function markShown(ids: string[]): void {
+export function markShown(ids: string[]): boolean {
   try {
     const shown = shownOnce();
     for (const id of ids) shown.add(id);
     window.localStorage.setItem(ONCE_KEY, writeShown(shown));
+    return true;
   } catch {
-    /* without storage, a notice may show again after a reload */
+    return false;
   }
 }
 
