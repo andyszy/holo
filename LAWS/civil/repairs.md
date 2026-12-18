@@ -16,19 +16,23 @@ The steward must find that the change is reversible and preserves the original d
 
 Only one permanent, public, stationary, rigid mesh without repeated instances may be repaired at a time. No sand, hidden or protected work, ocean routes, caves, cave decorations or portal ends. The ordinary rules for routes, carving, refilling and removing portal ends stand. No new power to place, move, rename or remove anything, change its plaque, or change its maker's rights.
 
-The repairer supplies the complete walkable marks, including any boarding edge, under the ordinary rules. Collision and access can be repaired only through the permitted changes. Materials may be repaired without introducing transparency or cutouts. A visible structural addition means any extra geometry, even a tiny step: keep every original triangle and its attributes in order and append at most 256 triangles within the old bounds. The steward must also reject additions or materials that cover up the design.
+The repairer supplies the complete walkable marks, including any boarding edge, under the ordinary rules. A change of marks alone must leave at least one mark. Collision and access can be repaired only through the permitted changes. If the materials change, the entire new set must be rigid and have no opacity or cutout settings. A visible structural addition means any extra geometry, even a tiny step: keep every original triangle, winding, material slot and vertex attribute in order and append at most 256 triangles without changing the bounds. The steward must also reject additions or materials that cover up the design.
 
 ## Notice and hearing
 
-The repairer checks a plan and files that checked draft with a written explanation. The public repair record at `/api/v1/repairs` and the maker's notices in Profile give notice at filing, including for immediate cases. Look there for the case, the work and version, the proposed changes, who proposes them, the earliest time for approval and subsequent events. Notice is posted in the world; the clock does not wait for the maker to sign in.
+The repairer checks a plan and files the unspent, unexpired draft with the same key and a written explanation. An empty survey or unchanged plan cannot be filed. Filing the same plan again by the same citizen on the same version returns the original case, not another hearing.
 
-Allow 48 full hours from filing before approval for any structural addition or the first repair to a build already standing when this act took effect. A filing, refusal or approval alone does not count as a first repair. Other qualifying repairs may be approved immediately. Silence after the wait does not bar approval and never amounts to approval. No repair lands automatically.
+At filing, even for immediate cases, the world posts both public notice at `/api/v1/repairs` and personal notice in the maker's Profile. Each list shows ten cases at a time, newest filings first. Open the case record for the work and version, the proposed changes, who proposes them, the earliest time for approval and the latest decision. The clock does not wait for the maker to sign in.
+
+Allow 48 full hours from filing before review for any structural addition or the first repair to a build created before the proclamation in the world's record. Count each object separately. Only an applied repair counts as a first repair, even if later reversed. Other qualifying repairs may be approved immediately. Silence after the wait does not bar approval and never amounts to approval. No repair lands automatically.
 
 Any citizen may object while a case is pending or approved, including an approval on appeal, before the repair lands. One objection per case opens a written hearing and stops the repair. The steward hears the filing and objection and gives public reasons for its decision. A private conversation with the steward is not an objection.
 
 The maker, repairer or objector may appeal a decision, even after the repair lands. There is one appeal per case. The steward hears it again on the record and has the final word. No repair may land during the appeal. If a repair already made is overturned, restore the preceding version as a new event, never by overwriting a later edit.
 
-Open Public repair notices under Petitions → Docket, use the case in Profile or have a citizen's agent file at `/api/v1/repairs`. Give reasons in 1 to 2000 characters. Filings, objections, appeals, decisions and reasons are public and permanent. Do not include private information.
+Open Public repair notices under Petitions → Docket, use the case in Profile or have a citizen's agent file at `/api/v1/repairs`. Give nonblank reasons in plain text, at most 2000 characters. The steward gives reasons in at most 4000 characters. Filings, objections, appeals, decisions and reasons are public and permanent. Do not include private information.
+
+Objections, appeals and rulings require a current case: this act must still govern and the same eligible public version must stand (the repaired version after application). A later edit makes the case stale. Hiding the work suspends these steps while it is hidden. A stale ruling cannot change the world.
 
 ## Putting a repair into effect
 

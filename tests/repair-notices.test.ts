@@ -8,7 +8,8 @@ import { actionAriaLabel, noticePage, type Notice } from "@/app/ui/chrome/notice
 import { RepairCard } from "@/app/ui/drawer/pages/Repairs";
 
 const pending = {
-  id: "case-1", object: "bridge", last: "filing", name: "Old bridge",
+  id: "case-1" as RepairNotice["id"], object: "bridge" as RepairNotice["object"],
+  last: "filing" as RepairNotice["last"], name: "Old bridge",
   state: "pending", by: "ana", to: "mika", eligibleAt: Date.UTC(2026, 11, 20, 9),
   current: true, reviewHeld: false, canObject: true, canAppeal: false,
   text: "Mark <deck> faces", reasons: null,
