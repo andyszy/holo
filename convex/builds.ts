@@ -27,6 +27,7 @@ import { groundHeight } from "../src/hooks/terrain";
 import { type Cave, type CaveContext } from "../src/hooks/caves";
 import { bounds, obstacle } from "./beach";
 import { changesGeometry } from "../src/server/meshChanges";
+import { needsSurvey, portalsEnabled } from "../src/hooks/portals";
 
 function measuredOf(mesh: ObjectMesh): MeasuredMesh {
   return { triangles: mesh.triangles, bytes: mesh.bytes, min: mesh.min as Vec3, max: mesh.max as Vec3, slots: mesh.slots };
@@ -55,6 +56,9 @@ export async function caveSurvey(ctx: QueryCtx, citizen?: Id<"citizens">, diggin
   const rows = await ctx.db.query("objects").withIndex("by_carved", q =>
     q.eq("reality", "main").eq("carved", true).eq("removedBy", undefined)).collect();
   const survey: CaveContext = {
+    pads: portalsEnabled ? (await ctx.db.query("objects").withIndex("by_feature", q =>
+      q.eq("reality", "main").eq("removedBy", undefined).gte("feature.kind", "portal_").lt("feature.kind", "portal`")).collect())
+      .map(o => ({ id: o._id, position: o.position, kind: o.feature!.kind, mine: o.owner.kind === "citizen" && o.owner.id === citizen })) : [],
     caves: rows.map(o => ({ id: o._id, mine: !o.hiddenBy && o.owner.kind === "citizen" && o.owner.id === citizen, cave: o.data as Cave })),
     standing: [], present: [], incomplete: false,
     body: LAW.natural.movement.bodyHeightMeters, beach: LAW.civil.sand.beachHighestMeters,
@@ -175,7 +179,7 @@ export const land = internalMutation({
       }
     }
     const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
-    const context = await worldContext(ctx, args.citizen, args.key, objectIds, calls.some(c => c.hook.startsWith("cave.")), needsOceanSurvey(calls));
+    const context = await worldContext(ctx, args.citizen, args.key, objectIds, calls.some(needsSurvey), needsOceanSurvey(calls));
     const measured = Object.fromEntries(Object.entries(meshes).map(([id, m]) => [id, measuredOf(m)]));
     const result = checkPlacements(placementInput(calls, measured, args.materials as Record<string, MaterialGraph>, context, true));
     if (result.refusals.length) return { ok: false, refusals: result.refusals };
@@ -186,6 +190,9 @@ export const land = internalMutation({
     for (const [i, o] of result.objects.entries()) {
       const call = calls[o.call]!;
       const request = requests[i], preview = previews?.[i];
+      if (o.motion && request?.kind.startsWith("portal_")) {
+        return { ok: false, refusals: [{ call: o.call, hook: call.hook, code: "BAD_PORTAL", message: "Portal decks must be stationary." }] };
+      }
       const prior = context.revisions.find(r => r.id === o.object);
       if (o.motion && (!checked || !sameMaker(checked, args) || checked.planHash !== args.planHash ||
           !preview?.motion || preview.version !== (prior?.version ?? null) || preview.object !== (o.object ?? null) ||
