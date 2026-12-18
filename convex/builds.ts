@@ -21,11 +21,13 @@ import type { ObjectMesh } from "./model";
 import type { MaterialGraph } from "../src/hooks/materials";
 import type { HookCall, Refusal, Vec3 } from "../src/hooks/plan";
 import { meshRequest, type MeshFeature } from "../src/hooks/gameplay";
-import { type ExistingObject, type MeasuredMesh, type ResolvedObject, buildEnvelope, checkPlacements } from "../src/hooks/placement";
+import { type ExistingObject, type MeasuredMesh, type ResolvedObject, checkPlacements } from "../src/hooks/placement";
+import { motionEnabled, needsSurvey as needsOceanSurvey, type Motion } from "../src/hooks/motion";
 import { groundHeight } from "../src/hooks/terrain";
 import { type Cave, type CaveContext } from "../src/hooks/caves";
-import { bounds } from "./beach";
+import { bounds, obstacle } from "./beach";
 import { changesGeometry } from "../src/server/meshChanges";
+import { needsSurvey, portalsEnabled } from "../src/hooks/portals";
 
 function measuredOf(mesh: ObjectMesh): MeasuredMesh {
   return { triangles: mesh.triangles, bytes: mesh.bytes, min: mesh.min as Vec3, max: mesh.max as Vec3, slots: mesh.slots };
@@ -35,6 +37,7 @@ function existingOf(o: Doc<"objects">, me: Id<"citizens">): ExistingObject | nul
   if (!o.mesh || o.hiddenBy || o.removedBy) return null;
   return {
     id: o._id,
+    ...(o.motion ? { motion: o.motion } : {}),
     mine: o.owner.kind === "citizen" && o.owner.id === me,
     ...(o.handle ? { handle: o.handle } : {}),
     name: o.name ?? "",
@@ -48,37 +51,34 @@ function existingOf(o: Doc<"objects">, me: Id<"citizens">): ExistingObject | nul
   };
 }
 
-export async function caveSurvey(ctx: QueryCtx, citizen?: Id<"citizens">, digging = false): Promise<CaveContext> {
+export async function caveSurvey(ctx: QueryCtx, citizen?: Id<"citizens">, digging = false, sailing = false): Promise<CaveContext> {
   // Taken-down work can come back. Reserve its ground without exposing it to clients.
   const rows = await ctx.db.query("objects").withIndex("by_carved", q =>
     q.eq("reality", "main").eq("carved", true).eq("removedBy", undefined)).collect();
   const survey: CaveContext = {
+    pads: portalsEnabled ? (await ctx.db.query("objects").withIndex("by_feature", q =>
+      q.eq("reality", "main").eq("removedBy", undefined).gte("feature.kind", "portal_").lt("feature.kind", "portal`")).collect())
+      .map(o => ({ id: o._id, position: o.position, kind: o.feature!.kind, mine: o.owner.kind === "citizen" && o.owner.id === citizen })) : [],
     caves: rows.map(o => ({ id: o._id, mine: !o.hiddenBy && o.owner.kind === "citizen" && o.owner.id === citizen, cave: o.data as Cave })),
     standing: [], present: [], incomplete: false,
     body: LAW.natural.movement.bodyHeightMeters, beach: LAW.civil.sand.beachHighestMeters,
   };
-  if (!digging) return survey;
+  if (!digging && !sailing) return survey;
   const now = Date.now();
-  const cutoff = now - LAW.natural.presence.presenceTimeoutSeconds * 1000;
-  const people = await ctx.db.query("presence").withIndex("by_reality_at", q => q.eq("reality", "main").gt("at", cutoff)).collect();
-  const visitors = await visitorAvatarsInForce(ctx)
-    ? await ctx.db.query("visitorPresence").withIndex("by_at", q => q.gt("at", cutoff)).collect()
-    : [];
-  survey.present = [...people, ...visitors].map(({ position: { x, z } }) => ({ x, z }));
+  if (digging) {
+    const cutoff = now - LAW.natural.presence.presenceTimeoutSeconds * 1000;
+    const people = await ctx.db.query("presence").withIndex("by_reality_at", q => q.eq("reality", "main").gt("at", cutoff)).collect();
+    const visitors = await visitorAvatarsInForce(ctx)
+      ? await ctx.db.query("visitorPresence").withIndex("by_at", q => q.gt("at", cutoff)).collect()
+      : [];
+    survey.present = [...people, ...visitors].map(({ position: { x, z } }) => ({ x, z }));
+  }
   const page = await ctx.db.query("objects").withIndex("by_carved", q =>
     q.eq("reality", "main").eq("carved", undefined).eq("removedBy", undefined))
     .paginate({ cursor: null, numItems: 1024, maximumBytesRead: 6 * 1024 * 1024 });
   survey.incomplete = !page.isDone;
   for (const o of page.page) {
-    if (!o.mesh) {
-      survey.standing.push(bounds(o));
-      continue;
-    }
-    const transform = {
-      position: [o.position.x, o.position.y, o.position.z] as Vec3,
-      rotation: o.rotation as Vec3 | undefined, scale: o.scale, instances: o.instances,
-    };
-    survey.standing.push(buildEnvelope(measuredOf(o.mesh), transform, o.plaque ?? null, o.materials ?? {}).bounds);
+    survey.standing.push({ ...obstacle(o), id: o._id, ...(o.motion ? { motion: o.motion } : {}) });
   }
   for (const o of await ctx.db.query("sandBuilds").withIndex("by_reality", q => q.eq("reality", "main")).collect()) {
     if (o.expiresAt > now) survey.standing.push(bounds(o));
@@ -86,7 +86,7 @@ export async function caveSurvey(ctx: QueryCtx, citizen?: Id<"citizens">, diggin
   return survey;
 }
 
-async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"agentKeys"> | undefined, objectIds: string[], digging = false) {
+async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"agentKeys"> | undefined, objectIds: string[], digging = false, sailing = false) {
   const me = await ctx.db.get("citizens", citizen);
   const existing: [string, ExistingObject][] = [];
   const revisions: { id: string; version: Id<"events">; glb: Id<"_storage">; feature?: string }[] = [];
@@ -108,13 +108,13 @@ async function worldContext(ctx: QueryCtx, citizen: Id<"citizens">, key: Id<"age
     siteRow && siteRow.expiresAt > Date.now()
       ? { id: siteRow._id, x: siteRow.x, z: siteRow.z, radius: siteRow.radius, title: siteRow.title, ...(siteRow.protected ? { protectedId: siteRow.protected } : {}) }
       : null;
-  return { authorName: me?.name ?? "", existing, revisions, handlesTaken, site, caveContext: await caveSurvey(ctx, citizen, digging) };
+  return { authorName: me?.name ?? "", existing, revisions, handlesTaken, site, caveContext: await caveSurvey(ctx, citizen, digging, sailing) };
 }
 
 /** What the plan will be checked against. Read by the evaluating action. */
 export const context = internalQuery({
-  args: { citizen: v.id("citizens"), key: v.optional(v.id("agentKeys")), objectIds: v.array(v.string()), digging: v.optional(v.boolean()) },
-  handler: async (ctx, { citizen, key, objectIds, digging }) => await worldContext(ctx, citizen, key, objectIds, digging),
+  args: { citizen: v.id("citizens"), key: v.optional(v.id("agentKeys")), objectIds: v.array(v.string()), digging: v.optional(v.boolean()), sailing: v.optional(v.boolean()) },
+  handler: async (ctx, { citizen, key, objectIds, digging, sailing }) => await worldContext(ctx, citizen, key, objectIds, digging, sailing),
 });
 
 /** A resolved object with its files, as the action hands it to `land` or `saveDraft`. */
@@ -179,18 +179,26 @@ export const land = internalMutation({
       }
     }
     const objectIds = calls.flatMap((c) => (c.hook === "object.revise" || c.hook === "object.remove" ? [c.object] : []));
-    const context = await worldContext(ctx, args.citizen, args.key, objectIds, calls.some(c => c.hook.startsWith("cave.")));
+    const context = await worldContext(ctx, args.citizen, args.key, objectIds, calls.some(needsSurvey), needsOceanSurvey(calls));
     const measured = Object.fromEntries(Object.entries(meshes).map(([id, m]) => [id, measuredOf(m)]));
     const result = checkPlacements(placementInput(calls, measured, args.materials as Record<string, MaterialGraph>, context, true));
     if (result.refusals.length) return { ok: false, refusals: result.refusals };
     const requests = result.objects.map(o => meshRequest(calls[o.call]!));
-    const checked = requests.some(Boolean) && args.reuse ? await ctx.db.get("drafts", args.reuse.draft) : null;
+    const checked = (requests.some(Boolean) || result.objects.some(o => o.motion)) && args.reuse ? await ctx.db.get("drafts", args.reuse.draft) : null;
     const previews = checked?.objects as (DraftObjectView & { glb: Id<"_storage"> })[] | undefined;
     const features = new Map<number, MeshFeature>();
     for (const [i, o] of result.objects.entries()) {
       const call = calls[o.call]!;
       const request = requests[i], preview = previews?.[i];
+      if (o.motion && request?.kind.startsWith("portal_")) {
+        return { ok: false, refusals: [{ call: o.call, hook: call.hook, code: "BAD_PORTAL", message: "Portal decks must be stationary." }] };
+      }
       const prior = context.revisions.find(r => r.id === o.object);
+      if (o.motion && (!checked || !sameMaker(checked, args) || checked.planHash !== args.planHash ||
+          !preview?.motion || preview.version !== (prior?.version ?? null) || preview.object !== (o.object ?? null) ||
+          preview.glb !== (o.mesh ? meshes[o.mesh]?.glb : prior?.glb))) {
+        return { ok: false, refusals: [{ call: o.call, hook: call.hook, code: "NOT_CHECKED", message: "Check and inspect a full lap for this version before committing." }] };
+      }
       if (!request && !preview?.feature && !(prior?.feature && changesGeometry(call))) continue;
       if (!request || !checked || checked.planHash !== args.planHash || !sameMaker(checked, args) ||
           (call.hook !== "object.place" && call.hook !== "object.revise") || (call.hook === "object.revise" && !prior) ||
@@ -225,6 +233,7 @@ export const land = internalMutation({
 
     const objects: BuiltObject[] = result.objects.map((o: ResolvedObject, i) => ({
       kind: o.kind,
+      ...(o.motion ? { motion: o.motion } : {}),
       ...(features.has(i) ? { feature: features.get(i)! } : {}),
       ...(o.cave ? { cave: o.cave } : {}),
       ...(o.object ? { object: o.object } : {}),
@@ -396,6 +405,7 @@ export const dropFiles = internalMutation({
 });
 
 export interface DraftObjectView {
+  motion?: Motion;
   feature?: MeshFeature;
   version?: string | null;
   cave?: Cave;
@@ -463,11 +473,14 @@ export const near = internalQuery({
     const out = [];
     for (const o of rows) {
       if (o.hiddenBy || o.removedBy || o.visibility !== "public") continue;
-      if (Math.hypot(o.position.x - x, o.position.z - z) > radius) continue;
+      const m = motionEnabled ? o.motion : undefined, distance = Math.hypot(x, z);
+      if (Math.hypot(o.position.x - x, o.position.z - z) > radius &&
+          (!m || m.blocked || distance + radius < m.inner || distance - radius > m.outer)) continue;
       const owner = o.owner.kind === "citizen" ? (await ctx.db.get("citizens", o.owner.id))?.name : o.owner.name;
       out.push({
         id: o._id,
         name: o.name ?? o.kind,
+        ...(m ? { motion: m } : {}),
         ...(o.carved ? { cave: o.data as Cave } : {}),
         handle: o.handle ?? null,
         by: owner ?? "",
