@@ -563,6 +563,7 @@ export async function startHolo(
   });
 
   const inspect = attachInspect({ canvas: renderer.domElement, camera, layer: objects.layer, scene: world.scene, ground: (x, z) => world.groundHeight(x, z) });
+  if (!objects.preview) world.beforeRender.push(inspect.readPlaque);
   stopInspect = () => inspect.dispose();
   const projected = new Vector3();
   const portrait = people ? createPortraitCapture({
