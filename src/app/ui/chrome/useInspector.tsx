@@ -32,6 +32,7 @@ export interface Inspector {
 }
 
 interface Picked {
+  inscription?: string;
   id: string;
   x: number;
   y: number;
@@ -81,10 +82,10 @@ export function useInspector({ view, onOpenRecord, closed = false }: {
   const inspectAt = useCallback(
     (clientX: number, clientY: number): boolean => {
       if (!view || closed) return false;
-      const { id } = view.inspect.pick(clientX, clientY);
+      const { id, inscription } = view.inspect.pick(clientX, clientY);
       const at = Date.now();
       if (id === null || !cardFacts(rowsNow.current.find((r) => r.id === id), undefined, at)) return false;
-      setPicked({ id, x: clientX, y: clientY, eye: view.inspect.eye(), at });
+      setPicked({ id, inscription, x: clientX, y: clientY, eye: view.inspect.eye(), at });
       return true;
     },
     [view, closed],
@@ -139,6 +140,7 @@ export function useInspector({ view, onOpenRecord, closed = false }: {
       <InspectCard
         key={`${picked.id}:${picked.at}`}
         facts={facts}
+        inscription={row?.plaque?.text === picked.inscription ? picked.inscription : undefined}
         portrait={row && boothTitle(row) && view?.portrait ? () => view.portrait!(row) : undefined}
         nearby={row && view ? () => portraitRange(row.position, view.position()) : undefined}
         x={picked.x}

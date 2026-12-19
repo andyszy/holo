@@ -24,6 +24,7 @@ import {
   type Camera,
   type DirectionalLight,
   type Object3D,
+  type Raycaster,
 } from "three";
 import type { MeshStandardNodeMaterial } from "three/webgpu";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -480,10 +481,23 @@ export class ObjectsLayer {
     return new Box3().setFromObject(e.group);
   }
 
-  /**
-   * The objects a click could pick: drawn, and faded in at least halfway. Read
-   * once per click; nothing here runs per frame.
-   */
+  /** Only a front-face hit warrants the more expensive world occlusion check. */
+  plaqueAt(raycaster: Raycaster) {
+    let nearest: { id: string; text: string; distance: number } | null = null;
+    for (const e of this.entries.values()) {
+      if (!e.plaque || !e.data.plaque || !e.ready || !e.group.visible || e.uniforms.fade < 0.5) continue;
+      const face = e.plaque.getObjectByName("PlaqueFace");
+      if (!face) continue;
+      face.updateWorldMatrix(true, false);
+      const hit = raycaster.intersectObject(face, false)[0];
+      if (hit && (!nearest || hit.distance < nearest.distance)) {
+        nearest = { id: e.data.id, text: e.data.plaque.text, distance: hit.distance };
+      }
+    }
+    return nearest;
+  }
+
+  /** The objects a click or plaque sightline could meet: drawn, and faded in at least halfway. */
   pickTargets(): PickTarget[] {
     const out: PickTarget[] = [];
     for (const e of this.entries.values()) {

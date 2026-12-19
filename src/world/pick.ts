@@ -1,6 +1,6 @@
 /**
  * Picking: which object a ray from the eye meets first. Plain maths on numbers
- * and three's types, run once per click or tap and never per frame.
+ * and three's types, run for clicks, taps and plaque sightlines.
  *
  * Bounds first, then triangles. An object is a candidate only when the ray
  * meets its box, and it is picked only when the ray meets one of its
@@ -48,6 +48,12 @@ export interface PickResult {
   triangles: number;
   /** The budget ran out before every candidate was tried. */
   exhausted: boolean;
+}
+
+/** The host's own geometry can hide a plaque, so matching just its id isn't enough. */
+export function visibleInscription(face: (PickHit & { text: string }) | null, result: PickResult): string | undefined {
+  if (!face || result.exhausted || result.hit?.id !== face.id) return undefined;
+  return Math.abs(result.hit.distance - face.distance) < 1e-5 ? face.text : undefined;
 }
 
 export interface PickOptions {

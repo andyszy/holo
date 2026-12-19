@@ -173,10 +173,10 @@ interface Layout {
 }
 
 /** "Holo · founded 12/14/2026 by Andy Szybalski" -> heading "HOLO", body paragraphs. */
-function splitText(text: string): Layout {
+function splitText(text: string, bronze: boolean): Layout {
   const parts = text.split(" · ").map((s) => s.trim()).filter((s) => s.length > 0);
   // A dedication reads best with its "by ..." on a line of its own.
-  const byLine = (para: string) => para.split(/ (?=by )/);
+  const byLine = (para: string) => para.split(bronze ? / (?=by @)/ : / (?=by )/);
   if (parts.length > 1) return { heading: parts[0]!.toUpperCase(), body: parts.slice(1).flatMap(byLine) };
   const lines = text.split("\n").map((s) => s.trim());
   if (lines.length > 1) return { heading: lines[0]!, body: [lines.slice(1).join("\n")] };
@@ -207,36 +207,42 @@ function layoutText(
   wPx: number,
   innerW: number,
   scale: number,
+  bronze: boolean,
 ): { lines: Placed[]; height: number } {
   const family = fontFamily();
   const lines: Placed[] = [];
   let y = 0;
   let headingSize = 0;
   if (layout.heading) {
-    headingSize = wPx * 0.16 * scale;
+    headingSize = wPx * (bronze && layout.body.length ? 0.125 : 0.16) * scale;
     const spacing = headingSize * 0.08;
     let font = `800 ${headingSize}px ${family}`;
     ctx.font = font;
     setSpacing(ctx, spacing);
-    const width = ctx.measureText(layout.heading).width;
+    const headings = bronze && !layout.body.length ? wrapBalanced(ctx, layout.heading, innerW) : [layout.heading];
+    const width = Math.max(...headings.map((line) => ctx.measureText(line).width));
     if (width > innerW) {
       headingSize *= innerW / width;
       font = `800 ${headingSize}px ${family}`;
     }
-    y += headingSize * 0.5;
-    lines.push({ text: layout.heading, font, size: headingSize, y, spacing: headingSize * 0.08 });
-    y += headingSize * 0.5;
+    for (const text of headings) {
+      y += headingSize * 0.5;
+      lines.push({ text, font, size: headingSize, y, spacing: headingSize * 0.08 });
+      y += headingSize * 0.5;
+    }
   }
   if (layout.body.length > 0) {
     // Large enough to read from 3 m; shrunk (to a floor) so each line fits unbroken.
     let bodySize = wPx * 0.092 * scale;
-    ctx.font = `600 ${bodySize}px ${family}`;
+    const weight = bronze ? 800 : 600;
+    if (bronze) setSpacing(ctx, 0);
+    ctx.font = `${weight} ${bodySize}px ${family}`;
     const widest = Math.max(...layout.body.map((para) => ctx.measureText(para).width));
     if (widest > innerW * 0.92) bodySize = Math.max(wPx * 0.075 * scale, (bodySize * innerW * 0.92) / widest);
-    const font = `600 ${bodySize}px ${family}`;
+    const font = `${weight} ${bodySize}px ${family}`;
     ctx.font = font;
     setSpacing(ctx, bodySize * 0.02);
-    if (layout.heading) y += headingSize * 0.5; // room for the rule
+    if (layout.heading) y += headingSize * (bronze ? 0.4 : 0.5); // room for the rule
     const bodyLines = layout.body.flatMap((para) => wrapBalanced(ctx, para, innerW * 0.92));
     for (const text of bodyLines) {
       y += bodySize * 0.68;
@@ -305,23 +311,36 @@ function planFace(spec: PlaqueSpec, style: "bronze" | "painted") {
   const faceW = Math.max(0.05, spec.width - 2 * BEVEL);
   const wPx = Math.min(MAX_PX, Math.max(256, Math.round(faceW * PX_PER_M)));
   const pxPerM = wPx / faceW;
-  const layout = splitText(spec.text);
+  const bronze = style === "bronze";
+  const layout = splitText(spec.text, bronze);
   const margin = wPx * (style === "bronze" ? 0.1 : 0.08);
   const innerW = wPx - 2 * margin;
   const measure = makeCanvas(8, 8).ctx;
-  let block = layoutText(measure, layout, wPx, innerW, 1);
+  const fit = (scale: number) => layoutText(measure, layout, wPx, innerW, scale, bronze);
+  let block = fit(1);
   let hPx: number;
   if (spec.height !== undefined) {
     hPx = Math.max(64, Math.round((spec.height - 2 * BEVEL) * pxPerM));
-    const avail = hPx - 2 * margin;
-    if (block.height > avail) block = layoutText(measure, layout, wPx, innerW, avail / block.height);
+    if (bronze) hPx = Math.min(MAX_PX, hPx);
+    const avail = hPx - 2 * (bronze ? Math.min(margin, hPx * 0.16) : margin);
+    if (bronze && block.height > avail) {
+      // Wrapping changes as type shrinks. Fit the final line count, not the initial one.
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 10; i++) {
+        const mid = (lo + hi) / 2;
+        const candidate = fit(mid);
+        if (candidate.height <= avail) lo = mid;
+        else hi = mid;
+      }
+      block = fit(lo);
+    } else if (block.height > avail) block = fit(avail / block.height);
   } else {
     hPx = Math.round(block.height + 2 * margin);
   }
   hPx = Math.min(MAX_PX, hPx);
   const top = (hPx - block.height) / 2;
   const faceH = hPx / pxPerM;
-  return { wPx, hPx, faceW, faceH, margin, lines: block.lines, top, hasHeading: layout.heading !== null && layout.body.length > 0 };
+  return { wPx, hPx, faceW, faceH, margin, maxWidth: bronze ? innerW : undefined, lines: block.lines, top, hasHeading: layout.heading !== null && layout.body.length > 0 };
 }
 
 type Plan = ReturnType<typeof planFace>;
@@ -339,20 +358,21 @@ function drawText(ctx: CanvasRenderingContext2D, plan: Plan, fill: string) {
     ctx.font = line.font;
     setSpacing(ctx, line.spacing);
     // letterSpacing adds trailing space after the last glyph; recentre.
-    ctx.fillText(line.text, plan.wPx / 2 + line.spacing / 2, plan.top + line.y);
+    ctx.fillText(line.text, plan.wPx / 2 + line.spacing / 2, plan.top + line.y, plan.maxWidth);
   }
   setSpacing(ctx, 0);
 }
 
-/** Height map: rim, a short rule under the heading, and the letters, white on black. */
+/** Red records all relief; green records only the unblurred lettering. */
 function drawBronzeHeight(ctx: CanvasRenderingContext2D, plan: Plan) {
   const { wPx, hPx } = plan;
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, wPx, hPx);
   // Outer raised border, with a thin bead inside it.
-  const rimW = wPx * 0.022;
-  const inset = wPx * 0.03;
-  ctx.strokeStyle = "#fff";
+  const trim = Math.min(wPx, hPx * 2);
+  const rimW = trim * 0.022;
+  const inset = trim * 0.03;
+  ctx.strokeStyle = "#f00";
   ctx.lineWidth = rimW;
   roundRect(ctx, inset, inset, wPx - 2 * inset, hPx - 2 * inset, wPx * 0.03);
   ctx.stroke();
@@ -361,24 +381,25 @@ function drawBronzeHeight(ctx: CanvasRenderingContext2D, plan: Plan) {
   roundRect(ctx, bead, bead, wPx - 2 * bead, hPx - 2 * bead, wPx * 0.018);
   ctx.stroke();
   drawText(ctx, plan, "#fff");
+  ctx.fillStyle = "#f00";
   if (plan.hasHeading) {
     const heading = plan.lines[0]!;
     const y = plan.top + heading.y + heading.size * 0.5 + heading.size * 0.22;
     const half = wPx * 0.09;
-    ctx.lineWidth = wPx * 0.006;
+    ctx.lineWidth = trim * 0.006;
     ctx.beginPath();
     ctx.moveTo(wPx / 2 - half, y);
     ctx.lineTo(wPx / 2 + half, y);
     ctx.stroke();
     for (const s of [-1, 1]) {
       ctx.beginPath();
-      ctx.arc(wPx / 2 + s * (half + wPx * 0.016), y, wPx * 0.0065, 0, Math.PI * 2);
+      ctx.arc(wPx / 2 + s * (half + wPx * 0.016), y, trim * 0.0065, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 }
 
-/** Normal map and mask (R: relief 0..1, G: recess where patina gathers) from the height canvas. */
+/** Normal map and mask (R: relief, G: recess where patina gathers, B: lettering). */
 function bronzeMaps(ctx: CanvasRenderingContext2D, plan: Plan): { normal: DataTexture; mask: DataTexture } {
   const { wPx: w, hPx: h } = plan;
   const img = ctx.getImageData(0, 0, w, h).data;
@@ -413,7 +434,7 @@ function bronzeMaps(ctx: CanvasRenderingContext2D, plan: Plan): { normal: DataTe
       const recess = Math.min(1, Math.max(0, wide[i]! * 2.2)) * (1 - Math.min(1, hv * 2.5));
       mask[o] = Math.round(hv * 255);
       mask[o + 1] = Math.round(recess * 255);
-      mask[o + 2] = 0;
+      mask[o + 2] = img[i * 4 + 1]!;
       mask[o + 3] = 255;
     }
   }
@@ -430,12 +451,15 @@ function bronzeFaceMaterial(normalTex: Texture, maskTex: Texture, size: { w: num
   const cloud = mx_fractal_noise_float(p.mul(9), 3, 2, 0.5, 1); // blotchy patina
   const grain = mx_noise_float(p.mul(vec3(420, 420, 1))); // sand-cast texture
 
-  const polished = smoothstep(0.62, 0.92, relief);
+  const letters = mask.b;
+  const polished = smoothstep(0.62, 0.92, relief).max(letters);
+  // Keep a warm minimum luminance on the strokes, even away from the sun.
+  m.emissiveNode = vec3(0.85, 0.57, 0.25).mul(letters);
   const bright = vec3(0.78, 0.53, 0.27).mul(grain.mul(0.04).add(0.97));
   const brown = vec3(0.055, 0.032, 0.017).mul(cloud.mul(0.35).add(1));
   const verdigris = vec3(0.13, 0.2, 0.165);
   const green = recess.mul(cloud.mul(0.6).add(0.75)).add(cloud.mul(0.15)).saturate().mul(polished.oneMinus());
-  const field = mix(brown, verdigris, green.mul(0.7));
+  const field = mix(brown, verdigris, green.mul(0.28));
   m.colorNode = mix(field, bright, polished);
   m.metalnessNode = mix(mix(float(0.35), float(0.05), green), float(1), polished);
   m.roughnessNode = mix(
