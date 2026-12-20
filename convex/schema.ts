@@ -945,26 +945,23 @@ export default defineSchema({
     expiresAt: v.number(),
     /** Its share card's picture (convex/share.ts), deleted when it washes away. */
     card: v.optional(v.id("_storage")),
-    /** What its agent asked to be called, already checked (src/hooks/agent.ts agentName), for its share page. */
-    called: v.optional(v.string()),
   }).index("by_reality", ["reality"]),
 
   /**
    * Share cards (LAWS/natural/building.md, "Share links"): a picture of a
    * built thing for its share page, made when a build that places or revises
-   * it lands, and the name its agent gave. A revision adds a row; the newest
-   * is shown. Not part of the record: the picture shows what the record holds.
+   * it lands, and the name its agent gave. Only the current version is shown.
    */
   shareCards: defineTable({
     object: v.id("objects"),
     /** Absent when the picture could not be made: the card falls back to the island. */
     picture: v.optional(v.id("_storage")),
     called: v.optional(v.string()),
-    at: v.number(),
+    version: v.id("events"),
     /** The sand build this thing was, when its visitor kept it on joining: its sand link now shows this thing. */
     sand: v.optional(v.id("sandBuilds")),
   })
-    .index("by_object", ["object", "at"])
+    .index("by_object", ["object", "version"])
     .index("by_sand", ["sand"]),
 
   /**

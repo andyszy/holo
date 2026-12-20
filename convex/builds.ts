@@ -328,8 +328,7 @@ export async function keepSand(ctx: MutationCtx, citizen: Id<"citizens">, visito
       await ctx.db.insert("shareCards", {
         object: made._id,
         ...(sand.card ? { picture: sand.card } : {}),
-        ...(sand.called ? { called: sand.called } : {}),
-        at: Date.now(),
+        version: made.updatedBy,
         sand: id,
       });
     }
@@ -441,7 +440,7 @@ export const dropDraft = internalMutation({
   },
 });
 
-/** Delete files the action stored for a plan that was then refused. */
+/** Delete uncommitted files from a refused plan or superseded share render. */
 export const dropFiles = internalMutation({
   args: { files: v.array(v.id("_storage")) },
   handler: async (ctx, { files }) => {

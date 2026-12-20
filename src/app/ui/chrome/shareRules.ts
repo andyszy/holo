@@ -6,6 +6,7 @@
  * first on a phone, where most people have no agent at hand. A citizen sees none.
  */
 import { type ShareAnswer, shareCredit, shareHeadline } from "@/hooks/share";
+import { poseAt } from "@/hooks/motion";
 import { LAW } from "../../../../convex/law";
 import { WELCOME_BODY, type WelcomeAction, welcomeActions } from "./welcomeRules";
 
@@ -43,7 +44,11 @@ export function shareActions(phone: boolean, citizen: boolean): WelcomeAction[] 
 }
 
 /** Where the page stands its visitor: the thing's placement, or null to arrive as everyone does. */
-export function sharePlace(answer: ShareAnswer | "unreachable" | undefined) {
+export function sharePlace(answer: ShareAnswer | "unreachable" | undefined, seconds: number) {
   if (!answer || answer === "unreachable") return null;
-  return answer.status === "standing" || answer.status === "gone" ? answer.place : null;
+  if (answer.status !== "standing" && answer.status !== "gone") return null;
+  const place = answer.place;
+  if (!place.motion || place.motion.blocked) return place;
+  const { x, z, yaw } = poseAt(place.motion, seconds);
+  return { ...place, position: { ...place.position, x, z }, rotation: [0, yaw + (place.rotation[1] ?? 0), 0] };
 }

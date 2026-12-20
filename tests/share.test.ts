@@ -83,7 +83,7 @@ describe("share addresses and words", () => {
   test("the credit names the citizen, the agent and the model, and leaves out what is not known", () => {
     expect(shareCredit(standing)).toBe("mika’s Claude built it, with claude-opus-5-5.");
     expect(shareCredit({ ...standing, called: null, model: null })).toBe("mika’s agent built it.");
-    expect(shareCredit({ ...standing, sand: true, by: null, name: null })).toBe("A visitor’s Claude built it in sand, with claude-opus-5-5.");
+    expect(shareCredit({ ...standing, sand: true, by: null, name: null })).toBe("A visitor’s agent built it in sand.");
     // On the card the model has a line of its own, so a name like claude-opus-5-5 never breaks at a hyphen.
     expect(shareCardCredit(standing)).toBe("mika’s Claude built it,\nwith claude-opus-5-5.");
     expect(shareCardCredit({ ...standing, model: null })).toBe("mika’s Claude built it.");
@@ -113,8 +113,16 @@ describe("share addresses and words", () => {
     );
     expect(shareCard(standing, true).body).toBe("mika’s Claude built it, with claude-opus-5-5.");
     expect(shareCard({ status: "washed", sand: true }, false).lead).toBe("The sea took this one");
-    expect(sharePlace(standing)).toEqual(standing.place);
-    expect(sharePlace({ status: "washed", sand: true })).toBeNull();
+    expect(sharePlace(standing, 0)).toEqual(standing.place);
+    expect(sharePlace({ status: "washed", sand: true }, 0)).toBeNull();
+  });
+
+  test("a sailing build opens at its current position, not its mooring", () => {
+    const motion = { radius: 300, phase: 0, period: 1200, yaw: 0, inner: 295, outer: 305, blocked: false };
+    const place = sharePlace({ ...standing, place: { ...standing.place, motion } }, 300);
+    expect(place?.position.x).toBeCloseTo(300);
+    expect(place?.position.z).toBeCloseTo(0);
+    expect(place?.rotation[1]).toBeCloseTo(Math.PI / 2);
   });
 
   test("preview fetchers may read share links on every deployment", () => {
@@ -164,7 +172,10 @@ describe("a landed build's share link", () => {
     const a = await find(t, String(seq));
     expect(a).toMatchObject({ status: "standing", sand: false, name: "A blue cup", by: "mika", called: "Claude", model: "claude-opus-5-5" });
     if (a.status !== "standing") throw new Error(a.status);
-    expect(a.picture).toMatch(/^https?:\/\//);
+    expect(a.picture).toBe(`/api/v1/share-picture?ref=${seq}`);
+    const picture = await t.fetch(a.picture!);
+    expect(picture.status).toBe(200);
+    expect(picture.headers.get("cache-control")).toBe("no-store");
   });
 
   test("a thing taken down or removed shows only the spot", async () => {
@@ -172,10 +183,36 @@ describe("a landed build's share link", () => {
     const mika = await citizenWithKey(t, "mika");
     const r = await commitCup(t, mika, "A rude cup", 0, -40);
     if (!r.ok) throw new Error("refused");
+    const before = await find(t, String(r.event!.seq));
+    if (before.status !== "standing" || !before.picture) throw new Error("missing picture");
     await t.mutation(internal.takedowns.takeDownFor, { target: r.event!.id, reason: "Rude." });
+    expect((await t.fetch(before.picture)).status).toBe(404);
     const a = await find(t, String(r.event!.seq));
     expect(a.status).toBe("gone");
     expect(JSON.stringify(a)).not.toMatch(/rude|mika|Claude/i);
+  });
+
+  test("a revision targets the second cup while removing the first leaves its original link empty", async () => {
+    const t = world();
+    const who = await citizenWithKey(t, "mika");
+    async function commit(plan: { calls: unknown[] }) {
+      await t.mutation(internal.sites.claim, { ...who, x: 0, z: -40, radius: 3, title: "Cups", etaMinutes: 10 });
+      await markChecked(t, plan, who);
+      const r = await t.action(internal.buildNode.run, { ...who, keyName: "laptop", plan, mode: "commit" });
+      if (!r.ok || !r.event) throw new Error(JSON.stringify(r));
+      return r.event;
+    }
+    const plan = cupPlan("First", [0, groundHeight(0, -40), -40]);
+    const second = { ...plan.calls[2], name: "Second", position: [1, groundHeight(1, -40), -40] };
+    const original = await commit({ ...plan, calls: [...plan.calls, second] });
+    const before = await find(t, String(original.seq));
+    if (before.status !== "standing" || !before.picture) throw new Error("missing picture");
+    expect(before.name).toBe("First");
+    const revision = await commit({ calls: [{ hook: "object.revise", object: original.objects[1], name: "Revised" }] });
+    expect(await find(t, String(revision.seq))).toMatchObject({ status: "standing", name: "Revised", model: null });
+    await commit({ calls: [{ hook: "object.remove", object: original.objects[0] }] });
+    expect(await find(t, String(original.seq))).toMatchObject({ status: "gone", place: { position: before.place.position } });
+    expect((await t.fetch(before.picture)).status).toBe(404);
   });
 
   test("a number that is not a public build shows nothing", async () => {
@@ -196,9 +233,9 @@ describe("a landed build's share link", () => {
     expect(r.ok, JSON.stringify(r)).toBe(true);
     if (!r.ok) return;
     expect(r.share?.url).toBe(`https://holo.build/b/sand-${r.sand!.id}`);
-    expect(r.share?.text).toBe(`My Claude built this in sand on Holo’s beach. It washes away in ${LAW.civil.sand.lifetimeHours} hours: ${r.share?.url}`);
+    expect(r.share?.text).toBe(`My agent built this in sand on Holo’s beach. It washes away in ${LAW.civil.sand.lifetimeHours} hours: ${r.share?.url}`);
     const a = await find(t, `sand-${r.sand!.id}`);
-    expect(a).toMatchObject({ status: "standing", sand: true, name: null, by: null, called: "Claude" });
+    expect(a).toMatchObject({ status: "standing", sand: true, name: null, by: null, called: null, model: null });
     expect(JSON.stringify(a)).not.toContain("Something rude");
 
     const card = await t.run(async (ctx) => (await ctx.db.get("sandBuilds", r.sand!.id as Id<"sandBuilds">))?.card);
@@ -230,8 +267,9 @@ describe("a landed build's share link", () => {
     });
 
     const a = await find(t, `sand-${sandId}`);
-    expect(a).toMatchObject({ status: "standing", sand: false, name: "Something rude", by: "bea", called: "Claude" });
+    expect(a).toMatchObject({ status: "standing", sand: false, name: "Something rude", by: "bea", called: null });
     if (a.status !== "standing") throw new Error(a.status);
-    expect(a.picture).toBe(await t.run(async (ctx) => await ctx.storage.getUrl(card!)));
+    expect(await t.query(internal.share.picture, { ref: `sand-${sandId}` })).toBe(card);
+    expect((await t.fetch(a.picture!)).status).toBe(200);
   });
 });

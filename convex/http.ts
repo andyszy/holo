@@ -136,6 +136,13 @@ function refused(e: unknown, agent?: Agent): Response {
 const route = (path: string, method: "GET" | "POST" | "PUT" | "DELETE" | "OPTIONS", handler: (ctx: ActionCtx, req: Request) => Promise<Response>) =>
   http.route({ path, method, handler: httpAction(handler) });
 
+route("/api/v1/share-picture", "GET", async (ctx, req) => {
+  const ref = new URL(req.url).searchParams.get("ref") ?? "";
+  const id = await ctx.runQuery(internal.share.picture, { ref });
+  const blob = id ? await ctx.storage.get(id) : null;
+  return new Response(blob, { status: blob ? 200 : 404, headers: { "Cache-Control": "no-store", "Content-Type": "image/png" } });
+});
+
 async function workerBody(req: Request) {
   const token = process.env.HOLO_DRAFT_TOKEN?.trim();
   if (!token || !constantTimeEqual(req.headers.get("authorization") ?? "", `Bearer ${token}`)) {

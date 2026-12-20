@@ -6,6 +6,7 @@ import { fetchQuery } from "convex/nextjs";
 import { cache } from "react";
 
 import { api } from "../../../convex/_generated/api";
+import { convexSiteUrl } from "@/csp";
 import type { ShareAnswer } from "@/hooks/share";
 
 /** The answer, or null when the world could not be asked just now. Asked once per request, for the metadata and the page together. */
@@ -20,9 +21,10 @@ export const shareAnswer = cache(async (ref: string): Promise<ShareAnswer | null
 
 /** The thing's own picture as a data URL for the card, or null. Only Convex's own file address is fetched. */
 export async function pictureData(url: string | null): Promise<string | null> {
-  if (!url) return null;
+  const site = convexSiteUrl();
+  if (!site || !url?.startsWith("/api/v1/share-picture?")) return null;
   try {
-    const res = await fetch(url, { cache: "no-store" });
+    const res = await fetch(`${site}${url}`, { cache: "no-store" });
     if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/png")) return null;
     const bytes = Buffer.from(await res.arrayBuffer());
     return `data:image/png;base64,${bytes.toString("base64")}`;

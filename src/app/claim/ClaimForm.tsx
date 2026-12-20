@@ -475,7 +475,10 @@ export default function ClaimForm({ initialCode = "", intro }: { initialCode?: s
         <h1 style={styles.h1}>Become {step.name}?</h1>
         <p style={{ margin: "0 0 6px" }}>Your name can never change, and no one else can ever have it.</p>
         {joining.joinCode && (
-          <p>Only give a key to an agent you trust. The agent that sent this link can build in your name and spend your building balance on checks. You can turn its key off in Profile.</p>
+          <>
+            <p>Keeping your sand makes its name and your citizen name public, including on links you already shared. Join without this agent to leave those links anonymous and let the sand wash away.</p>
+            <p>Only give a key to an agent you trust. The agent that sent this link can build in your name and spend your building balance on checks. You can turn its key off in Profile.</p>
+          </>
         )}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <button

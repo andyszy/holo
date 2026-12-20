@@ -9,8 +9,8 @@ export const alt = "Something built in Holo, an island we all build together.";
 export const size = CARD_SIZE;
 export const contentType = CARD_TYPE;
 
-/** Ten minutes: a takedown reaches the card within that (the copies other services keep are theirs). */
-const SHARE_CARD_SECONDS = 600;
+/** Every request must reflect removals and takedowns. */
+const SHARE_CARD_SECONDS = 0;
 
 export default async function Image({ params }: { params: Promise<{ ref: string }> }) {
   const answer = await shareAnswer((await params).ref);

@@ -76,6 +76,7 @@ export function startDocument(origin: string): string {
     "6. Look at all four pictures in `draft.previews` and read the `review`. Fix problems and recheck.",
     `7. Commit the same plan, unchanged: \`${ask.commit}\``,
     `8. Send your person ${origin} followed by the \`link\` from the commit answer.`,
+    "   Warn first: keeping sand puts their citizen name on old links. Send `share.url`, `share.picture`, `share.text`.",
     `9. ${JOIN_STEP}`,
     "",
     "## Read next",

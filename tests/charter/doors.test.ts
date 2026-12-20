@@ -513,6 +513,7 @@ describe("the HTTP routes", () => {
     expect(routes).toEqual(
       [
         "GET /api/v1/guide",
+        "GET /api/v1/share-picture",
         "GET /api/v1/laws",
         "GET /api/v1/terrain",
         "POST /api/v1/terrain",

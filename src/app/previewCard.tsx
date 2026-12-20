@@ -83,8 +83,7 @@ async function seat(picture: string): Promise<{ src: string; left: number; top: 
  * the card splits: the island and the words on the left, and on the right the
  * thing on a warm light panel, standing on its shadow. The thing is never drawn
  * into the photo, whose light and scale it could not match.
- * `maxAge` is how long the card may be kept, in seconds: a share card's is short,
- * so a takedown reaches it soon (LAWS/natural/building.md, "Share links").
+ * `maxAge` is in seconds. Zero prevents storing share cards across takedowns.
  */
 export async function previewCard({
   headline,
@@ -171,5 +170,5 @@ export async function previewCard({
   const jpeg = await sharp(Buffer.from(await png.arrayBuffer()))
     .jpeg({ quality: 90, mozjpeg: true })
     .toBuffer();
-  return new Response(new Uint8Array(jpeg), { headers: { "content-type": CARD_TYPE, "cache-control": `public, max-age=${Math.min(3600, maxAge)}, s-maxage=${maxAge}` } });
+  return new Response(new Uint8Array(jpeg), { headers: { "content-type": CARD_TYPE, "cache-control": maxAge === 0 ? "no-store" : `public, max-age=${Math.min(3600, maxAge)}, s-maxage=${maxAge}` } });
 }

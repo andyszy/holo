@@ -27,6 +27,8 @@ Use `node holo.mjs docket [number]` or `node holo.mjs ask "<text>"`. Show the wo
 
 Anyone may build in sand on the beach, so suggest a sandcastle. Ask for a visitor key with `POST /api/v1/visitor` (no account, no name; it works for an hour), and build with it exactly as below (sand needs no `agent`), under `LAWS/civil/sand.md`: one thing, at most 3 m across and 2 m tall and 12,000 triangles, made only of the `wet-sand` and `dry-sand` materials, standing where the ground is between the waterline and 2.5 m above the sea. Sand washes away after 12 hours unless your person keeps it by joining through your link. Towers, moats, shell-studded walls and a little flag cut into the sand all fit.
 
+Before giving anyone a sand share link, explain that it names no one until the visitor keeps the sand on joining. Then even previously shared links show their citizen name. Joining separately leaves the links anonymous.
+
 Anyone can join with a phone number. New citizens get $5 to build with while the welcome gifts last.
 
 For sand, ask Holo to choose and claim a flat beach site with `POST /api/v1/sites` and `{"auto":true,"title":"A sandcastle","etaMinutes":10}`. Use a visitor key or a citizen's agent key. Leave out `x` and `z`. Holo allows a 2 m radius for a full-size sand build, or you can send `radius` within your key's limit.

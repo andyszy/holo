@@ -15,94 +15,115 @@
 import { v } from "convex/values";
 
 import type { Doc, Id } from "./_generated/dataModel";
+import type { BuildPayload } from "./kinds";
+import { bounds } from "./beach";
+import { motionEnabled } from "../src/hooks/motion";
 import { internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
 import { parseShareRef, type ShareAnswer, type SharePlace, type ShareRef } from "../src/hooks/share";
 
 /** The placement a share page stands its visitor by. */
-function placeOf(o: { position: { x: number; y: number; z: number }; rotation?: number[]; scale?: number; mesh?: { min: number[]; max: number[] } }): SharePlace {
+function placeOf(o: Doc<"objects"> | Doc<"sandBuilds">): SharePlace {
   return {
     position: o.position,
     rotation: o.rotation ?? [0, 0, 0],
     scale: o.scale ?? 1,
+    ...(motionEnabled && "motion" in o && o.motion && !o.motion.blocked ? { motion: o.motion } : {}),
+    ...("instances" in o && Array.isArray(o.instances) ? { instances: o.instances } : {}),
     mesh: o.mesh ? { min: o.mesh.min, max: o.mesh.max } : { min: [0, 0, 0], max: [0, 0, 0] },
   };
 }
 
-async function pictureUrl(ctx: QueryCtx, file: Id<"_storage"> | undefined): Promise<string | null> {
-  return file ? await ctx.storage.getUrl(file) : null;
-}
-
-/** The things a build placed that anyone may see named, first placed first; and the first that was public at all. */
-async function buildThings(ctx: QueryCtx, seq: number): Promise<{ standing: Doc<"objects"> | null; first: Doc<"objects"> | null }> {
+/** Never substitute a surviving sibling for the original subject. */
+async function subject(ctx: QueryCtx, seq: number) {
   const event = await ctx.db
     .query("events")
     .withIndex("by_reality_seq", (q) => q.eq("reality", "main").eq("seq", seq))
     .unique();
-  if (!event || event.kind !== "build.committed" || event.visibility !== "public") return { standing: null, first: null };
-  const made = (
-    await ctx.db
-      .query("objects")
-      .withIndex("by_created_by", (q) => q.eq("createdBy", event._id))
-      .collect()
-  ).filter((o) => o.visibility === "public");
-  made.sort((a, b) => a._creationTime - b._creationTime);
-  return { standing: made.find((o) => !o.hiddenBy && !o.removedBy) ?? null, first: made[0] ?? null };
+  if (!event || event.kind !== "build.committed" || event.visibility !== "public") return null;
+  const placed = await ctx.db.query("objects").withIndex("by_created_by", (q) => q.eq("createdBy", event._id)).first();
+  if (placed) return placed;
+  const revised = (event.payload as BuildPayload).objects[0]?.object;
+  const id = revised && ctx.db.normalizeId("objects", revised);
+  return id ? await ctx.db.get("objects", id) : null;
 }
 
-/** What a share link shows. Open to anyone: it shows only what the world shows everyone. */
+type Standing = Extract<ShareAnswer, { status: "standing" }>;
+type Resolved = Exclude<ShareAnswer, Standing> | (Omit<Standing, "picture"> & { picture: Id<"_storage"> | null });
+
+/** Storage URLs outlive takedowns. Only expose a path that rechecks visibility. */
 export const find = query({
   args: { ref: v.string() },
-  handler: async (ctx, { ref: raw }): Promise<ShareAnswer> => {
-    const ref = parseShareRef(raw);
-    if (!ref) return { status: "none" };
-    if ("sand" in ref) {
-      const id = ctx.db.normalizeId("sandBuilds", ref.sand);
-      const row = id ? await ctx.db.get("sandBuilds", id) : null;
-      if (!row && id) {
-        // Kept by its visitor on joining: the link shows the citizen's build it became (LAWS/civil/sand.md).
-        const kept = await ctx.db
-          .query("shareCards")
-          .withIndex("by_sand", (q) => q.eq("sand", id))
-          .first();
-        const object = kept ? await ctx.db.get("objects", kept.object) : null;
-        const event = object ? await ctx.db.get("events", object.createdBy) : null;
-        if (event) return await buildAnswer(ctx, event.seq);
-      }
-      if (!row || row.reality !== "main" || row.expiresAt <= Date.now()) return { status: "washed", sand: true };
-      return {
-        status: "standing",
-        sand: true,
-        name: null,
-        by: null,
-        called: row.called ?? null,
-        model: row.model ?? null,
-        place: placeOf(row),
-        picture: await pictureUrl(ctx, row.card),
-      };
-    }
-    return await buildAnswer(ctx, ref.seq);
+  handler: async (ctx, { ref }): Promise<ShareAnswer> => {
+    const answer = await resolve(ctx, ref);
+    if (answer.status !== "standing") return answer;
+    return { ...answer, picture: answer.picture ? `/api/v1/share-picture?ref=${encodeURIComponent(ref)}` : null };
   },
 });
 
+export const picture = internalQuery({
+  args: { ref: v.string() },
+  handler: async (ctx, { ref }) => {
+    const answer = await resolve(ctx, ref);
+    return answer.status === "standing" ? answer.picture : null;
+  },
+});
+
+async function resolve(ctx: QueryCtx, raw: string): Promise<Resolved> {
+  const ref = parseShareRef(raw);
+  if (!ref) return { status: "none" };
+  if ("sand" in ref) {
+    const id = ctx.db.normalizeId("sandBuilds", ref.sand);
+    const row = id ? await ctx.db.get("sandBuilds", id) : null;
+    if (!row && id) {
+      // Kept by its visitor on joining: the link shows the citizen's build it became (LAWS/civil/sand.md).
+      const kept = await ctx.db
+        .query("shareCards")
+        .withIndex("by_sand", (q) => q.eq("sand", id))
+        .first();
+      const object = kept ? await ctx.db.get("objects", kept.object) : null;
+      const event = object ? await ctx.db.get("events", object.createdBy) : null;
+      if (event) return await buildAnswer(ctx, event.seq);
+    }
+    if (!row || row.reality !== "main" || row.expiresAt <= Date.now()) return { status: "washed", sand: true };
+    return {
+      status: "standing",
+      sand: true,
+      name: null,
+      by: null,
+      called: null,
+      model: null,
+      place: placeOf(row),
+      picture: row.card ?? null,
+    };
+  }
+  return await buildAnswer(ctx, ref.seq);
+}
+
 /** What a citizen's build's link shows: its first thing as it stands now, or the spot it stood on. */
-async function buildAnswer(ctx: QueryCtx, seq: number): Promise<ShareAnswer> {
-  const { standing, first } = await buildThings(ctx, seq);
-  if (!standing) return first ? { status: "gone", sand: false, place: placeOf(first) } : { status: "none" };
+async function buildAnswer(ctx: QueryCtx, seq: number): Promise<Resolved> {
+  const standing = await subject(ctx, seq);
+  if (!standing || standing.reality !== "main" || standing.visibility !== "public") return { status: "none" };
+  if (standing.hiddenBy || standing.removedBy) {
+    const { min, max } = bounds(standing);
+    const position = { x: (min[0] + max[0]) / 2, y: standing.position.y, z: (min[2] + max[2]) / 2 };
+    return { status: "gone", sand: false, place: { position, rotation: [0, 0, 0], scale: 1, mesh: { min: [0, 0, 0], max: [0, 0, 0] } } };
+  }
   const card = await ctx.db
     .query("shareCards")
-    .withIndex("by_object", (q) => q.eq("object", standing._id))
-    .order("desc")
+    .withIndex("by_object", (q) => q.eq("object", standing._id).eq("version", standing.updatedBy))
     .first();
   const by = standing.owner.kind === "citizen" ? ((await ctx.db.get("citizens", standing.owner.id))?.name ?? null) : null;
+  const version = await ctx.db.get("events", standing.updatedBy);
+  const build = version?.kind === "build.committed" && version.visibility === "public" ? version.payload as BuildPayload : null;
   return {
     status: "standing",
     sand: false,
     name: standing.name ?? null,
     by,
     called: card?.called ?? null,
-    model: standing.model ?? null,
+    model: build?.agent?.model ?? null,
     place: placeOf(standing),
-    picture: await pictureUrl(ctx, card?.picture),
+    picture: card?.picture ?? null,
   };
 }
 
@@ -124,22 +145,25 @@ export const source = internalQuery({
 export const keep = internalMutation({
   args: {
     object: v.optional(v.id("objects")),
+    version: v.optional(v.id("events")),
     sand: v.optional(v.id("sandBuilds")),
     picture: v.optional(v.id("_storage")),
     called: v.optional(v.string()),
   },
-  handler: async (ctx, { object, sand, picture, called }): Promise<{ ref: ShareRef; name: string | null } | null> => {
+  handler: async (ctx, { object, version, sand, picture, called }): Promise<{ ref: ShareRef; name: string | null } | null> => {
     if (sand) {
       const row = await ctx.db.get("sandBuilds", sand);
-      if (!row) return null;
-      await ctx.db.patch("sandBuilds", sand, { ...(picture ? { card: picture } : {}), ...(called ? { called } : {}) });
+      if (!row || row.expiresAt <= Date.now()) return null;
+      if (picture) await ctx.db.patch("sandBuilds", sand, { card: picture });
       return { ref: { sand }, name: null };
     }
-    if (!object) return null;
-    const row = await ctx.db.get("objects", object);
-    if (!row) return null;
-    await ctx.db.insert("shareCards", { object, ...(picture ? { picture } : {}), ...(called ? { called } : {}), at: Date.now() });
-    const event = await ctx.db.get("events", row.createdBy);
-    return event ? { ref: { seq: event.seq }, name: row.name ?? null } : null;
+    const row = object ? await ctx.db.get("objects", object) : null;
+    const event = version ? await ctx.db.get("events", version) : null;
+    if (!object || !row || !event || event.kind !== "build.committed" || event.visibility !== "public" ||
+        row.updatedBy !== event._id || row.visibility !== "public" || row.hiddenBy || row.removedBy) {
+      return null;
+    }
+    await ctx.db.insert("shareCards", { object, version: event._id, ...(picture ? { picture } : {}), ...(called ? { called } : {}) });
+    return { ref: { seq: event.seq }, name: row.name ?? null };
   },
 });

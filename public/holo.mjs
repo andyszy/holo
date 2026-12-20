@@ -366,6 +366,7 @@ async function commit(file) {
   const link = typeof j.link === "string" ? (j.link.startsWith("/") ? `${base}${j.link}` : j.link) : await standLink(j.objects);
   if (link) console.log(`link for your person: ${link}`);
   if (j.share?.url) {
+    if (j.sand) console.log("Before sharing: keeping this sand on joining puts your citizen name on previously anonymous links.");
     console.log(`share link: ${j.share.url}`);
     if (j.share.picture) console.log(`share picture: ${j.share.picture}`);
     if (j.share.text) console.log(`a line to post: ${j.share.text}`);

@@ -8,6 +8,9 @@
  * key and no code: it names something everyone can already see.
  */
 
+import type { Motion } from "./motion";
+import type { Instance } from "./plan";
+
 /** What a share address names. */
 export type ShareRef = { seq: number } | { sand: string };
 
@@ -36,6 +39,8 @@ export interface SharePlace {
   position: { x: number; y: number; z: number };
   rotation: number[];
   scale: number;
+  instances?: Instance[];
+  motion?: Motion;
   mesh: { min: number[]; max: number[] };
 }
 
@@ -69,7 +74,7 @@ const ISLAND = "an island we all build together";
 /** The sand card's headline in place of a name: sand has no name anyone answers for. */
 export const SAND_HEADLINE = "Built in sand on Holo’s beach";
 
-/** "mika's Claude", "mika's agent", "A visitor's Claude". */
+/** "mika's Claude", "mika's agent", "A visitor's agent". */
 function whose(a: { sand: boolean; by: string | null; called: string | null }): string {
   const agent = a.called ?? "agent";
   if (a.sand || !a.by) return `A visitor’s ${agent}`;
@@ -78,14 +83,13 @@ function whose(a: { sand: boolean; by: string | null; called: string | null }): 
 
 /** Who made it: "mika's Claude built it, with claude-opus-5-5." */
 export function shareCredit(a: Extract<ShareAnswer, { status: "standing" }>): string {
-  const made = a.sand ? "built it in sand" : "built it";
-  return `${whose(a)} ${made}${a.model ? `, with ${a.model}` : ""}.`;
+  if (a.sand) return "A visitor’s agent built it in sand.";
+  return `${whose(a)} built it${a.model ? `, with ${a.model}` : ""}.`;
 }
 
 /** The credit for a preview card, with the model on a line of its own so its name never breaks at a hyphen. */
 export function shareCardCredit(a: Extract<ShareAnswer, { status: "standing" }>): string {
-  const made = a.sand ? "built it in sand" : "built it";
-  return a.model ? `${whose(a)} ${made},\nwith ${a.model}.` : `${whose(a)} ${made}.`;
+  return !a.sand && a.model ? `${whose(a)} built it,\nwith ${a.model}.` : shareCredit(a);
 }
 
 /** The share card's headline: the thing's name, or the sand line. */
@@ -107,6 +111,6 @@ export function shareMeta(a: ShareAnswer): { title: string; description: string 
  */
 export function shareText(a: { sand: boolean; name: string | null; called: string | null }, url: string, sandHours: number): string {
   const agent = a.called ?? "agent";
-  if (a.sand || !a.name) return `My ${agent} built this in sand on Holo’s beach. It washes away in ${sandHours} hours: ${url}`;
+  if (a.sand) return `My agent built this in sand on Holo’s beach. It washes away in ${sandHours} hours: ${url}`;
   return `${a.name}, built by my ${agent} in Holo: ${url}`;
 }

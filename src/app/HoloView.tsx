@@ -384,10 +384,11 @@ export default function HoloView({
   // A share link stands its visitor in front of the thing, or on the spot where it stood. Once.
   const shareStood = useRef(false);
   useEffect(() => {
-    const place = sharePlace(share);
-    if (!view || !ready || !place || shareStood.current) return;
+    if (!view || !ready || !share || shareStood.current) return;
+    const place = sharePlace(share, view.worldTime());
+    if (!place) return;
     shareStood.current = true;
-    const spot = buildStandPoint([{ position: place.position, rotation: place.rotation, scale: place.scale, mesh: place.mesh } as Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">], view.groundHeight, view.halfViewWidth());
+    const spot = buildStandPoint([place as Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">], view.groundHeight, view.halfViewWidth());
     if (spot) view.standAt(spot.stand[0], spot.stand[1], spot.look[0], spot.look[1]);
   }, [view, ready, share]);
 

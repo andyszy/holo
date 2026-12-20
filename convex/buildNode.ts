@@ -729,7 +729,7 @@ function who(actor: Actor): { citizen?: Id<"citizens">; key?: Id<"agentKeys">; v
 /** The share card's picture: the iso view on a clear background, big enough for a 1200x630 card. */
 const CARD_VIEW = "iso";
 const CARD_SIZE = 768;
-/** Past this many triangles with every repeat in place, the card shows the mesh once. */
+/** Past this many triangles, use the island rather than a partial drawing. */
 const CARD_MOST_TRIANGLES = 400_000;
 
 /**
@@ -755,10 +755,10 @@ async function withShare(ctx: ActionCtx, result: RunResult, plan: unknown, calle
     let picture: Id<"_storage"> | undefined;
     try {
       const src = await ctx.runQuery(internal.share.source, target);
-      const blob = src ? await ctx.storage.get(src.glb) : null;
+      const blob = src && src.triangles * Math.max(1, src.instances.length) <= CARD_MOST_TRIANGLES ? await ctx.storage.get(src.glb) : null;
       if (src && blob) {
         let glb: Uint8Array = new Uint8Array(await blob.arrayBuffer());
-        if (src.instances.length > 0 && src.triangles * src.instances.length <= CARD_MOST_TRIANGLES) {
+        if (src.instances.length > 0) {
           const colors: Record<string, [number, number, number]> = {};
           for (const [slot, g] of Object.entries(src.materials)) colors[slot] = previewColor(g as MaterialGraph);
           glb = writeGlb(withCopies(readGlb(glb), src.instances as Record<string, unknown>[]), "card", colors);
@@ -771,8 +771,16 @@ async function withShare(ctx: ActionCtx, result: RunResult, plan: unknown, calle
     } catch (e) {
       console.warn("share card picture", e);
     }
-    const kept = await ctx.runMutation(internal.share.keep, { ...target, ...(picture ? { picture } : {}), ...(called ? { called } : {}) });
-    if (!kept) return result;
+    const kept = await ctx.runMutation(internal.share.keep, {
+      ...target,
+      ...(result.event ? { version: result.event.id as Id<"events"> } : {}),
+      ...(picture ? { picture } : {}),
+      ...(called && !result.sand ? { called } : {}),
+    });
+    if (!kept) {
+      if (picture) await ctx.runMutation(internal.builds.dropFiles, { files: [picture] });
+      return result;
+    }
     const path = sharePath(kept.ref);
     const url = `${siteOrigin()}${path}`;
     return {
