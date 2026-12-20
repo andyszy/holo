@@ -3,8 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LAW_FILES } from "../../../../convex/law";
 import { poseAt } from "@/hooks/motion";
-import type { Bell, Pitch } from "@/net/visitorsHere";
-import type { HoloView } from "../../engine";
+import type { Bell, HoloView, Pitch } from "../../engine";
 
 const { tidebell_range_meters: range, tidebell_pitches_hz: pitches } = LAW_FILES["natural/presence.md"];
 const keys = [0, 1, 2, 3] as const;

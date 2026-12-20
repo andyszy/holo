@@ -11,18 +11,6 @@ import { LAW_TEXTS } from "../../convex/law";
 import { connect } from "./connection";
 import { worldTime } from "./clock";
 import { PRESENCE_TIMEOUT_MS } from "@/world/people/rates";
-import type { WorldObject } from "./world";
-
-export type Pitch = 0 | 1 | 2 | 3;
-export type Bell = Extract<WorldObject, { expiresAt: null }>;
-
-export async function playTidebell(bell: Bell, notes: Pitch[], row?: Id<"visitorsHere">) {
-  const conn = connect();
-  if (!conn || !bell.tidebell) throw new Error("No live Tidebell.");
-  return conn.client.mutation(api.visitors.playTidebell, {
-    object: bell.id, revision: bell.updatedBy, notes, row,
-  });
-}
 
 export type VisitorPose = FunctionReturnType<typeof api.visitors.here>[number];
 
