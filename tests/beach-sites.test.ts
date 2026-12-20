@@ -206,6 +206,8 @@ test("auto replaces the key's site and shares the hand-picked radius, expiry and
 
 test("visitor site capacity takes precedence over searching", async () => {
   const t = world();
+  await t.mutation(internal.acts.deployed, { sha: "c".repeat(40) });
+  vi.setSystemTime(Date.now() + 1000);
   const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
   await t.run(async (ctx) => {
     for (let i = 0; i < sand.maxVisitorSites; i++) {
@@ -216,4 +218,7 @@ test("visitor site capacity takes precedence over searching", async () => {
   const res = await post(t, key, AUTO);
   expect(res.status).toBe(429);
   expect(await res.json()).toMatchObject({ error: { code: "SITES_FULL" } });
+  expect(await t.query(api.sites.recentRefusals, {})).toMatchObject([
+    { file: "civil/sand.md", reason: "Sand: At most 50 visitor sites stand at once." },
+  ]);
 });

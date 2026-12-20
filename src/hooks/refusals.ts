@@ -32,8 +32,14 @@ function rule({ code, law, hook, details }: Decision, visitor: boolean) {
     case "OUTSIDE_SITE":
       return building("Everything a plan places must stand inside its site.");
     case "SITE_TOO_BIG":
+      if (law === "LAWS/civil/protected.md") return protectedThing("The keeper's site must fit the keep-clear radius.");
       return visitor ? sand(`A visitor's site has a radius of at most ${s.maxAcrossMeters} meters.`)
         : building(`A site has a radius of at most ${b.maxSiteRadiusMeters} meters.`);
+    case "SITES_FULL":
+      return sandRule ? sand(`At most ${s.maxVisitorSites} visitor sites stand at once.`)
+        : building(`At most ${b.maxLiveSites.toLocaleString("en-US")} construction sites stand at once across the world.`);
+    case "DAILY_LIMIT":
+      return building(`A citizen places at most ${b.maxObjectsPerCitizenPerDay} new things a day, across all their keys.`);
     case "OUT_OF_BOUNDS":
       return { file: "natural/movement.md", reason: `Movement: The world ends ${LAW.natural.movement.worldRadiusMeters} meters from the middle.` };
     case "NOT_BEACH":
@@ -81,6 +87,7 @@ function rule({ code, law, hook, details }: Decision, visitor: boolean) {
     case "PLAQUE_OUTSIDE":
       return building(`A plaque's face must lie within the thing's shape grown by ${b.plaqueMarginMeters} meters on every side.`);
     case "UNCLAMPED_DISPLACEMENT":
+      if (!law?.endsWith("#max_displacement_fraction") || !Number.isFinite(details?.cap)) return null;
       return building(`A material may move a surface by at most ${b.maxDisplacementFraction * 100}% of the thing's size.`);
     case "PLAN_TOO_BIG":
       return building(`What a plan leaves in the record is at most ${b.maxPlanPayloadBytes.toLocaleString("en-US")} bytes.`);

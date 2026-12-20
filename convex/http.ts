@@ -134,11 +134,11 @@ async function body(req: Request): Promise<Record<string, unknown> | Response> {
 
 function refused(e: unknown, agent?: Agent): Response {
   if (e instanceof ConvexError) {
-    const d = e.data as { code?: string; message?: string };
+    const d = e.data as { code?: string; message?: string; law?: string };
     const message = d.message ?? "Refused.";
     const visitor = agent?.visitor ?? false;
     if (d.code === "SLOW_DOWN") return tooMany(d.code, message, "LAWS/civil/sand.md#visitor_keys_per_minute", 60 - Math.floor((Date.now() / 1000) % 60), visitor);
-    if (d.code === "SITES_FULL") return tooMany(d.code, message, visitor ? "LAWS/civil/sand.md#max_visitor_sites" : "LAWS/natural/building.md#max_live_sites", 30, visitor);
+    if (d.code === "SITES_FULL") return tooMany(d.code, message, d.law ?? "LAWS/natural/building.md#max_live_sites", 30, visitor);
     return fail(422, d.code ?? "REFUSED", message, visitor ? "LAWS/civil/sand.md" : undefined, undefined, visitor);
   }
   throw e;
@@ -332,9 +332,9 @@ route("/api/v1/sites", "POST", async (ctx, req) => {
       if (position) return json({ site, position, radius, next: "Write your plan with this position, then POST /api/v1/builds/check." }, 201);
       return json({ site }, 201);
     } catch (e) {
-      const data = e instanceof ConvexError ? (e.data as { code: string; message: string }) : null;
+      const data = e instanceof ConvexError ? (e.data as { code: string; message: string; law?: string }) : null;
       if (data?.code === "NO_FREE_BEACH") return fail(409, data.code, data.message, "LAWS/civil/sand.md", undefined, agent.visitor);
-      if (data) await announce(ctx, agent, started, publicRefusal("site", b, agent.visitor, [{ code: data.code, call: null, hook: null }]));
+      if (data) await announce(ctx, agent, started, publicRefusal("site", b, agent.visitor, [{ code: data.code, law: data.law, call: null, hook: null }]));
       return refused(e, agent);
     }
   });

@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { observedBuildSignal } from "../convex/agentDiagnostics";
 import { LAW } from "../convex/law";
+import { castlePlan } from "../src/app/build/quickstart";
 import { checkPlanShape } from "../src/hooks/plan";
 import { publicRefusal } from "../src/hooks/refusals";
 import { world } from "./setup";
@@ -24,6 +25,24 @@ test("the public reason distinguishes protected changes from placement and sand 
   expect(notice("object.remove", "PROTECTED")?.reason).toContain("change or remove");
   expect(notice("object.place", "PROTECTED")?.reason).toContain("keeper");
   expect(notice("object.place", "IN_SITE")).toMatchObject({ file: "civil/sand.md", reason: "Sand: Sand may not stand inside anyone else's live construction site." });
+});
+
+test("an oversized recipe explains the refusal unless the plan also references an unknown mesh", () => {
+  const plan = castlePlan();
+  plan.calls[0]!.source = "x".repeat(LAW.natural.building.maxRecipeSourceBytes + 1);
+  const notice = () => publicRefusal("check", plan, true, checkPlanShape(plan, LAW.natural.building).refusals);
+  expect(notice()?.reason).toContain("32,768 bytes");
+  plan.calls[4]!.mesh = "missing";
+  expect(notice()).toBeNull();
+});
+
+test("only measured displacement violations are public, and daily counts stay private", () => {
+  const invalid = { call: 0, hook: "material.define", code: "UNCLAMPED_DISPLACEMENT" };
+  expect(publicRefusal("check", {}, false, [invalid])).toBeNull();
+  const measured = { ...invalid, hook: "object.place", law: "LAWS/natural/building.md#max_displacement_fraction", details: { cap: 0.412 } };
+  expect(publicRefusal("check", {}, false, [measured])?.reason).toContain("15%");
+  const daily = { call: null, hook: null, code: "DAILY_LIMIT", details: { placed: 197, placing: 6 } };
+  expect(publicRefusal("commit", {}, false, [daily])?.reason).toBe("Building: A citizen places at most 200 new things a day, across all their keys.");
 });
 
 test("diagnostics distinguish observed cave limits, correctable errors and held plans", () => {

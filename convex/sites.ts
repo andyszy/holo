@@ -95,7 +95,7 @@ export async function claimSite(
       if (await ctx.db.query("objects").withIndex("by_handle", (q) => q.eq("handle", thing.id)).first()) {
         refuse("PROTECTED_AREA", `${thing.title} already stands; nothing more is built within ${thing.keepClearMeters} m of it (LAWS/civil/protected.md).`);
       }
-      if (!(radius > 0 && radius <= thing.keepClearMeters)) refuse("SITE_TOO_BIG", `The keeper's site for ${thing.title} has a radius of at most ${thing.keepClearMeters} m (LAWS/civil/protected.md).`);
+      if (!(radius > 0 && radius <= thing.keepClearMeters)) refuse("SITE_TOO_BIG", `The keeper's site for ${thing.title} has a radius of at most ${thing.keepClearMeters} m (LAWS/civil/protected.md).`, "LAWS/civil/protected.md");
     }
   }
   function radiusAt(x: number, z: number) {
@@ -130,9 +130,9 @@ export async function claimSite(
     .take(MAX_LIVE_READS);
   const isMine = (s: (typeof live)[number]) => (args.key && s.key === args.key) || (args.visitorKey && s.visitorKey === args.visitorKey);
   const others = live.filter((s) => !isMine(s));
-  if (others.length >= law.maxLiveSites) refuse("SITES_FULL", `${law.maxLiveSites} construction sites stand at once already, the most the law allows (${BUILDING}#max_live_sites). Try again shortly, when one ends.`);
+  if (others.length >= law.maxLiveSites) refuse("SITES_FULL", `${law.maxLiveSites} construction sites stand at once already, the most the law allows (${BUILDING}#max_live_sites). Try again shortly, when one ends.`, `${BUILDING}#max_live_sites`);
   if (visitor && others.filter((s) => s.visitorKey).length >= sand.maxVisitorSites) {
-    refuse("SITES_FULL", `${sand.maxVisitorSites} visitor sites stand on the beach already, the most the law allows (LAWS/civil/sand.md#max_visitor_sites). Try again shortly, when one ends.`);
+    refuse("SITES_FULL", `${sand.maxVisitorSites} visitor sites stand on the beach already, the most the law allows (LAWS/civil/sand.md#max_visitor_sites). Try again shortly, when one ends.`, "LAWS/civil/sand.md#max_visitor_sites");
   }
   const picked = manual ? null : await findBeach(ctx, live, now, radiusAt);
   const site = manual ?? picked;
