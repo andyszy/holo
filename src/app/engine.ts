@@ -38,6 +38,7 @@ import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } f
 
 export type { InterfaceSound, SoundLevels };
 import { createWalker, type Walker } from "@/world/walker";
+import { attachMeridian } from "@/world/meridian";
 import { QualityController, TIERS, assertTiersMatchLaw, isTierName, pixelRatioFor, startingTier } from "@/world/quality";
 import { attachTouch, type WorldGesture } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
@@ -384,6 +385,7 @@ export async function startHolo(
   let benchApi: HoloBench | undefined;
   let stopSound = () => {};
   let stopTouch = () => {};
+  let meridian: ReturnType<typeof attachMeridian> | undefined;
   let stopStats = () => {};
   let stopGlass = () => {};
   let stopInspect = () => {};
@@ -391,6 +393,7 @@ export async function startHolo(
     stopped = true;
     stopSound();
     stopTouch();
+    meridian?.dispose();
     stopStats();
     stopGlass();
     stopInspect();
@@ -433,6 +436,7 @@ export async function startHolo(
   const pickListeners = new Set<(pick: BeingPick, x: number, y: number) => void>();
   if (!objects.preview) {
     walker.attach(); // objects: preview owns the camera
+    meridian = attachMeridian(renderer.domElement, camera, walker, rig, world.director.atlas, () => fieldOfView(camera.aspect));
     // A drag turns the walker; in the view from behind that swings the camera round you.
     const look = {
       setPad: (forward: number, right: number) => walker.setPad(forward, right),
@@ -539,6 +543,7 @@ export async function startHolo(
       flight?.update(dt);
       world.surfaces.advance(motion, walker.feet, walker.piloting ? undefined : walker.support);
       walker.update(dt); // objects: preview owns the camera
+      meridian?.update(dt);
       rig.update(dt);
     }
     // A held time of day still lets the sea, grass and clouds move, unless the
