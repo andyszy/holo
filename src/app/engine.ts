@@ -44,7 +44,7 @@ import { attachObjects } from "@/world/objects/hookup"; // objects layer
 import { createVisitorCounter, createVisitorEntry } from "@/world/people/visitorCount";
 import { guestName } from "@/world/people/guest";
 import { createVisitorReporter } from "@/world/people/visitorReport";
-import { clearVisitor, moveVisitor } from "@/net/visitorsHere";
+import { type Bell, type Pitch, clearVisitor, moveVisitor, playTidebell } from "@/net/visitorsHere";
 import { createPresenceSender } from "@/world/people/sender";
 import { attachInspect, type InspectView } from "@/world/inspect";
 import { hereNow } from "@/world/people/hereNow";
@@ -94,6 +94,7 @@ export interface HoloView {
   inspect: InspectView;
   /** Present only after a natural-law act provides portrait capture. */
   portrait?(row: Booth): Promise<Blob>;
+  playTidebell(bell: Bell, notes: Pitch[]): ReturnType<typeof playTidebell>;
   /**
    * People, agents' twinkles and the steward's moon (src/world/beings/hookup.ts):
    * hear each click or tap on one (the world's own click does not follow), keep
@@ -329,10 +330,12 @@ export async function startHolo(
   const visitorReport = objects.preview || bench ? null : createVisitorReporter({ document, window });
   let guestSender: ReturnType<typeof createPresenceSender> | null = null;
   let avatarEnabled = false;
+  let visit: Parameters<typeof moveVisitor>[0] | undefined;
   const counter = visitorReport ? createVisitorCounter({
     document, window,
     publicId: visitorId ?? undefined,
     onRow(row) {
+      visit = row ?? undefined;
       guestSender?.dispose();
       guestSender = row && avatarEnabled ? createPresenceSender({
         document, window,
@@ -599,6 +602,7 @@ export async function startHolo(
         },
         inspect,
         ...(portrait && { portrait }),
+        playTidebell: (bell, notes) => playTidebell(bell, notes, visit),
         beings: {
           onPick(callback) {
             pickListeners.add(callback);
