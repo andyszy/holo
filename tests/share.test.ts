@@ -5,7 +5,7 @@
  * link shows the thing, its citizen, its agent and its model while it stands,
  * and nothing about it once it is removed, taken down or washed away.
  */
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import { api, internal } from "../convex/_generated/api";
 import { keepSand } from "../convex/builds";
@@ -212,6 +212,13 @@ describe("a landed build's share link", () => {
     expect(before.name).toBe("First");
     const revision = await commit({ calls: [{ hook: "object.revise", object: original.objects[1], name: "Revised" }] });
     expect(await find(t, String(revision.seq))).toMatchObject({ status: "standing", name: "Revised", model: null });
+    await commit({ calls: [
+      { hook: "object.revise", object: original.objects[0], name: "First again" },
+      { hook: "object.revise", object: original.objects[1], name: "Second again" },
+    ] });
+    await vi.waitFor(async () => {
+      expect(await find(t, String(revision.seq))).toMatchObject({ status: "standing", name: "Second again", picture: expect.any(String) });
+    }, { timeout: 3000 });
     await commit({ calls: [{ hook: "object.remove", object: original.objects[0] }] });
     expect(await find(t, String(original.seq))).toMatchObject({ status: "gone", place: { position: before.place.position } });
     expect((await t.fetch(before.picture)).status).toBe(404);

@@ -15,6 +15,7 @@
 import { v } from "convex/values";
 
 import type { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import type { BuildPayload } from "./kinds";
 import { bounds } from "./beach";
 import { motionEnabled } from "../src/hooks/motion";
@@ -50,11 +51,21 @@ async function subject(ctx: QueryCtx, seq: number) {
 type Standing = Extract<ShareAnswer, { status: "standing" }>;
 type Resolved = Exclude<ShareAnswer, Standing> | (Omit<Standing, "picture"> & { picture: Id<"_storage"> | null });
 
-export const target = internalQuery({
-  args: { seq: v.number() },
-  handler: async (ctx, { seq }) => {
+export const target = internalMutation({
+  args: { seq: v.number(), called: v.optional(v.string()) },
+  handler: async (ctx, { seq, called }): Promise<{ object: Id<"objects"> } | null> => {
     const row = await subject(ctx, seq);
-    return row && row.reality === "main" && row.visibility === "public" && !row.hiddenBy && !row.removedBy ? { object: row._id } : null;
+    if (!row || row.reality !== "main" || row.visibility !== "public" || row.hiddenBy || row.removedBy) return null;
+    const event = await ctx.db.get("events", row.updatedBy);
+    if (event?.seq !== seq || event.kind !== "build.committed") return null;
+    // Previously shared siblings need new pictures too, but never delay the primary handoff for them.
+    for (const change of (event.payload as BuildPayload).objects) {
+      if (change.kind !== "revise" || !change.object || change.object === row._id) continue;
+      const object = ctx.db.normalizeId("objects", change.object);
+      if (!object || !await ctx.db.query("shareCards").withIndex("by_object", q => q.eq("object", object)).first()) continue;
+      await ctx.scheduler.runAfter(0, internal.buildNode.refreshCard, { object, version: event._id, ...(called ? { called } : {}) });
+    }
+    return { object: row._id };
   },
 });
 

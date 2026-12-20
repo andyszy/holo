@@ -725,56 +725,60 @@ function who(actor: Actor): { citizen?: Id<"citizens">; key?: Id<"agentKeys">; v
   return { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}) };
 }
 
-/** The one entry point, as an internal action (HTTP routes and the sovereign's CLI call this). */
 /** The share card's picture: the iso view on a clear background, big enough for a 1200x630 card. */
 const CARD_VIEW = "iso";
 const CARD_SIZE = 768;
 /** Past this many triangles, use the island rather than a partial drawing. */
 const CARD_MOST_TRIANGLES = 400_000;
 
-/**
- * A landed build's share link (LAWS/natural/building.md, "Share links"): draw
- * the first thing it placed (or revised), keep the picture, and answer the
- * link, the card and a line to post. Anything that goes wrong leaves the
- * build as it landed: a card without a picture shows the island, and a link
- * that could not be made is left out of the answer.
- */
+async function keepCard(ctx: ActionCtx, target: { object?: Id<"objects">; sand?: Id<"sandBuilds"> }, version?: Id<"events">, called?: string) {
+  let picture: Id<"_storage"> | undefined;
+  try {
+    const src = await ctx.runQuery(internal.share.source, target);
+    const blob = src && src.triangles * Math.max(1, src.instances.length) <= CARD_MOST_TRIANGLES ? await ctx.storage.get(src.glb) : null;
+    if (src && blob) {
+      let glb: Uint8Array = new Uint8Array(await blob.arrayBuffer());
+      if (src.instances.length > 0) {
+        const colors: Record<string, [number, number, number]> = {};
+        for (const [slot, g] of Object.entries(src.materials)) colors[slot] = previewColor(g as MaterialGraph);
+        glb = writeGlb(withCopies(readStoredMesh(glb), src.instances as Record<string, unknown>[]), "card", colors);
+      }
+      const law = LAW.natural.building;
+      const pics = await renderPreviews(glb, [CARD_VIEW], CARD_SIZE, { timeMs: law.sandboxTimeMs, memoryMb: law.sandboxMemoryMb }, undefined, true);
+      const png = pics.ok ? pics.pictures[CARD_VIEW] : undefined;
+      if (png) picture = await store(ctx, png, "image/png");
+    }
+  } catch (e) {
+    console.warn("share card picture", e);
+  }
+  const kept = await ctx.runMutation(internal.share.keep, {
+    ...target,
+    ...(version ? { version } : {}),
+    ...(picture ? { picture } : {}),
+    ...(called ? { called } : {}),
+  });
+  if (!kept && picture) await ctx.runMutation(internal.builds.dropFiles, { files: [picture] });
+  return kept;
+}
+
+export const refreshCard = internalAction({
+  args: { object: v.id("objects"), version: v.id("events"), called: v.optional(v.string()) },
+  handler: async (ctx, { object, version, called }) => {
+    await locateSculta();
+    await keepCard(ctx, { object }, version, called);
+  },
+});
+
+/** Picture failures leave the build standing, with the island as its preview. */
 async function withShare(ctx: ActionCtx, result: RunResult, called: string | null): Promise<RunResult> {
   if (!result.ok || result.mode !== "commit") return result;
   try {
-    const target: { object?: Id<"objects">; sand?: Id<"sandBuilds"> } | null = result.sand
+    const target = result.sand
       ? { sand: result.sand.id as Id<"sandBuilds"> }
-      : result.event ? await ctx.runQuery(internal.share.target, { seq: result.event.seq }) : null;
+      : result.event ? await ctx.runMutation(internal.share.target, { seq: result.event.seq, ...(called ? { called } : {}) }) : null;
     if (!target) return result;
-    let picture: Id<"_storage"> | undefined;
-    try {
-      const src = await ctx.runQuery(internal.share.source, target);
-      const blob = src && src.triangles * Math.max(1, src.instances.length) <= CARD_MOST_TRIANGLES ? await ctx.storage.get(src.glb) : null;
-      if (src && blob) {
-        let glb: Uint8Array = new Uint8Array(await blob.arrayBuffer());
-        if (src.instances.length > 0) {
-          const colors: Record<string, [number, number, number]> = {};
-          for (const [slot, g] of Object.entries(src.materials)) colors[slot] = previewColor(g as MaterialGraph);
-          glb = writeGlb(withCopies(readStoredMesh(glb), src.instances as Record<string, unknown>[]), "card", colors);
-        }
-        const law = LAW.natural.building;
-        const pics = await renderPreviews(glb, [CARD_VIEW], CARD_SIZE, { timeMs: law.sandboxTimeMs, memoryMb: law.sandboxMemoryMb }, undefined, true);
-        const png = pics.ok ? pics.pictures[CARD_VIEW] : undefined;
-        if (png) picture = await store(ctx, png, "image/png");
-      }
-    } catch (e) {
-      console.warn("share card picture", e);
-    }
-    const kept = await ctx.runMutation(internal.share.keep, {
-      ...target,
-      ...(result.event ? { version: result.event.id as Id<"events"> } : {}),
-      ...(picture ? { picture } : {}),
-      ...(called && !result.sand ? { called } : {}),
-    });
-    if (!kept) {
-      if (picture) await ctx.runMutation(internal.builds.dropFiles, { files: [picture] });
-      return result;
-    }
+    const kept = await keepCard(ctx, target, result.event?.id as Id<"events"> | undefined, called ?? undefined);
+    if (!kept) return result;
     const path = sharePath(kept.ref);
     const url = `${siteOrigin()}${path}`;
     return {

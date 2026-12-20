@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 
 import type { NaturalLaw } from "@/law/types";
@@ -23,7 +24,7 @@ import Welcome, { markWelcomed, useWelcomeStored } from "./ui/chrome/Welcome";
 import { welcomeShows } from "./ui/chrome/welcomeRules";
 import { watchActions, watchCard, watchGoesOn } from "./ui/chrome/watchRules";
 import { shareActions, shareCard, sharePlace } from "./ui/chrome/shareRules";
-import type { ShareAnswer } from "@/hooks/share";
+import { shareMeta, type ShareAnswer } from "@/hooks/share";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
 import { COMPACT_DRAWER_QUERY, DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeBuildBox, useKeyboardInset, useMedia, useSize, useViewportHeight, useViewportWidth } from "./ui/chrome/placement";
 import SiteLabels from "./ui/chrome/SiteLabels";
@@ -232,9 +233,20 @@ export default function HoloView({
   // A share link's card shows until it is put away, for this visit.
   const [shareOpen, setShareOpen] = useState(true);
   const [share, setShare] = useState(initialShare);
+  const router = useRouter();
   useEffect(() => {
-    if (shareRef && shareOpen) return watchShare(shareRef, setShare);
-  }, [shareRef, shareOpen]);
+    if (!shareRef) return;
+    const metadata = (answer: typeof share) => shareMeta(!answer || answer === "unreachable" ? { status: "none" } : answer);
+    let previous = metadata(initialShare);
+    return watchShare(shareRef, (next) => {
+      setShare(next);
+      if (next === "unreachable") return;
+      const current = metadata(next);
+      // The tab title and social tags outlive the welcome card.
+      if (current.title !== previous.title || current.description !== previous.description) router.refresh();
+      previous = current;
+    });
+  }, [shareRef, initialShare, router]);
 
   useEffect(() => watchMe((next) => {
     if (next !== null) setDisclosedView(null);
