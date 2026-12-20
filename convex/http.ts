@@ -26,6 +26,7 @@ import { groundHeight } from "../src/hooks/terrain";
 import { EXAMPLES } from "../src/app/build/examples";
 import { originOf, quickStart } from "../src/app/build/quickstart";
 import { observedBuildSignal } from "./agentDiagnostics";
+import { publicRefusal } from "../src/hooks/refusals";
 
 const http = httpRouter();
 
@@ -75,6 +76,16 @@ type Agent = (
 /** What the builder is, as the internal functions want it. */
 const whoOf = (a: Agent) => (a.visitor ? { visitorKey: a.visitorKey } : { citizen: a.citizen, key: a.keyId });
 
+async function announce(ctx: ActionCtx, agent: Agent, started: number, notice: ReturnType<typeof publicRefusal>) {
+  if (!notice) return;
+  try {
+    const holder = agent.visitor ? { visitorKey: agent.visitorKey } : { key: agent.keyId };
+    await ctx.runMutation(internal.sites.announceRefusal, { ...holder, started, notice });
+  } catch (error) {
+    console.error("Could not publish the refusal notice", error);
+  }
+}
+
 /** Note what the key did, for its twinkle (convex/beings.ts). Never fails the request. */
 async function seen(ctx: ActionCtx, agent: Agent, act: "person" | "site" | "check" | "commit", place?: { x: number; y: number; z: number }): Promise<void> {
   try {
@@ -123,11 +134,11 @@ async function body(req: Request): Promise<Record<string, unknown> | Response> {
 
 function refused(e: unknown, agent?: Agent): Response {
   if (e instanceof ConvexError) {
-    const d = e.data as { code?: string; message?: string };
+    const d = e.data as { code?: string; message?: string; law?: string };
     const message = d.message ?? "Refused.";
     const visitor = agent?.visitor ?? false;
     if (d.code === "SLOW_DOWN") return tooMany(d.code, message, "LAWS/civil/sand.md#visitor_keys_per_minute", 60 - Math.floor((Date.now() / 1000) % 60), visitor);
-    if (d.code === "SITES_FULL") return tooMany(d.code, message, visitor ? "LAWS/civil/sand.md#max_visitor_sites" : "LAWS/natural/building.md#max_live_sites", 30, visitor);
+    if (d.code === "SITES_FULL") return tooMany(d.code, message, d.law ?? "LAWS/natural/building.md#max_live_sites", 30, visitor);
     return fail(422, d.code ?? "REFUSED", message, visitor ? "LAWS/civil/sand.md" : undefined, undefined, visitor);
   }
   throw e;
@@ -298,6 +309,7 @@ route("/api/v1/objects", "GET", async (ctx, req) => {
 });
 
 route("/api/v1/sites", "POST", async (ctx, req) => {
+  const started = Date.now();
   const agent = await agentOf(ctx, req);
   if (agent instanceof Response) return agent;
   const b = await body(req);
@@ -320,8 +332,9 @@ route("/api/v1/sites", "POST", async (ctx, req) => {
       if (position) return json({ site, position, radius, next: "Write your plan with this position, then POST /api/v1/builds/check." }, 201);
       return json({ site }, 201);
     } catch (e) {
-      const data = e instanceof ConvexError ? (e.data as { code: string; message: string }) : null;
+      const data = e instanceof ConvexError ? (e.data as { code: string; message: string; law?: string }) : null;
       if (data?.code === "NO_FREE_BEACH") return fail(409, data.code, data.message, "LAWS/civil/sand.md", undefined, agent.visitor);
+      if (data) await announce(ctx, agent, started, publicRefusal("site", b, agent.visitor, [{ code: data.code, law: data.law, call: null, hook: null }]));
       return refused(e, agent);
     }
   });
@@ -344,6 +357,7 @@ http.route({
 });
 
 async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Promise<Response> {
+  const started = Date.now();
   const agent = await agentOf(ctx, req);
   if (agent instanceof Response) return agent;
   const b = await body(req);
@@ -367,6 +381,7 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
     return fail(result.held.status, result.held.code, result.held.message, "LAWS/civil/agents.md", result.held.details);
   }
   if (!result.ok) {
+    if (!result.replayed) await announce(ctx, agent, started, publicRefusal(mode, b, agent.visitor, result.refusals));
     const first = result.refusals[0];
     return json(
       {

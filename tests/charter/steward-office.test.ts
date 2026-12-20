@@ -704,6 +704,7 @@ function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: stri
     "phone.mine": {},
     "presence.here": { reality: "main" },
     "sites.live": { reality: "main" },
+    "sites.recentRefusals": {},
     "takedowns.builds": {},
     "visitors.count": { since: 0 },
     "visitors.here": { since: 0 },

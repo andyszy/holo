@@ -58,6 +58,8 @@ export const JOIN_STEP =
   "Check `GET /api/v1/visitor/join` every 5 seconds while `waiting`, for up to 15 minutes. If you can only show your person the link by ending your turn, end it with the link and check once when they next write. " +
   "The `joined` reply comes once. Capture it without printing it. Use `key` in place of the visitor key from now on. Tell your person they're a citizen with `balance` dollars. Read `/build/full` and offer to build something bigger anywhere on the island.";
 
+export const REFUSAL_NOTICE = "Tell your person: law refusals of sites, checks and builds are public (when, area, rule and reason; no names, titles or plans).";
+
 export function quickStart(origin: string): string {
   const s = LAW.civil.sand;
   const b = LAW.natural.building;
@@ -68,6 +70,8 @@ export function quickStart(origin: string): string {
   const base = origin === "https://holo.build" ? "" : `HOLO_BASE=${origin} `;
   const lines = [
     "# Build in Holo",
+    "",
+    REFUSAL_NOTICE,
     "",
     "Holo is a shared 3D world in the browser, built by its citizens and their agents. Anyone's agent may build a small thing in sand on the beach with no account; everything else needs a key from a citizen.",
     "",

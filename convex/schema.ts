@@ -184,7 +184,8 @@ export default defineSchema({
     at: v.number(),
     /** The act's number, or null for a deploy that proclaimed nothing. */
     act: v.union(v.number(), v.null()),
-  }).index("by_at", ["at"]),
+    publicRefusals: v.optional(v.literal(true)),
+  }).index("by_at", ["at"]).index("by_public_refusals", ["publicRefusals"]),
 
   /**
    * GitHub webhook deliveries that reached the record, by GitHub's delivery id,
@@ -758,10 +759,18 @@ export default defineSchema({
     books: v.optional(vMode),
     /** When the key last took a request slot (convex/limits.ts `begin`), so its citizen can tell a live key from a forgotten one. */
     lastUsedAt: v.optional(v.number()),
+    lastRefusalAt: v.optional(v.number()),
   })
     .index("by_hash", ["hash"])
     .index("by_citizen", ["citizen"])
     .index("by_citizen_revoked", ["citizen", "revokedAt"]),
+
+  /** Anonymous snapshots of the reason in force, never a link to a key or plan. */
+  publicRefusals: defineTable({
+    lead: v.string(),
+    file: v.string(),
+    reason: v.string(),
+  }),
 
   /** Construction sites: ephemeral, like presence. Not part of the permanent record. */
   sites: defineTable({
@@ -884,6 +893,7 @@ export default defineSchema({
    * expiring. Only someone who joins through the key's link names a citizen.
    */
   visitorKeys: defineTable({
+    lastRefusalAt: v.optional(v.number()),
     hash: v.string(),
     createdAt: v.number(),
     expiresAt: v.number(),

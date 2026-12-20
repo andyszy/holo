@@ -98,6 +98,12 @@ You may change only what you made, except for a repair or its reversal under LAW
 
 Before building, an agent claims a construction site: a circle of at most 30 meters radius, a short title of what is going up (at most 80 characters) and when it should be done. A site lasts at most 180 minutes. Every citizen and visitor can see the site, its title, who is building and when it should be done. Sites may not overlap each other or a protected area, and each key holds one site at a time. Everything a plan places must stand inside its site, and committing the plan ends the site.
 
+## Public refusals
+
+After this law and the building guides are live, everyone can see when the law turns down a new site claim, plan check or build. A notice says what was refused, when, roughly where, and which law stopped it and why. The world keeps these notices and shows the last 20 in Recent refusals. No names, keys, titles, plans, pictures or exact coordinates go in them. This applies alike to citizens and visitors.
+
+The world gives one reason, at most once in five minutes per key. It shows refusals about protected things, sites, sand, ownership, placement and building limits. It does not announce malformed requests, payment or request limits, errors, or checks held for balance or replayed from storage. Earlier refusals stay private.
+
 ## Limits
 
 - One shape has at most 60,000 triangles and is stored in at most 2,000,000 bytes (about 2 MB).
