@@ -1,4 +1,5 @@
 import { LAW } from "../../convex/law";
+import { CELL } from "./caves";
 import type { Refusal } from "./plan";
 
 const building = (reason: string) => ({ file: "natural/building.md", reason: `Building: ${reason}` });
@@ -8,17 +9,25 @@ const b = LAW.natural.building;
 const s = LAW.civil.sand;
 
 // A refusal's message and details can quote private input. Only publish our own words.
-function rule({ code, law }: Pick<Refusal, "code" | "law">, visitor: boolean) {
+type Decision = Pick<Refusal, "code" | "call" | "law" | "hook" | "details">;
+
+function rule({ code, law, hook, details }: Decision, visitor: boolean) {
   const sandRule = law?.startsWith("LAWS/civil/sand.md");
   switch (code) {
     case "PROTECTED_AREA":
       return protectedThing("Nothing new may be built within a protected thing's keep-clear circle.");
     case "PROTECTED":
+      if (details?.reservedSite === true) return protectedThing("The keeper's site is for the protected thing alone.");
+      if (hook === "object.remove" || hook === "object.revise") {
+        return protectedThing("No citizen and no agent may change or remove a protected thing.");
+      }
+      return protectedThing("Only its keeper may place it, once, from its own site.");
     case "PROTECTED_PLAQUE":
-      return protectedThing("Only its keeper may place it, once, as the law describes it.");
+      return protectedThing("A protected thing must carry the plaque the law gives it.");
     case "SITE_OVERLAP":
-    case "IN_SITE":
       return building("Sites may not overlap each other or a protected area.");
+    case "IN_SITE":
+      return sand("Sand may not stand inside anyone else's live construction site.");
     case "NO_SITE":
     case "OUTSIDE_SITE":
       return building("Everything a plan places must stand inside its site.");
@@ -69,6 +78,12 @@ function rule({ code, law }: Pick<Refusal, "code" | "law">, visitor: boolean) {
       return building(`A recipe is at most ${b.maxRecipeSourceBytes.toLocaleString("en-US")} bytes of text.`);
     case "PLAQUE_TOO_LONG":
       return building(`A plaque holds at most ${b.maxPlaqueCharacters} characters.`);
+    case "PLAQUE_OUTSIDE":
+      return building(`A plaque's face must lie within the thing's shape grown by ${b.plaqueMarginMeters} meters on every side.`);
+    case "UNCLAMPED_DISPLACEMENT":
+      return building(`A material may move a surface by at most ${b.maxDisplacementFraction * 100}% of the thing's size.`);
+    case "PLAN_TOO_BIG":
+      return building(`What a plan leaves in the record is at most ${b.maxPlanPayloadBytes.toLocaleString("en-US")} bytes.`);
     case "TOO_MANY_CAVE_CELLS":
       return building("A cave may cover at most 160 squares.");
     case "TOO_MANY_TRIANGLES":
@@ -87,7 +102,7 @@ function area(x: unknown, z: unknown) {
   return Math.abs(x) > Math.abs(z) ? (x > 0 ? "in the east" : "in the west") : (z > 0 ? "in the south" : "in the north");
 }
 
-export function publicRefusal(kind: "site" | "check" | "commit", body: Record<string, unknown>, visitor: boolean, refusals: Pick<Refusal, "code" | "call" | "law">[]) {
+export function publicRefusal(kind: "site" | "check" | "commit", body: Record<string, unknown>, visitor: boolean, refusals: Decision[]) {
   const first = refusals.find(r => r.code === "PROTECTED_AREA") ?? refusals[0];
   if (!first || refusals.some(r => r !== first && !rule(r, visitor))) return null;
   if (kind === "site") {
@@ -100,14 +115,16 @@ export function publicRefusal(kind: "site" | "check" | "commit", body: Record<st
   const calls: unknown[] = Array.isArray(body.calls) ? body.calls : [];
   const position = (call: unknown) => {
     if (!call || typeof call !== "object" || !("hook" in call)) return null;
+    if (call.hook === "cave.carve" && "mouth" in call && Array.isArray(call.mouth)) return area(call.mouth[0] * CELL, call.mouth[1] * CELL);
     if ((call.hook !== "object.place" && call.hook !== "object.revise") || !("position" in call) || !Array.isArray(call.position)) return null;
     return area(call.position[0], call.position[2]);
   };
   const where = kind === "site" ? area(body.x, body.z) : position(calls[first.call ?? -1]) ?? calls.map(position).find(Boolean);
   const subject = kind === "site" ? "Site claim" : kind === "check" ? "Plan check" : "Build";
   const tree = LAW.civil.protected.length === 1 && LAW.civil.protected[0];
-  if (first.code === "PROTECTED_AREA" && tree && tree.id === "monkeypod") {
-    return { lead: `${subject} refused by the monkeypod`, ...protectedThing(`The ground within ${tree.keepClearMeters} meters of its trunk is kept clear.`) };
+  if (first.code.startsWith("PROTECTED") && tree && tree.id === "monkeypod") {
+    const reason = first.code === "PROTECTED_AREA" ? protectedThing(`The ground within ${tree.keepClearMeters} meters of its trunk is kept clear.`) : words;
+    return { lead: `${subject} refused by the monkeypod`, ...reason };
   }
   return { lead: `${subject} refused ${where ?? (visitor || body.auto === true || body.sand === true ? "on the beach" : "on the island")}`, ...words };
 }

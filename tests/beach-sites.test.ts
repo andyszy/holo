@@ -74,6 +74,9 @@ test("sand checks and commits share a cooldown and never quote the plan; citizen
     { lead: "Plan check refused in the north", file: "civil/sand.md", reason: expect.stringContaining("wet-sand") },
   ]);
   expect(JSON.stringify(rows)).not.toMatch(/Private|bea\b|glass|castle|60\.123|holo_vk_/i);
+  const other = await t.mutation(internal.sand.issueVisitorKey, {});
+  expect((await post(t, other.key, plan, "/api/v1/builds")).status).toBe(422);
+  expect((await t.query(api.sites.recentRefusals, {}))[0]?.lead).toBe("Build refused in the north");
 });
 
 test("the claimed beach fits the example castle at the returned base height", async () => {

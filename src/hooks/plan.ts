@@ -6,7 +6,7 @@
  */
 import type { BuildingLaw } from "../law/types";
 import type { Mark } from "./walkable";
-import { type CaveCall, caveShape } from "./caves";
+import { type CaveCall, caveShape, caveStructure } from "./caves";
 import { type MaterialGraph, starterGraph, validateGraph } from "./materials";
 
 export type Vec3 = [number, number, number];
@@ -203,6 +203,7 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
             cells: call.cells.length,
             limit: 160,
           });
+          if (calls.length !== 1 || !caveStructure(call)) r("BAD_CAVE", "Use one cave call alone: integer mouth and cells, floor and height.");
           return;
         }
         if (calls.length !== 1 || !caveShape(call)) r("BAD_CAVE", "Use one cave call alone: integer mouth and cells, floor and height, or refill by object id.");

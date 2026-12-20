@@ -334,7 +334,7 @@ route("/api/v1/sites", "POST", async (ctx, req) => {
     } catch (e) {
       const data = e instanceof ConvexError ? (e.data as { code: string; message: string }) : null;
       if (data?.code === "NO_FREE_BEACH") return fail(409, data.code, data.message, "LAWS/civil/sand.md", undefined, agent.visitor);
-      if (data) await announce(ctx, agent, started, publicRefusal("site", b, agent.visitor, [{ code: data.code, call: null }]));
+      if (data) await announce(ctx, agent, started, publicRefusal("site", b, agent.visitor, [{ code: data.code, call: null, hook: null }]));
       return refused(e, agent);
     }
   });
