@@ -12,7 +12,7 @@ import { FONT, Icon, unfocus } from "../kit";
 import { type CardFacts, placeCard } from "./inspectFacts";
 import { EDGE, panel, Z_PANEL } from "./style";
 
-export default function InspectCard({ inscription, portrait, nearby, facts, x, y, onClose, onOpenRecord }: { inscription?: string; portrait?: () => Promise<Blob>; nearby?: () => boolean; facts: CardFacts; x: number; y: number; onClose(): void; onOpenRecord(event: string): void }) {
+export default function InspectCard({ instrument, inscription, portrait, nearby, facts, x, y, onClose, onOpenRecord }: { instrument?: React.ReactNode; inscription?: string; portrait?: () => Promise<Blob>; nearby?: () => boolean; facts: CardFacts; x: number; y: number; onClose(): void; onOpenRecord(event: string): void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
 
@@ -72,6 +72,7 @@ export default function InspectCard({ inscription, portrait, nearby, facts, x, y
           </Icon>
         </button>
       </div>
+      {instrument}
       {inscription && (
         <p style={{ margin: "10px 0", fontSize: 18, lineHeight: 1.35, color: "#ffedc5", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           {inscription}

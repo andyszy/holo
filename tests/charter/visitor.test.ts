@@ -19,8 +19,8 @@ import { serverSources, VISITOR_VISIBILITY_RULE, visitorAvatarsInLaw } from "./s
 const SIGN_IN_FILES = new Set(["auth.ts", "claim.ts"]);
 
 /**
- * The visitor count's ephemeral row per page in view (LAWS/natural/presence.md).
- * Visitors must reach it; it changes nothing in the world.
+ * Temporary visitor count, pose and the proclaimed Tidebell exchange.
+ * None may append to the permanent record.
  */
 const VISITOR_COUNT_FILE = "visitors.ts";
 
@@ -132,6 +132,7 @@ test("static: a client can reach only the expected public functions", async () =
       "visitors.report",
       "visitors.here",
       "visitors.move",
+      "visitors.playTidebell",
       "visitors.clearPosition",
       "world.objects",
       "world.record",

@@ -14,6 +14,7 @@ import { daylightFromSun } from "./clock";
 import { LabSky, installFilmToneMapping, nightVision } from "./labSky";
 import type { QualitySettings } from "./quality";
 import { Sky } from "./sky";
+import { StarAtlas } from "./starAtlas";
 import { StewardSky } from "./beings/stewardSky";
 import { WeatherClock, newWeather } from "./weather";
 
@@ -49,14 +50,14 @@ export class SkyDirector {
   /** The steward on the pole, drawn inside whichever sky is in use (src/world/beings/stewardSky.ts). */
   readonly steward = new StewardSky();
   /** three's SkyMesh sky; its lights are used in both modes. */
-  readonly sky = new Sky(this.steward);
+  readonly atlas = new StarAtlas();
+  readonly sky = new Sky(this.steward, this.atlas);
   readonly lab: LabSky | null = null;
   readonly clouds: CloudSky | null = null;
   readonly seaLight: SeaLight = { direction: new Vector3(0, 1, 0), color: [1, 1, 1], daylight: 1 };
 
   private readonly euler = new Euler(0, 0, 0, "YXZ");
   private readonly lightDir = new Vector3();
-  private phase = 0;
   private sunY = 1;
   /** Luminance of the rig's skylight, for the water body colour. */
   skyLum = 0.5;
@@ -85,7 +86,7 @@ export class SkyDirector {
     const useLab = mode === "lab" || (mode === "auto" && webgpu && quality.clouds !== null);
     if (useLab) {
       this.clouds = new CloudSky(this.cloudSettings ?? { scale: 0.2, quality: 0 }, "cumulus", seed);
-      this.lab = new LabSky(this.clouds.canvas, this.steward);
+      this.lab = new LabSky(this.clouds.canvas, this.steward, this.atlas);
       installFilmToneMapping(renderer);
     } else {
       renderer.toneMapping = AgXToneMapping;
@@ -133,10 +134,10 @@ export class SkyDirector {
 
   /** Set everything for sun and moon directions and the day phase. */
   update(sun: Vector3, moon: Vector3, phase: number): void {
-    this.phase = phase;
+    this.atlas.turn(phase);
     this.sunY = sun.y;
     const sky = this.sky;
-    sky.update(sun, moon, phase);
+    sky.update(sun, moon);
     const daylight = daylightFromSun(sun.y);
 
     if (!this.clouds || !this.lab) {
@@ -235,7 +236,7 @@ export class SkyDirector {
       clouds.canvas.width !== this.drawnWidth;
     this.drewThisFrame = stale;
     if (!stale) return true;
-    lab.update(clouds.light, this.lightDir, yaw, pitch, fov, camera.aspect, this.phase);
+    lab.update(clouds.light, this.lightDir, yaw, pitch, fov, camera.aspect);
     clouds.setWeather(w.build);
     clouds.draw(t, yaw, pitch, fov);
     lab.pictureUpdated();
@@ -254,6 +255,7 @@ export class SkyDirector {
   }
 
   dispose(): void {
+    this.atlas.dispose();
     this.sky.dispose();
     this.lab?.dispose();
     this.clouds?.dispose();

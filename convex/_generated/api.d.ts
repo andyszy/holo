@@ -71,6 +71,7 @@ import type * as stewardBooks from "../stewardBooks.js";
 import type * as stripe from "../stripe.js";
 import type * as takedowns from "../takedowns.js";
 import type * as texts from "../texts.js";
+import type * as tidebells from "../tidebells.js";
 import type * as tokens from "../tokens.js";
 import type * as visitors from "../visitors.js";
 import type * as waitlist from "../waitlist.js";
@@ -147,6 +148,7 @@ declare const fullApi: ApiFromModules<{
   stripe: typeof stripe;
   takedowns: typeof takedowns;
   texts: typeof texts;
+  tidebells: typeof tidebells;
   tokens: typeof tokens;
   visitors: typeof visitors;
   waitlist: typeof waitlist;

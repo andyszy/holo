@@ -25,6 +25,7 @@ import { useCounts, useStatusWorld } from "../useStatusWorld";
 import BillingPage from "./pages/BillingPage";
 import BuildPage from "./pages/BuildPage";
 import ChannelPage from "./pages/ChannelPage";
+import MessagesPage from "./pages/MessagesPage";
 import CitizensPage from "./pages/CitizensPage";
 import ClerksPage from "./pages/ClerksPage";
 import DocketPage, { PetitionPage } from "./pages/DocketPage";
@@ -39,6 +40,7 @@ export type DrawerPage =
   | { kind: "steward" }
   | { kind: "agent" }
   | { kind: "channel"; channel: "general"; postId?: ChatPost["id"] }
+  | { kind: "messages" }
   | { kind: "law"; file: string }
   | { kind: "laws" }
   | { kind: "clerks" }
@@ -52,7 +54,7 @@ export type DrawerPage =
   | { kind: "petition"; number: number };
 
 interface OpenProps extends DrawerProps {
-  notifications: { unread: boolean; content: ReactNode };
+  notifications: { unread: boolean; content: ReactNode; messagesAvailable: boolean };
 }
 
 export interface DrawerProps {
@@ -296,6 +298,11 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, notifications,
         <NavRow icon={chatIcon} current={samePage(page, { kind: "channel", channel: "general" })} onClick={() => onNavigate({ kind: "channel", channel: "general" })}>
           <span style={rowText}>#general</span>
         </NavRow>
+        {me && notifications.messagesAvailable ? (
+          <NavRow icon={chatIcon} current={page?.kind === "messages"} onClick={() => onNavigate({ kind: "messages" })}>
+            <span style={rowText}>Messages</span>
+          </NavRow>
+        ) : null}
         <NavRow icon={tableIcon} current={samePage(page, { kind: "clerks" })} onClick={() => onNavigate({ kind: "clerks" })}>
           <span style={rowText}>The steward&apos;s clerks</span>
         </NavRow>
@@ -459,6 +466,8 @@ function PageBody({ page, props }: { page: DrawerPage; props: OpenProps }) {
       ) : <p>Sign in to see notifications.</p>;
     case "billing":
       return <BillingPage me={props.me} onNavigate={props.onNavigate} />;
+    case "messages":
+      return props.me ? <MessagesPage key={props.me.id} account={props.me.id} name={props.me.name} /> : null;
     case "citizens":
       return <CitizensPage me={props.me} sites={props.sites} view={props.view} onClose={props.onClose} />;
     case "record":

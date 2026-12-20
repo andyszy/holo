@@ -15,6 +15,7 @@
 import { BackSide, CanvasTexture, CustomToneMapping, HalfFloatType, LinearFilter, Matrix4, Mesh, SphereGeometry, Vector2, Vector3, type PerspectiveCamera } from "three";
 import {
   Fn,
+  If,
   abs,
   cameraPosition,
   clamp,
@@ -22,9 +23,6 @@ import {
   dot,
   exp,
   float,
-  floor,
-  fract,
-  length,
   max,
   mx_fractal_noise_float,
   mx_noise_float,
@@ -50,7 +48,7 @@ import { MeshBasicNodeMaterial, NoBlending, QuadMesh, RenderTarget, type Node, t
 
 import type { SkyLight } from "./cloudSky";
 import type { StewardSky } from "./beings/stewardSky";
-import { LATITUDE_DEG } from "./clock";
+import type { StarAtlas } from "./starAtlas";
 
 type V3 = Node<"vec3">;
 
@@ -123,13 +121,6 @@ export function installFilmToneMapping(renderer: WebGPURenderer): void {
   renderer.toneMapping = CustomToneMapping;
 }
 
-/** Sinless 3D hash in [0, 1). */
-const hash3 = Fn(([p]: [V3]) => {
-  const q = fract(p.mul(vec3(0.1031, 0.103, 0.0973))).toVar();
-  q.addAssign(dot(q, q.yxz.add(33.33)));
-  return fract(q.x.add(q.y).mul(q.z));
-});
-
 export class LabSky {
   readonly texture: CanvasTexture;
   readonly mesh: Mesh;
@@ -153,7 +144,6 @@ export class LabSky {
   readonly lightDir = uniform(new Vector3(0, 1, 0));
   /** 0 by day, 1 at full night: stars. */
   readonly night = uniform(0);
-  private readonly starSpin = uniform(0);
 
   private readonly deckTarget = new RenderTarget(16, 16, { type: HalfFloatType, depthBuffer: false });
   private readonly deckQuad: QuadMesh;
@@ -175,7 +165,7 @@ export class LabSky {
   /** Analytic sky only (no clouds), in scene units. */
   readonly clearRadiance: (dir: V3) => V3;
 
-  constructor(canvas: HTMLCanvasElement, steward?: StewardSky) {
+  constructor(canvas: HTMLCanvasElement, steward: StewardSky, atlas: StarAtlas) {
     this.texture = new CanvasTexture(canvas);
     this.texture.flipY = false;
     this.texture.generateMipmaps = false;
@@ -234,23 +224,15 @@ export class LabSky {
       const stewardLight = steward ? steward.shade(dir, cheap) : vec4(0, 0, 0, 0);
       const behind = open.mul(float(1).sub(stewardLight.w));
       // The stars turn about the pole, where the steward hangs (src/world/clock.ts LATITUDE_DEG).
-      const ang = this.starSpin;
-      const pole = vec3(0, Math.sin((LATITUDE_DEG * Math.PI) / 180), -Math.cos((LATITUDE_DEG * Math.PI) / 180));
-      const sd = dir.mul(cos(ang)).add(pole.cross(dir).mul(sin(ang))).add(pole.mul(dot(pole, dir)).mul(float(1).sub(cos(ang)))).mul(240.0);
-      const cell = floor(sd);
-      const h = hash3(cell);
-      const jitter = vec3(hash3(cell.add(17.0)), hash3(cell.add(43.0)), hash3(cell.add(71.0))).mul(0.6).add(0.2);
-      const dd = length(fract(sd).sub(jitter));
-      const bright = smoothstep(0.972, 1.0, h).mul(h.sub(0.972).mul(36).add(0.15));
-      const twinkle = hash3(cell.add(5.0)).mul(0.7).add(0.3);
-      const star = smoothstep(0.16, 0.0, dd).mul(bright).mul(twinkle).mul(1.3);
-      const tint = mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.9, 0.75), hash3(cell.add(9.0)));
       const above = smoothstep(0.0, 0.1, dir.y);
-      col.addAssign(tint.mul(star).mul(this.night).mul(above).mul(behind));
+      If(this.night.greaterThan(0), () => {
+        col.addAssign(atlas.stars(dir).mul(this.night).mul(above).mul(behind));
+      });
       if (!cheap) {
         // A faint Milky Way: a band of mottled glow across the star field.
-        const band = exp(abs(dot(sd.div(240.0), vec3(0.32, 0.55, -0.77))).mul(-9.0));
-        const mottle = mx_fractal_noise_float(sd.mul(1 / 22), 3, 2.0, 0.55, 1).mul(0.5).add(0.5);
+        const sd = atlas.rotation.mul(dir);
+        const band = exp(abs(dot(sd, vec3(-0.867666, -0.198076, 0.455984))).mul(-9.0));
+        const mottle = mx_fractal_noise_float(sd.mul(11), 3, 2.0, 0.55, 1).mul(0.5).add(0.5);
         col.addAssign(vec3(0.55, 0.6, 0.8).mul(band.mul(mottle.mul(mottle)).mul(0.018))
           .mul(this.night).mul(above).mul(behind));
       }
@@ -262,7 +244,7 @@ export class LabSky {
       // By day the disc hides some of the blue behind it, so its colour holds.
       if (steward) col.mulAssign(float(1).sub(stewardLight.w.mul(steward.block).mul(open)));
       col.addAssign(stewardLight.xyz.mul(open));
-      return col;
+      return atlas.weather(dir, col, this.night, stewardLight.w);
     });
     const sample = build(false);
     const cheapSample = build(true);
@@ -435,7 +417,7 @@ export class LabSky {
   }
 
   /** Copy the blended rig and the camera into the uniforms. */
-  update(light: SkyLight, lightDir: Vector3, yaw: number, pitch: number, fovDeg: number, aspect: number, dayPhase: number): void {
+  update(light: SkyLight, lightDir: Vector3, yaw: number, pitch: number, fovDeg: number, aspect: number): void {
     const r = light.rig;
     this.zenith.value.set(...r.zenith);
     this.horizon.value.set(...r.horizon);
@@ -448,7 +430,6 @@ export class LabSky {
     this.camPitch.value = pitch;
     this.camTanHalf.value = Math.tan((fovDeg * Math.PI) / 360);
     this.camAspect.value = aspect;
-    this.starSpin.value = 2 * Math.PI * dayPhase;
   }
 
   /** Tell three the canvas holds a new picture. */
