@@ -207,7 +207,15 @@ export const LAW_FILES = {
     "speed_tolerance": 1.25,
     "presence_timeout_seconds": 30,
     "visitor_seen_seconds": 60,
-    "visitor_report_seconds": 20
+    "visitor_report_seconds": 20,
+    "tidebell_range_meters": 8,
+    "tidebell_interval_seconds": 8,
+    "tidebell_pitches_hz": [
+      196,
+      246.94,
+      293.66,
+      392
+    ]
   },
   "natural/time.md": {
     "day_length_seconds": 1800
@@ -1446,7 +1454,7 @@ export const LAW_TEXTS: Record<string, string> = {
     "",
     "A person can ask to be set down beside something: a build that has just landed, or a place a link names. They arrive standing on the ground a few steps back from it, facing it, and walk on from there.",
     "",
-    "A visitor who has not signed in moves the same way and can touch nothing. Others see their current place and facing under a random visitor name and avatar while they are present, as the law of presence says.",
+    "A visitor who has not signed in moves the same way and can touch nothing except that a nearby visitor may play a Tidebell under the law of presence. Others see their current place and facing under a random visitor name and avatar while they are present, as the law of presence says.",
     "",
     "For seams between planks a foot can bear on a marked face within 2 centimetres horizontally of its centre, following that face's slope. When crossing from one support to the next, a difference of up to 1 millimetre between planes at the previous step counts as level.",
     "",
@@ -1513,6 +1521,9 @@ export const LAW_TEXTS: Record<string, string> = {
     "presence_timeout_seconds: 30",
     "visitor_seen_seconds: 60",
     "visitor_report_seconds: 20",
+    "tidebell_range_meters: 8",
+    "tidebell_interval_seconds: 8",
+    "tidebell_pitches_hz: [196, 246.94, 293.66, 392]",
     "---",
     "",
     "# Presence",
@@ -1542,6 +1553,14 @@ export const LAW_TEXTS: Record<string, string> = {
     "A citizen may name their own unprotected permanent public object \"Photo booth: \" followed by a title to offer portraits. A person two to eight metres from its base can open its card and ask for a picture. Measure in a straight line from the base to the person's feet in any direction, even straight up or down. Exactly two and exactly eight metres both count. After a cancellable three-second countdown, the page draws the island from the booth toward that person's own figure. The person can save the preview as a PNG or discard it.",
     "",
     "Only that person's figure appears in the portrait. The portrait uses the same figure as the view from behind. A citizen’s appearance comes from their name. A visitor’s appearance comes from the same fresh random visit that gives them their public name and avatar. Other people, including visitors, their name labels and agents’ twinkles are left out. Taking a portrait uses no device camera, runs no builder code, sends no image or notice to anyone and creates no record. Walking by does nothing.",
+    "",
+    "## Tidebells",
+    "",
+    "A citizen may name their own unprotected permanent public object \"Tidebell: \" followed by a nonblank title. This includes objects already so named when the act takes effect. All other building rules stand. A visitor or citizen may play from its card within 8 metres inclusive, measured in a straight line from their feet to the object's base, following its motion. Repeated copies share the original base and one bell. The server checks current presence when the fourth note is sent.",
+    "",
+    "Before playing, the card says the next player will hear the notes. Choose four notes, with repeats allowed, from G at 196 Hz, B at 246.94 Hz, D at 293.66 Hz and high G at 392 Hz (pitch IDs 0 through 3 in that order). Only the player hears the sound, made on their device. Walking by or opening a card makes no sound. On the first play the phrase rings alone. Thereafter the previous four notes answer the new four, half a beat behind.",
+    "",
+    "One completed phrase per bell is accepted every 8 seconds. An earlier attempt leaves the bell unchanged and hears no previous phrase. Playing is free. Outside the permanent record the bell keeps only the latest four pitch IDs, with the row's creation time used for the limit. It keeps no history, recording, name, text, account, visit ID or key. Revision (including repair or reversal), removal or takedown clears the phrase and its limit. Restoring the object does not bring the phrase back.",
     "",
     "## Pilots",
     "",

@@ -15,6 +15,7 @@ import { type ThingRecord, watchObjects, watchThingRecord, type WorldObject } fr
 import { boothTitle, portraitRange } from "@/world/portrait";
 import type { HoloView } from "../../engine";
 import InspectCard from "./InspectCard";
+import Tidebell from "./Tidebell";
 import { cardFacts } from "./inspectFacts";
 
 /** How far the eye may move from where it was before the card goes, metres. */
@@ -140,6 +141,9 @@ export function useInspector({ view, onOpenRecord, closed = false }: {
       <InspectCard
         key={`${picked.id}:${picked.at}`}
         facts={facts}
+        instrument={row?.expiresAt === null && row.tidebell && view ? (
+          <Tidebell key={row.updatedBy} bell={row} view={view} />
+        ) : null}
         inscription={row?.plaque?.text === picked.inscription ? picked.inscription : undefined}
         portrait={row && boothTitle(row) && view?.portrait ? () => view.portrait!(row) : undefined}
         nearby={row && view ? () => portraitRange(row.position, view.position()) : undefined}
