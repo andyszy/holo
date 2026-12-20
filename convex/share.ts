@@ -52,19 +52,19 @@ type Standing = Extract<ShareAnswer, { status: "standing" }>;
 type Resolved = Exclude<ShareAnswer, Standing> | (Omit<Standing, "picture"> & { picture: Id<"_storage"> | null });
 
 export const target = internalMutation({
-  args: { seq: v.number(), called: v.optional(v.string()) },
-  handler: async (ctx, { seq, called }): Promise<{ object: Id<"objects"> } | null> => {
-    const row = await subject(ctx, seq);
-    if (!row || row.reality !== "main" || row.visibility !== "public" || row.hiddenBy || row.removedBy) return null;
-    const event = await ctx.db.get("events", row.updatedBy);
-    if (event?.seq !== seq || event.kind !== "build.committed") return null;
+  args: { version: v.id("events"), called: v.optional(v.string()) },
+  handler: async (ctx, { version, called }): Promise<{ object: Id<"objects"> } | null> => {
+    const event = await ctx.db.get("events", version);
+    if (!event || event.kind !== "build.committed" || event.visibility !== "public" || event.reality !== "main") return null;
+    const row = await subject(ctx, event.seq);
     // Previously shared siblings need new pictures too, but never delay the primary handoff for them.
     for (const change of (event.payload as BuildPayload).objects) {
-      if (change.kind !== "revise" || !change.object || change.object === row._id) continue;
+      if (change.kind !== "revise" || !change.object || change.object === row?._id) continue;
       const object = ctx.db.normalizeId("objects", change.object);
       if (!object || !await ctx.db.query("shareCards").withIndex("by_object", q => q.eq("object", object)).first()) continue;
       await ctx.scheduler.runAfter(0, internal.buildNode.refreshCard, { object, version: event._id, ...(called ? { called } : {}) });
     }
+    if (!row || row.updatedBy !== version || row.reality !== "main" || row.visibility !== "public" || row.hiddenBy || row.removedBy) return null;
     return { object: row._id };
   },
 });

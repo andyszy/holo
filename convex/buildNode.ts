@@ -773,11 +773,12 @@ export const refreshCard = internalAction({
 async function withShare(ctx: ActionCtx, result: RunResult, called: string | null): Promise<RunResult> {
   if (!result.ok || result.mode !== "commit") return result;
   try {
+    const version = result.event?.id as Id<"events"> | undefined;
     const target = result.sand
       ? { sand: result.sand.id as Id<"sandBuilds"> }
-      : result.event ? await ctx.runMutation(internal.share.target, { seq: result.event.seq, ...(called ? { called } : {}) }) : null;
+      : version ? await ctx.runMutation(internal.share.target, { version, ...(called ? { called } : {}) }) : null;
     if (!target) return result;
-    const kept = await keepCard(ctx, target, result.event?.id as Id<"events"> | undefined, called ?? undefined);
+    const kept = await keepCard(ctx, target, version, called ?? undefined);
     if (!kept) return result;
     const path = sharePath(kept.ref);
     const url = `${siteOrigin()}${path}`;

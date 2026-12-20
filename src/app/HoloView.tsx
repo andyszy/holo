@@ -1,7 +1,6 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 
 import type { NaturalLaw } from "@/law/types";
@@ -233,20 +232,17 @@ export default function HoloView({
   // A share link's card shows until it is put away, for this visit.
   const [shareOpen, setShareOpen] = useState(true);
   const [share, setShare] = useState(initialShare);
-  const router = useRouter();
   useEffect(() => {
     if (!shareRef) return;
-    const metadata = (answer: typeof share) => shareMeta(!answer || answer === "unreachable" ? { status: "none" } : answer);
-    let previous = metadata(initialShare);
     return watchShare(shareRef, (next) => {
       setShare(next);
-      if (next === "unreachable") return;
-      const current = metadata(next);
-      // The tab title and social tags outlive the welcome card.
-      if (current.title !== previous.title || current.description !== previous.description) router.refresh();
-      previous = current;
+      // Refresh tags without reloading the world or moving the visitor.
+      const { title, description } = shareMeta(next === "unreachable" ? { status: "none" } : next);
+      document.title = next !== "unreachable" && next.status === "standing" ? `${title} · Holo` : title;
+      for (const tag of document.querySelectorAll<HTMLMetaElement>('meta[property="og:title"], meta[name="twitter:title"]')) tag.content = title;
+      for (const tag of document.querySelectorAll<HTMLMetaElement>('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]')) tag.content = description;
     });
-  }, [shareRef, initialShare, router]);
+  }, [shareRef]);
 
   useEffect(() => watchMe((next) => {
     if (next !== null) setDisclosedView(null);
