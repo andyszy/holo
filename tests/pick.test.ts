@@ -2,7 +2,7 @@
 import { Box3, BoxGeometry, BufferAttribute, BufferGeometry, Matrix4, Ray, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 
-import { groundBlocks, pickNearest, runsOf, RUN, type PickMesh, type PickTarget } from "@/world/pick";
+import { groundBlocks, pickNearest, runsOf, RUN, visibleInscription, type PickMesh, type PickTarget } from "@/world/pick";
 
 const IDENTITY = new Matrix4();
 
@@ -33,6 +33,19 @@ function fork(): BufferGeometry {
 }
 
 describe("picking", () => {
+  it("reads only the exposed plaque, not through its host, another object or an incomplete pick", () => {
+    const face = { id: "bridge", distance: 9, text: "Moon Bridge · Inspired by West Lake First Snow by @evanpunk2077" };
+    const panel = { geometry: new BoxGeometry(2, 2, 2), matrixWorld: IDENTITY };
+    const rail = { geometry: new BoxGeometry(1, 1, 1), matrixWorld: at(0, 0, 2) };
+    const bridge = target(face.id, [panel]);
+    const ray = towardMinusZ();
+    const direct = pickNearest(ray, [bridge]);
+    expect(visibleInscription(face, direct)).toBe(face.text);
+    expect(visibleInscription(face, { ...direct, exhausted: true })).toBeUndefined();
+    expect(visibleInscription(face, pickNearest(ray, [target(face.id, [panel, rail])]))).toBeUndefined();
+    expect(visibleInscription(face, pickNearest(ray, [bridge, target("wall", [rail])]))).toBeUndefined();
+  });
+
   it("hits a box and reports how far", () => {
     const result = pickNearest(towardMinusZ(), [target("box", [{ geometry: new BoxGeometry(2, 2, 2), matrixWorld: IDENTITY }])]);
     expect(result.hit?.id).toBe("box");

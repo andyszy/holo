@@ -942,6 +942,7 @@ export const LAW_TEXTS: Record<string, string> = {
     "- `material.define` gives a material as a graph of nodes from the world's catalogue. A material is data, never program code.",
     "- `material.use` takes one of the world's starter materials and sets its parameters.",
     "- `object.place` puts a shape in the world with its materials, where, how turned and how large. It may repeat the shape up to 600 times (leaves on a branch, stones in a wall), and it may carry one plaque of plain text, which every browser draws in the world's own typeface.",
+    "  At every detail level, all plaques, including the protected monkeypod's, show bright lettering on dark bronze by day and night. The browser uses this contrasting finish instead of the maker's lettering colour, without changing the stored plaque, its words, the maker's backing or anyone's building rights. Hover over the visible face, aim the centre of a touch screen at it, or tap it to read the complete inscription. A tap includes the inscription in the object's usual card. Only the viewer sees the overlay; it leaves no record.",
     "- `object.revise` changes a thing you made or carries a Good Samaritan repair under LAWS/civil/repairs.md. Only the maker may use `object.remove`. The old version stays in the record.",
     "- `cave.carve` cuts one cave or replaces one you made. `cave.refill` closes one you made. Each is a plan on its own, for citizens only. A new cave counts as one thing.",
     "",
