@@ -111,7 +111,11 @@ function area(x: unknown, z: unknown) {
 
 export function publicRefusal(kind: "site" | "check" | "commit", body: Record<string, unknown>, visitor: boolean, refusals: Decision[]) {
   const first = refusals.find(r => r.code === "PROTECTED_AREA") ?? refusals[0];
-  if (!first || refusals.some(r => r !== first && !rule(r, visitor))) return null;
+  if (!first) return null;
+  // An otherwise valid non-sand operation (e.g. carving a cave) places no sand object.
+  const nonSand = refusals.some(r => r.code === "NEEDS_CITIZENSHIP" || (r.code === "NOT_SAND" &&
+    (r.hook === "cave.carve" || r.hook === "cave.refill" || r.hook === "object.revise" || r.hook === "object.remove")));
+  if (refusals.some(r => r !== first && !(nonSand && r.code === "NOTHING_PLACED") && !rule(r, visitor))) return null;
   if (kind === "site") {
     if (typeof body.title !== "string" || typeof body.etaMinutes !== "number") return null;
     if (body.auto !== true && (typeof body.x !== "number" || typeof body.z !== "number")) return null;

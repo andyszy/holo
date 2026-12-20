@@ -79,6 +79,21 @@ test("sand checks and commits share a cooldown and never quote the plan; citizen
   expect((await t.query(api.sites.recentRefusals, {}))[0]?.lead).toBe("Build refused in the north");
 });
 
+test("a visitor's cave is refused under sand law, unlike a plan that simply places nothing", async () => {
+  const t = world();
+  await t.mutation(internal.acts.deployed, { sha: "d".repeat(40) });
+  vi.setSystemTime(Date.now() + 1000);
+  const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
+  const check = (call: object) => post(t, key, { calls: [call] }, "/api/v1/builds/check");
+  await check({ hook: "material.use", id: "sand", starter: "wet-sand" });
+  expect(await t.query(api.sites.recentRefusals, {})).toEqual([]);
+  const res = await check({ hook: "cave.carve", mouth: [-14, 8], floor: 3.5, height: 2.3, cells: [[-14, 1], [-14, 0]] });
+  expect(res.status).toBe(422);
+  expect(await t.query(api.sites.recentRefusals, {})).toMatchObject([
+    { file: "civil/sand.md", lead: "Plan check refused in the west", reason: "Sand: Anything beyond sand on the beach needs citizenship." },
+  ]);
+});
+
 test("the claimed beach fits the example castle at the returned base height", async () => {
   const t = world();
   const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
