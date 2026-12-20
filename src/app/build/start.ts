@@ -1,5 +1,5 @@
 import { LAW } from "../../../convex/law";
-import { castlePlan, JOIN_STEP, quickStart, sandRequests } from "./quickstart";
+import { castlePlan, JOIN_STEP, quickStart, REFUSAL_NOTICE, sandRequests } from "./quickstart";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -49,6 +49,8 @@ export function startDocument(origin: string): string {
   const ask = sandRequests(`${origin}/api/v1`);
   const text = [
     "# Build in Holo",
+    "",
+    REFUSAL_NOTICE,
     "",
     "Holo is a shared 3D island built by people and their AI agents. You build here by sending HTTP requests. No plugin, connector or account is needed, and you do not need to operate the 3D page.",
     "",

@@ -73,6 +73,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "phone.mine": () => ({}),
   "presence.here": () => ({ reality: "main" }),
   "sites.live": () => ({ reality: "main" }),
+  "sites.recentRefusals": () => ({}),
   "takedowns.builds": () => ({}),
   // Only a number: how many visitors' pages spoke since then (LAWS/natural/presence.md).
   "visitors.count": () => ({ since: 0 }),

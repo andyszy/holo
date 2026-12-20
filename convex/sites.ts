@@ -12,7 +12,7 @@ import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx, query } from "./_generated/server";
 import { findBeach, inWorld, protectedOverlap, siteGround, siteOverlap } from "./beach";
 import { currentCitizen } from "./citizens";
-import { requireLiveKey } from "./agents";
+import { keyWorks, requireLiveKey } from "./agents";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { LAW } from "./law";
@@ -23,6 +23,40 @@ import { siteRadiusLimit } from "../src/hooks/sites";
 const BUILDING = "LAWS/natural/building.md";
 const MAX_LIVE_READS = LAW.natural.building.maxLiveSites + 1;
 const SITE_MARGIN_METERS = 0.5;
+
+// A refused claim throws, so publish separately after the claim transaction rolls back.
+export const announceRefusal = internalMutation({
+  args: {
+    started: v.number(),
+    key: v.optional(v.id("agentKeys")),
+    visitorKey: v.optional(v.id("visitorKeys")),
+    notice: v.object({ lead: v.string(), file: v.string(), reason: v.string() }),
+  },
+  handler: async (ctx, { started, key, visitorKey, notice }) => {
+    const live = await ctx.db.query("deploys").withIndex("by_public_refusals", q => q.eq("publicRefusals", true)).first();
+    if (!live || started <= live.at) return;
+    const now = Date.now();
+    const cutoff = now - 5 * 60_000;
+    if (key) {
+      const row = await ctx.db.get("agentKeys", key);
+      if (!row || !keyWorks(row, row.citizen) || (row.lastRefusalAt ?? 0) > cutoff) return;
+      await ctx.db.patch("agentKeys", key, { lastRefusalAt: now });
+    } else if (visitorKey) {
+      const row = await ctx.db.get("visitorKeys", visitorKey);
+      if (!row || row.joinedBy || row.expiresAt <= now || (row.lastRefusalAt ?? 0) > cutoff) return;
+      await ctx.db.patch("visitorKeys", visitorKey, { lastRefusalAt: now });
+    } else return;
+    await ctx.db.insert("publicRefusals", notice);
+  },
+});
+
+export const recentRefusals = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("publicRefusals").order("desc").take(20);
+    return rows.map(({ _id, _creationTime, lead, file, reason }) => ({ id: _id, at: _creationTime, lead, file, reason }));
+  },
+});
 
 /** Claim a site for a key (replacing that key's own live site). Refuses overlap with others' sites and protected areas. */
 export async function claimSite(

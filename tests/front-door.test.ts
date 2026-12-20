@@ -86,6 +86,12 @@ describe("which document to send", () => {
 describe("the first read", () => {
   const sand = LAW.civil.sand;
 
+  it("warns both visitors and citizens about public refusals before the first request", () => {
+    for (const text of [start, full]) {
+      expect(text.slice(0, text.indexOf("curl"))).toContain("sites, checks and builds are public (when, area, rule and reason; no names, titles or plans)");
+    }
+  });
+
   it("fits in 4,000 bytes and 60 lines", () => {
     for (const text of [start, startDocument("https://holo-git-front-door-for-agents-preview.vercel.app")]) {
       expect(bytes(text)).toBeLessThanOrEqual(4000);

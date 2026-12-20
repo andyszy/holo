@@ -22,6 +22,7 @@ export const QUOTE_CHARACTERS = 80;
 export const CHANNELS: readonly Channel[] = ["general"];
 
 export type Notice =
+  | { id: number; kind: "refusal"; text: string }
   | { id: number; kind: "repair"; text: string; citizen: string }
   | { id: number; kind: "site"; text: string; siteId: string }
   | { id: number; kind: "landed"; text: string; objectIds: string[] }
@@ -40,6 +41,7 @@ export type Notice =
 /** Give people longer to read about money or a new act. */
 export function noticeMs(n: Notice): number {
   switch (n.kind) {
+    case "refusal":
     case "site":
     case "landed":
     case "chat":
@@ -114,6 +116,7 @@ export function noticeLines(n: Notice): { lead: string; rest: string | null } {
     return i > 0 && i + sep.length < n.text.length ? { lead: n.text.slice(0, i), rest: n.text.slice(i + sep.length) } : { lead: n.text, rest: null };
   };
   switch (n.kind) {
+    case "refusal":
     case "site":
       return at(" · ");
     case "landed":
@@ -133,6 +136,8 @@ export function noticeLines(n: Notice): { lead: string; rest: string | null } {
 /** The notice's button, besides Dismiss. */
 export function actionLabel(n: Notice): string {
   switch (n.kind) {
+    case "refusal":
+      return "Read";
     case "repair":
       return "Profile";
     case "site":
@@ -150,6 +155,8 @@ export function actionLabel(n: Notice): string {
 
 export function actionAriaLabel(n: Notice): string {
   switch (n.kind) {
+    case "refusal":
+      return "Read recent refusals";
     case "repair":
       return "Read repair notices in Profile";
     case "site":
@@ -172,8 +179,10 @@ export function secondLabel(n: Notice): string | null {
 }
 
 /** The drawer page a notice opens, or null for "Go". */
-export function noticePage(n: Notice): { kind: "channel"; channel: Channel } | { kind: "billing" } | { kind: "profile" } | { kind: "petition"; number: number } | null {
+export function noticePage(n: Notice): { kind: "channel"; channel: Channel } | { kind: "billing" } | { kind: "profile" } | { kind: "petition"; number: number } | { kind: "refusals" } | null {
   switch (n.kind) {
+    case "refusal":
+      return { kind: "refusals" };
     case "repair":
       return { kind: "profile" };
     case "chat":
