@@ -32,6 +32,7 @@ import DocketPage, { PetitionPage } from "./pages/DocketPage";
 import { LawPage, LawsPage } from "./pages/LawPages";
 import ProfilePage from "./pages/ProfilePage";
 import RecordPage from "./pages/RecordPage";
+import RefusalsPage from "./pages/RefusalsPage";
 import StewardPage from "./pages/StewardPage";
 import { Button, C, LIGHT_TONE, NAV_WIDTH, PAGE_WIDTH, PageHead, TextButton, rim, themeVars } from "./parts";
 
@@ -50,6 +51,7 @@ export type DrawerPage =
   | { kind: "citizens" }
   /** The builds in the record, or one build in it (its event id), as the inspector opens it. */
   | { kind: "record"; event?: string }
+  | { kind: "refusals" }
   | { kind: "docket"; draft?: string }
   | { kind: "petition"; number: number };
 
@@ -289,6 +291,9 @@ function Nav({ page, onNavigate, onClose, onOpenBuild, me, sites, notifications,
         <NavRow icon={pageIcon} current={samePage(page, { kind: "record" })} onClick={() => onNavigate({ kind: "record" })}>
           <span style={rowText}>Recent builds</span>
         </NavRow>
+        <NavRow icon={pageIcon} current={page?.kind === "refusals"} onClick={() => onNavigate({ kind: "refusals" })}>
+          <span style={rowText}>Recent refusals</span>
+        </NavRow>
 
         <NavSection>Community</NavSection>
         <StewardLine onNavigate={onNavigate} />
@@ -470,6 +475,8 @@ function PageBody({ page, props }: { page: DrawerPage; props: OpenProps }) {
       return props.me ? <MessagesPage key={props.me.id} account={props.me.id} name={props.me.name} /> : null;
     case "citizens":
       return <CitizensPage me={props.me} sites={props.sites} view={props.view} onClose={props.onClose} />;
+    case "refusals":
+      return <RefusalsPage onNavigate={props.onNavigate} />;
     case "record":
       return <RecordPage me={props.me} event={page.event} view={props.view} onNavigate={props.onNavigate} onClose={props.onClose} />;
     case "docket":

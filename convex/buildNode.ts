@@ -105,6 +105,7 @@ export type RunResult =
       ok: false;
       mode: "check" | "commit";
       refusals: Refusal[];
+      replayed?: true;
       meshes: MeshReport[];
       /** For a visitor: what citizenship is for. */
       beyondSand?: string;
@@ -140,7 +141,10 @@ async function paidCheck(ctx: ActionCtx, actor: { citizen: Id<"citizens">; key: 
   if (gate.go === "free") return await runPlan(ctx, actor, plan, "check");
   if (gate.go === "stored") {
     const blob = await ctx.storage.get(gate.result);
-    if (blob) return JSON.parse(await blob.text()) as RunResult;
+    if (blob) {
+      const answer = JSON.parse(await blob.text()) as RunResult;
+      return answer.ok ? answer : { ...answer, replayed: true };
+    }
   }
   if (gate.go === "running") {
     return held({

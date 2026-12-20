@@ -131,7 +131,8 @@ export const deployed = internalMutation({
   handler: async (ctx, args) => {
     const sha = commit(args.sha);
     if ((await newestDeploy(ctx))?.sha === sha) return null;
-    await ctx.db.insert("deploys", { sha, at: Date.now(), act: null });
+    // Enact records this only after both the guides and the server are live.
+    await ctx.db.insert("deploys", { sha, at: Date.now(), act: null, publicRefusals: true });
     return null;
   },
 });

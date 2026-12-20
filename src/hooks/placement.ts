@@ -166,7 +166,7 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
       return;
     }
     if ((call.hook === "object.remove" || call.hook === "object.revise") && input.site?.protectedId) {
-      return r("PROTECTED", `This site is for placing "${input.site.protectedId}" only; change other things from another site.`, "LAWS/civil/protected.md");
+      return r("PROTECTED", `This site is for placing "${input.site.protectedId}" only; change other things from another site.`, "LAWS/civil/protected.md", { reservedSite: true });
     }
     if (call.hook === "object.remove" || call.hook === "object.revise") {
       const existing = input.existing.get(call.object);
@@ -335,7 +335,7 @@ export function checkPlacements(input: PlacementInput): PlacementResult {
       }
     }
     if (call.hook === "object.place" && input.site?.protectedId && handle !== input.site.protectedId) {
-      r("PROTECTED", `This site is for "${input.site.protectedId}" only: everything placed in it carries that handle.`, "LAWS/civil/protected.md");
+      r("PROTECTED", `This site is for "${input.site.protectedId}" only: everything placed in it carries that handle.`, "LAWS/civil/protected.md", { reservedSite: true });
     }
     for (const p of input.protectedThings) {
       if (p === protectedThing) continue;

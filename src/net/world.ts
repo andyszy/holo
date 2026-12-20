@@ -14,6 +14,7 @@ export type Me = FunctionReturnType<typeof api.citizens.whoAmI>;
 export type WorldObject = FunctionReturnType<typeof api.world.objects>[number];
 export type Presence = FunctionReturnType<typeof api.presence.here>[number];
 export type Site = FunctionReturnType<typeof api.sites.live>[number];
+export type PublicRefusal = FunctionReturnType<typeof api.sites.recentRefusals>[number];
 export type Draft = NonNullable<FunctionReturnType<typeof api.builds.draft>>;
 export type ThingRecord = NonNullable<FunctionReturnType<typeof api.world.record>>;
 
@@ -26,6 +27,13 @@ export function watchShare(ref: string, callback: (answer: FunctionReturnType<ty
     return () => {};
   }
   return conn.client.onUpdate(api.share.find, { ref }, callback, () => callback("unreachable"));
+}
+
+export function watchRefusals(callback: (rows: PublicRefusal[]) => void): () => void {
+  const conn = connect();
+  if (conn) return conn.client.onUpdate(api.sites.recentRefusals, {}, callback);
+  callback([]);
+  return () => {};
 }
 
 export function watchMe(callback: (me: Me) => void): () => void {

@@ -482,6 +482,7 @@ describe("the public functions", () => {
       // What a share link shows (LAWS/natural/building.md, "Share links").
       "share.find": anyone,
       "sites.live": anyone,
+      "sites.recentRefusals": anyone,
       "sites.releaseMine": citizen,
       "takedowns.builds": anyone,
       // A citizen's session, and then only the sovereign's (sovereignOnly in convex/takedowns.ts; tests/charter/takedown.test.ts).

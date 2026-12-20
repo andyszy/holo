@@ -33,10 +33,14 @@ const cell = (v: unknown): v is Cell =>
   Array.isArray(v) && v.length === 2 && v.every(n => Number.isInteger(n) && Math.abs(n) <= 70);
 
 export function caveShape(c: CaveCall) {
+  return caveStructure(c) && (c.hook === "cave.refill" || c.cells.length <= 160);
+}
+
+export function caveStructure(c: CaveCall) {
   if (c.object !== undefined && (typeof c.object !== "string" || !c.object || c.object.length > 128)) return false;
   if (c.hook === "cave.refill") return !!c.object;
   return cell(c.mouth) && Number.isFinite(c.floor) && Number.isFinite(c.height) &&
-    Array.isArray(c.cells) && c.cells.length > 0 && c.cells.length <= 160 && c.cells.every(cell) &&
+    Array.isArray(c.cells) && c.cells.length > 0 && c.cells.every(cell) &&
     (c.profile === undefined || (Array.isArray(c.profile) && c.profile.length <= 160 &&
       c.profile.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))));
 }

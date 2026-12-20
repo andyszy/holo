@@ -38,6 +38,13 @@ import {
 } from "@/app/ui/chrome/noticeRules";
 import { standLink } from "@/hooks/review";
 
+it("shows the reason on the refusal card and opens the public list, not a person's site", () => {
+  const n: Notice = { id: 1, kind: "refusal", text: "Site claim refused by the monkeypod · Protected things: The ground within 26 meters of its trunk is kept clear." };
+  expect(noticeLines(n)).toEqual({ lead: "Site claim refused by the monkeypod", rest: "Protected things: The ground within 26 meters of its trunk is kept clear." });
+  expect(actionLabel(n)).toBe("Read");
+  expect(noticePage(n)).toEqual({ kind: "refusals" });
+});
+
 const post = (id: string, by: string, text: string, takenDown: string | null = null): ChatPost =>
   ({ id, at: 0, by, text, takenDown, downAt: null, downBy: null }) as unknown as ChatPost;
 

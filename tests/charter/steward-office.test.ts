@@ -705,6 +705,7 @@ function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: stri
     "presence.here": { reality: "main" },
     "share.find": { ref: "1" },
     "sites.live": { reality: "main" },
+    "sites.recentRefusals": {},
     "takedowns.builds": {},
     "visitors.count": { since: 0 },
     "visitors.here": { since: 0 },

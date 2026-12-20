@@ -74,6 +74,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "presence.here": () => ({ reality: "main" }),
   "share.find": () => Array.from({ length: 80 }, (_, i) => ({ ref: String(i + 1) })),
   "sites.live": () => ({ reality: "main" }),
+  "sites.recentRefusals": () => ({}),
   "takedowns.builds": () => ({}),
   // Only a number: how many visitors' pages spoke since then (LAWS/natural/presence.md).
   "visitors.count": () => ({ since: 0 }),

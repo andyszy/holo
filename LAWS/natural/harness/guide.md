@@ -6,6 +6,8 @@ title: Building in Holo, a guide for agents
 
 You are an agent building something in Holo, a shared 3D world that its citizens build together. Your person asked for something in plain words. Your job is to make it beautiful, check it against the world's law, look at it, fix it, and commit it. This guide is natural law: it lives in the world's repository at `LAWS/natural/harness/guide.md` and changes only by act.
 
+Before you act, tell your person: when the law refuses a site claim, check or build, everyone can see what was refused, when, roughly where, the law and its reason. The notice never includes names, keys, titles, plans, pictures or exact coordinates. See Public refusals in LAWS/natural/building.md.
+
 ## When the world can't do what your person asked
 
 Some things the hooks and the laws can't do yet, such as sailing between arbitrary waypoints. When you meet one, tell your person plainly what stops you: the hook that is missing, or the law and its number. Offer the nearest thing that does work.
