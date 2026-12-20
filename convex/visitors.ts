@@ -13,6 +13,48 @@ import { refuse } from "./errors";
 import { checkInBounds } from "./kinds";
 import { LAW, LAW_TEXTS } from "./law";
 import { vPoint } from "./model";
+import { isTidebell, phraseAt, tidebellLaw } from "./tidebells";
+import { poseAt } from "../src/hooks/motion";
+
+/** A presence check and one atomic exchange. No player information goes into the bell. */
+export const playTidebell = mutation({
+  args: {
+    object: v.id("objects"), revision: v.id("events"), row: v.optional(v.id("visitorsHere")),
+    notes: v.array(v.union(v.literal(0), v.literal(1), v.literal(2), v.literal(3))),
+  },
+  returns: v.union(v.null(), v.array(v.number()), v.object({ wait: v.number() })),
+  handler: async (ctx, { object, revision, row, notes }) => {
+    const law = await tidebellLaw(ctx);
+    if (!law) refuse("NOT_ENACTED", "Tidebells are not yet in force.");
+    if (notes.length !== 4) refuse("BAD_PHRASE", "Play exactly four notes.");
+    const bell = await ctx.db.get("objects", object);
+    if (!bell || !isTidebell(bell) || bell.updatedBy !== revision) refuse("NO_BELL", "Reopen the bell.");
+    const citizen = await currentCitizen(ctx);
+    const now = Date.now();
+    const pose = citizen
+      ? await ctx.db.query("presence").withIndex("by_citizen", q => q.eq("citizen", citizen._id)).unique()
+      : row && await ctx.db.query("visitorPresence").withIndex("by_row", q => q.eq("row", row)).unique();
+    if (!pose || now - pose.at >= LAW.natural.presence.presenceTimeoutSeconds * 1000)
+      refuse("NOT_PRESENT", "Enter the world first.");
+    if ("row" in pose) {
+      const visit = await ctx.db.get("visitorsHere", pose.row);
+      if (!visit?.publicId || visit.publicId !== pose.publicId || now - visit.at >= LAW.natural.presence.visitorSeenSeconds * 1000 ||
+          !await visitorAvatarsInForce(ctx)) refuse("BAD_VISITOR", "This visit has ended.");
+    } else if (pose.reality !== bell.reality) refuse("NOT_PRESENT", "Enter the world first.");
+    const base = bell.motion && !bell.motion.blocked ? poseAt(bell.motion, now / 1000) : bell.position;
+    const { x, y, z } = pose.position;
+    if (!(Math.hypot(x - base.x, y - bell.position.y, z - base.z) <= law.range))
+      refuse("TOO_FAR", "Move closer to the bell.");
+    const previous = await phraseAt(ctx, object);
+    if (previous) {
+      const wait = Math.floor(previous._creationTime) + law.interval * 1000 - now;
+      if (wait > 0) return { wait };
+      await ctx.db.delete("tidebells", previous._id);
+    }
+    await ctx.db.insert("tidebells", { object, notes });
+    return previous?.notes ?? null;
+  },
+});
 
 /** Limit how many rows the shared count reads even on a busy day. */
 const MAX_COUNTED = 1000;

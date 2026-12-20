@@ -6,6 +6,7 @@ import type { KindRule } from "./kinds";
 import { LAW_FILES, LAW_TEXTS } from "./law";
 import type { MaterialGraph } from "../src/hooks/materials";
 import { vRepairState } from "./model";
+import { clearBell } from "./tidebells";
 
 export const vRepairNotice = v.object({
   id: v.id("repairs"), object: v.id("objects"), state: vRepairState, eligibleAt: v.number(), last: v.id("events"),
@@ -95,6 +96,7 @@ export const repairKinds: Record<string, KindRule> = {
   }),
   "repair.applied": rule(false, async (ctx, e) => {
     const { id, object, after } = e.payload;
+    await clearBell(ctx, object);
     await ctx.db.patch("objects", object, {
       mesh: after.mesh, materials: after.materials,
       feature: after.feature.faces.length ? after.feature : undefined, updatedBy: e._id,
@@ -107,6 +109,7 @@ export const repairKinds: Record<string, KindRule> = {
     const prior = await ctx.db.get("events", applied);
     if (!prior || prior.kind !== "repair.applied" || prior.payload.id !== id) refuse("BAD_REPAIR", "Missing repair record.");
     const { mesh, materials, feature } = prior.payload.before;
+    await clearBell(ctx, object);
     await ctx.db.patch("objects", object, { mesh, materials, feature: feature ?? undefined, updatedBy: e._id });
     await ctx.db.patch("repairs", id, { state: "reversed", last: e._id });
     return object;
