@@ -33,15 +33,9 @@ async function setup(active = true) {
   }
   const bea = await join("bea");
   const cam = await join("cam");
-  const publish = () => {
-    Object.assign(speech, { messages_petition: 18 });
-  };
   const proclaim = () => speechAct(t, 18);
-  if (active) {
-    publish();
-    await proclaim();
-  }
-  return { t, andy, bea, cam, publish, proclaim };
+  if (active) await proclaim();
+  return { t, andy, bea, cam, proclaim };
 }
 
 const send = { kind: "send", text: "private hibiscus" } as const;
@@ -50,6 +44,8 @@ const send = { kind: "send", text: "private hibiscus" } as const;
 // substituted pin. messagesInForce in convex/kinds.ts checks the actual act and its event.
 test("Petition 18: merging alone opens nothing; proclamation enables private requests and replies", async () => {
   const { t, andy, bea, cam } = await setup(false);
+  await speechAct(t, 17);
+  expect((await andy.query(api.chat.mentions, {}))?.items).toEqual([]);
   for (let n = 1; n <= 18; n++) await ruled(t, andy, `Change ${n}.`, "accepted", "civil_law");
   const bill = {
     petition: 18, pr: 118, branch: "bill/18-private-messages", headSha: HEAD,
@@ -99,6 +95,8 @@ test("Petition 18: merging alone opens nothing; proclamation enables private req
   expect(await t.query(api.chat.list, { channel: "general" })).toEqual([]);
   expect(await t.run(ctx => ctx.db.query("chatMentions").first())).toBeNull();
   expect(await log()).toEqual(before);
+  await bea.session.mutation(api.chat.post, { channel: "general", text: "public @andy" });
+  expect((await andy.query(api.chat.mentions, {}))?.items).toMatchObject([{ text: "public @andy" }]);
 });
 
 test("Petition 18: requests share the six-send rolling limit across recipients; decline closes the pair", async () => {
@@ -153,9 +151,8 @@ test("neither the mentions proclamation nor an unrelated law can authorize messa
 });
 
 test("the law and matching proclamation are both necessary", async () => {
-  const { bea, publish, proclaim } = await setup(false);
+  const { bea, proclaim } = await setup(false);
   expect(await bea.alert()).toBeNull();
-  publish();
   await expect(bea.change("cam", send)).rejects.toThrow(/NOT_AVAILABLE/);
   await proclaim();
   expect(await bea.alert()).toEqual({ unread: false });
