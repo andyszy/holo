@@ -24,7 +24,7 @@ A person stands 1.75 meters tall and sees from 1.65 meters up. Where the water i
 
 A person can ask to be set down beside something: a build that has just landed, or a place a link names. They arrive standing on the ground a few steps back from it, facing it, and walk on from there.
 
-A visitor who has not signed in moves the same way and can touch nothing. Others see their current place and facing under a random visitor name and avatar while they are present, as the law of presence says.
+A visitor who has not signed in moves the same way and can touch nothing except that a nearby visitor may play a Tidebell under the law of presence. Others see their current place and facing under a random visitor name and avatar while they are present, as the law of presence says.
 
 For seams between planks a foot can bear on a marked face within 2 centimetres horizontally of its centre, following that face's slope. When crossing from one support to the next, a difference of up to 1 millimetre between planes at the previous step counts as level.
 
