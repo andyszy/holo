@@ -703,6 +703,7 @@ function queryArgs(ids: { conversation: Id<"conversations">; petitionEvent: stri
     "phone.available": {},
     "phone.mine": {},
     "presence.here": { reality: "main" },
+    "share.find": { ref: "1" },
     "sites.live": { reality: "main" },
     "takedowns.builds": {},
     "visitors.count": { since: 0 },

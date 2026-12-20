@@ -351,7 +351,12 @@ async function build(ctx: ActionCtx, req: Request, mode: "check" | "commit"): Pr
   return await limited(ctx, agent, mode, async () => {
   const result = await ctx.runAction(
     internal.buildNode.run,
-    agent.visitor ? { visitorKey: agent.visitorKey, plan: b, mode } : { citizen: agent.citizen, key: agent.keyId, keyName: agent.keyName, plan: b, mode },
+    {
+      ...(agent.visitor ? { visitorKey: agent.visitorKey } : { citizen: agent.citizen, key: agent.keyId, keyName: agent.keyName }),
+      plan: b,
+      mode,
+      ...(mode === "commit" && agent.called ? { called: agent.called } : {}),
+    },
   );
   try {
     await ctx.runMutation(internal.agentDiagnostics.record, { stage: mode, signal: observedBuildSignal(result) });

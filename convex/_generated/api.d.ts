@@ -59,6 +59,7 @@ import type * as repairs from "../repairs.js";
 import type * as rulings from "../rulings.js";
 import type * as sand from "../sand.js";
 import type * as secrets from "../secrets.js";
+import type * as share from "../share.js";
 import type * as sites from "../sites.js";
 import type * as steward_charter from "../steward/charter.js";
 import type * as steward_harness from "../steward/harness.js";
@@ -134,6 +135,7 @@ declare const fullApi: ApiFromModules<{
   rulings: typeof rulings;
   sand: typeof sand;
   secrets: typeof secrets;
+  share: typeof share;
   sites: typeof sites;
   "steward/charter": typeof steward_charter;
   "steward/harness": typeof steward_harness;

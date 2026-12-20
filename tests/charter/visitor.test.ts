@@ -88,6 +88,7 @@ test("static: a client can reach only the expected public functions", async () =
       "petitions.file",
       "petitions.one",
       "petitions.withdraw",
+      "share.find",
       "sites.live",
       "sites.releaseMine",
       "takedowns.builds",

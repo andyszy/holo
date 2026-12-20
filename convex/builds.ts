@@ -311,7 +311,7 @@ export async function keepSand(ctx: MutationCtx, citizen: Id<"citizens">, visito
   for (const id of [...(visitor.earlier ?? []), visitor.built]) {
     const sand = await ctx.db.get("sandBuilds", id);
     if (!sand || sand.expiresAt <= Date.now()) continue;
-    await appendEvent(ctx, {
+    const appended = await appendEvent(ctx, {
       reality: "main",
       author: { kind: "citizen", id: citizen },
       kind: "build.committed",
@@ -319,6 +319,20 @@ export async function keepSand(ctx: MutationCtx, citizen: Id<"citizens">, visito
       payload: keptSandPayload(sand),
       visibility: "public",
     });
+    // Its share card goes with it, and its sand link now shows the kept build (LAWS/civil/sand.md).
+    const made = await ctx.db
+      .query("objects")
+      .withIndex("by_created_by", (q) => q.eq("createdBy", appended.id))
+      .first();
+    if (made) {
+      await ctx.db.insert("shareCards", {
+        object: made._id,
+        ...(sand.card ? { picture: sand.card } : {}),
+        ...(sand.called ? { called: sand.called } : {}),
+        at: Date.now(),
+        sand: id,
+      });
+    }
     kept++;
   }
   if (kept) await record(ctx, citizen, "objects", kept, 86_400_000);

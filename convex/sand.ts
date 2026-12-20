@@ -248,6 +248,8 @@ async function washAway(ctx: MutationCtx, id: Id<"sandBuilds">) {
   if (!row) return;
   await ctx.storage.delete(row.mesh.glb);
   await ctx.storage.delete(row.mesh.source);
+  // Its share card's picture goes with it (LAWS/civil/sand.md).
+  if (row.card) await ctx.storage.delete(row.card);
   await ctx.db.delete("sandBuilds", id);
 }
 

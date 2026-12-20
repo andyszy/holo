@@ -22,6 +22,8 @@ import Notices, { NOTICE_GAP, NOTICE_WIDTH, SHADOW_ROOM, Veil, VEIL_MS } from ".
 import Welcome, { markWelcomed, useWelcomeStored } from "./ui/chrome/Welcome";
 import { welcomeShows } from "./ui/chrome/welcomeRules";
 import { watchActions, watchCard, watchGoesOn } from "./ui/chrome/watchRules";
+import { shareActions, shareCard, sharePlace } from "./ui/chrome/shareRules";
+import type { ShareAnswer } from "@/hooks/share";
 import WorldTip, { type TipAt, WALKING_KEYS } from "./ui/chrome/WorldTip";
 import { COMPACT_DRAWER_QUERY, DRAWER_NAV_WIDTH, DRAWER_PAGE_WIDTH, PHONE_QUERY, placeBuildBox, useKeyboardInset, useMedia, useSize, useViewportHeight, useViewportWidth } from "./ui/chrome/placement";
 import SiteLabels from "./ui/chrome/SiteLabels";
@@ -81,8 +83,19 @@ type VisitorWorldView = WorldView & {
 /**
  * The world. `origin` is the site's address, for the line about Holo in the
  * server-rendered page. `watch` is set on a watch link's page (src/app/token/page.tsx).
+ * `share` is what a share link shows, on its page (src/app/b/[ref]/page.tsx).
  */
-export default function HoloView({ law, origin, watch = false }: { law: NaturalLaw; origin?: string; watch?: boolean }) {
+export default function HoloView({
+  law,
+  origin,
+  watch = false,
+  share,
+}: {
+  law: NaturalLaw;
+  origin?: string;
+  watch?: boolean;
+  share?: ShareAnswer | "unreachable";
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const sound = useRef<HoloSound | null>(null);
   const [view, setView] = useState<WorldView | null>(null);
@@ -213,6 +226,9 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
       window.clearTimeout(timer);
     };
   }, [watch]);
+
+  // A share link's card shows until it is put away, for this visit.
+  const [shareOpen, setShareOpen] = useState(true);
 
   useEffect(() => watchMe((next) => {
     if (next !== null) setDisclosedView(null);
@@ -365,6 +381,16 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
     }, VEIL_MS);
   }, [view, ready, watchAnswer]);
 
+  // A share link stands its visitor in front of the thing, or on the spot where it stood. Once.
+  const shareStood = useRef(false);
+  useEffect(() => {
+    const place = sharePlace(share);
+    if (!view || !ready || !place || shareStood.current) return;
+    shareStood.current = true;
+    const spot = buildStandPoint([{ position: place.position, rotation: place.rotation, scale: place.scale, mesh: place.mesh } as Pick<WorldObject, "position" | "mesh" | "rotation" | "scale" | "instances">], view.groundHeight, view.halfViewWidth());
+    if (spot) view.standAt(spot.stand[0], spot.stand[1], spot.look[0], spot.look[1]);
+  }, [view, ready, share]);
+
   const closeDrawer = useCallback(() => setDrawer((d) => ({ ...d, open: false, page: null })), []);
   const navigate = useCallback((page: DrawerPage | null) => setDrawer((d) => ({ ...d, page })), []);
 
@@ -441,7 +467,9 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
   const anyOpen = build || panel !== null || phoneBoxOpen || drawer.open;
   // The welcome card stands aside while anything else is open, and comes back when it closes, until it is put away.
   // On a watch link the watch card takes the welcome card's place for this visit.
-  const showWelcome = !watch && welcomeShows({ ready, me, stored: welcomeStored, busy: anyOpen });
+  // On a share link the share card takes it, the same way.
+  const showWelcome = !watch && !share && welcomeShows({ ready, me, stored: welcomeStored, busy: anyOpen });
+  const showShare = share !== undefined && ready && shareOpen && me !== undefined && !anyOpen;
   const watchWords = watch ? watchCard(watchAnswer, !!me) : null;
   const showWatch = ready && watchOpen && watchWords !== null && me !== undefined && !anyOpen;
   const wasOpen = useRef(false);
@@ -748,16 +776,18 @@ export default function HoloView({ law, origin, watch = false }: { law: NaturalL
           )}
 
           <div ref={measureStack} data-build-box="" style={stackStyle}>
-            {(showWelcome || showWatch) && (
+            {(showWelcome || showWatch || showShare) && (
               <Welcome
                 phone={phone}
                 {...(showWatch && watchWords ? { lead: watchWords.lead, body: watchWords.body, actions: watchActions(watchAnswer, citizen, phone) } : {})}
+                {...(showShare && share ? { ...shareCard(share, citizen), actions: shareActions(phone, citizen) } : {})}
                 style={{ alignSelf: phone ? "stretch" : "flex-start", width: "100%", maxWidth: phone ? undefined : WELCOME_WIDTH, overflowY: "auto" }}
                 onBuild={() => {
                   if (showWatch) setWatchOpen(false);
+                  if (showShare) setShareOpen(false);
                   openBuild();
                 }}
-                onClose={showWatch ? () => setWatchOpen(false) : markWelcomed}
+                onClose={showWatch ? () => setWatchOpen(false) : showShare ? () => setShareOpen(false) : markWelcomed}
               />
             )}
             {!citizen && !phone && (

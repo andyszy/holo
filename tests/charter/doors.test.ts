@@ -479,6 +479,8 @@ describe("the public functions", () => {
       "presence.here": anyone,
       "presence.leave": citizen,
       "presence.move": citizen,
+      // What a share link shows (LAWS/natural/building.md, "Share links").
+      "share.find": anyone,
       "sites.live": anyone,
       "sites.releaseMine": citizen,
       "takedowns.builds": anyone,

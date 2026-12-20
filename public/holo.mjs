@@ -32,8 +32,8 @@ Commands:
   release [siteId]             give up the site you claimed (site keeps its id in ~/.holo/site)
   check <plan.json>            check a plan against the law without building; saves preview
                                pictures to ./holo-previews/ and prints the draft id
-  commit <plan.json>           build the plan (check the same plan first); prints the review and
-                               the link to give your person
+  commit <plan.json>           build the plan (check the same plan first); prints the review,
+                               the link to give your person and the share link they may post
   preview <draftId> [--views iso,eye] [--time noon] [--out dir] [--headless]
                                pictures of a draft in the real world renderer, through Chrome
                                and playwright-core; views: iso front side eye canopy;
@@ -365,6 +365,11 @@ async function commit(file) {
   if (j.event) console.log(`event ${j.event.id} (seq ${j.event.seq})`);
   const link = typeof j.link === "string" ? (j.link.startsWith("/") ? `${base}${j.link}` : j.link) : await standLink(j.objects);
   if (link) console.log(`link for your person: ${link}`);
+  if (j.share?.url) {
+    console.log(`share link: ${j.share.url}`);
+    if (j.share.picture) console.log(`share picture: ${j.share.picture}`);
+    if (j.share.text) console.log(`a line to post: ${j.share.text}`);
+  }
 }
 
 /** playwright-core from the current directory, or from npx's cache (it may download it). */
