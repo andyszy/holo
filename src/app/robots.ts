@@ -23,6 +23,7 @@ export const PREVIEW_AGENTS = ["facebookexternalhit", "Twitterbot", "LinkedInBot
 // pages, the build guide among them. Pages made for one person stay out:
 // invitations, claiming, the account page, an agent's watch link and previews.
 // Link previews may still read an invitation, so its card shows where it is shared.
+// A share link (/b/) is public, so its card shows on every deployment that previews allow.
 // Every other address Holo is deployed at (previews, rehearsals) stays closed to crawlers.
 const PERSONAL = ["/invite/", "/claim", "/account", "/token/", "/preview"];
 
@@ -31,7 +32,7 @@ export default function robots(): MetadataRoute.Robots {
     return {
       rules: [
         { userAgent: "*", disallow: "/" },
-        { userAgent: PREVIEW_AGENTS, allow: ["/$", "/opengraph-image", "/twitter-image", "/invite/"], disallow: "/" },
+        { userAgent: PREVIEW_AGENTS, allow: ["/$", "/opengraph-image", "/twitter-image", "/invite/", "/b/"], disallow: "/" },
       ],
     };
   }

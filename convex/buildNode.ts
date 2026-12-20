@@ -46,6 +46,9 @@ import { type LoosePieces, loosePieces, reviewObject, standLink } from "../src/h
 import { planHash } from "../src/server/planHash";
 import { WAITING_TRIES, failedAnswer, needsBalanceMessage } from "./checkWords";
 import { FIGURE_GREY, FIGURE_SLOT, figureFor, mergeMeshes } from "../src/server/figure";
+import { withCopies } from "../src/server/card";
+import { sharePath, shareText } from "../src/hooks/share";
+import { siteOrigin } from "./watch";
 
 export interface MeshReport {
   id: string;
@@ -75,6 +78,13 @@ export interface ObjectReport {
   link?: string;
 }
 
+/** What a landed build hands its person to post. */
+export interface Share {
+  url: string;
+  picture: string;
+  text: string;
+}
+
 export type RunResult =
   | {
       ok: true;
@@ -88,6 +98,8 @@ export type RunResult =
       event?: { id: string; seq: number; objects: string[] };
       /** A sand build: not an event; it washes away at expiresAt. */
       sand?: { id: string; expiresAt: number };
+      /** On a commit: the build's share link, its card picture and a line its person may post (LAWS/natural/building.md, "Share links"). */
+      share?: Share;
     }
   | {
       ok: false;
@@ -717,7 +729,73 @@ function who(actor: Actor): { citizen?: Id<"citizens">; key?: Id<"agentKeys">; v
   return { citizen: actor.citizen, ...(actor.key ? { key: actor.key } : {}) };
 }
 
-/** The one entry point, as an internal action (HTTP routes and the sovereign's CLI call this). */
+/** The share card's picture: the iso view on a clear background, big enough for a 1200x630 card. */
+const CARD_VIEW = "iso";
+const CARD_SIZE = 768;
+/** Past this many triangles, use the island rather than a partial drawing. */
+const CARD_MOST_TRIANGLES = 400_000;
+
+async function keepCard(ctx: ActionCtx, target: { object?: Id<"objects">; sand?: Id<"sandBuilds"> }, version?: Id<"events">, called?: string) {
+  let picture: Id<"_storage"> | undefined;
+  try {
+    const src = await ctx.runQuery(internal.share.source, target);
+    const blob = src && src.triangles * Math.max(1, src.instances.length) <= CARD_MOST_TRIANGLES ? await ctx.storage.get(src.glb) : null;
+    if (src && blob) {
+      let glb: Uint8Array = new Uint8Array(await blob.arrayBuffer());
+      if (src.instances.length > 0) {
+        const colors: Record<string, [number, number, number]> = {};
+        for (const [slot, g] of Object.entries(src.materials)) colors[slot] = previewColor(g as MaterialGraph);
+        glb = writeGlb(withCopies(readStoredMesh(glb), src.instances as Record<string, unknown>[]), "card", colors);
+      }
+      const law = LAW.natural.building;
+      const pics = await renderPreviews(glb, [CARD_VIEW], CARD_SIZE, { timeMs: law.sandboxTimeMs, memoryMb: law.sandboxMemoryMb }, undefined, true);
+      const png = pics.ok ? pics.pictures[CARD_VIEW] : undefined;
+      if (png) picture = await store(ctx, png, "image/png");
+    }
+  } catch (e) {
+    console.warn("share card picture", e);
+  }
+  const kept = await ctx.runMutation(internal.share.keep, {
+    ...target,
+    ...(version ? { version } : {}),
+    ...(picture ? { picture } : {}),
+    ...(called ? { called } : {}),
+  });
+  if (!kept && picture) await ctx.runMutation(internal.builds.dropFiles, { files: [picture] });
+  return kept;
+}
+
+export const refreshCard = internalAction({
+  args: { object: v.id("objects"), version: v.id("events"), called: v.optional(v.string()) },
+  handler: async (ctx, { object, version, called }) => {
+    await locateSculta();
+    await keepCard(ctx, { object }, version, called);
+  },
+});
+
+/** Picture failures leave the build standing, with the island as its preview. */
+async function withShare(ctx: ActionCtx, result: RunResult, called: string | null): Promise<RunResult> {
+  if (!result.ok || result.mode !== "commit") return result;
+  try {
+    const version = result.event?.id as Id<"events"> | undefined;
+    const target = result.sand
+      ? { sand: result.sand.id as Id<"sandBuilds"> }
+      : version ? await ctx.runMutation(internal.share.target, { version, ...(called ? { called } : {}) }) : null;
+    if (!target) return result;
+    const kept = await keepCard(ctx, target, version, called ?? undefined);
+    if (!kept) return result;
+    const path = sharePath(kept.ref);
+    const url = `${siteOrigin()}${path}`;
+    return {
+      ...result,
+      share: { url, picture: `${url}/opengraph-image`, text: shareText({ sand: "sand" in kept.ref, name: kept.name, called }, url, LAW.civil.sand.lifetimeHours) },
+    };
+  } catch (e) {
+    console.warn("share link", e);
+    return result;
+  }
+}
+
 export const run = internalAction({
   args: {
     citizen: v.optional(v.id("citizens")),
@@ -726,18 +804,20 @@ export const run = internalAction({
     visitorKey: v.optional(v.id("visitorKeys")),
     plan: v.any(),
     mode: v.union(v.literal("check"), v.literal("commit")),
+    /** What the agent asked to be called, already checked (src/hooks/agent.ts agentName): for the share page's credit. */
+    called: v.optional(v.string()),
   },
-  handler: async (ctx, { citizen, key, keyName, visitorKey, plan, mode }): Promise<RunResult> => {
+  handler: async (ctx, { citizen, key, keyName, visitorKey, plan, mode, called }): Promise<RunResult> => {
     await locateSculta();
     if (visitorKey) {
       const result = await runPlan(ctx, { visitorKey }, plan, mode);
-      if (result.ok) return result;
+      if (result.ok) return await withShare(ctx, result, null);
       // Every visitor refusal carries, beside its own reasons, what citizenship is for.
       return { ...result, beyondSand: `${LAW.civil.sand.needsCitizenship}.`, refusals: result.refusals.map((r) => ({ ...r, law: r.law ?? "LAWS/civil/sand.md" })) };
     }
     if (!citizen) throw new Error("A plan needs a citizen or a visitor key.");
     if (mode === "check" && key) return await paidCheck(ctx, { citizen, key, ...(keyName ? { keyName } : {}) }, plan);
-    return await runPlan(ctx, { citizen, ...(key ? { key } : {}), ...(keyName ? { keyName } : {}) }, plan, mode);
+    return await withShare(ctx, await runPlan(ctx, { citizen, ...(key ? { key } : {}), ...(keyName ? { keyName } : {}) }, plan, mode), called ?? null);
   },
 });
 

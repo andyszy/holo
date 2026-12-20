@@ -479,6 +479,8 @@ describe("the public functions", () => {
       "presence.here": anyone,
       "presence.leave": citizen,
       "presence.move": citizen,
+      // What a share link shows (LAWS/natural/building.md, "Share links").
+      "share.find": anyone,
       "sites.live": anyone,
       "sites.recentRefusals": anyone,
       "sites.releaseMine": citizen,
@@ -512,6 +514,7 @@ describe("the HTTP routes", () => {
     expect(routes).toEqual(
       [
         "GET /api/v1/guide",
+        "GET /api/v1/share-picture",
         "GET /api/v1/laws",
         "GET /api/v1/terrain",
         "POST /api/v1/terrain",
