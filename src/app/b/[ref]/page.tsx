@@ -30,7 +30,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function SharePage({ params }: Props) {
-  const answer = await shareAnswer((await params).ref);
+  const { ref } = await params;
+  const answer = await shareAnswer(ref);
   const law = loadNaturalLaw();
-  return <HoloView law={law} origin={siteOrigin()} share={answer ?? "unreachable"} />;
+  return <HoloView key={ref} law={law} origin={siteOrigin()} shareRef={ref} share={answer ?? "unreachable"} />;
 }

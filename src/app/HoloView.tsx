@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 
 import type { NaturalLaw } from "@/law/types";
-import { type Account, type Me, type Site, type WorldObject, watchAccount, watchMe, watchSites } from "@/net";
+import { type Account, type Me, type Site, type WorldObject, watchAccount, watchMe, watchShare, watchSites } from "@/net";
 import { watchVisitorAvatarAct } from "@/net/visitorsHere";
 import { lookUpWatch, WATCH_POLL_FOR_MS, WATCH_POLL_MS, type WatchAnswer, watchCodeFrom } from "@/net/watch";
 import { AGENT_INTRO } from "./about";
@@ -89,12 +89,14 @@ export default function HoloView({
   law,
   origin,
   watch = false,
-  share,
+  share: initialShare,
+  shareRef,
 }: {
   law: NaturalLaw;
   origin?: string;
   watch?: boolean;
   share?: ShareAnswer | "unreachable";
+  shareRef?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const sound = useRef<HoloSound | null>(null);
@@ -229,6 +231,10 @@ export default function HoloView({
 
   // A share link's card shows until it is put away, for this visit.
   const [shareOpen, setShareOpen] = useState(true);
+  const [share, setShare] = useState(initialShare);
+  useEffect(() => {
+    if (shareRef && shareOpen) return watchShare(shareRef, setShare);
+  }, [shareRef, shareOpen]);
 
   useEffect(() => watchMe((next) => {
     if (next !== null) setDisclosedView(null);

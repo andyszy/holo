@@ -50,6 +50,14 @@ async function subject(ctx: QueryCtx, seq: number) {
 type Standing = Extract<ShareAnswer, { status: "standing" }>;
 type Resolved = Exclude<ShareAnswer, Standing> | (Omit<Standing, "picture"> & { picture: Id<"_storage"> | null });
 
+export const target = internalQuery({
+  args: { seq: v.number() },
+  handler: async (ctx, { seq }) => {
+    const row = await subject(ctx, seq);
+    return row && row.reality === "main" && row.visibility === "public" && !row.hiddenBy && !row.removedBy ? { object: row._id } : null;
+  },
+});
+
 /** Storage URLs outlive takedowns. Only expose a path that rechecks visibility. */
 export const find = query({
   args: { ref: v.string() },

@@ -739,18 +739,12 @@ const CARD_MOST_TRIANGLES = 400_000;
  * build as it landed: a card without a picture shows the island, and a link
  * that could not be made is left out of the answer.
  */
-async function withShare(ctx: ActionCtx, result: RunResult, plan: unknown, called: string | null): Promise<RunResult> {
+async function withShare(ctx: ActionCtx, result: RunResult, called: string | null): Promise<RunResult> {
   if (!result.ok || result.mode !== "commit") return result;
   try {
     const target: { object?: Id<"objects">; sand?: Id<"sandBuilds"> } | null = result.sand
       ? { sand: result.sand.id as Id<"sandBuilds"> }
-      : (() => {
-          const placed = result.event?.objects[0];
-          if (placed) return { object: placed as Id<"objects"> };
-          const calls = (plan as { calls?: { hook?: unknown; object?: unknown }[] }).calls ?? [];
-          const revised = calls.find((c) => c?.hook === "object.revise" && typeof c.object === "string")?.object as string | undefined;
-          return revised ? { object: revised as Id<"objects"> } : null;
-        })();
+      : result.event ? await ctx.runQuery(internal.share.target, { seq: result.event.seq }) : null;
     if (!target) return result;
     let picture: Id<"_storage"> | undefined;
     try {
@@ -761,7 +755,7 @@ async function withShare(ctx: ActionCtx, result: RunResult, plan: unknown, calle
         if (src.instances.length > 0) {
           const colors: Record<string, [number, number, number]> = {};
           for (const [slot, g] of Object.entries(src.materials)) colors[slot] = previewColor(g as MaterialGraph);
-          glb = writeGlb(withCopies(readGlb(glb), src.instances as Record<string, unknown>[]), "card", colors);
+          glb = writeGlb(withCopies(readStoredMesh(glb), src.instances as Record<string, unknown>[]), "card", colors);
         }
         const law = LAW.natural.building;
         const pics = await renderPreviews(glb, [CARD_VIEW], CARD_SIZE, { timeMs: law.sandboxTimeMs, memoryMb: law.sandboxMemoryMb }, undefined, true);
@@ -808,13 +802,13 @@ export const run = internalAction({
     await locateSculta();
     if (visitorKey) {
       const result = await runPlan(ctx, { visitorKey }, plan, mode);
-      if (result.ok) return await withShare(ctx, result, plan, called ?? null);
+      if (result.ok) return await withShare(ctx, result, null);
       // Every visitor refusal carries, beside its own reasons, what citizenship is for.
       return { ...result, beyondSand: `${LAW.civil.sand.needsCitizenship}.`, refusals: result.refusals.map((r) => ({ ...r, law: r.law ?? "LAWS/civil/sand.md" })) };
     }
     if (!citizen) throw new Error("A plan needs a citizen or a visitor key.");
     if (mode === "check" && key) return await paidCheck(ctx, { citizen, key, ...(keyName ? { keyName } : {}) }, plan);
-    return await withShare(ctx, await runPlan(ctx, { citizen, ...(key ? { key } : {}), ...(keyName ? { keyName } : {}) }, plan, mode), plan, called ?? null);
+    return await withShare(ctx, await runPlan(ctx, { citizen, ...(key ? { key } : {}), ...(keyName ? { keyName } : {}) }, plan, mode), called ?? null);
   },
 });
 

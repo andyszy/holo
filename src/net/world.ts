@@ -19,6 +19,15 @@ export type ThingRecord = NonNullable<FunctionReturnType<typeof api.world.record
 
 const REALITY = "main" as const;
 
+export function watchShare(ref: string, callback: (answer: FunctionReturnType<typeof api.share.find> | "unreachable") => void): () => void {
+  const conn = connect();
+  if (!conn) {
+    callback("unreachable");
+    return () => {};
+  }
+  return conn.client.onUpdate(api.share.find, { ref }, callback, () => callback("unreachable"));
+}
+
 export function watchMe(callback: (me: Me) => void): () => void {
   const conn = connect();
   if (!conn) {

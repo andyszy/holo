@@ -154,6 +154,8 @@ describe("a card's picture shows every repeat", () => {
     expect([out.positions[12], out.positions[13]]).toEqual([7, 0]);
     expect(Array.from(out.indices)).toEqual([0, 1, 2, 3, 4, 5]);
     expect(out.groups).toEqual([{ slot: "leaf", start: 0, count: 6 }]);
+    const sparse = { ...mesh, positions: new Float32Array(30_000), normals: new Float32Array(30_000) };
+    expect(() => withCopies(sparse, Array.from({ length: 100 }, () => ({})))).toThrow(/buffer budget/);
   });
 });
 

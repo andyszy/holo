@@ -28,6 +28,9 @@ export function rotationXYZ([rx, ry, rz]: [number, number, number]): number[] {
 /** The mesh with every copy in place, each slot's triangles together, or the mesh as it is when there are none. */
 export function withCopies(mesh: MeshData, copies: readonly Copy[]): MeshData {
   if (copies.length === 0) return mesh;
+  // Leave room for GLB encoding, the renderer and the plan already in memory.
+  const bytes = mesh.positions.byteLength + mesh.normals.byteLength + mesh.indices.byteLength + (mesh.uvs?.byteLength ?? 0) + (mesh.colors?.byteLength ?? 0);
+  if (bytes * copies.length > 16 * 1024 * 1024) throw new RangeError("Share picture exceeds the repeat buffer budget");
   const n = mesh.positions.length / 3;
   const positions = new Float32Array(mesh.positions.length * copies.length);
   const normals = new Float32Array(mesh.normals.length * copies.length);
