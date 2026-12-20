@@ -15,6 +15,7 @@ import { BILL_BRANCH, type Gate, type Ground, LAW_FILE, REFUSING_GATES, REVIEW_C
 import { billableCostMicros } from "./builtin/meter";
 import { refuse } from "./errors";
 import { repairKinds } from "./repairKinds";
+import { clearBell } from "./tidebells";
 import { LAW, LAW_FILES, LAW_TEXTS } from "./law";
 import { petitionsFiledInLastDay } from "./limits";
 import { booksMode, postReserve, postTreasury, splitPayment } from "./ledger";
@@ -745,7 +746,10 @@ export const KINDS: Record<string, KindRule> = {
       const target = ctx.db.normalizeId("events", p.target) as Id<"events">;
       await ctx.db.insert("takedowns", { reality: event.reality, target, takedown: event._id, reason: p.reason });
       const targetEvent = (await ctx.db.get("events", target)) as Doc<"events">;
-      for (const o of await contentObjects(ctx, targetEvent)) if (!o.hiddenBy) await ctx.db.patch("objects", o._id, { hiddenBy: event._id });
+      for (const o of await contentObjects(ctx, targetEvent)) if (!o.hiddenBy) {
+        await clearBell(ctx, o._id);
+        await ctx.db.patch("objects", o._id, { hiddenBy: event._id });
+      }
       // A post taken down keeps its place in the channel and shows the reason in place of its words.
       const post = await ctx.db
         .query("chatPosts")
@@ -866,6 +870,7 @@ export const KINDS: Record<string, KindRule> = {
     async apply(ctx, event) {
       const p = event.payload as { object: string; data?: unknown; position?: Point };
       const id = ctx.db.normalizeId("objects", p.object) as Id<"objects">;
+      await clearBell(ctx, id);
       await ctx.db.patch("objects", id, {
         ...(p.data !== undefined ? { data: p.data } : {}),
         ...(p.position !== undefined ? { position: p.position } : {}),
@@ -966,6 +971,7 @@ export const KINDS: Record<string, KindRule> = {
           first ??= id;
         } else {
           const id = ctx.db.normalizeId("objects", o.object as string) as Id<"objects">;
+          await clearBell(ctx, id);
           await ctx.db.patch("objects", id, { ...fields, position, updatedBy: event._id });
           changed.push(id);
           first ??= id;
@@ -973,6 +979,7 @@ export const KINDS: Record<string, KindRule> = {
       }
       for (const raw of p.removals) {
         const id = ctx.db.normalizeId("objects", raw) as Id<"objects">;
+        await clearBell(ctx, id);
         await ctx.db.patch("objects", id, { removedBy: event._id, updatedBy: event._id });
       }
       await stopBlocked(ctx, event, changed);

@@ -699,6 +699,12 @@ export default defineSchema({
     .index("by_plan", ["repairer", "planHash", "version"])
     .index("by_applied", ["object", "applied"]),
 
+  /** Outside the log. The row's creation time is the bell's cooldown clock. */
+  tidebells: defineTable({
+    object: v.id("objects"),
+    notes: v.array(v.union(v.literal(0), v.literal(1), v.literal(2), v.literal(3))),
+  }).index("by_object", ["object"]),
+
   /** Things in the world, as data. A view of the log. */
   objects: defineTable({
     reality: vReality,
