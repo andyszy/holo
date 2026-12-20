@@ -1,16 +1,16 @@
 import { Vector3, type PerspectiveCamera } from "three";
-import { catalog, decodeDrawing, type Drawing, type Puff } from "./constellations";
+import { catalog, type Drawing, type Puff } from "./constellations";
+import styles from "./meridian.module.css";
 import type { StarAtlas } from "./starAtlas";
 import type { ViewRig } from "./view/thirdPerson";
 import type { Walker } from "./walker";
 
 const observatory = "jh7fp96y90cmgxy8cwtx4f87zd8mc2yx";
-const key = "holo-meridian-v1";
 
 // Cloudburst Map compass, adapted to the walker's negative clockwise yaw.
 function compass(root: HTMLElement, walker: Walker, rig: ViewRig) {
   const button = document.createElement("button");
-  button.className = "north-compass";
+  button.className = styles.compass!;
   button.type = "button";
   button.title = "Drag to rotate · Click for north";
   button.setAttribute("aria-label", "Drag to rotate, click to face north");
@@ -78,7 +78,7 @@ export function attachMeridian(canvas: HTMLCanvasElement, camera: PerspectiveCam
   canvas.parentElement!.append(root);
   const sync = compass(root, walker, rig);
   const panel = document.createElement("section");
-  panel.className = "meridian";
+  panel.className = styles.meridian!;
   panel.hidden = true;
   panel.setAttribute("aria-label", "Meridian observatory");
   root.append(panel);
@@ -86,7 +86,7 @@ export function attachMeridian(canvas: HTMLCanvasElement, camera: PerspectiveCam
   const hint = document.createElement("div");
   hint.setAttribute("role", "status");
   const notice = document.createElement("div");
-  notice.textContent = "Lines and painted clouds stay here until erased or storage is cleared or lost. Anyone using this browser profile can see them. Holo never sends them or adds them to the world record.";
+  notice.textContent = "Only you see your lines and painted clouds. They stay when you walk away, but disappear when you reload or close this page. Holo never saves or sends them.";
   const credit = document.createElement("a");
   credit.href = "https://github.com/astronexus/HYG-Database/tree/main/hyg/CURRENT";
   credit.target = "_blank";
@@ -102,28 +102,6 @@ export function attachMeridian(canvas: HTMLCanvasElement, camera: PerspectiveCam
   let anchor: number | undefined;
   let drag: { id: number; puff?: Puff } | undefined;
   const history: Drawing[] = [];
-  const warning = document.createElement("div");
-  function unavailable() {
-    warning.textContent = "Cannot use saved sky · New edits may last only this visit.";
-  }
-  try {
-    const saved = localStorage.getItem(key);
-    if (saved) {
-      Object.assign(drawing, decodeDrawing(saved));
-      atlas.chart();
-      atlas.clouds();
-    }
-  } catch {
-    unavailable();
-  }
-  function save() {
-    try {
-      localStorage.setItem(key, JSON.stringify(drawing));
-      warning.textContent = "";
-    } catch {
-      unavailable();
-    }
-  }
   function checkpoint() {
     history.push(structuredClone(drawing));
     if (history.length > 10) history.shift();
@@ -170,7 +148,7 @@ export function attachMeridian(canvas: HTMLCanvasElement, camera: PerspectiveCam
     } else if (wasThird) rig.setMode("third", true);
   }
   const open = button("Use telescope", () => enter(true));
-  panel.append(notice, warning, credits, open, hint, toolbar);
+  panel.append(notice, credits, open, hint, toolbar);
   toolbar.hidden = hint.hidden = true;
   const magnify = button("2×", () => { zoom = !zoom; resize(); });
   const guide = button("Guides", () => {
@@ -184,7 +162,6 @@ export function attachMeridian(canvas: HTMLCanvasElement, camera: PerspectiveCam
     undo.disabled = !history.length;
     select(tool);
     atlas.clouds();
-    save();
   });
   undo.disabled = true;
   button("Leave", () => enter(false));
@@ -208,7 +185,6 @@ export function attachMeridian(canvas: HTMLCanvasElement, camera: PerspectiveCam
       const index = drawing.links.findIndex(pair => pair.includes(anchor!) && pair.includes(nearest!));
       if (index === -1) drawing.links.push([anchor, nearest]);
       else drawing.links.splice(index, 1);
-      save();
     }
     anchor = anchor === nearest ? undefined : nearest;
     hint.textContent = anchor ? `HIP ${anchor} · Choose the next star` : hints.Connect;
@@ -249,7 +225,6 @@ export function attachMeridian(canvas: HTMLCanvasElement, camera: PerspectiveCam
   function finish(e?: PointerEvent) {
     if (!drag || (e && drag.id !== e.pointerId)) return;
     drag = undefined;
-    save();
   }
   const controller = new AbortController();
   const { signal } = controller;

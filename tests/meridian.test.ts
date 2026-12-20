@@ -1,6 +1,6 @@
 import { Matrix3, Vector3 } from "three";
 import { expect, test } from "vitest";
-import { catalog, decodeDrawing, figures, skyRotation } from "../src/world/constellations";
+import { catalog, figures, skyRotation } from "../src/world/constellations";
 import { stewardDirection } from "../src/world/beings/stewardSky";
 
 test("the steward stays on the celestial pole and the equator passes from east to west", () => {
@@ -24,11 +24,4 @@ test("Sirius culminates due south; all guide vertices are catalog stars", () => 
   expect(local.z).toBeGreaterThan(0);
   expect(Math.asin(local.y) * 180 / Math.PI).toBeCloseTo(55.284, 3);
   for (const hip of Object.values(figures).flat(2)) expect(catalog.has(hip)).toBe(true);
-});
-
-test("private edits round-trip; invalid stars and cloud radii cannot reach the canvas", () => {
-  const drawing = { links: [[32349, 30324]], clouds: [{ x: 0, y: 0.4, radius: 0.08 }] };
-  expect(decodeDrawing(JSON.stringify(drawing))).toEqual(drawing);
-  expect(() => decodeDrawing('{"links":[[32349,0]],"clouds":[]}')).toThrow();
-  expect(() => decodeDrawing('{"links":[],"clouds":[{"x":0,"y":0,"radius":-1}]}')).toThrow();
 });

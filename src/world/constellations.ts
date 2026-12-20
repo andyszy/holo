@@ -38,14 +38,3 @@ export function skyRotation(phase: number, out: Matrix3) {
 export type Link = [number, number];
 export type Puff = { x: number; y: number; radius: number };
 export type Drawing = { links: Link[]; clouds: Puff[] };
-
-export function decodeDrawing(text: string): Drawing {
-  const data = JSON.parse(text);
-  if (!Array.isArray(data?.links) || !Array.isArray(data.clouds) ||
-      !data.links.every((p: unknown) => Array.isArray(p) && p.length === 2 && p[0] !== p[1] && p.every(id => catalog.has(id))) ||
-      !data.clouds.every((p: Puff) => p && Number.isFinite(p.x) && Number.isFinite(p.y) &&
-        Math.hypot(p.x, p.y) <= 1.001 && Number.isFinite(p.radius) && p.radius > 0 && p.radius <= 0.2)) {
-    throw Error("Invalid Meridian drawing");
-  }
-  return data;
-}
