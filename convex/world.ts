@@ -7,6 +7,7 @@ import type { BuildPayload } from "./kinds";
 import { LAW } from "./law";
 import { type Author, type Visibility, vAuthor, vMeshFeature, vMotion, vPoint, vReality, vVisibility } from "./model";
 import { noticeFor } from "./takedowns";
+import { isTidebell, tidebellLaw } from "./tidebells";
 import { motionEnabled } from "../src/hooks/motion";
 
 const vVec3 = v.array(v.number());
@@ -18,6 +19,7 @@ const vVec3 = v.array(v.number());
  * no recipe source and no code reaches a client.
  */
 const vObject = v.object({
+  tidebell: v.optional(v.boolean()),
   id: v.union(v.id("objects"), v.id("sandBuilds")),
   kind: v.string(),
   data: v.any(),
@@ -80,6 +82,7 @@ export const objects = query({
           (o.visibility === "citizens" && me !== null) ||
           (o.visibility === "private" && me !== null && o.owner.kind === "citizen" && o.owner.id === me._id)),
     );
+    const bells = visible.some(isTidebell) && await tidebellLaw(ctx);
     const built = await Promise.all(
       visible.map(async (o) => {
         let by = "";
@@ -90,6 +93,7 @@ export const objects = query({
         }
         return {
           id: o._id,
+          ...(bells && isTidebell(o) ? { tidebell: true } : {}),
           kind: o.kind,
           data: o.data,
           ...(o.carved ? { carved: true } : {}),

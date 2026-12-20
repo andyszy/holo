@@ -493,6 +493,7 @@ describe("the public functions", () => {
       // Registered before enactment but must return nothing/refuse writes until the new law is proclaimed.
       "visitors.here": anyone,
       "visitors.move": WHO.mutation,
+      "visitors.playTidebell": WHO.mutation,
       "visitors.clearPosition": WHO.mutation,
       "world.objects": anyone,
       // One thing's record for the inspector's card: only what the world view already lets the caller see.
@@ -582,6 +583,7 @@ describe("nothing in the record is deleted", () => {
         "visitorKeys", // a visitor key expires
         "visitorsHere", // a visitor's page in view, holding only the time it last spoke under current law (LAWS/natural/presence.md)
         "visitorPresence", // a temporary avatar only after the new law is proclaimed, never a log event
+        "tidebells", // only the last four pitches per bell, after proclamation
         "waitingChecks", // a plan waiting for balance, for at most the law's hours; its charge stays in the log
         "waitlist", // deleted when its owner asks (LAWS/civil/citizenship.md)
         "watchMinutes", // watch-link lookup counters
