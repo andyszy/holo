@@ -21,6 +21,86 @@ body {
   outline: none;
 }
 
+.north-compass, .meridian {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #fff4cb;
+  z-index: 4;
+}
+
+.north-compass {
+  top: calc(10px + env(safe-area-inset-top));
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  filter: drop-shadow(0 1px 2px #03142f);
+}
+
+.north-compass svg { display: block; overflow: visible; pointer-events: none; }
+.north-compass:active { cursor: grabbing; }
+.north-compass::before, .north-compass::after {
+  position: absolute;
+  top: 27px;
+  width: 9px;
+  height: 9px;
+  content: "";
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  opacity: 0;
+}
+.north-compass::before { left: -13px; transform: rotate(135deg); }
+.north-compass::after { right: -13px; transform: rotate(-45deg); }
+.north-compass:is(:hover, :focus-visible, :active)::before,
+.north-compass:is(:hover, :focus-visible, :active)::after { opacity: 0.85; }
+
+.meridian {
+  bottom: calc(78px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  width: min(620px, 96vw);
+  background: #071327e8;
+  border: 1px solid #ffe2ab55;
+  border-radius: 22px;
+  padding: 10px;
+  text-align: center;
+  font: 13px/1.4 system-ui, sans-serif;
+}
+.meridian a { color: #b4daff; }
+.meridian [role="status"] { color: white; margin-top: 6px; }
+.meridian button {
+  font: 600 14px system-ui, sans-serif;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: white;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.meridian button:hover { background: #ffffff20; }
+.meridian button:disabled { opacity: 0.5; }
+.meridian > button, .meridian [aria-pressed="true"] { color: #102543; background: #ffe2ae; }
+.meridian > button { margin-top: 6px; padding: 0 20px; }
+body:has([data-welcome]) .meridian {
+  top: calc(132px + env(safe-area-inset-top));
+  bottom: auto;
+}
+@media (pointer: coarse) {
+  .meridian { bottom: calc(190px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 740px) {
+  .north-compass { top: calc(64px + env(safe-area-inset-top)); }
+  .meridian button { padding: 0 8px; }
+}
+@media (max-height: 540px) {
+  .meridian { bottom: 6px; width: 52vw; max-height: 48vh; overflow-y: auto; }
+}
+
 /*
  * A page that reads like a document (/account, /claim). html and body stay locked
  * above for the world, so such a page fills the screen and scrolls itself.

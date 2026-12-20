@@ -1494,6 +1494,8 @@ export const LAW_TEXTS: Record<string, string> = {
     "",
     "Only you see your hand, flashlight and beam, whether citizen or visitor. They are not sent to others or recorded. A visitor's current place and facing are visible as the law of presence says.",
     "",
+    "Another exception is Meridian's private sky layer. Star lines and painted clouds stay visible after walking away, over the shared sky and weather. They stay in this browser profile until removed or its storage is cleared or lost. Anyone using that profile can see them. If storage is unavailable, new edits last only on the page. Guides and magnification end when the tools close. Before editing, the tools explain this local storage. Holo never sends these edits to anyone or puts them in the world's record. Painting cannot hide the steward's signal.",
+    "",
   ].join("\n"),
   "natural/presence.md": [
     "---",
@@ -1550,6 +1552,10 @@ export const LAW_TEXTS: Record<string, string> = {
     "Days are numbered. The day of the world's first event is day 1, and each midnight starts the next day. The clock reads like any clock, with noon when the sun is highest, so an hour of the world's day passes in 75 real seconds.",
     "",
     "The sun rises in the east a quarter of the way through the day and sets in the west three quarters of the way through. At night the moon and the stars come out.",
+    "",
+    "Across the island the stars are real catalog stars, at their J2000 coordinates as seen from 18 degrees north. They turn west once each shared day, with six hours of right ascension on the meridian at midnight, not according to a device's date or location. The steward's moon stays on the northern pole. Everyone can drag the compass to turn the view or tap it to face north.",
+    "",
+    "Meridian is the citizen-built observatory on the east ridge (object `jh7fp96y90cmgxy8cwtx4f87zd8mc2yx`, deck at x 17, z 6). Everyone standing on its walkable surface, visitor or citizen, can magnify the sky, see constellation guides, connect stars and paint, move or erase their own clouds. This grants no building rights or protection. The tools follow that object's walkable surface if revised and close when you leave it or it goes away.",
     "",
   ].join("\n"),
 };
