@@ -10,7 +10,7 @@ import Link from "next/link";
 import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 
 import type { HoloView } from "../../engine";
-import { type Account, type Docket, type Me, type Site, watchAccount, watchBillHandoff } from "@/net";
+import { type Account, type ChatPost, type Docket, type Me, type Site, watchAccount, watchBillHandoff } from "@/net";
 import { SIGN_IN_HREF } from "../../claim/links";
 import { type DrawerTheme, FONT, Icon, usdFromMicros } from "../kit";
 import { type LawEntry, laws } from "./laws";
@@ -38,7 +38,7 @@ export type DrawerPage =
   | { kind: "build"; siteId: string }
   | { kind: "steward" }
   | { kind: "agent" }
-  | { kind: "channel"; channel: "general" }
+  | { kind: "channel"; channel: "general"; postId?: ChatPost["id"] }
   | { kind: "law"; file: string }
   | { kind: "laws" }
   | { kind: "clerks" }
@@ -499,8 +499,8 @@ function OpenDrawer(props: OpenProps) {
     closeRef.current?.focus({ preventScroll: true });
   }, []);
 
-  // From a petition, back goes to the docket it was opened from.
-  const backTo: DrawerPage | null = page?.kind === "petition" ? { kind: "docket" } : null;
+  const backTo: DrawerPage | null = page?.kind === "petition" ? { kind: "docket" }
+    : page?.kind === "channel" && page.postId && props.me ? { kind: "notifications" } : null;
   const back = <BackButton onBack={() => onNavigate(backTo)} />;
 
   return (
@@ -518,7 +518,7 @@ function OpenDrawer(props: OpenProps) {
       {page ? (
         <section aria-label="Page" className="drawer-page" style={{ width: PAGE_WIDTH, display: "flex", flexDirection: "column", minHeight: 0, background: C.paper }}>
           {page.kind === "channel" ? (
-            <ChannelPage key="channel" me={props.me} back={back} />
+            <ChannelPage key={page.postId ?? "channel"} me={props.me} back={back} postId={page.postId} />
           ) : page.kind === "steward" ? (
             <StewardPage key="steward" me={props.me} onNavigate={props.onNavigate} back={back} />
           ) : (

@@ -11,7 +11,6 @@ const original = { ...speech };
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_mentions_not_a_real_key");
-  Object.assign(speech, { mentions_petition: 17 });
 });
 
 afterEach(() => {
@@ -85,10 +84,13 @@ test("a mention outlives the channel window; takedown hides it and restoration p
     if (i % postsPerMinute === 0) vi.advanceTimersByTime(61_000);
     await post(`later ${i}`);
   }
-  const event = (await bea.query(api.chat.mentions, {}))!.items[0]!.id;
+  // convex/chat.ts:list resolves the original event outside the ordinary 200-post window.
+  const notice = (await bea.query(api.chat.mentions, {}))!.items[0]!;
+  const event = notice.id;
   const focused = () => t.query(api.chat.list, { channel: "general", focus: event });
   expect((await t.query(api.chat.list, { channel: "general" })).some((p) => p.id === event)).toBe(false);
-  expect((await focused())[0]).toMatchObject({ id: event, text: "original @bea" });
+  expect((await focused()).filter(p => p.id === event)).toMatchObject([{ id: event, text: "original @bea" }]);
+  expect((await bea.query(api.chat.mentions, {}))?.items).toEqual([notice]);
   Reflect.deleteProperty(speech, "mentions_petition");
   expect(await bea.query(api.chat.mentions, {})).toBeNull();
   expect((await focused()).some(p => p.id === event)).toBe(false);
@@ -98,8 +100,9 @@ test("a mention outlives the channel window; takedown hides it and restoration p
   for (const read of [false, true]) {
     if (read) await bea.mutation(api.chat.readMention, { event });
     await andy.mutation(api.takedowns.takeDown, { target: event, reason: "Spam." });
-    expect((await bea.query(api.chat.mentions, {}))?.items).toEqual([]);
-    expect((await focused())[0]).toMatchObject({ text: "", takenDown: "Spam." });
+    // convex/kinds.ts:setPostTakedown hides the inbox row and redacts the focused post.
+    expect(await bea.query(api.chat.mentions, {})).toMatchObject({ items: [], more: false });
+    expect((await focused()).find(p => p.id === event)).toMatchObject({ text: "", takenDown: "Spam.", downBy: "sovereign" });
     await andy.mutation(api.takedowns.putBack, { target: event, reason: "Restored." });
     expect((await bea.query(api.chat.mentions, {}))?.items).toHaveLength(read ? 0 : 1);
   }
@@ -107,17 +110,21 @@ test("a mention outlives the channel window; takedown hides it and restoration p
 
 test("rate-limited posts leave no mentions and opening an item reveals the next unread post", async () => {
   const { bea, post } = await channel();
-  for (let i = 1; i <= 11; i++) {
+  const limit = speech.unread_mentions_shown;
+  const texts = Array.from({ length: limit + 1 }, (_, i) => `@bea ${i + 1}`);
+  for (const [index, text] of texts.entries()) {
+    const i = index + 1;
     if (i % LAW.civil.speech.postsPerMinute === 0) {
       await expect(post("@bea refused")).rejects.toThrow(/SLOW_DOWN/);
       vi.advanceTimersByTime(61_000);
     }
-    await post(`@bea ${i}`);
+    await post(text);
   }
   const inbox = await bea.query(api.chat.mentions, {});
+  expect(inbox?.items.map(p => p.text)).toEqual(texts.slice(0, limit));
   expect(inbox?.more).toBe(true);
   await bea.mutation(api.chat.readMention, { event: inbox!.items[0]!.id });
   const next = await bea.query(api.chat.mentions, {});
   expect(next?.more).toBe(false);
-  expect(next?.items.at(-1)?.text).toBe("@bea 11");
+  expect(next?.items.map(p => p.text)).toEqual(texts.slice(1));
 });

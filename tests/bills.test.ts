@@ -12,7 +12,7 @@ import { api, internal } from "../convex/_generated/api";
 import { patchSides } from "../convex/billKinds";
 import { parseReviewDocument } from "../convex/github";
 import { HEAD, MERGE, ofKind, reviewDocument, ruled, withCitizen } from "./bills-fixture";
-import type { World } from "./setup";
+import { sessionIdentity, type World } from "./setup";
 
 const URL = "https://github.com/holo-test/holo/pull/7";
 let deliveries = 0;
@@ -104,6 +104,66 @@ describe("bill handoff", () => {
 });
 
 describe("a bill's trail", () => {
+  test("Petition 17: only proclamation activates the existing public chat handlers, not filing, review or merge", async () => {
+    const { t, andy } = await withCitizen();
+    const invite = await andy.mutation(api.invites.make, {});
+    const joined = await t.mutation(api.claim.redeemInvite, { code: invite.code, name: "bea" });
+    if (joined.status !== "complete") throw new Error("invite failed");
+    const bea = t.withIdentity(sessionIdentity(joined.tokens.accessToken));
+    for (let i = 1; i < 17; i++) await andy.mutation(api.petitions.file, { text: `Earlier petition ${i}` });
+    const petition = await ruled(t, andy, "Notify citizens mentioned in channel posts.", "accepted", "civil_law");
+    expect(petition).toBe(17);
+    const branch = "bill/17-mentions";
+    const file = "LAWS/civil/speech.md";
+    await t.mutation(internal.bills.pullRequest, { ...pr("opened", { petition, draft: false }), branch });
+    await t.mutation(internal.bills.review, review({
+      petition, description: "Public channel mentions.", files: [file, "convex/law.ts"], law_files: [file],
+      law_patches: [{ file, patch: "@@ -5,0 +6 @@\n+mentions_petition: 17\n" }],
+    }));
+    await t.mutation(internal.bills.pullRequest, { ...pr("merged", { petition, draft: false }), branch });
+    const post = (text: string) => andy.mutation(api.chat.post, { channel: "general", text });
+    await post("Before proclamation @bea");
+    expect(await bea.query(api.chat.mentions, {})).toBeNull();
+
+    // convex/acts.ts:proclaim writes act.enacted. convex/kinds.ts:mentionsInForce
+    // checks the actual generated speech law and that act before chat.posted.apply runs delivery.
+    await t.mutation(internal.acts.proclaim, { petition, pr: 7, sha: MERGE });
+    expect(await bea.query(api.chat.mentions, {})).toMatchObject({ items: [] });
+    await post("@everyone @general @andy @nobody @bea-2 user@bea.com");
+    expect(await t.run(ctx => ctx.db.query("chatMentions").collect())).toEqual([]);
+    const secondInvite = await andy.mutation(api.invites.make, {});
+    const cal = await t.mutation(api.claim.redeemInvite, { code: secondInvite.code, name: "cal-2" });
+    if (cal.status !== "complete") throw new Error("second invite failed");
+    const otherRecipient = t.withIdentity(sessionIdentity(cal.tokens.accessToken));
+    const text = "Hello @bea, again @bea! And @cal-2.";
+    await post(text);
+    const publicPosts = await t.query(api.chat.list, { channel: "general" });
+    const event = publicPosts.at(-1)!.id;
+    // convex/chat.ts:mentions uses the session and convex/schema.ts's by_inbox index.
+    const inbox = await bea.query(api.chat.mentions, {});
+    expect(inbox?.items).toEqual([{ id: event, text, by: "andy", at: publicPosts.at(-1)!.at }]);
+    const calInbox = await otherRecipient.query(api.chat.mentions, {});
+    expect(calInbox?.items).toEqual(inbox?.items);
+    expect(await t.query(api.chat.mentions, {})).toBeNull();
+    expect((await andy.query(api.chat.mentions, {}))?.items).toEqual([]);
+    await andy.mutation(api.chat.readMention, { event });
+    expect(await bea.query(api.chat.mentions, {})).toEqual(inbox);
+
+    const recovery = await t.mutation(internal.claim.mintFor, { name: "bea" });
+    const other = await t.mutation(api.claim.claim, recovery);
+    if (other.status !== "complete") throw new Error("second sign-in failed");
+    const secondSession = t.withIdentity(sessionIdentity(other.tokens.accessToken));
+    expect(await secondSession.query(api.chat.mentions, {})).toEqual(inbox);
+    await secondSession.mutation(api.chat.readMention, { event });
+    expect((await bea.query(api.chat.mentions, {}))?.items).toEqual([]);
+    expect(await otherRecipient.query(api.chat.mentions, {})).toEqual(calInbox);
+    expect(await t.query(api.chat.list, { channel: "general" })).toEqual(publicPosts);
+    await andy.mutation(api.takedowns.takeDown, { target: event, reason: "Spam." });
+    expect((await otherRecipient.query(api.chat.mentions, {}))?.items).toEqual([]);
+    const focused = await otherRecipient.query(api.chat.list, { channel: "general", focus: event });
+    expect(focused.filter(p => p.id === event)).toMatchObject([{ text: "", takenDown: "Spam." }]);
+  });
+
   test("drafting, under test, reviewed, merged and enacted, each step on the trail and in the petition's history", async () => {
     const { t, andy } = await withCitizen();
     await ruled(t, andy, "Let ships sail 60 m offshore.", "accepted", "natural_law");
