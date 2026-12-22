@@ -13,7 +13,7 @@ import type { BuildPayload } from "./kinds";
 import { LAW, LAW_TEXTS } from "./law";
 import { appendEvent } from "./log";
 import { stewardInOffice } from "./office";
-import { currentTarget, eligibleTarget, noticeFor, repairAct, rigid } from "./repairKinds";
+import { currentTarget, docketStatus, eligibleTarget, noticeFor, repairAct, rigid } from "./repairKinds";
 import { snapshot } from "./rulings";
 import { hearRepair, type RepairVerdict } from "./steward/harness";
 import { mayStart } from "./steward/prices";
@@ -57,7 +57,7 @@ export const docket = internalQuery({
     if (id !== undefined) {
       const key = ctx.db.normalizeId("repairs", id);
       const row = key && await ctx.db.get("repairs", key);
-      return row ? { ...await evidence(ctx, row), current: !!await currentTarget(ctx, row) } : null;
+      return row ? { ...await evidence(ctx, row), ...await docketStatus(ctx, row) } : null;
     }
     return page(ctx, cursor ?? null, maker, !!maker);
   },

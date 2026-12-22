@@ -43,6 +43,14 @@ test("the world alert leads to the maker's durable notice with both credits, the
   expect(card({}, false)).not.toContain("<textarea");
 });
 
+test("a superseded filing keeps its record without suggesting review is still pending", () => {
+  const html = card({ current: false, supersededByMaker: true, canObject: false, reviewHeld: true });
+  expect(html).toContain("Closed — superseded by maker revision");
+  expect(html).toContain("/api/v1/repairs?id=case-1");
+  expect(html).not.toMatch(/pending|Earliest approval|Review in progress|<textarea/);
+  expect(card({ current: false, canObject: false })).not.toContain("Closed");
+});
+
 test("the public result preserves the appeal option after application but not after final judgment", () => {
   const applied = card({ state: "applied", canObject: false, canAppeal: true, reasons: "Restores access." });
   expect(applied).toContain("Steward: Restores access.");
