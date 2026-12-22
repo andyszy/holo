@@ -700,6 +700,11 @@ export default function HoloView({
       )}
       {ready && (
         <>
+          {view?.previewLabel && (
+            <div className="glass" style={{ position: "fixed", left: safe.left(EDGE), top: safe.top(76), zIndex: Z_CHROME, padding: "6px 12px", borderRadius: 16, pointerEvents: "none" }}>
+              Lighting preview · {view.previewLabel}
+            </div>
+          )}
           <div style={{ position: "fixed", left: safe.left(EDGE), top: safe.top(phone ? PHONE_CTA_TOP + 2 : EDGE), zIndex: Z_CHROME, display: "flex", gap: GAP }}>
             <DrawerPill
               worldTime={view ? view.worldTime : null}

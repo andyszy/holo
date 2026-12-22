@@ -7,7 +7,8 @@
  * URL parameters:
  *   ?webgl=1     force the WebGL2 backend
  *   ?tier=NAME   lock the quality tier (high, medium, low)
- *   ?t=SECONDS   hold the time of day at this time, in seconds of world time:
+ *   ?time=HH:MM  development only: preview lighting (night = 00:00)
+ *   ?t=SECONDS   development or /preview only: hold the time in world seconds:
  *                the day is law.time.dayLengthSeconds long and starts at
  *                midnight, so with a 1800 s day 900 is noon (0.42 is midnight).
  *                The sun and sky stay put; the sea, grass and clouds keep moving.
@@ -33,7 +34,7 @@ import { connect, startClockSync, watchMe, worldTime as serverWorldTime, type Wo
 import { api } from "../../convex/_generated/api";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { createPortraitCapture, type Booth } from "@/world/portrait";
-import { dayPhase } from "@/world/clock";
+import { dayPhase, previewTime } from "@/world/clock";
 import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } from "@/world/sound";
 
 export type { InterfaceSound, SoundLevels };
@@ -89,8 +90,9 @@ export interface HoloView {
   position(): { x: number; y: number; z: number };
   /** Half the view's width as an angle, in radians: what fits either side of where the person looks. */
   halfViewWidth(): number;
-  /** The day's phase by the world's clock: 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset. */
+  /** The visible day's phase: 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset. */
   dayPhase(): number;
+  previewLabel: string | null;
   /** World time in seconds, as the scene shows it: the server's clock, or the time a `?t=` link fixed. */
   worldTime(): number;
   /** Give the keyboard back to the walker (after a menu or the drawer closes). */
@@ -212,7 +214,10 @@ export async function startHolo(
   const forceWebGL = params.get("webgl") === "1";
   const tierParam = params.get("tier");
   const lockedTier = isTierName(tierParam) ? tierParam : null;
-  const frozenTime = params.has("t") ? timeParam(params.get("t") ?? "", law.time.dayLengthSeconds) : null;
+  const preview = previewTime(params.get("time"), law.time.dayLengthSeconds);
+  const frozenTime = !preview && (process.env.NODE_ENV === "development" || options.preview) && params.has("t")
+    ? timeParam(params.get("t") ?? "", law.time.dayLengthSeconds)
+    : null;
 
   const renderer = new WebGPURenderer({ antialias: true, forceWebGL, trackTimestamp: bench });
   await renderer.init();
@@ -548,7 +553,7 @@ export async function startHolo(
     }
     // A held time of day still lets the sea, grass and clouds move, unless the
     // address asks for a still picture or this is a build preview.
-    world.seek(t, motion);
+    world.seek(preview?.seconds ?? t, motion);
     if (glassOn) {
       pendingDraw = true;
       afterLayout.unobserve(renderer.domElement);
@@ -604,7 +609,8 @@ export async function startHolo(
         standAt: (x, z, faceX, faceZ) => world.village.standAt(walker, x, z, faceX, faceZ),
         position: () => ({ x: walker.feet.x, y: walker.feet.y, z: walker.feet.z }),
         halfViewWidth: () => Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect),
-        dayPhase: () => dayPhase(worldTime(), law.time.dayLengthSeconds),
+        dayPhase: () => dayPhase(preview?.seconds ?? worldTime(), law.time.dayLengthSeconds),
+        previewLabel: preview?.label ?? null,
         worldTime: () => worldTime(),
         focus: () => renderer.domElement.focus({ preventScroll: true }),
         onWorldGesture(callback) {
