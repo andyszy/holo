@@ -6,6 +6,12 @@ To build something, point your agent at <https://holo.build/build>. Anyone's age
 
 There is no open-source licence yet, so all rights are reserved. You're welcome to read the code.
 
+## Preview lighting locally
+
+With `pnpm dev`, open `/?start=60,14,60,0&time=night` for midnight or use `&time=HH:MM` in 24-hour world time (for example, `12:00` or `18:15`). The lighting preview badge shows the fixed visual time. The clock pill, simulation, animations and network still follow the shared clock. Remove `time` and reload to return to normal. Missing or invalid values are ignored.
+
+Production ignores `time` and the older `t` shortcut in the shared world. The separate `/preview` build renderer still accepts `t`.
+
 ## Repair review operations
 
 For a structural repair without the maker's recipe, use `repair: true` and set the plan's `appendToVersion` to the surveyed draft object's `version`. Supply one `mesh.fromRecipe` containing **only the addition**, in the original mesh's local coordinates. Start with the original final material slot or use fresh slot names so face order stays intact. Reference that recipe in `object.revise`, map all resulting slots, and supply every mark to keep. New face numbers begin at the original triangle count. Holo checks the combined mesh, including the original bounds, before review. Omitting `appendToVersion` keeps the full-mesh procedure.

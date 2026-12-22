@@ -20,6 +20,15 @@ export function dayPhase(t: number, dayLengthSeconds: number): number {
   return p < 0 ? p + 1 : p;
 }
 
+/** Development-only sky position, never a substitute for the shared clock. */
+export function previewTime(value: string | null, dayLengthSeconds: number) {
+  if (process.env.NODE_ENV !== "development") return null;
+  const label = value === "night" ? "00:00" : value;
+  if (!label || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(label)) return null;
+  const minutes = Number(label.slice(0, 2)) * 60 + Number(label.slice(3));
+  return { label, seconds: (minutes / 1440) * dayLengthSeconds };
+}
+
 function bodyDirection(phase: number, declinationDeg: number, out: Vector3): Vector3 {
   const lat = (LATITUDE_DEG * Math.PI) / 180;
   const dec = (declinationDeg * Math.PI) / 180;

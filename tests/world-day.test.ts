@@ -3,14 +3,30 @@
  * day of the world's first event, each midnight starts the next day, and the
  * clock reads noon when the sun is highest, rounded down to the ten minutes.
  */
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { LAW } from "../convex/law";
-import { clockLabel, dayPhase, secondsToNextTen, worldDay } from "../src/world/clock";
+import { clockLabel, dayPhase, previewTime, secondsToNextTen, worldDay } from "../src/world/clock";
 
 const DAY = LAW.natural.time.dayLengthSeconds;
 /** The world's first event: some way into a day, as it would be. */
 const GENESIS = 1_000 * DAY + 0.3 * DAY;
+
+test("lighting preview accepts midnight and exact 24-hour times only in development", ({ onTestFinished }) => {
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  vi.stubEnv("NODE_ENV", "development");
+  const params = new URLSearchParams("start=60,14,60,0&time=night");
+  expect(previewTime(params.get("time"), DAY)).toEqual({ label: "00:00", seconds: 0 });
+  expect(previewTime("00:00", DAY)?.seconds).toBe(0);
+  expect(previewTime("12:00", DAY)?.seconds).toBe(DAY / 2);
+  expect(previewTime("23:59", DAY)?.seconds).toBeCloseTo(DAY * 1439 / 1440);
+  for (const invalid of [null, "", "9:30", "24:00", "12:60", "12:00:00", "noon"]) {
+    expect(previewTime(invalid, DAY)).toBeNull();
+  }
+  vi.stubEnv("NODE_ENV", "production");
+  expect(previewTime("night", DAY)).toBeNull();
+  expect(previewTime("12:00", DAY)).toBeNull();
+});
 
 test("the day of the first event is day 1, and its midnight starts day 2", () => {
   expect(worldDay(GENESIS, GENESIS, DAY).day).toBe(1);
