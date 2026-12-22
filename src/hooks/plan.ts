@@ -6,7 +6,7 @@
  */
 import type { BuildingLaw } from "../law/types";
 import type { Mark } from "./walkable";
-import { type CaveCall, caveShape } from "./caves";
+import { type CaveCall, caveShape, caveStructure } from "./caves";
 import { type MaterialGraph, starterGraph, validateGraph } from "./materials";
 
 export type Vec3 = [number, number, number];
@@ -150,6 +150,8 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
   const refusals: Refusal[] = [];
   const recipes: ShapeCheck["recipes"] = new Map();
   const materials: ShapeCheck["materials"] = new Map();
+  const rejectedMeshes = new Set<string>();
+  const rejectedMaterials = new Set<string>();
   const out = { refusals, recipes, materials };
   const refuse = (call: number | null, hook: string | null, code: string, message: string, law?: string, details?: Record<string, unknown>) =>
     refusals.push({ call, hook, code, message, ...(law ? { law } : {}), ...(details ? { details } : {}) });
@@ -203,6 +205,7 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
             cells: call.cells.length,
             limit: 160,
           });
+          if (calls.length !== 1 || !caveStructure(call)) r("BAD_CAVE", "Use one cave call alone: integer mouth and cells, floor and height.");
           return;
         }
         if (calls.length !== 1 || !caveShape(call)) r("BAD_CAVE", "Use one cave call alone: integer mouth and cells, floor and height, or refill by object id.");
@@ -210,11 +213,12 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
         return;
       case "mesh.fromRecipe": {
         if (typeof call.id !== "string" || !ID.test(call.id)) return r("BAD_ID", "A mesh id is lower-case letters, digits and hyphens, starting with a letter.");
-        if (recipes.has(call.id)) return r("DUPLICATE_ID", `Mesh "${call.id}" is defined twice.`);
+        if (recipes.has(call.id) || rejectedMeshes.has(call.id)) return r("DUPLICATE_ID", `Mesh "${call.id}" is defined twice.`);
         if (call.language !== "sculta" && call.language !== "js") return r("BAD_LANGUAGE", 'The recipe language is "sculta" or "js".');
         if (typeof call.source !== "string" || call.source.trim() === "") return r("BAD_RECIPE", "The recipe source is empty.");
         const bytes = byteLength(call.source);
         if (bytes > law.maxRecipeSourceBytes) {
+          rejectedMeshes.add(call.id);
           return r("RECIPE_TOO_LONG", `The recipe is ${bytes} bytes; the law allows ${law.maxRecipeSourceBytes}.`, lawKey("max_recipe_source_bytes"), {
             bytes,
             limit: law.maxRecipeSourceBytes,
@@ -226,7 +230,7 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
       case "material.define":
       case "material.use": {
         if (typeof call.id !== "string" || !ID.test(call.id)) return r("BAD_ID", "A material id is lower-case letters, digits and hyphens, starting with a letter.");
-        if (materials.has(call.id)) return r("DUPLICATE_ID", `Material "${call.id}" is defined twice.`);
+        if (materials.has(call.id) || rejectedMaterials.has(call.id)) return r("DUPLICATE_ID", `Material "${call.id}" is defined twice.`);
         let graph: MaterialGraph;
         if (call.hook === "material.use") {
           try {
@@ -244,6 +248,7 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
           );
         }
         if (problems.length === 0) materials.set(call.id, { id: call.id, graph, call: i, ...(call.hook === "material.use" ? { starter: call.starter } : {}) });
+        else rejectedMaterials.add(call.id);
         return;
       }
       case "object.place":
@@ -273,13 +278,14 @@ export function checkPlanShape(plan: unknown, law: BuildingLaw): ShapeCheck {
           }
           if (call.mesh !== undefined && call.materials === undefined) r("BAD_MATERIALS", "A revision with a new mesh needs its materials too.");
         }
-        if (call.mesh !== undefined && (typeof call.mesh !== "string" || !recipes.has(call.mesh))) {
+        // A rejected definition already has a diagnostic; it isn't an unknown reference.
+        if (call.mesh !== undefined && (typeof call.mesh !== "string" || (!recipes.has(call.mesh) && !rejectedMeshes.has(call.mesh)))) {
           r("BAD_REFERENCE", `There is no mesh "${call.mesh}" earlier in the plan.`);
         }
         if (call.materials && typeof call.materials === "object") {
           for (const [slot, id] of Object.entries(call.materials)) {
             if (!SLOT.test(slot)) r("BAD_SLOT", `"${slot}" is not a slot name.`);
-            if (typeof id !== "string" || !materials.has(id)) r("BAD_REFERENCE", `Slot "${slot}" names material "${String(id)}", which is not defined earlier in the plan.`);
+            if (typeof id !== "string" || (!materials.has(id) && !rejectedMaterials.has(id))) r("BAD_REFERENCE", `Slot "${slot}" names material "${String(id)}", which is not defined earlier in the plan.`);
           }
           const count = Object.keys(call.materials).length;
           if (count > law.maxMaterialsPerObject) {

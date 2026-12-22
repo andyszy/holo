@@ -72,7 +72,7 @@ const { parentPort, workerData } = require("node:worker_threads");
       s.eval('m = load("m.glb")', { strict: false });
       const pictures = {};
       const figureViews = workerData.figureGlb ? workerData.figureViews : [];
-      for (const view of workerData.views) if (!figureViews.includes(view)) pictures[view] = s.exportViewPngBytes({ scene: true, view, size: workerData.size, labels: false });
+      for (const view of workerData.views) if (!figureViews.includes(view)) pictures[view] = s.exportViewPngBytes({ scene: true, view, size: workerData.size, labels: false, transparent: !!workerData.transparent });
       if (figureViews.length) {
         const f = engine.createSession();
         f.insertAsset("m.glb", workerData.figureGlb);
@@ -150,6 +150,7 @@ export async function runScultaRecipe(source: string, caps: Caps): Promise<Scult
 /**
  * Render preview pictures of a GLB (Sculta's software renderer). Views: iso, front, right, top, ...
  * With `figure`, the views it names are drawn from its GLB instead (the same mesh with a person beside it for scale).
+ * With `transparent`, the views without a figure are drawn on a clear background (a share card's picture, convex/share.ts).
  */
 export async function renderPreviews(
   glb: Uint8Array,
@@ -157,9 +158,10 @@ export async function renderPreviews(
   size: number,
   caps: Caps,
   figure?: { glb: Uint8Array; views: string[] },
+  transparent = false,
 ): Promise<{ ok: true; pictures: Record<string, Uint8Array> } | { ok: false; error: string }> {
   const r = await runWorker<{ ok: true; pictures: Record<string, Uint8Array> }>(
-    { op: "render", glb, views, size, ...(figure ? { figureGlb: figure.glb, figureViews: figure.views } : {}) },
+    { op: "render", glb, views, size, transparent, ...(figure ? { figureGlb: figure.glb, figureViews: figure.views } : {}) },
     caps,
   );
   if (!r.ok) return r;

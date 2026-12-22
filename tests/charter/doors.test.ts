@@ -398,6 +398,10 @@ describe("the public functions", () => {
     expect(table).toEqual({
       // What the steward's review program asks first: in office, room in the budget (yes or no only), and the commit in force.
       "acts.reviewGate": anyone,
+      "messages.alert": anyone,
+      "messages.inbox": anyone,
+      "messages.thread": anyone,
+      "messages.change": citizen,
       "agents.list": anyone,
       "agents.mint": citizen,
       "agents.revoke": citizen,
@@ -429,6 +433,8 @@ describe("the public functions", () => {
       // A citizen's own plans waiting for balance (LAWS/civil/agents.md).
       "checks.mine": anyone,
       "chat.list": anyone,
+      "chat.mentions": anyone,
+      "chat.readMention": citizen,
       "chat.post": citizen,
       "citizens.list": anyone,
       "citizens.population": anyone,
@@ -473,7 +479,10 @@ describe("the public functions", () => {
       "presence.here": anyone,
       "presence.leave": citizen,
       "presence.move": citizen,
+      // What a share link shows (LAWS/natural/building.md, "Share links").
+      "share.find": anyone,
       "sites.live": anyone,
+      "sites.recentRefusals": anyone,
       "sites.releaseMine": citizen,
       "takedowns.builds": anyone,
       // A citizen's session, and then only the sovereign's (sovereignOnly in convex/takedowns.ts; tests/charter/takedown.test.ts).
@@ -487,6 +496,7 @@ describe("the public functions", () => {
       // Registered before enactment but must return nothing/refuse writes until the new law is proclaimed.
       "visitors.here": anyone,
       "visitors.move": WHO.mutation,
+      "visitors.playTidebell": WHO.mutation,
       "visitors.clearPosition": WHO.mutation,
       "world.objects": anyone,
       // One thing's record for the inspector's card: only what the world view already lets the caller see.
@@ -504,6 +514,7 @@ describe("the HTTP routes", () => {
     expect(routes).toEqual(
       [
         "GET /api/v1/guide",
+        "GET /api/v1/share-picture",
         "GET /api/v1/laws",
         "GET /api/v1/terrain",
         "POST /api/v1/terrain",
@@ -576,6 +587,7 @@ describe("nothing in the record is deleted", () => {
         "visitorKeys", // a visitor key expires
         "visitorsHere", // a visitor's page in view, holding only the time it last spoke under current law (LAWS/natural/presence.md)
         "visitorPresence", // a temporary avatar only after the new law is proclaimed, never a log event
+        "tidebells", // only the last four pitches per bell, after proclamation
         "waitingChecks", // a plan waiting for balance, for at most the law's hours; its charge stays in the log
         "waitlist", // deleted when its owner asks (LAWS/civil/citizenship.md)
         "watchMinutes", // watch-link lookup counters

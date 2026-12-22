@@ -10,6 +10,21 @@ import { vInviteGift, vMode, vReserveKind, vStripeRef, vTokenEntryKind, vTreasur
 import { vAuthor, vBillState, vBillStep, vMeshFeature, vMotion, vObjectMesh, vPetitionStatus, vPoint, vReality, vRepairState, vRuling, vVisibility } from "./model";
 
 export default defineSchema({
+  // Private correspondence never advances the public log or clock. Names are permanent.
+  mailboxes: defineTable({
+    owner: v.string(), peer: v.string(),
+    state: v.union(v.literal("new"), v.literal("incoming"), v.literal("sent"), v.literal("accepted"), v.literal("closed")),
+    blocked: v.boolean(), unread: v.boolean(), latest: v.optional(v.id("letters")), at: v.number(),
+  })
+    .index("by_pair", ["owner", "peer"])
+    .index("by_owner_unread_at", ["owner", "unread", "at"]),
+  letters: defineTable({
+    pair: v.string(), sender: v.string(), recipient: v.string(), text: v.string(),
+  }).index("by_pair", ["pair"]).index("by_sender", ["sender"]),
+  messageReports: defineTable({
+    letter: v.id("letters"), sender: v.string(), reporter: v.string(), text: v.string(),
+  }).index("by_letter", ["letter"]).index("by_reporter", ["reporter"]),
+
   /** The append-only log. Only `appendEvent` in convex/log.ts inserts here. */
   events: defineTable({
     reality: vReality,
@@ -69,6 +84,15 @@ export default defineSchema({
     .index("by_event", ["event"])
     .index("by_reality_channel_at", ["reality", "channel", "at"])
     .index("by_author_at", ["author", "at"]),
+
+  chatMentions: defineTable({
+    recipient: v.id("citizens"),
+    post: v.id("chatPosts"),
+    read: v.boolean(),
+    hidden: v.boolean(),
+  })
+    .index("by_inbox", ["recipient", "read", "hidden"])
+    .index("by_post_recipient", ["post", "recipient"]),
 
   /**
    * Petitions on the docket (LAWS/civil/petitions.md), a view of
@@ -160,7 +184,8 @@ export default defineSchema({
     at: v.number(),
     /** The act's number, or null for a deploy that proclaimed nothing. */
     act: v.union(v.number(), v.null()),
-  }).index("by_at", ["at"]),
+    publicRefusals: v.optional(v.literal(true)),
+  }).index("by_at", ["at"]).index("by_public_refusals", ["publicRefusals"]),
 
   /**
    * GitHub webhook deliveries that reached the record, by GitHub's delivery id,
@@ -675,6 +700,12 @@ export default defineSchema({
     .index("by_plan", ["repairer", "planHash", "version"])
     .index("by_applied", ["object", "applied"]),
 
+  /** Outside the log. The row's creation time is the bell's cooldown clock. */
+  tidebells: defineTable({
+    object: v.id("objects"),
+    notes: v.array(v.union(v.literal(0), v.literal(1), v.literal(2), v.literal(3))),
+  }).index("by_object", ["object"]),
+
   /** Things in the world, as data. A view of the log. */
   objects: defineTable({
     reality: vReality,
@@ -728,10 +759,18 @@ export default defineSchema({
     books: v.optional(vMode),
     /** When the key last took a request slot (convex/limits.ts `begin`), so its citizen can tell a live key from a forgotten one. */
     lastUsedAt: v.optional(v.number()),
+    lastRefusalAt: v.optional(v.number()),
   })
     .index("by_hash", ["hash"])
     .index("by_citizen", ["citizen"])
     .index("by_citizen_revoked", ["citizen", "revokedAt"]),
+
+  /** Anonymous snapshots of the reason in force, never a link to a key or plan. */
+  publicRefusals: defineTable({
+    lead: v.string(),
+    file: v.string(),
+    reason: v.string(),
+  }),
 
   /** Construction sites: ephemeral, like presence. Not part of the permanent record. */
   sites: defineTable({
@@ -854,6 +893,7 @@ export default defineSchema({
    * expiring. Only someone who joins through the key's link names a citizen.
    */
   visitorKeys: defineTable({
+    lastRefusalAt: v.optional(v.number()),
     hash: v.string(),
     createdAt: v.number(),
     expiresAt: v.number(),
@@ -913,7 +953,26 @@ export default defineSchema({
     model: v.optional(v.string()),
     createdAt: v.number(),
     expiresAt: v.number(),
+    /** Its share card's picture (convex/share.ts), deleted when it washes away. */
+    card: v.optional(v.id("_storage")),
   }).index("by_reality", ["reality"]),
+
+  /**
+   * Share cards (LAWS/natural/building.md, "Share links"): a picture of a
+   * built thing for its share page, made when a build that places or revises
+   * it lands, and the name its agent gave. Only the current version is shown.
+   */
+  shareCards: defineTable({
+    object: v.id("objects"),
+    /** Absent when the picture could not be made: the card falls back to the island. */
+    picture: v.optional(v.id("_storage")),
+    called: v.optional(v.string()),
+    version: v.id("events"),
+    /** The sand build this thing was, when its visitor kept it on joining: its sand link now shows this thing. */
+    sand: v.optional(v.id("sandBuilds")),
+  })
+    .index("by_object", ["object", "version"])
+    .index("by_sand", ["sand"]),
 
   /**
    * Where each present citizen stands now. Ephemeral and overwritten in place:

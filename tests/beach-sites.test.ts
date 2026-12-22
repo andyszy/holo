@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { internal } from "../convex/_generated/api";
+import { api, internal } from "../convex/_generated/api";
 import { LAW } from "../convex/law";
 import { castlePlan } from "../src/app/build/quickstart";
 import { lowestGround } from "../src/hooks/placement";
@@ -30,6 +30,69 @@ async function claim(t: World, key: string, radius?: number) {
   expect(res.status, JSON.stringify(body)).toBe(201);
   return body;
 }
+
+test("only new refusals after publication appear, with no claim or key details, at most once per five minutes", async () => {
+  const t = world();
+  const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
+  const claim = { ...MANUAL, x: 8.123, z: 37, title: "Private playground" };
+  const recent = () => t.query(api.sites.recentRefusals, {});
+  expect((await post(t, key, claim)).status).toBe(422);
+  await t.mutation(internal.acts.deployed, { sha: "a".repeat(40) });
+  vi.setSystemTime(Date.now() + 1000);
+  expect(await recent()).toEqual([]);
+  expect((await post(t, key, { ...claim, title: "" })).status).toBe(422);
+  expect(await recent()).toEqual([]);
+  for (let i = 0; i < 2; i++) {
+    expect(await (await post(t, key, claim)).json()).toMatchObject({ error: { code: "PROTECTED_AREA" } });
+  }
+  expect(await recent()).toEqual([{
+    id: expect.any(String), at: expect.any(Number), lead: "Site claim refused by the monkeypod",
+    file: "civil/protected.md", reason: "Protected things: The ground within 26 meters of its trunk is kept clear.",
+  }]);
+  vi.setSystemTime(Date.now() + 301_000);
+  expect((await post(t, key, claim)).status).toBe(422);
+  expect(await recent()).toHaveLength(2);
+});
+
+test("sand checks and commits share a cooldown and never quote the plan; citizen claims are anonymous too", async () => {
+  const t = world();
+  const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
+  await t.run(ctx => ctx.db.insert("citizens", { name: "bea", role: "citizen", foundedAt: Date.now() }));
+  const agent = await t.mutation(internal.agents.mintFor, { citizenName: "bea", name: "Private agent" });
+  await t.mutation(internal.acts.deployed, { sha: "b".repeat(40) });
+  vi.setSystemTime(Date.now() + 1000);
+  await post(t, key, { calls: [{}] }, "/api/v1/builds/check");
+  expect(await t.query(api.sites.recentRefusals, {})).toEqual([]);
+  const plan = { calls: castlePlan([0, 0, -60.123]).calls.map(c => c.id === "packed-sand" ? { hook: "material.use", id: c.id, starter: "glass" } : c) };
+  for (const path of ["/api/v1/builds/check", "/api/v1/builds"]) {
+    expect((await post(t, key, plan, path)).status).toBe(422);
+  }
+  await post(t, agent.key, { ...MANUAL, radius: 35, title: "Private title" });
+  const rows = await t.query(api.sites.recentRefusals, {});
+  expect(rows).toMatchObject([
+    { lead: "Site claim refused in the north", file: "natural/building.md" },
+    { lead: "Plan check refused in the north", file: "civil/sand.md", reason: expect.stringContaining("wet-sand") },
+  ]);
+  expect(JSON.stringify(rows)).not.toMatch(/Private|bea\b|glass|castle|60\.123|holo_vk_/i);
+  const other = await t.mutation(internal.sand.issueVisitorKey, {});
+  expect((await post(t, other.key, plan, "/api/v1/builds")).status).toBe(422);
+  expect((await t.query(api.sites.recentRefusals, {}))[0]?.lead).toBe("Build refused in the north");
+});
+
+test("a visitor's cave is refused under sand law, unlike a plan that simply places nothing", async () => {
+  const t = world();
+  await t.mutation(internal.acts.deployed, { sha: "d".repeat(40) });
+  vi.setSystemTime(Date.now() + 1000);
+  const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
+  const check = (call: object) => post(t, key, { calls: [call] }, "/api/v1/builds/check");
+  await check({ hook: "material.use", id: "sand", starter: "wet-sand" });
+  expect(await t.query(api.sites.recentRefusals, {})).toEqual([]);
+  const res = await check({ hook: "cave.carve", mouth: [-14, 8], floor: 3.5, height: 2.3, cells: [[-14, 1], [-14, 0]] });
+  expect(res.status).toBe(422);
+  expect(await t.query(api.sites.recentRefusals, {})).toMatchObject([
+    { file: "civil/sand.md", lead: "Plan check refused in the west", reason: "Sand: Anything beyond sand on the beach needs citizenship." },
+  ]);
+});
 
 test("the claimed beach fits the example castle at the returned base height", async () => {
   const t = world();
@@ -158,6 +221,8 @@ test("auto replaces the key's site and shares the hand-picked radius, expiry and
 
 test("visitor site capacity takes precedence over searching", async () => {
   const t = world();
+  await t.mutation(internal.acts.deployed, { sha: "c".repeat(40) });
+  vi.setSystemTime(Date.now() + 1000);
   const { key } = await t.mutation(internal.sand.issueVisitorKey, {});
   await t.run(async (ctx) => {
     for (let i = 0; i < sand.maxVisitorSites; i++) {
@@ -168,4 +233,7 @@ test("visitor site capacity takes precedence over searching", async () => {
   const res = await post(t, key, AUTO);
   expect(res.status).toBe(429);
   expect(await res.json()).toMatchObject({ error: { code: "SITES_FULL" } });
+  expect(await t.query(api.sites.recentRefusals, {})).toMatchObject([
+    { file: "civil/sand.md", reason: "Sand: At most 50 visitor sites stand at once." },
+  ]);
 });

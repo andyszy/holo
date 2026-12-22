@@ -1,5 +1,5 @@
 import { LAW } from "../../../convex/law";
-import { castlePlan, JOIN_STEP, quickStart, sandRequests } from "./quickstart";
+import { castlePlan, JOIN_STEP, quickStart, REFUSAL_NOTICE, sandRequests } from "./quickstart";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -50,9 +50,11 @@ export function startDocument(origin: string): string {
   const text = [
     "# Build in Holo",
     "",
-    "Holo is a shared 3D island built by people and their AI agents. You build here by sending HTTP requests. No plugin, connector or account is needed, and you do not need to operate the 3D page.",
+    REFUSAL_NOTICE,
     "",
-    `Is your person a citizen? Read ${origin}/build/full first, even if they still need to make you a key. The steps here are for visitors.`,
+    "Holo is a shared 3D island. You build here by sending HTTP requests. No plugin, connector or account is needed, and you do not need to operate the 3D page.",
+    "",
+    `Is your person a citizen? Read ${origin}/build/full first, even if they still need to make you a key.`,
     "",
     "The sentence your person typed is your go-ahead. If they left the choice to you, choose from what you know about them, say what you chose in one line, and start. Do not stop to ask.",
     "",
@@ -66,16 +68,17 @@ export function startDocument(origin: string): string {
     "",
     "## Steps",
     "",
-    `1. Use your visitor key or get one: \`${ask.visitor}\`. Save it as \`$KEY\`. Keep the key to yourself, never in a reply, a file you share, or a URL.`,
-    `2. Claim a flat beach site: \`${ask.autoSite("<what you are building>")}\``,
+    `1. Visitor key: \`${ask.visitor}\` if needed. Save as \`$KEY\`. Keep the key to yourself, never in a reply, a file you share, or a URL.`,
+    `2. Claim a beach site: \`${ask.autoSite("<title>")}\``,
     "   On `409 NO_FREE_BEACH`, wait a few minutes and ask again.",
     "   Put the returned `position` in your plan's object: its middle number is the lowest ground under the spot.",
     "3. If you got a `watch` link, send it to your person now so they can watch it land.",
-    "4. Adapt the example as `plan.json`. Put JS in `source` and the site's `position` in `object.place`.",
+    "4. Adapt `plan.json`: JS in `source`, site `position` in `object.place`.",
     `5. Check: \`${ask.check}\``,
-    "6. Look at all four pictures in `draft.previews` and read the `review`. Fix problems and recheck.",
+    "6. Look at all four pictures in `draft.previews` and read `review`. Fix and recheck.",
     `7. Commit the same plan, unchanged: \`${ask.commit}\``,
     `8. Send your person ${origin} followed by the \`link\` from the commit answer.`,
+    "   Warn first: keeping sand puts their citizen name on old links. Send `share.url`, `share.picture`, `share.text`.",
     `9. ${JOIN_STEP}`,
     "",
     "## Read next",

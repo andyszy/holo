@@ -29,13 +29,16 @@ import { PerspectiveCamera, Vector2, Vector3 } from "three";
 import { WebGPURenderer } from "three/webgpu";
 
 import type { NaturalLaw } from "@/law/types";
-import { startClockSync, watchMe, worldTime as serverWorldTime } from "@/net";
+import { connect, startClockSync, watchMe, worldTime as serverWorldTime, type WorldObject } from "@/net";
+import { api } from "../../convex/_generated/api";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { createPortraitCapture, type Booth } from "@/world/portrait";
 import { dayPhase } from "@/world/clock";
 import { IslandSound, type InterfaceSound, type SoundFrame, type SoundLevels } from "@/world/sound";
 
 export type { InterfaceSound, SoundLevels };
 import { createWalker, type Walker } from "@/world/walker";
+import { attachMeridian } from "@/world/meridian";
 import { QualityController, TIERS, assertTiersMatchLaw, isTierName, pixelRatioFor, startingTier } from "@/world/quality";
 import { attachTouch, type WorldGesture } from "@/world/touch";
 import { benchPanes, readPanes, type GlassPane } from "@/world/glass";
@@ -66,6 +69,10 @@ export interface HoloSound {
   onRunning(callback: (running: boolean) => void): () => void;
 }
 
+export type Bell = Extract<WorldObject, { expiresAt: null }>;
+type Play = typeof api.visitors.playTidebell;
+export type Pitch = FunctionArgs<Play>["notes"][number];
+
 /** What the interface may ask of the walker's view. */
 export interface HoloView {
   /**
@@ -94,6 +101,7 @@ export interface HoloView {
   inspect: InspectView;
   /** Present only after a natural-law act provides portrait capture. */
   portrait?(row: Booth): Promise<Blob>;
+  playTidebell(bell: Bell, notes: Pitch[]): Promise<FunctionReturnType<Play>>;
   /**
    * People, agents' twinkles and the steward's moon (src/world/beings/hookup.ts):
    * hear each click or tap on one (the world's own click does not follow), keep
@@ -329,10 +337,12 @@ export async function startHolo(
   const visitorReport = objects.preview || bench ? null : createVisitorReporter({ document, window });
   let guestSender: ReturnType<typeof createPresenceSender> | null = null;
   let avatarEnabled = false;
+  let visit: FunctionArgs<Play>["row"];
   const counter = visitorReport ? createVisitorCounter({
     document, window,
     publicId: visitorId ?? undefined,
     onRow(row) {
+      visit = row ?? undefined;
       guestSender?.dispose();
       guestSender = row && avatarEnabled ? createPresenceSender({
         document, window,
@@ -375,6 +385,7 @@ export async function startHolo(
   let benchApi: HoloBench | undefined;
   let stopSound = () => {};
   let stopTouch = () => {};
+  let meridian: ReturnType<typeof attachMeridian> | undefined;
   let stopStats = () => {};
   let stopGlass = () => {};
   let stopInspect = () => {};
@@ -382,6 +393,7 @@ export async function startHolo(
     stopped = true;
     stopSound();
     stopTouch();
+    meridian?.dispose();
     stopStats();
     stopGlass();
     stopInspect();
@@ -424,6 +436,7 @@ export async function startHolo(
   const pickListeners = new Set<(pick: BeingPick, x: number, y: number) => void>();
   if (!objects.preview) {
     walker.attach(); // objects: preview owns the camera
+    meridian = attachMeridian(renderer.domElement, camera, walker, rig, world.director.atlas, () => fieldOfView(camera.aspect));
     // A drag turns the walker; in the view from behind that swings the camera round you.
     const look = {
       setPad: (forward: number, right: number) => walker.setPad(forward, right),
@@ -530,6 +543,7 @@ export async function startHolo(
       flight?.update(dt);
       world.surfaces.advance(motion, walker.feet, walker.piloting ? undefined : walker.support);
       walker.update(dt); // objects: preview owns the camera
+      meridian?.update(dt);
       rig.update(dt);
     }
     // A held time of day still lets the sea, grass and clouds move, unless the
@@ -563,6 +577,7 @@ export async function startHolo(
   });
 
   const inspect = attachInspect({ canvas: renderer.domElement, camera, layer: objects.layer, scene: world.scene, ground: (x, z) => world.groundHeight(x, z) });
+  if (!objects.preview) world.beforeRender.push(inspect.readPlaque);
   stopInspect = () => inspect.dispose();
   const projected = new Vector3();
   const portrait = people ? createPortraitCapture({
@@ -598,6 +613,14 @@ export async function startHolo(
         },
         inspect,
         ...(portrait && { portrait }),
+        async playTidebell(bell, notes) {
+          const conn = connect();
+          if (!conn || !bell.tidebell) throw new Error("No live Tidebell.");
+          await conn.ready;
+          return conn.client.mutation(api.visitors.playTidebell, {
+            object: bell.id, revision: bell.updatedBy, notes, row: visit,
+          });
+        },
         beings: {
           onPick(callback) {
             pickListeners.add(callback);

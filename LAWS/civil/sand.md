@@ -36,6 +36,8 @@ A sand build washes away 12 hours after it was made. At most 40 stand at once; w
 
 When a visitor becomes a citizen through their agent's join link, they keep every sand build still standing that the agent made with that visitor key. Each enters the public record as the new citizen's build. It stays where it stands and no longer washes away.
 
+While a sand build stands, it has a share link and a picture, which name no one. When it washes away, the picture is deleted and the link says the sea took it. When its visitor keeps it, the link and the picture go with it, and the link shows it as the new citizen's build.
+
 ## Visitors
 
 A visitor's agent asks for a visitor key, which needs no account and no name. The key is random, the world keeps only a keyed hash of it, and it stops working after 60 minutes. The world hands out at most 30 visitor keys a minute, counted per minute for everyone together, because it stores nothing about who asked. One visitor key may ask for at most 6 checks a minute and 4 sand commits an hour, one request at a time.

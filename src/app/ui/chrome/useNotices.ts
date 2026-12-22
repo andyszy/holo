@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { type Channel, type Me, type WorldObject, watchChat, watchMyGift, watchObjects, watchProclamations, watchSites, watchWaitingChecks } from "@/net";
+import { type Channel, type Me, type WorldObject, watchChat, watchMyGift, watchObjects, watchProclamations, watchRefusals, watchSites, watchWaitingChecks } from "@/net";
 import type { HoloSound } from "../../engine";
 import {
   actNotices,
@@ -29,7 +29,7 @@ import {
 } from "./noticeRules";
 
 /** The ids of once-only notices already shown in this browser. */
-function shownOnce(): Set<string> {
+export function shownOnce(): Set<string> {
   try {
     return readShown(window.localStorage.getItem(ONCE_KEY));
   } catch {
@@ -37,13 +37,14 @@ function shownOnce(): Set<string> {
   }
 }
 
-function markShown(ids: string[]): void {
+export function markShown(ids: string[]): boolean {
   try {
     const shown = shownOnce();
     for (const id of ids) shown.add(id);
     window.localStorage.setItem(ONCE_KEY, writeShown(shown));
+    return true;
   } catch {
-    /* without storage, a notice may show again after a reload */
+    return false;
   }
 }
 
@@ -109,6 +110,18 @@ export function useNotices(sound: { current: HoloSound | null }, me: Me | undefi
       stop();
       window.clearTimeout(timer);
     };
+  }, []);
+
+  // Start quietly. A burst gets one card; the drawer has the rest.
+  useEffect(() => {
+    let latest: string | null | undefined;
+    return watchRefusals(([row]) => {
+      if (row && latest !== undefined && latest !== row.id) {
+        const id = nextId.current++;
+        setNotices(q => pushNotice(q.filter(n => n.kind !== "refusal"), { id, kind: "refusal", text: `${row.lead} · ${row.reason}` }));
+      }
+      latest = row?.id ?? null;
+    });
   }, []);
 
   // Built things landing after the page opened: one notice per build.

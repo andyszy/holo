@@ -12,7 +12,7 @@ import { internal } from "./_generated/api";
 import { internalMutation, type MutationCtx, query } from "./_generated/server";
 import { findBeach, inWorld, protectedOverlap, siteGround, siteOverlap } from "./beach";
 import { currentCitizen } from "./citizens";
-import { requireLiveKey } from "./agents";
+import { keyWorks, requireLiveKey } from "./agents";
 import { refuse } from "./errors";
 import { citizenMutation } from "./functions";
 import { LAW } from "./law";
@@ -23,6 +23,40 @@ import { siteRadiusLimit } from "../src/hooks/sites";
 const BUILDING = "LAWS/natural/building.md";
 const MAX_LIVE_READS = LAW.natural.building.maxLiveSites + 1;
 const SITE_MARGIN_METERS = 0.5;
+
+// A refused claim throws, so publish separately after the claim transaction rolls back.
+export const announceRefusal = internalMutation({
+  args: {
+    started: v.number(),
+    key: v.optional(v.id("agentKeys")),
+    visitorKey: v.optional(v.id("visitorKeys")),
+    notice: v.object({ lead: v.string(), file: v.string(), reason: v.string() }),
+  },
+  handler: async (ctx, { started, key, visitorKey, notice }) => {
+    const live = await ctx.db.query("deploys").withIndex("by_public_refusals", q => q.eq("publicRefusals", true)).first();
+    if (!live || started <= live.at) return;
+    const now = Date.now();
+    const cutoff = now - 5 * 60_000;
+    if (key) {
+      const row = await ctx.db.get("agentKeys", key);
+      if (!row || !keyWorks(row, row.citizen) || (row.lastRefusalAt ?? 0) > cutoff) return;
+      await ctx.db.patch("agentKeys", key, { lastRefusalAt: now });
+    } else if (visitorKey) {
+      const row = await ctx.db.get("visitorKeys", visitorKey);
+      if (!row || row.joinedBy || row.expiresAt <= now || (row.lastRefusalAt ?? 0) > cutoff) return;
+      await ctx.db.patch("visitorKeys", visitorKey, { lastRefusalAt: now });
+    } else return;
+    await ctx.db.insert("publicRefusals", notice);
+  },
+});
+
+export const recentRefusals = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("publicRefusals").order("desc").take(20);
+    return rows.map(({ _id, _creationTime, lead, file, reason }) => ({ id: _id, at: _creationTime, lead, file, reason }));
+  },
+});
 
 /** Claim a site for a key (replacing that key's own live site). Refuses overlap with others' sites and protected areas. */
 export async function claimSite(
@@ -61,7 +95,7 @@ export async function claimSite(
       if (await ctx.db.query("objects").withIndex("by_handle", (q) => q.eq("handle", thing.id)).first()) {
         refuse("PROTECTED_AREA", `${thing.title} already stands; nothing more is built within ${thing.keepClearMeters} m of it (LAWS/civil/protected.md).`);
       }
-      if (!(radius > 0 && radius <= thing.keepClearMeters)) refuse("SITE_TOO_BIG", `The keeper's site for ${thing.title} has a radius of at most ${thing.keepClearMeters} m (LAWS/civil/protected.md).`);
+      if (!(radius > 0 && radius <= thing.keepClearMeters)) refuse("SITE_TOO_BIG", `The keeper's site for ${thing.title} has a radius of at most ${thing.keepClearMeters} m (LAWS/civil/protected.md).`, "LAWS/civil/protected.md");
     }
   }
   function radiusAt(x: number, z: number) {
@@ -96,9 +130,9 @@ export async function claimSite(
     .take(MAX_LIVE_READS);
   const isMine = (s: (typeof live)[number]) => (args.key && s.key === args.key) || (args.visitorKey && s.visitorKey === args.visitorKey);
   const others = live.filter((s) => !isMine(s));
-  if (others.length >= law.maxLiveSites) refuse("SITES_FULL", `${law.maxLiveSites} construction sites stand at once already, the most the law allows (${BUILDING}#max_live_sites). Try again shortly, when one ends.`);
+  if (others.length >= law.maxLiveSites) refuse("SITES_FULL", `${law.maxLiveSites} construction sites stand at once already, the most the law allows (${BUILDING}#max_live_sites). Try again shortly, when one ends.`, `${BUILDING}#max_live_sites`);
   if (visitor && others.filter((s) => s.visitorKey).length >= sand.maxVisitorSites) {
-    refuse("SITES_FULL", `${sand.maxVisitorSites} visitor sites stand on the beach already, the most the law allows (LAWS/civil/sand.md#max_visitor_sites). Try again shortly, when one ends.`);
+    refuse("SITES_FULL", `${sand.maxVisitorSites} visitor sites stand on the beach already, the most the law allows (LAWS/civil/sand.md#max_visitor_sites). Try again shortly, when one ends.`, "LAWS/civil/sand.md#max_visitor_sites");
   }
   const picked = manual ? null : await findBeach(ctx, live, now, radiusAt);
   const site = manual ?? picked;

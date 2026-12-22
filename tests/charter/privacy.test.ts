@@ -38,6 +38,9 @@ interface Planted {
 /** Arguments for every public query: one set, or several to ask in turn. */
 const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<string, unknown>[]> = {
   "acts.reviewGate": () => ({}),
+  "messages.alert": () => ({ account: "bea" }),
+  "messages.inbox": () => ({ account: "bea" }),
+  "messages.thread": () => ({ account: "bea", peer: "andy" }),
   "agents.list": () => ({}),
   "bills.forPetition": () => ({ number: 1 }),
   "auth.isAuthenticated": () => ({}),
@@ -50,6 +53,7 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "builtinAgent.state": () => ({}),
   "checks.mine": () => ({}),
   "chat.list": () => ({ channel: "general" }),
+  "chat.mentions": () => ({}),
   "citizens.list": () => ({}),
   "citizens.population": () => ({}),
   "citizens.whoAmI": () => ({}),
@@ -68,7 +72,9 @@ const ARGS: Record<string, (ids: Planted) => Record<string, unknown> | Record<st
   "phone.available": () => ({}),
   "phone.mine": () => ({}),
   "presence.here": () => ({ reality: "main" }),
+  "share.find": () => Array.from({ length: 80 }, (_, i) => ({ ref: String(i + 1) })),
   "sites.live": () => ({ reality: "main" }),
+  "sites.recentRefusals": () => ({}),
   "takedowns.builds": () => ({}),
   // Only a number: how many visitors' pages spoke since then (LAWS/natural/presence.md).
   "visitors.count": () => ({ since: 0 }),
