@@ -53,11 +53,13 @@ export function RepairCard({ notice, signedIn, maker = false }: { notice: Repair
   const date = new Date(notice.eligibleAt);
   return (
     <Panel style={{ marginBottom: 10, overflowWrap: "anywhere" }}>
-      <strong aria-live="polite">{notice.name} · {notice.state}</strong>
+      <strong aria-live="polite">{notice.name} · {notice.supersededByMaker ? "Closed — superseded by maker revision" : notice.state}</strong>
       <p style={small}>Maker: {notice.to} · Repairer: {notice.by}</p>
-      <p style={small}>Earliest approval: <time dateTime={date.toISOString()}>{date.toLocaleString()}</time></p>
-      {!notice.current && <p style={small}>This version is no longer eligible for repair.</p>}
-      {notice.reviewHeld && <p style={small}>Review in progress or awaiting the operator. No decision yet on this stage.</p>}
+      {!notice.supersededByMaker && <>
+        <p style={small}>Earliest approval: <time dateTime={date.toISOString()}>{date.toLocaleString()}</time></p>
+        {!notice.current && <p style={small}>This version is no longer eligible for repair.</p>}
+        {notice.reviewHeld && <p style={small}>Review in progress or awaiting the operator. No decision yet on this stage.</p>}
+      </>}
       <p style={{ whiteSpace: "pre-wrap" }}>{notice.text}</p>
       {notice.reasons && <p style={{ whiteSpace: "pre-wrap" }}>Steward: {notice.reasons}</p>}
       <a style={link} href={`/api/v1/repairs?id=${encodeURIComponent(notice.id)}`} target="_blank" rel="noopener noreferrer">

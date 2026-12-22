@@ -246,6 +246,29 @@ test("approval on appeal still allows a first objection before landing", async (
   await expect(contest(id, "appeal")).rejects.toThrow(/BAD_REPAIR/);
 }, 60000);
 
+test("a landed maker revision closes a pending notice without rewriting the filing", async () => {
+  const { t, original, maker, makerKey, makerSession, check, plan, file, enact } = await deck();
+  await enact();
+  const id = await file(await check(plan));
+  const record = async () => (await t.fetch(`/api/v1/repairs?id=${id}`)).json();
+  await t.run(ctx => ctx.db.patch("objects", original._id, { hiddenBy: original.updatedBy }));
+  expect(await record()).not.toHaveProperty("supersededByMaker");
+  await t.run(ctx => ctx.db.patch("objects", original._id, { hiddenBy: undefined }));
+  expect(await record()).toMatchObject({ current: true });
+  await t.mutation(internal.sites.claim, { citizen: maker, key: makerKey, x: 200, z: 0, radius: 10, title: "Deck", etaMinutes: 10 });
+  for (const mode of ["check", "commit"] as const) {
+    const result = await t.action(internal.buildNode.run, { citizen: maker, key: makerKey, mode,
+      plan: { calls: [{ hook: "object.revise", object: original._id, name: "New deck" }] } });
+    expect(result.ok).toBe(true);
+    if (mode === "check") expect(await record()).toMatchObject({ current: true });
+  }
+  const closed = { current: false, supersededByMaker: true };
+  expect(await record()).toMatchObject({ ...closed, filing: { version: original.updatedBy }, decision: null });
+  expect(await (await t.fetch("/api/v1/repairs")).json()).toMatchObject({ page: [closed] });
+  expect((await makerSession.query(api.citizens.whoAmI, {}))?.repairNotices)
+    .toMatchObject([{ ...closed, canObject: false, canAppeal: false }]);
+}, 60000);
+
 test("a changed plan cannot spend an approval, nor can an approved plan overwrite a later edit", async () => {
   const { t, original, plan, call, file, enact, check, run, site } = await deck();
   await enact();

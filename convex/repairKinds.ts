@@ -12,15 +12,17 @@ export const vRepairNotice = v.object({
   id: v.id("repairs"), object: v.id("objects"), state: vRepairState, eligibleAt: v.number(), last: v.id("events"),
   name: v.string(), by: v.string(), to: v.string(), text: v.string(), reasons: v.union(v.string(), v.null()),
   canObject: v.boolean(), canAppeal: v.boolean(), current: v.boolean(), reviewHeld: v.boolean(),
+  supersededByMaker: v.optional(v.boolean()),
 });
 
 export async function noticeFor(ctx: QueryCtx, row: Doc<"repairs">, citizen?: Id<"citizens">) {
-  const current = !!await currentTarget(ctx, row);
+  const status = await docketStatus(ctx, row);
+  const { current } = status;
   const party = citizen && (citizen === row.maker || citizen === row.repairer || citizen === row.objector);
   return {
     id: row._id, object: row.object, state: row.state, eligibleAt: row.eligibleAt, last: row.last,
     name: row.name, by: row.by, to: row.to, text: row.text, reasons: row.reasons ?? null,
-    current, reviewHeld: !!row.reservation,
+    ...status, reviewHeld: !!row.reservation,
     canObject: current && !!citizen && !row.objection && ["pending", "approved"].includes(row.state),
     canAppeal: current && !!party && !row.appeal && ["applied", "approved", "denied"].includes(row.state),
   };
@@ -53,10 +55,26 @@ export function eligibleTarget(o: Doc<"objects"> | null, citizen: Id<"citizens">
     rigid(o.materials) && (!o.feature || o.feature.kind === "walkable");
 }
 
-export async function currentTarget(ctx: QueryCtx, row: Doc<"repairs">) {
-  const o = await ctx.db.get("objects", row.object);
+async function matchingTarget(ctx: QueryCtx, row: Doc<"repairs">, o: Doc<"objects"> | null) {
   return o && eligibleTarget(o, row.repairer) && o.owner.kind === "citizen" && o.owner.id === row.maker &&
     o.updatedBy === (row.applied ?? row.version) && (await repairAct(ctx))?.event === row.act ? o : null;
+}
+
+export async function currentTarget(ctx: QueryCtx, row: Doc<"repairs">) {
+  return matchingTarget(ctx, row, await ctx.db.get("objects", row.object));
+}
+
+/** A hidden version can return. Only a landed maker edit supersedes the pending filing. */
+export async function docketStatus(ctx: QueryCtx, row: Doc<"repairs">) {
+  const o = await ctx.db.get("objects", row.object);
+  if (row.state === "pending" && o && o.updatedBy !== row.version && !o.removedBy && !o.hiddenBy &&
+      o.visibility === "public" && o.owner.kind === "citizen" && o.owner.id === row.maker) {
+    const edit = await ctx.db.get("events", o.updatedBy);
+    if (edit?.kind === "build.committed" && edit.author.kind === "citizen" && edit.author.id === row.maker) {
+      return { current: false, supersededByMaker: true };
+    }
+  }
+  return { current: !!await matchingTarget(ctx, row, o) };
 }
 
 /** Only the repair service appends these events. The log projects them atomically. */
